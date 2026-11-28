@@ -730,7 +730,7 @@ def c15():
     assert rings == [("ring", "agent-notebook", "TASK-0010", "--step", "claim", "--dry-run")], rings
 
 
-def c15():
+def c16():
     # the real graphql() names the first error GitHub gives, so a finding says why
     real = fresh("gq")
     g = real.GitHub.__new__(real.GitHub)
@@ -762,7 +762,7 @@ CASES = {"1": ("token for the notebook alone, Contents and Pull requests read on
          "8": ("show prints the last report; a second run at once does nothing", c8),
          "14": ("watch (off by default): a green clean PR or a red one over 10 minutes, and a claim over 30 minutes with no PR on its task note, are findings; a watch failure does not stop the board", c14),
          "15": ("a doing task is rung for work, then close once a pull request with the exact Notebook-Work line merged; an open one or an open PR on its note waits; stale is not stepped; a failed search neither rings nor acks", c15),
-         "15": ("a GraphQL error finding names GitHub's first error type and message, cut to one line", c15),
+         "16": ("a GraphQL error finding names GitHub's first error type and message, cut to one line", c16),
          "11": ("read-only and no model: one DELETE (its own token), two POSTs (token, GraphQL), no model named", c11)}
 for n, (text, fn) in CASES.items():
     check(n, text, fn)
