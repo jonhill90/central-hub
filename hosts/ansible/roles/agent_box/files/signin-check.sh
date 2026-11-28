@@ -42,7 +42,7 @@ usage() { echo "usage: signin-check run|log|shot <n-app.png>" >&2; exit 2; }
 action=${1:-}
 case $action in
   run | log) [[ $# -eq 1 ]] || usage ;;
-  shot) [[ $# -eq 2 && $2 =~ ^[0-9]+-[a-z]+\.png$ ]] || usage ;;
+  shot) [[ $# -eq 2 && $2 =~ ^[0-9]+-[a-z0-9]+\.png$ ]] || usage ;;
   *) usage ;;
 esac
 
