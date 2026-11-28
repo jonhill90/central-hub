@@ -281,7 +281,12 @@ argument_specs:
           dry-run prints what the scan would post and posts nothing; run posts a fixed comment for each newly ready
           task on its project's standing pull request.
       agent_box_pickup_scan_on_calendar: {type: str, default: "*-*-* *:00/2:00 UTC", description: "systemd OnCalendar for the pickup scan."}
-      agent_box_pickup_watch: {type: bool, default: false, description: "Switch on the pickup scan's read-only watch step (findings only: a green clean pull request left open, red checks, a claim with no pull request on its task note)."}
+      agent_box_pickup_watch:
+        type: bool
+        default: false
+        description: >-
+          Switch on the pickup scan's read-only watch step (findings only: a green clean pull request left open,
+          red checks, a claim with no pull request on its task note).
       agent_box_pickup_projects:
         type: dict
         default: {agent-notebook: {repo: agent-notebook}}
