@@ -91,10 +91,11 @@ def keycloak_sign_in(page, cfg):
     raise RuntimeError("Keycloak did not accept the one-time code in three windows")
 
 
-def wait_for_origin(page, base, seconds=30):
+def wait_for_origin(page, base, seconds=30, idle=True):
     host = urlsplit(base).netloc
     page.wait_for_url(lambda u: urlsplit(u).netloc == host, timeout=seconds * 1000)
-    page.wait_for_load_state("networkidle", timeout=seconds * 1000)
+    # idle=False for an app that keeps polling its API (hill90-app's Home page never goes network-idle, seen 2026-11-28).
+    page.wait_for_load_state("networkidle" if idle else "load", timeout=seconds * 1000)
 
 
 def api(page, url):
@@ -135,7 +136,7 @@ def sign_in_app(app, page, cfg):
         page.goto(cfg["hill90_base"] + "/dashboard", wait_until="networkidle", timeout=60000)
         page.locator('button:has-text("Keycloak"), button:has-text("Sign in")').first.click(timeout=30000)
         keycloak_sign_in(page, cfg)
-        wait_for_origin(page, cfg["hill90_base"])
+        wait_for_origin(page, cfg["hill90_base"], idle=False)
         page.wait_for_timeout(2000)
         if urlsplit(page.url).path.startswith("/api/auth/"):
             raise RuntimeError("hill90-app stayed on its sign-in path %s" % urlsplit(page.url).path)
@@ -145,7 +146,8 @@ def sign_in_app(app, page, cfg):
         # Pages that read the API through the UI: each must open (not bounce to sign-in) and show text; the last one is photographed.
         seen = []
         for path in ("/agents", "/connections", "/dashboard"):
-            page.goto(cfg["hill90_base"] + path, wait_until="networkidle", timeout=60000)
+            page.goto(cfg["hill90_base"] + path, wait_until="load", timeout=60000)
+            page.wait_for_timeout(3000)
             if urlsplit(page.url).path.startswith("/api/auth/"):
                 raise RuntimeError("%s bounced to sign-in" % path)
             seen.append("%s %d chars" % (path, len(page.inner_text("body"))))
