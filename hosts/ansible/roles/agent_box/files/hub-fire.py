@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """The hub dispatcher's wake: it starts a project's worker task through that task's API trigger, at most once per ring.
 
-  hub-fire.py ring <project> <TASK-NNNN> [--dry-run]   the pickup scan says this task is first ready: fire, or not
-  hub-fire.py ack <project>                            the pickup scan saw a claim for the project: the ring is answered
+  hub-fire.py ring <project> <TASK-NNNN> [--step claim|work|close] [--dry-run]
+                                                       the pickup scan says this step of this task is next: fire, or not
+  hub-fire.py ack <project>                            the pickup scan saw nothing to do for the project: the ring is answered
   hub-fire.py show                                     print the rings and their attempts
 
 Run by pickup-scan.py as the keys user (installed root-owned by the agent_box role). No model runs here.
 
-A ring is per project, not per task: it is answered when any claim for the project is on the notebook's main, because the
-worker rereads main and may rightly take a different first task. The rung label is only a hint for the worker.
+A ring is per project and names a task and a step: claim (the task is first ready), work (its claim is on main and no
+work pull request exists yet) or close (its work pull request merged and the task is still doing). A ring for a different
+task or step answers the open one and starts a new ring, so each step of the loop is rung once; ack answers the open ring
+when the project has nothing to do. The worker rereads main and decides the step itself; the ring carries no text.
 
 The rows in hub-wakes.sqlite are the record, and are kept across restarts and crashes:
   1. ring with no open ring for the project opens one and makes attempt 1.
@@ -18,7 +21,7 @@ The rows in hub-wakes.sqlite are the record, and are kept across restarts and cr
   3. A ring on an open ring fires again only once GAPS[n-1] minutes have passed since attempt n, so two rings close
      together give one call. After the last attempt and its gap the ring is marked shown and reported as unanswered,
      once; nothing more is fired for it until an ack.
-  4. ack answers the open ring. If the same task is still first ready after that, the next ring is a new ring.
+  4. A ring for another task or step answers the open ring and opens a new one at once. ack answers the open ring.
   5. dry-run decides and prints, and writes and calls nothing. Mode off (the default in hub-fire.json) does nothing.
 
 Settings: <work>/hub-fire.json {"mode": "off|dry-run|on", "projects": {"<project>": {"trigger": "trig_..."}}}.
@@ -46,6 +49,7 @@ ATTEMPTS = 3
 GAPS = [30, 60, 120]                     # minutes to wait after attempt n before attempt n+1 (or, after the last, before unanswered)
 PROJECT = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 LABEL = re.compile(r"^TASK-\d{4,}$")
+STEPS = ("claim", "work", "close")
 TRIGGER = re.compile(r"^trig_[A-Za-z0-9]{10,60}$")
 SESSION = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 
@@ -89,6 +93,8 @@ def db():
     c = sqlite3.connect(os.path.join(d, "hub-wakes.sqlite"), isolation_level=None, timeout=30)
     c.execute("CREATE TABLE IF NOT EXISTS rings (ring INTEGER PRIMARY KEY, project TEXT NOT NULL, label TEXT NOT NULL,"
               " opened TEXT NOT NULL, answered TEXT, shown TEXT)")
+    if "step" not in [row[1] for row in c.execute("PRAGMA table_info(rings)")]:
+        c.execute("ALTER TABLE rings ADD COLUMN step TEXT NOT NULL DEFAULT 'claim'")
     c.execute("CREATE TABLE IF NOT EXISTS attempts (ring INTEGER NOT NULL, n INTEGER NOT NULL, state TEXT NOT NULL,"
               " at TEXT NOT NULL, code INTEGER, session TEXT, PRIMARY KEY (ring, n))")
     return c
@@ -103,7 +109,7 @@ def lock():
 
 
 def open_ring(c, project):
-    return c.execute("SELECT ring, label, opened, shown FROM rings WHERE project = ? AND answered IS NULL"
+    return c.execute("SELECT ring, label, opened, shown, step FROM rings WHERE project = ? AND answered IS NULL"
                      " ORDER BY ring DESC LIMIT 1", (project,)).fetchone()
 
 
@@ -111,12 +117,13 @@ def attempts(c, ring):
     return c.execute("SELECT n, state, at FROM attempts WHERE ring = ? ORDER BY n", (ring,)).fetchall()
 
 
-def decide(c, project, t):
-    """('fire', ring or None, n) | ('wait', ring, n) | ('unanswered', ring, n) | ('quiet', ring, n): what a ring does now."""
+def decide(c, project, label, step, t):
+    """('fire', ring or None, n) | ('wait', ring, n) | ('unanswered', ring, n) | ('quiet', ring, n): what a ring does now.
+    A ring of another task or step than the open one is ('fire', None, 1) and names the ring it answers in 'old'."""
     r = open_ring(c, project)
-    if r is None:
+    if r is None or (r[1], r[4]) != (label, step):
         return "fire", None, 1
-    ring, _, _, shown = r
+    ring, _, _, shown, _ = r
     rows = attempts(c, ring)
     n = len(rows)
     if n == 0:
@@ -153,10 +160,10 @@ def token(project):
     return v or None
 
 
-def ring(project, label, dry):
+def ring(project, label, dry, step="claim"):
     s = settings()
-    if not PROJECT.match(project) or not LABEL.match(label):
-        raise Bad("ring needs a project name and a TASK-NNNN label")
+    if not PROJECT.match(project) or not LABEL.match(label) or step not in STEPS:
+        raise Bad("ring needs a project name, a TASK-NNNN label and a step claim, work or close")
     if s["mode"] == "off":
         print("hub-fire: off")
         return 0
@@ -169,7 +176,8 @@ def ring(project, label, dry):
     lk = lock()
     try:
         c = db()
-        what, rid, n = decide(c, project, t)
+        what, rid, n = decide(c, project, label, step, t)
+        old = open_ring(c, project)
         if what == "wait":
             print("hub-fire: %s rung, attempt %d of %d is waiting for its claim; nothing fired" % (project, n, ATTEMPTS))
             return 0
@@ -182,7 +190,7 @@ def ring(project, label, dry):
             print("hub-fire: unanswered: %s rung %d times with no claim" % (project, n))
             return 4
         if dry:
-            print("hub-fire: dry-run: would fire %s for %s (attempt %d of %d)" % (project, label, n, ATTEMPTS))
+            print("hub-fire: dry-run: would fire %s for %s %s (attempt %d of %d)" % (project, step, label, n, ATTEMPTS))
             return 3
         tok = token(project)
         if tok is None:
@@ -190,12 +198,15 @@ def ring(project, label, dry):
             return 0
         c.execute("BEGIN IMMEDIATE")
         if rid is None:
-            rid = c.execute("INSERT INTO rings (project, label, opened) VALUES (?, ?, ?)", (project, label, iso(t))).lastrowid
+            if old is not None:                    # the loop moved on: the open ring of the earlier step is answered
+                c.execute("UPDATE rings SET answered = ? WHERE ring = ?", (iso(t), old[0]))
+            rid = c.execute("INSERT INTO rings (project, label, opened, step) VALUES (?, ?, ?, ?)",
+                            (project, label, iso(t), step)).lastrowid
         c.execute("INSERT INTO attempts (ring, n, state, at) VALUES (?, ?, 'reserved', ?)", (rid, n, iso(t)))
         c.execute("COMMIT")
         state, code, sid = call(cfg["trigger"], tok, {"text": label} if cfg.get("text") is True else {})
         c.execute("UPDATE attempts SET state = ?, code = ?, session = ? WHERE ring = ? AND n = ?", (state, code, sid, rid, n))
-        print("hub-fire: fired %s for %s (attempt %d of %d): %s%s%s" % (project, label, n, ATTEMPTS, state,
+        print("hub-fire: fired %s for %s %s (attempt %d of %d): %s%s%s" % (project, step, label, n, ATTEMPTS, state,
               "" if code is None else " %d" % code, " session " + sid if sid else ""))
         return 3
     finally:
@@ -215,7 +226,7 @@ def ack(project):
         if r is None:
             return 0
         c.execute("UPDATE rings SET answered = ? WHERE ring = ?", (iso(t), r[0]))
-        print("hub-fire: %s ring for %s answered by a claim" % (project, r[1]))
+        print("hub-fire: %s ring for %s %s answered: nothing to do" % (project, r[4], r[1]))
         return 0
     finally:
         lk.close()
@@ -227,9 +238,10 @@ def show():
         print("hub-fire: no rings yet")
         return 0
     c = db()
-    for ring_, project, label, opened, answered, shown in c.execute("SELECT * FROM rings ORDER BY ring"):
+    for ring_, project, label, opened, answered, shown, step in c.execute(
+            "SELECT ring, project, label, opened, answered, shown, step FROM rings ORDER BY ring"):
         end = "answered " + answered if answered else ("unanswered, shown " + shown if shown else "open")
-        print("ring %d %s %s opened %s, %s" % (ring_, project, label, opened, end))
+        print("ring %d %s %s %s opened %s, %s" % (ring_, project, step, label, opened, end))
         for n, state, at in attempts(c, ring_):
             print("  attempt %d %s at %s" % (n, state, at))
     return 0
@@ -237,8 +249,14 @@ def show():
 
 def main(argv):
     try:
-        if len(argv) in (3, 4) and argv[0] == "ring" and (len(argv) == 3 or argv[3] == "--dry-run"):
-            return ring(argv[1], argv[2], len(argv) == 4)
+        if len(argv) >= 3 and argv[0] == "ring":
+            rest, step, dry = argv[3:], "claim", False
+            if rest[:1] == ["--step"] and len(rest) >= 2:
+                step, rest = rest[1], rest[2:]
+            if rest == ["--dry-run"]:
+                dry, rest = True, []
+            if not rest:
+                return ring(argv[1], argv[2], dry, step)
         if len(argv) == 2 and argv[0] == "ack":
             return ack(argv[1])
         if argv == ["show"]:
@@ -246,7 +264,7 @@ def main(argv):
     except Bad as e:
         print("hub-fire: %s" % e, file=sys.stderr)
         return 2
-    print("usage: hub-fire ring <project> <TASK-NNNN> [--dry-run] | ack <project> | show", file=sys.stderr)
+    print("usage: hub-fire ring <project> <TASK-NNNN> [--step claim|work|close] [--dry-run] | ack <project> | show", file=sys.stderr)
     return 2
 
 
