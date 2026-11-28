@@ -103,8 +103,8 @@ class FakeGH:
     prs = {}        # label: [pull request nodes] the work search returns
     search_fail = False
 
-    def __init__(self):
-        FakeGH.calls.append("open")
+    def __init__(self, checks=False):
+        FakeGH.calls.append("open+checks" if checks else "open")
 
     def graphql(self, q, v):
         if "q" in v:            # the work pull request search for a doing task
@@ -749,6 +749,45 @@ def c16():
         assert str(e) == "GitHub's GraphQL API returned 502", str(e)
 
 
+def c17():
+    # the watch call's own token also asks for Checks and Commit statuses (read), and drops statuses when refused
+    mm = fresh("wtok")
+    seen = []
+    refuse = [False]
+
+    def http(method, url, bearer, body=None):
+        seen.append((method, url, bearer, body))
+        if url.endswith("/installation") and method == "GET":
+            return 200, {"id": 42}
+        if url.endswith("/access_tokens"):
+            if refuse[0] and "statuses" in body["permissions"]:
+                return 422, {"message": "permissions not accepted"}
+            return 201, {"token": "ghs_X"}
+        return 204, None
+    mm.http = http
+    json.dump({"github_app_id": 1}, open(os.path.join(mm.WORK, "ci-runner.json"), "w"))
+    base = {"contents": "read", "pull_requests": "read"}
+    mm.GitHub(checks=True).close()
+    asks = [s[3]["permissions"] for s in seen if s[1].endswith("/access_tokens")]
+    assert asks == [dict(base, checks="read", statuses="read")], asks
+    seen.clear()
+    refuse[0] = True
+    mm.GitHub(checks=True).close()
+    asks = [s[3]["permissions"] for s in seen if s[1].endswith("/access_tokens")]
+    assert asks == [dict(base, checks="read", statuses="read"), dict(base, checks="read")], asks
+    seen.clear()
+    mm.GitHub().close()
+    asks = [s[3]["permissions"] for s in seen if s[1].endswith("/access_tokens")]
+    assert asks == [base], asks
+    # a watch run opens and closes its own session, after the board's
+    posts = setup("wopen")
+    json.dump({"projects": {"agent-notebook": {"repo": "agent-notebook", "number": 7}}, "watch": True}, open(os.path.join(m.WORK, "pickup.json"), "w"))
+    FakeGH.answer = data(board(note("TASK-0010")))
+    FakeGH.watch = wprs()
+    run("dry-run")
+    assert "open+checks" in FakeGH.calls and FakeGH.calls.count("close") == 2, FakeGH.calls
+
+
 CASES = {"1": ("token for the notebook alone, Contents and Pull requests read only, signed JWT, revoked", c1),
          "2": ("parity with task_board.py next and stale on 300 random task sets (skip list included)", c2),
          "3": ("announces the first ready task; cap 1; a claim over 3 hours, or with no doing-since, is a finding", c3),
@@ -763,6 +802,7 @@ CASES = {"1": ("token for the notebook alone, Contents and Pull requests read on
          "14": ("watch (off by default): a green clean PR or a red one over 10 minutes, and a claim over 30 minutes with no PR on its task note, are findings; a watch failure does not stop the board", c14),
          "15": ("a doing task is rung for work, then close once a pull request with the exact Notebook-Work line merged; an open one or an open PR on its note waits; stale is not stepped; a failed search neither rings nor acks", c15),
          "16": ("a GraphQL error finding names GitHub's first error type and message, cut to one line", c16),
+         "17": ("the watch call's own token also asks Checks and Commit statuses (read), drops statuses if refused, and is closed", c17),
          "11": ("read-only and no model: one DELETE (its own token), two POSTs (token, GraphQL), no model named", c11)}
 for n, (text, fn) in CASES.items():
     check(n, text, fn)
