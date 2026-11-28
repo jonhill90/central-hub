@@ -145,7 +145,11 @@ class GitHub:
     def graphql(self, query, variables):
         code, body = http("POST", API + "/graphql", self.token, {"query": query, "variables": variables})
         if code != 200 or not isinstance(body, dict) or body.get("errors"):
-            raise ScanError("GitHub's GraphQL API returned %s%s" % (code, " with errors" if isinstance(body, dict) and body.get("errors") else ""))
+            errs = body.get("errors") if isinstance(body, dict) else None
+            why = ""
+            if isinstance(errs, list) and errs and isinstance(errs[0], dict):
+                why = ": %s" % " ".join(("%s %s" % (errs[0].get("type", ""), errs[0].get("message", ""))).split())[:200]
+            raise ScanError("GitHub's GraphQL API returned %s%s%s" % (code, " with errors" if errs else "", why))
         return body["data"]
 
     def close(self):
