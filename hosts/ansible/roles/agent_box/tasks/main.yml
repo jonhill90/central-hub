@@ -786,7 +786,7 @@
 - name: The pickup scan's and the pickup wrapper's one list of projects (no wrapper but pickup-note names the file)
   ansible.builtin.copy:
     dest: "{{ agent_box_work_dir }}/pickup.json"
-    content: "{{ {'projects': agent_box_pickup_projects} | to_nice_json }}\n"
+    content: "{{ {'projects': agent_box_pickup_projects, 'watch': agent_box_pickup_watch} | to_nice_json }}\n"
     owner: root
     group: root
     mode: "0644"

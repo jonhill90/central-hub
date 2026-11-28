@@ -97,6 +97,8 @@ def data(notes, prs=(), oid="abcdef1234567890", cut=(), extra=True, files_more=(
 class FakeGH:
     answer = None
     fail = False
+    watch = None
+    watch_fail = False
     calls = []
 
     def __init__(self):
@@ -104,6 +106,11 @@ class FakeGH:
 
     def graphql(self, q, v):
         FakeGH.calls.append(("graphql", v))
+        if "p" not in v:
+            assert v == {"o": "jonhill90", "n": "agent-notebook"}, v
+            if FakeGH.watch_fail:
+                raise m.ScanError("GitHub's GraphQL API returned 403 with errors")
+            return FakeGH.watch
         assert v == {"o": "jonhill90", "n": "agent-notebook", "p": TASKS}, v
         if FakeGH.fail:
             raise m.ScanError("GitHub's GraphQL API returned 502")
@@ -118,6 +125,7 @@ def setup(name, projects=None):
     global m
     m = fresh(name)
     FakeGH.answer, FakeGH.fail, FakeGH.calls = None, False, []
+    FakeGH.watch, FakeGH.watch_fail = None, False
     m.GitHub = FakeGH
     settings(m, projects if projects is not None else {"agent-notebook": {"repo": "agent-notebook", "number": 7}})
     posts = []
@@ -616,6 +624,50 @@ def c11():
     lower = text.lower()
     assert "anthropic" not in lower and "claude" not in lower and "openai" not in lower
 
+# ---- 14 watch
+def wprs(*rows, more=False):
+    nodes = [{"number": n, "isDraft": d, "mergeable": mg, "commits": {"nodes": [{"commit": {"committedDate": when, "statusCheckRollup": {"state": st} if st else None}}]}}
+             for n, d, mg, st, when in rows]
+    return {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": more}, "nodes": nodes}}}
+
+
+def c14():
+    claim = note("TASK-0010", state="doing", extra=["doing-since: " + ago(minutes=40)])
+    file_ = "%016d.md" % 1
+    # off by default: no watch query, no watch findings
+    posts = setup("w0")
+    FakeGH.answer = data(board(claim))
+    rc, out = run("dry-run")
+    assert "watch:" not in out and all(isinstance(c, str) or "p" in c[1] for c in FakeGH.calls), out
+    # on: a green clean PR over 10 minutes, a red one, a fresh green one, a draft, a conflicting one
+    posts = setup("w1")
+    settings(m, {"agent-notebook": {"repo": "agent-notebook", "number": 7}})
+    json.dump({"projects": {"agent-notebook": {"repo": "agent-notebook", "number": 7}}, "watch": True}, open(os.path.join(m.WORK, "pickup.json"), "w"))
+    FakeGH.answer = data(board(claim))
+    FakeGH.watch = wprs((11, False, "MERGEABLE", "SUCCESS", ago(minutes=20)), (12, False, "MERGEABLE", "FAILURE", ago(minutes=20)),
+                        (13, False, "MERGEABLE", "SUCCESS", ago(minutes=2)), (14, True, "MERGEABLE", "SUCCESS", ago(minutes=20)),
+                        (15, False, "CONFLICTING", "SUCCESS", ago(minutes=20)), (16, False, "MERGEABLE", None, ago(minutes=20)))
+    rc, out = run("dry-run")
+    assert "watch: pull request #11 is green and clean but still open" in out and "watch: pull request #12 has red checks" in out, out
+    for n in ("#13", "#14", "#15", "#16"):
+        assert "pull request " + n not in out, out
+    assert "watch: TASK-0010 (agent-notebook) is doing and no open pull request touches its task note" in out, out
+    # the claim is covered when an open PR touches its task note, and a fresh claim is not a finding
+    posts = setup("w2")
+    json.dump({"projects": {"agent-notebook": {"repo": "agent-notebook", "number": 7}}, "watch": True}, open(os.path.join(m.WORK, "pickup.json"), "w"))
+    FakeGH.answer = data(board(claim), prs=[(20, [TASKS + "/" + file_])])
+    FakeGH.watch = wprs()
+    rc, out = run("dry-run")
+    assert "is doing and no open pull request" not in out, out
+    # a watch failure is its own finding and does not stop the board scan
+    posts = setup("w3")
+    json.dump({"projects": {"agent-notebook": {"repo": "agent-notebook", "number": 7}}, "watch": True}, open(os.path.join(m.WORK, "pickup.json"), "w"))
+    FakeGH.answer = data(board(note("TASK-0010")))
+    FakeGH.watch_fail = True
+    rc, out = run("run")
+    assert "scan error: watch: GitHub's GraphQL API returned 403 with errors" in out and ("ready", "agent-notebook", "TASK-0010") in posts, (posts, out)
+    assert FakeGH.calls[-1] == "close", FakeGH.calls
+
 
 CASES = {"1": ("token for the notebook alone, Contents and Pull requests read only, signed JWT, revoked", c1),
          "2": ("parity with task_board.py next and stale on 300 random task sets (skip list included)", c2),
@@ -628,6 +680,7 @@ CASES = {"1": ("token for the notebook alone, Contents and Pull requests read on
          "13": ("a stale claim also posts the stale wake once per key (its own key), dry-run keeps no memory, a failed wake retries", c13),
          "7": ("a scan that can't run, a crash and a project with no pull request number are findings", c7),
          "8": ("show prints the last report; a second run at once does nothing", c8),
+         "14": ("watch (off by default): a green clean PR or a red one over 10 minutes, and a claim over 30 minutes with no PR on its task note, are findings; a watch failure does not stop the board", c14),
          "11": ("read-only and no model: one DELETE (its own token), two POSTs (token, GraphQL), no model named", c11)}
 for n, (text, fn) in CASES.items():
     check(n, text, fn)
@@ -661,14 +714,14 @@ print(ws["pickup-scan"]["args"] == ["dry-run", "run", "show"], ws["pickup-note"]
     "sess ALL=(keys) NOPASSWD: /x/pickup-scan.sh dry-run, /x/pickup-scan.sh show",
     "sess ALL=(keys) NOPASSWD: /x/pickup-note.sh log"], run == [],
     d["agent_box_pickup_mode"] == "run", d["agent_box_pickup_scan"] is True, d["agent_box_pickup_projects"] == {"agent-notebook": {"repo": "agent-notebook", "number": 753}},
-    d["agent_box_pickup_scan_on_calendar"] == "*-*-* *:00/10:00 UTC")
+    d["agent_box_pickup_scan_on_calendar"] == "*-*-* *:00/2:00 UTC")
 PY
 )
 tasks=$(cat "$role/tasks/main.yml")
 svc=$(cat "$role/templates/pickup-scan.service.j2")
 tmr=$(cat "$role/templates/pickup-scan.timer.j2")
 specs=$(cat "$role/meta/argument_specs.yml")
-cal=$(systemd-analyze calendar --iterations=3 "*-*-* *:00/10:00 UTC" 2>/dev/null | grep -c 'Next elapse\|Iter\.' || true)
+cal=$(systemd-analyze calendar --iterations=3 "*-*-* *:00/2:00 UTC" 2>/dev/null | grep -c 'Next elapse\|Iter\.' || true)
 if [[ $w1 == *"usage: pickup-scan dry-run | run | show"*"rc=2" && $w2 == *"rc=2" && $w3 == *"rc=2" &&
       $nsudo == "True True True True True True True True" &&
       $tasks == *'dest: "{{ agent_box_libexec_dir }}/pickup-scan.py"'* && $tasks == *"name: pickup-scan.timer"* &&
@@ -676,10 +729,10 @@ if [[ $w1 == *"usage: pickup-scan dry-run | run | show"*"rc=2" && $w2 == *"rc=2"
       $svc == *"ExecStart={{ agent_box_libexec_dir }}/pickup-scan.sh {{ agent_box_pickup_mode }}"* && $svc == *"SuccessExitStatus=3"* &&
       $svc == *"User={{ agent_box_keys_user }}"* && $tmr == *"OnCalendar={{ agent_box_pickup_scan_on_calendar }}"* &&
       $specs == *"choices: [dry-run, run]"* ]]; then
-  ok "9. the wrapper passes dry-run, run and show only; sessions get dry-run, show and pickup-note log, the runner nothing; the role installs the scripts, settings, service (exit 3 ok, run for agent-notebook on #753) and a 10-minute timer"
+  ok "9. the wrapper passes dry-run, run and show only; sessions get dry-run, show and pickup-note log, the runner nothing; the role installs the scripts, settings, service (exit 3 ok, run for agent-notebook on #753) and a 2-minute timer"
 else bad "9. [$w1] [$w2] [$w3] [$nsudo]"; fi
 if command -v systemd-analyze >/dev/null 2>&1; then
-  if systemd-analyze calendar "*-*-* *:00/10:00 UTC" >/dev/null 2>&1 && [[ ${cal:-0} -ge 1 ]]; then
+  if systemd-analyze calendar "*-*-* *:00/2:00 UTC" >/dev/null 2>&1 && [[ ${cal:-0} -ge 1 ]]; then
     ok "9b. the timer's calendar parses with systemd-analyze"
   else bad "9b. systemd-analyze did not accept the timer's calendar"; fi
 fi
