@@ -38,6 +38,14 @@ through `checkpoint-note post <count>` (the checkpoint's own pull request). One 
 drops out and comes back posts again; a failed post is tried again next run. A scan that cannot run, and a crash
 of the scan, are findings too, so a broken scan never reads as a quiet board. `dry-run` never changes that memory,
 so the first `run` after it still announces everything ready, and no repeat post is counted.
+The hub dispatcher's wake (hub-fire.py) is rung for the next step of each project's loop, read from the board alone:
+  claim  the project's first ready task, when nothing is doing (the announcement above);
+  work   a doing task that is not stale, when no open notebook pull request changes its note and no pull request
+         carries the line `Notebook-Work: TASK-NNNN` in its body;
+  close  the same, when a merged pull request carries that line and none open does.
+A doing task with an open pull request on its note, or an open work pull request, is waiting: nothing is rung. The
+work pull requests are found by GitHub's search (the notebook and public repositories the scan's token can read).
+A project with nothing to ring gets `ack`, which answers its open ring.
 Exit: 0 nothing new, 3 something new (the timer's unit counts 3 as success), 2 usage.
 No token, key or note text is printed: only project names, task labels, note names and times.
 """
@@ -55,6 +63,7 @@ import urllib.request
 OWNER = "jonhill90"
 NOTEBOOK = "agent-notebook"
 TASKS = "01-notes/01t-tasks"
+WORK_LINE = "Notebook-Work: %s"                     # the line a worker's work pull request carries in its body
 STALE_AGE = datetime.timedelta(hours=3)             # a `doing` claim older than this is a finding (the work-in-progress cap's age)
 REANNOUNCE_AGE = datetime.timedelta(minutes=30)     # an announcement nobody claimed is posted again after this long
 REANNOUNCE_POSTS = 3                                # at most this many posts in all for one announcement, then a finding
@@ -228,6 +237,25 @@ BOARD = """query($o: String!, $n: String!, $p: String!) {
 }"""
 
 
+WORK_PRS = """query($q: String!) {
+  search(query: $q, type: ISSUE, first: 20) {
+    nodes { ... on PullRequest { number state merged body repository { nameWithOwner } } }
+  }
+}"""
+
+
+def work_step(prs, label):
+    """'work' | 'close' | 'wait' for a doing task, from the pull requests a search returned (body checked exactly)."""
+    line = WORK_LINE % label
+    mine = [pr for pr in prs if isinstance(pr, dict)
+            and line in [x.strip() for x in str(pr.get("body") or "").splitlines()]]
+    if any(pr.get("state") == "OPEN" for pr in mine):
+        return "wait"
+    if any(pr.get("merged") for pr in mine):
+        return "close"
+    return "work"
+
+
 def settings():
     """{project: {repo, number?}} from pickup.json, and the faults that make a project unusable."""
     path = os.path.join(WORK, "pickup.json")
@@ -248,7 +276,7 @@ def settings():
 
 def scan(t, mode):
     """{main, lists, capped, announce, findings}: the board read once, each project judged."""
-    res = {"main": "", "lists": {}, "capped": {}, "announce": [], "stale": [], "findings": []}
+    res = {"main": "", "lists": {}, "capped": {}, "announce": [], "stale": [], "steps": [], "findings": []}
     try:
         projects, faults = settings()
     except ScanError as e:
@@ -263,13 +291,18 @@ def scan(t, mode):
         res["findings"].append("scan error: %s" % e)
         return res
     try:
-        try:
-            data = gh.graphql(BOARD, {"o": OWNER, "n": NOTEBOOK, "p": TASKS})
-        except ScanError as e:
-            res["findings"].append("scan error: the board: %s" % e)
-            return res
+        return judge(gh, res, projects, t, mode)
     finally:
         gh.close()
+
+
+def judge(gh, res, projects, t, mode):
+    """The rest of scan, with the GitHub session open: the board, then each project."""
+    try:
+        data = gh.graphql(BOARD, {"o": OWNER, "n": NOTEBOOK, "p": TASKS})
+    except ScanError as e:
+        res["findings"].append("scan error: the board: %s" % e)
+        return res
     repo = data.get("repository") or {}
     target = (repo.get("defaultBranchRef") or {}).get("target") or {}
     entries = (((target.get("file") or {}).get("object") or {}).get("entries"))
@@ -315,6 +348,16 @@ def scan(t, mode):
                 elif n - m > STALE_AGE.total_seconds() // 60:
                     res["findings"].append("stale: %s (%s) has been doing since %s%s" % (label, project, since, RESET_HINT))
                     res["stale"].append((project, label))
+                elif fm["file"] not in changed:
+                    q = '"%s" in:body is:pr user:%s' % (WORK_LINE % label, OWNER)
+                    try:
+                        found = ((gh.graphql(WORK_PRS, {"q": q}).get("search") or {}).get("nodes")) or []
+                    except ScanError as e:
+                        res["findings"].append("scan error: work pull requests of %s: %s" % (label, e))
+                        continue
+                    step = work_step(found, label)
+                    if step != "wait":
+                        res["steps"].append((project, label, step))
             continue
         if mode == "run" and not isinstance(cfg.get("number"), int):
             res["findings"].append("scan error: %s has no standing pull request in pickup.json, so nothing can be posted" % project)
@@ -393,7 +436,8 @@ def run(mode):
     try:
         res = scan(t, mode)
     except Exception as e:  # any other fault is a finding too, named by its type only (its text may hold data)
-        res = {"main": "", "lists": {}, "capped": {}, "announce": [], "stale": [], "findings": ["scan crashed: %s" % type(e).__name__]}
+        res = {"main": "", "lists": {}, "capped": {}, "announce": [], "stale": [], "steps": [],
+               "findings": ["scan crashed: %s" % type(e).__name__]}
     statef = os.path.join(state_dir, "pickup-scan.json")
     try:
         last = json.load(open(statef))
@@ -479,11 +523,18 @@ def run(mode):
         if bits:
             wake = "; ".join(bits)
     print("pickup-scan: wake: " + wake)
-    for project in sorted(res["capped"]):          # a claim is on main: the project's ring is answered
-        if mode == "run":
-            hub(["ack", project])
+    dry = ["--dry-run"] if mode == "dry-run" else []
+    rung = set()
     for p, l, _ in announce:                       # the first ready task: hub-fire decides whether to fire
-        hub(["ring", p, l] + (["--dry-run"] if mode == "dry-run" else []))
+        hub(["ring", p, l, "--step", "claim"] + dry)
+        rung.add(p)
+    for p, l, step in res.get("steps", []):        # a doing task's next step: work or close
+        print("step %s: %s %s" % (p, step, l))
+        hub(["ring", p, l, "--step", step] + dry)
+        rung.add(p)
+    for project in sorted(res["lists"]):           # nothing to ring: the project's open ring is answered
+        if project not in rung and mode == "run" and not any(p == project for p, _ in res["stale"]):
+            hub(["ack", project])
     if mode == "run":
         known_next = sorted(k for k in [k for _, _, k in announce] + [k for _, _, k in stale] + res["findings"] if k in known or k in posted)
         posts_next = {k: posts_now[k] for k in known_next if k in posts_now}

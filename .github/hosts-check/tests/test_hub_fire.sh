@@ -12,6 +12,8 @@
 #      makes no attempt; a label that is not TASK-NNNN, a project not in the settings or bad settings is refused.
 #   6. The call carries no text by default, and only the label when the project sets text; the token is a header only
 #      and is never printed; the URL is the trigger's /fire on api.anthropic.com with the routine beta header.
+#   8. Each ring names a step (claim, work or close); a ring for another step or task answers the open one and fires
+#      at once, so each step of the loop is rung once; an older rings table gains the step column.
 #   7. The role installs hub-fire.py, writes hub-fire.json with mode off by default, and pickup-scan calls ring and ack.
 # Usage: .github/hosts-check/tests/test_hub_fire.sh   (needs python3)
 set -uo pipefail
@@ -177,6 +179,34 @@ state = m._real_call("trig_01ABCDEFGHJKLMNOP", TOKEN, {})
 check(seen["url"] == "https://api.anthropic.com/v1/claude_code/routines/trig_01ABCDEFGHJKLMNOP/fire", "6: the URL is the trigger's /fire")
 check(seen["h"].get("Authorization") == "Bearer " + TOKEN and seen["h"].get("Anthropic-beta") == "experimental-cc-routine-2026-04-01", "6: the token and beta header are headers")
 check(state == ("sent", 200, "session_01XYZ"), "6: the session id is kept")
+
+# 8. steps: a ring for another step or task answers the open ring and fires at once; the same step waits
+m, clock, calls = load("steps")
+run(m, "ring", "agent-notebook", "TASK-0401", "--step", "claim")
+mins(clock, 5); run(m, "ring", "agent-notebook", "TASK-0401", "--step", "claim")
+check(len(calls) == 1, "8: the same step rung again inside its gap waits")
+mins(clock, 5); rc, out = run(m, "ring", "agent-notebook", "TASK-0401", "--step", "work")
+check(len(calls) == 2 and rc == 3 and "work TASK-0401" in out, "8: the work step fires at once")
+mins(clock, 5); run(m, "ring", "agent-notebook", "TASK-0401", "--step", "close")
+mins(clock, 5); run(m, "ring", "agent-notebook", "TASK-0402", "--step", "claim")
+check(len(calls) == 4, "8: close, then the next task's claim, each fire once")
+_, out = run(m, "show")
+check(out.count(", answered") == 3 and "close TASK-0401" in out and "claim TASK-0402" in out, "8: show lists each step's ring, the earlier three answered")
+check(run(m, "ring", "agent-notebook", "TASK-0401", "--step", "merge")[0] == 2, "8: a step that is not claim, work or close is refused")
+c = sqlite3.connect(os.path.join(tmp, "steps", "work", "state", "hub-wakes.sqlite"))
+check([r[0] for r in c.execute("SELECT step FROM rings ORDER BY ring")] == ["claim", "work", "close", "claim"], "8: each ring keeps its step")
+os.makedirs(os.path.join(tmp, "oldtable", "work", "state"), exist_ok=True)
+c = sqlite3.connect(os.path.join(tmp, "oldtable", "work", "state", "hub-wakes.sqlite"))
+c.execute("CREATE TABLE rings (ring INTEGER PRIMARY KEY, project TEXT NOT NULL, label TEXT NOT NULL, opened TEXT NOT NULL, answered TEXT, shown TEXT)")
+c.execute("CREATE TABLE attempts (ring INTEGER NOT NULL, n INTEGER NOT NULL, state TEXT NOT NULL, at TEXT NOT NULL, code INTEGER, session TEXT, PRIMARY KEY (ring, n))")
+c.execute("INSERT INTO rings VALUES (1, 'agent-notebook', 'TASK-0401', '2026-11-28T11:00:00Z', NULL, NULL)")
+c.execute("INSERT INTO attempts VALUES (1, 1, 'sent', '2026-11-28T11:59:00Z', 200, 'session_01A')")
+c.commit()
+m, clock, calls = load("oldtable")
+rc, out = run(m, "ring", "agent-notebook", "TASK-0401")
+check(rc == 0 and calls == [], "8: an older open ring with no step column reads as a claim ring and waits")
+rc, out = run(m, "ring", "agent-notebook", "TASK-0401", "--step", "work")
+check(rc == 3 and len(calls) == 1, "8: after the old table gains the column, the work step fires")
 
 sys.exit(1 if fail else 0)
 PY

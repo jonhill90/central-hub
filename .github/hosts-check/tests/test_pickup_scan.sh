@@ -98,11 +98,17 @@ class FakeGH:
     answer = None
     fail = False
     calls = []
+    prs = {}        # label: [pull request nodes] the work search returns
 
     def __init__(self):
         FakeGH.calls.append("open")
 
     def graphql(self, q, v):
+        if "q" in v:            # the work pull request search for a doing task
+            label = v["q"].split('"')[1].split(": ")[1]
+            assert v == {"q": '"Notebook-Work: %s" in:body is:pr user:jonhill90' % label}, v
+            FakeGH.calls.append(("search", label))
+            return {"search": {"nodes": FakeGH.prs.get(label, [])}}
         FakeGH.calls.append(("graphql", v))
         assert v == {"o": "jonhill90", "n": "agent-notebook", "p": TASKS}, v
         if FakeGH.fail:
@@ -117,7 +123,7 @@ class FakeGH:
 def setup(name, projects=None):
     global m
     m = fresh(name)
-    FakeGH.answer, FakeGH.fail, FakeGH.calls = None, False, []
+    FakeGH.answer, FakeGH.fail, FakeGH.calls, FakeGH.prs = None, False, [], {}
     m.GitHub = FakeGH
     settings(m, projects if projects is not None else {"agent-notebook": {"repo": "agent-notebook", "number": 7}})
     posts = []
@@ -617,6 +623,50 @@ def c11():
     assert "anthropic" not in lower and "claude" not in lower and "openai" not in lower
 
 
+
+def c14():
+    # the loop's next step for a doing task that is not stale, rung through hub-fire with --step
+    def scan_with(prs, extra_prs=()):
+        posts = setup("step%d" % len(FakeGH.calls))
+        rings = []
+        m.hub = lambda args: rings.append(tuple(args))
+        FakeGH.prs = {"TASK-0011": prs}
+        FakeGH.answer = data(board(note("TASK-0010"), note("TASK-0011", state="doing", extra=["doing-since: " + ago(hours=1)])), prs=extra_prs)
+        rc, out = run("run")
+        return rings, out, posts
+    body = "Did the work.\nNotebook-Work: TASK-0011\n"
+    rings, out, posts = scan_with([])
+    assert rings == [("ring", "agent-notebook", "TASK-0011", "--step", "work")] and posts == [], (rings, out)
+    assert "step agent-notebook: work TASK-0011\n" in out, out
+    assert ("search", "TASK-0011") in FakeGH.calls, FakeGH.calls
+    rings, out, _ = scan_with([{"number": 5, "state": "MERGED", "merged": True, "body": body}])
+    assert rings == [("ring", "agent-notebook", "TASK-0011", "--step", "close")], rings
+    # an open work pull request is waiting: nothing is rung, the open ring is answered
+    rings, out, _ = scan_with([{"number": 5, "state": "MERGED", "merged": True, "body": body},
+                               {"number": 6, "state": "OPEN", "merged": False, "body": body}])
+    assert rings == [("ack", "agent-notebook")], rings
+    # the line must be exact: a longer label, or the line quoted inside other text, is not this task's work
+    rings, out, _ = scan_with([{"number": 7, "state": "MERGED", "merged": True, "body": "Notebook-Work: TASK-00111\nsee Notebook-Work: TASK-0011 later"}])
+    assert rings == [("ring", "agent-notebook", "TASK-0011", "--step", "work")], rings
+    # an open notebook pull request on the task note (the claim, a close or a reset) is waiting: no search, no ring
+    rings, out, _ = scan_with([], extra_prs=[(9, ["01-notes/01t-tasks/%016d.md" % 2])])
+    assert rings == [("ack", "agent-notebook")] and ("search", "TASK-0011") not in FakeGH.calls, (rings, FakeGH.calls)
+    # a stale claim is not stepped and not acked: its own stale wake handles it
+    posts = setup("stepstale")
+    rings = []
+    m.hub = lambda args: rings.append(tuple(args))
+    FakeGH.answer = data(board(note("TASK-0011", state="doing", extra=["doing-since: " + ago(hours=4)])))
+    run("run")
+    assert rings == [] and ("search", "TASK-0011") not in FakeGH.calls, (rings, FakeGH.calls)
+    # a ready task rings claim; dry-run passes --dry-run and never acks
+    posts = setup("stepclaim")
+    rings = []
+    m.hub = lambda args: rings.append(tuple(args))
+    FakeGH.answer = data(board(note("TASK-0010")))
+    run("dry-run")
+    assert rings == [("ring", "agent-notebook", "TASK-0010", "--step", "claim", "--dry-run")], rings
+
+
 CASES = {"1": ("token for the notebook alone, Contents and Pull requests read only, signed JWT, revoked", c1),
          "2": ("parity with task_board.py next and stale on 300 random task sets (skip list included)", c2),
          "3": ("announces the first ready task; cap 1; a claim over 3 hours, or with no doing-since, is a finding", c3),
@@ -628,6 +678,7 @@ CASES = {"1": ("token for the notebook alone, Contents and Pull requests read on
          "13": ("a stale claim also posts the stale wake once per key (its own key), dry-run keeps no memory, a failed wake retries", c13),
          "7": ("a scan that can't run, a crash and a project with no pull request number are findings", c7),
          "8": ("show prints the last report; a second run at once does nothing", c8),
+         "14": ("a doing task is rung for work, then close once a pull request with the exact Notebook-Work line merged; an open one or an open PR on its note waits; stale is not stepped", c14),
          "11": ("read-only and no model: one DELETE (its own token), two POSTs (token, GraphQL), no model named", c11)}
 for n, (text, fn) in CASES.items():
     check(n, text, fn)
