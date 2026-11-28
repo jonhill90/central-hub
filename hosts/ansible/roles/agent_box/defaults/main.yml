@@ -446,10 +446,13 @@ agent_box_checkpoint_scan_on_calendar: "*-*-* *:07:00 UTC"
 # 2026-11-19 (standing draft #753), agent-notebook being the first project (Jon, 05:02:30 UTC).
 agent_box_pickup_scan: true
 agent_box_pickup_mode: run
-agent_box_pickup_scan_on_calendar: "*-*-* *:00/10:00 UTC"
+agent_box_pickup_scan_on_calendar: "*-*-* *:00/2:00 UTC"
 # The projects the scan lists, written to <work_dir>/pickup.json: each project's name, as in the task notes' `project` and
 # `pickup` fields, with the repository and the number of its standing draft pull request that pickup-note comments on. A
 # project with no number can be scanned but not posted for. Only agent-notebook is listed for now.
+# Read-only watch step of the scan: findings for a green clean PR left open, red checks, and a claim with no PR on its task note.
+# Off until the reviewer's pass of the box-limit digest and the owner's order; it posts nothing but findings.
+agent_box_pickup_watch: false
 agent_box_pickup_projects: {agent-notebook: {repo: agent-notebook, number: 753}}
 # The hub dispatcher's wake (files/hub-fire.py), called by the pickup scan for each project's first ready task: it starts the
 # project's worker task through that task's API trigger, once per ring, with at most 3 tries 30, 60 and 120 minutes apart,

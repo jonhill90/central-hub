@@ -58,6 +58,8 @@ TASKS = "01-notes/01t-tasks"
 STALE_AGE = datetime.timedelta(hours=3)             # a `doing` claim older than this is a finding (the work-in-progress cap's age)
 REANNOUNCE_AGE = datetime.timedelta(minutes=30)     # an announcement nobody claimed is posted again after this long
 REANNOUNCE_POSTS = 3                                # at most this many posts in all for one announcement, then a finding
+WATCH_PR_AGE = datetime.timedelta(minutes=10)       # a green, clean, open PR or a red head older than this is a finding
+WATCH_CLAIM_AGE = datetime.timedelta(minutes=30)    # a `doing` claim with no open PR on its task file, older than this, is a finding
 RESET_HINT = "; reset it to ready by a PR"          # the exit from a stale claim, said in the finding
 PROJECT = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 LABEL = r"TASK-\d{4,}"
@@ -228,6 +230,40 @@ BOARD = """query($o: String!, $n: String!, $p: String!) {
 }"""
 
 
+WATCH = """query($o: String!, $n: String!) {
+  repository(owner: $o, name: $n) {
+    pullRequests(states: OPEN, first: 100) {
+      pageInfo { hasNextPage }
+      nodes { number isDraft mergeable
+        commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } }
+    }
+  }
+}"""
+
+
+def watch_prs(gh, t):
+    """Findings for open PRs that sit: green and clean (W1), or red (W3). Read-only; no age or time in the text."""
+    out = []
+    data = gh.graphql(WATCH, {"o": OWNER, "n": NOTEBOOK})
+    prs = (data.get("repository") or {}).get("pullRequests") or {}
+    if (prs.get("pageInfo") or {}).get("hasNextPage"):
+        out.append("scan error: watch saw only the first 100 open pull requests")
+    for pr in prs.get("nodes") or []:
+        if pr.get("isDraft"):
+            continue
+        nodes = (pr.get("commits") or {}).get("nodes") or []
+        commit = (nodes[0] if nodes else {}).get("commit") or {}
+        m = minutes(str(commit.get("committedDate", ""))[:16] + "Z")
+        if m is None or minutes(iso(t)[:16] + "Z") - m < WATCH_PR_AGE.total_seconds() // 60:
+            continue
+        state = (commit.get("statusCheckRollup") or {}).get("state")
+        if state == "SUCCESS" and pr.get("mergeable") == "MERGEABLE":
+            out.append("watch: pull request #%s is green and clean but still open; it needs a merge or a reviewer pass" % pr.get("number"))
+        elif state in ("FAILURE", "ERROR"):
+            out.append("watch: pull request #%s has red checks and no newer push" % pr.get("number"))
+    return out
+
+
 def settings():
     """{project: {repo, number?}} from pickup.json, and the faults that make a project unusable."""
     path = os.path.join(WORK, "pickup.json")
@@ -244,6 +280,14 @@ def settings():
         else:
             good[name] = cfg
     return good, faults
+
+
+def watching():
+    """True when pickup.json switches the watch step on (`"watch": true`); off by default, read-only either way."""
+    try:
+        return json.load(open(os.path.join(WORK, "pickup.json"))).get("watch") is True
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def scan(t, mode):
@@ -268,6 +312,11 @@ def scan(t, mode):
         except ScanError as e:
             res["findings"].append("scan error: the board: %s" % e)
             return res
+        if watching():
+            try:
+                res["findings"] += watch_prs(gh, t)
+            except ScanError as e:
+                res["findings"].append("scan error: watch: %s" % e)
     finally:
         gh.close()
     repo = data.get("repository") or {}
@@ -312,7 +361,10 @@ def scan(t, mode):
                 if m is None:
                     res["findings"].append("stale: %s (%s) is doing with no valid doing-since%s" % (label, project, RESET_HINT))
                     res["stale"].append((project, label))
-                elif n - m > STALE_AGE.total_seconds() // 60:
+                    continue
+                if watching() and n - m > WATCH_CLAIM_AGE.total_seconds() // 60 and fm["file"] not in changed:
+                    res["findings"].append("watch: %s (%s) is doing and no open pull request touches its task note" % (label, project))
+                if n - m > STALE_AGE.total_seconds() // 60:
                     res["findings"].append("stale: %s (%s) has been doing since %s%s" % (label, project, since, RESET_HINT))
                     res["stale"].append((project, label))
             continue
