@@ -119,7 +119,9 @@ def http(method, url, bearer, body=None):
 class GitHub:
     """An installation token for the notebook with Contents and Pull requests read only, revoked by close()."""
 
-    def __init__(self):
+    def __init__(self, checks=False):
+        """checks=True also asks for Checks and Commit statuses (read), for the watch step's CI state alone. The App has
+        Checks (read) on its installation; Commit statuses may not be accepted yet, so it is asked for first and dropped on a refusal."""
         settings = os.path.join(WORK, "ci-runner.json")
         try:
             app_id = str(json.load(open(settings))["github_app_id"])
@@ -136,8 +138,13 @@ class GitHub:
         code, inst = http("GET", "%s/repos/%s/%s/installation" % (API, OWNER, NOTEBOOK), jwt)
         if code != 200 or not isinstance(inst, dict):
             raise ScanError("no App installation on %s/%s (GitHub returned %s)" % (OWNER, NOTEBOOK, code))
-        code, tok = http("POST", "%s/app/installations/%s/access_tokens" % (API, inst["id"]), jwt,
-                         {"repositories": [NOTEBOOK], "permissions": {"contents": "read", "pull_requests": "read"}})
+        base = {"contents": "read", "pull_requests": "read"}
+        asks = [dict(base, checks="read", statuses="read"), dict(base, checks="read")] if checks else [base]
+        for perms in asks:
+            code, tok = http("POST", "%s/app/installations/%s/access_tokens" % (API, inst["id"]), jwt,
+                             {"repositories": [NOTEBOOK], "permissions": perms})
+            if code == 201:
+                break
         if code != 201 or not isinstance(tok, dict) or not tok.get("token"):
             raise ScanError("no read token for %s (GitHub returned %s)" % (NOTEBOOK, code))
         self.token = tok["token"]
@@ -353,10 +360,15 @@ def judge(gh, res, projects, t, mode):
         res["findings"].append("scan error: the board: %s" % e)
         return res
     if watching():
+        wgh = None
         try:
-            res["findings"] += watch_prs(gh, t)
+            wgh = GitHub(checks=True)
+            res["findings"] += watch_prs(wgh, t)
         except ScanError as e:
             res["findings"].append("scan error: watch: %s" % e)
+        finally:
+            if wgh is not None:
+                wgh.close()
     repo = data.get("repository") or {}
     target = (repo.get("defaultBranchRef") or {}).get("target") or {}
     entries = (((target.get("file") or {}).get("object") or {}).get("entries"))
