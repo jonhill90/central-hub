@@ -285,7 +285,9 @@ def watch_prs(gh, t):
         if m is None or minutes(iso(t)[:16] + "Z") - m < WATCH_PR_AGE.total_seconds() // 60:
             continue
         state = (commit.get("statusCheckRollup") or {}).get("state")
-        if state == "SUCCESS" and pr.get("mergeable") == "MERGEABLE":
+        if pr.get("mergeable") == "CONFLICTING":
+            out.append("watch: pull request #%s has a merge conflict; main needs merging into its branch" % pr.get("number"))
+        elif state == "SUCCESS" and pr.get("mergeable") == "MERGEABLE":
             out.append("watch: pull request #%s is green and clean but still open; it needs a merge or a reviewer pass" % pr.get("number"))
         elif state in ("FAILURE", "ERROR"):
             out.append("watch: pull request #%s has red checks and no newer push" % pr.get("number"))
