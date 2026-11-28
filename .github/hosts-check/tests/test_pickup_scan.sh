@@ -658,7 +658,8 @@ def c14():
                         (15, False, "CONFLICTING", "SUCCESS", ago(minutes=20)), (16, False, "MERGEABLE", None, ago(minutes=20)))
     rc, out = run("dry-run")
     assert "watch: pull request #11 is green and clean but still open" in out and "watch: pull request #12 has red checks" in out, out
-    for n in ("#13", "#14", "#15", "#16"):
+    assert "watch: pull request #15 has a merge conflict; main needs merging into its branch" in out, out
+    for n in ("#13", "#14", "#16"):
         assert "pull request " + n not in out, out
     assert "watch: TASK-0010 (agent-notebook) is doing and no open pull request touches its task note" in out, out
     # the claim is covered when an open PR touches its task note, and a fresh claim is not a finding
