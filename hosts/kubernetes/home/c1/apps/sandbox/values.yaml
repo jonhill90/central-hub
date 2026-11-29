@@ -1,0 +1,16 @@
+# Dev-only throwaway namespace for agent trials. The root chart makes this app only where the root value
+# `sandbox` is true (dev); c1 keeps false and renders as before.
+namespace: sandbox
+quota:
+  pods: "10"
+  requestsCpu: "2"
+  requestsMemory: 4Gi
+  limitsCpu: "4"
+  limitsMemory: 8Gi
+  pvcs: "2"
+  storage: 10Gi
+# The nightly wipe deletes every workload, Service, ConfigMap and claim in the namespace that is not
+# labelled sandbox/keep=true. Standard five-field cron, in UTC.
+wipeSchedule: "0 4 * * *"
+# Same image as the other probes in this repository (login-probe, gateway).
+image: docker.io/curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
