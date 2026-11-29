@@ -57,6 +57,8 @@ loop:
   mode: dry-run
   store: openbao
   key: c1/hub-loop
+  # false: no ExternalSecret is made, so Argo stays Healthy while c1/hub-loop holds no token. Set true in the PR that follows the owner's go to store a token.
+  tokens: false
   taskDir: 01-notes/01t-tasks
   projects:
     agent-notebook: {trigger: trig_01N7hNNHrXz77QFYuv5xrJEZ}
