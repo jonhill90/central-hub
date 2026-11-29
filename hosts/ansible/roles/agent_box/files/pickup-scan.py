@@ -427,8 +427,6 @@ def judge(gh, res, projects, t, mode):
                     res["findings"].append("stale: %s (%s) is doing with no valid doing-since%s" % (label, project, RESET_HINT))
                     res["stale"].append((project, label))
                     continue
-                if watching() and n - m > WATCH_CLAIM_AGE.total_seconds() // 60 and fm["file"] not in changed:
-                    res["findings"].append("watch: %s (%s) is doing and no open pull request touches its task note" % (label, project))
                 if n - m > STALE_AGE.total_seconds() // 60:
                     res["findings"].append("stale: %s (%s) has been doing since %s%s" % (label, project, since, RESET_HINT))
                     res["stale"].append((project, label))
@@ -441,6 +439,8 @@ def judge(gh, res, projects, t, mode):
                         res["held"].append(project)    # its step is unknown: no ring and no ack this run
                         continue
                     step = work_step(found, label)
+                    if step != "wait" and watching() and n - m > WATCH_CLAIM_AGE.total_seconds() // 60:
+                        res["findings"].append("watch: %s (%s) is doing and no open pull request touches its task note" % (label, project))
                     if step != "wait":
                         res["steps"].append((project, label, step))
         if claims and not (room and rows):
