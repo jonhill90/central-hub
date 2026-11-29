@@ -836,7 +836,8 @@ run = [l for l in txt.splitlines() if l.startswith("run ALL=")]
 print(ws["pickup-scan"]["args"] == ["dry-run", "run", "show"], ws["pickup-note"]["args"] == ["post *", "log"], sess == [
     "sess ALL=(keys) NOPASSWD: /x/pickup-scan.sh dry-run, /x/pickup-scan.sh show",
     "sess ALL=(keys) NOPASSWD: /x/pickup-note.sh log"], run == [],
-    d["agent_box_pickup_mode"] == "run", d["agent_box_pickup_scan"] is True, d["agent_box_pickup_projects"] == {"agent-notebook": {"repo": "agent-notebook", "number": 753}, "hub": {"repo": "agent-notebook", "number": 1057}},
+    d["agent_box_pickup_mode"] == "run", d["agent_box_pickup_scan"] is True, d["agent_box_pickup_projects"] == {"agent-notebook": {"repo": "agent-notebook", "number": 753}, "hub": {"repo": "agent-notebook", "number": 1057},
+    "central-hub": {"repo": "agent-notebook", "number": 1077}},
     d["agent_box_pickup_scan_on_calendar"] == "*-*-* *:00/2:00 UTC")
 PY
 )
@@ -852,7 +853,7 @@ if [[ $w1 == *"usage: pickup-scan dry-run | run | show"*"rc=2" && $w2 == *"rc=2"
       $svc == *"ExecStart={{ agent_box_libexec_dir }}/pickup-scan.sh {{ agent_box_pickup_mode }}"* && $svc == *"SuccessExitStatus=3"* &&
       $svc == *"User={{ agent_box_keys_user }}"* && $tmr == *"OnCalendar={{ agent_box_pickup_scan_on_calendar }}"* &&
       $specs == *"choices: [dry-run, run]"* ]]; then
-  ok "9. the wrapper passes dry-run, run and show only; sessions get dry-run, show and pickup-note log, the runner nothing; the role installs the scripts, settings, service (exit 3 ok, run for agent-notebook on #753 and hub on #1057) and a 2-minute timer"
+  ok "9. the wrapper passes dry-run, run and show only; sessions get dry-run, show and pickup-note log, the runner nothing; the role installs the scripts, settings, service (exit 3 ok, run for agent-notebook on #753 and hub on #1057, central-hub on #1077) and a 2-minute timer"
 else bad "9. [$w1] [$w2] [$w3] [$nsudo]"; fi
 if command -v systemd-analyze >/dev/null 2>&1; then
   if systemd-analyze calendar "*-*-* *:00/2:00 UTC" >/dev/null 2>&1 && [[ ${cal:-0} -ge 1 ]]; then

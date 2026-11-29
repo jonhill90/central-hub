@@ -450,11 +450,15 @@ agent_box_pickup_mode: run
 agent_box_pickup_scan_on_calendar: "*-*-* *:00/2:00 UTC"
 # The projects the scan lists, written to <work_dir>/pickup.json: each project's name, as in the task notes' `project` and
 # `pickup` fields, with the repository and the number of its standing draft pull request that pickup-note comments on. A
-# project with no number can be scanned but not posted for. agent-notebook and hub are listed (hub: standing draft #1057, 2026-11-28).
+# project with no number can be scanned but not posted for. Listed: agent-notebook, hub (standing draft #1057)
+# and central-hub (standing draft #1077), 2026-11-28.
 # Read-only watch step of the scan: findings for a green clean PR left open, red checks, and a claim with no PR on its task note.
 # On: read-only, it posts nothing but findings through checkpoint-note (turned on by the coordinator's call, 2026-11-28).
 agent_box_pickup_watch: true
-agent_box_pickup_projects: {agent-notebook: {repo: agent-notebook, number: 753}, hub: {repo: agent-notebook, number: 1057}}
+agent_box_pickup_projects:
+  agent-notebook: {repo: agent-notebook, number: 753}
+  hub: {repo: agent-notebook, number: 1057}
+  central-hub: {repo: agent-notebook, number: 1077}
 # The hub dispatcher's wake (files/hub-fire.py), called by the pickup scan for each project's first ready task: it starts the
 # project's worker task through that task's API trigger, once per ring, with at most 3 tries 30, 60 and 120 minutes apart,
 # and its rows in <work_dir>/state/hub-wakes.sqlite survive restarts. off (the default) does nothing; dry-run prints what it
