@@ -29,6 +29,7 @@ auth:
     owner: ntfy-owner-password
     alertmanager: ntfy-alertmanager-token
     proxmox: ntfy-proxmox-token
+    agentbox: ntfy-agent-box-token
 resources:
   requests: {cpu: 10m, memory: 32Mi}
   limits: {memory: 128Mi}

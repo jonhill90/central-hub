@@ -1,7 +1,7 @@
 ---
-# ntfy's three secrets for pick 171, made once on the controller into its 0600 secret-source file
+# ntfy's four secrets for pick 171, made once on the controller into its 0600 secret-source file
 # (docs/runbooks/seed-secret-source.md), never printed: the owner's ntfy password and the send-only
-# tokens of Alertmanager and Proxmox. A value already in the file is kept, so a re-run changes
+# tokens of Alertmanager, Proxmox and the agent box. A value already in the file is kept, so a re-run changes
 # nothing; to rotate one, delete its line and run this again. Then seed secret-source and restart
 # ntfy (docs/runbooks/get-c1-alerts-on-your-phone.md, "Who may read and post").
 #   ansible-playbook playbooks/ntfy-access.yml
@@ -17,6 +17,7 @@
       - {name: ntfy-owner-password, prefix: "", length: 24}
       - {name: ntfy-alertmanager-token, prefix: tk_, length: 29}
       - {name: ntfy-proxmox-token, prefix: tk_, length: 29}
+      - {name: ntfy-agent-box-token, prefix: tk_, length: 29}
   tasks:
     - name: ntfy | Folder for the file, private
       ansible.builtin.file:
