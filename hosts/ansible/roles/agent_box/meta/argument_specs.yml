@@ -84,6 +84,8 @@ argument_specs:
         description: "Absolute paths of public CA certificate files on the controller (no folders, no patterns, no keys), each trusted on the box; private."
       agent_box_tls_check_url: {type: str, default: "", description: "HTTPS URL the verify tag fetches with certificate checks on; private; empty skips it."}
       agent_box_managed_settings_extra: {type: dict, default: {}, description: "Other top-level managed settings, merged over the rest."}
+      agent_box_deepwiki_mcp: {type: bool, default: true, description: "Adds DeepWiki as an MCP server in the claude user's Claude config (public repositories only, no key)."}
+      agent_box_deepwiki_mcp_url: {type: str, default: "https://mcp.deepwiki.com/mcp", description: "DeepWiki's MCP address."}
       agent_box_opnsense_backup:
         type: dict
         default: {}

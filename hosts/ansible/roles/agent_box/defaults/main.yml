@@ -412,6 +412,9 @@ agent_box_proxmox_host_opnsense_sso: {}
 agent_box_proxmox_host_restic_reader: []
 # Any other top-level settings, merged over the rest (for example autoUpdatesChannel).
 agent_box_managed_settings_extra: {}
+# DeepWiki (hosted, no key, public repositories only) as an MCP server in the claude user's Claude config. The owner's go: 2026-11-29 07:29 UTC.
+agent_box_deepwiki_mcp: true
+agent_box_deepwiki_mcp_url: https://mcp.deepwiki.com/mcp
 # When the weekly `ci-runner weekly` run starts (systemd OnCalendar): it reinstalls the merged pin on
 # the runner, then opens a PR for a newer release (pick 208). Only set up when agent_box_ci_runner is.
 agent_box_ci_runner_weekly: "Mon *-*-* 14:00:00 UTC"
