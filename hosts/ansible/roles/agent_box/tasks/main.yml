@@ -1375,8 +1375,7 @@
     backup: true
   vars:
     agent_box_managed_settings: >-
-      {{ {'permissions': {'disableBypassPermissionsMode': 'disable',
-                          'allow': agent_box_allow, 'deny': agent_box_deny},
+      {{ {'permissions': {'allow': agent_box_allow, 'deny': agent_box_deny},
           'autoMode': agent_box_auto_mode} | combine(agent_box_managed_settings_extra, recursive=true) }}
   tags: [settings]
 
