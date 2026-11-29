@@ -12,7 +12,7 @@ superseded-by:
 accepted-evidence:
   approved-by: owner
   approved-at: 2026-11-29T06:12:23Z
-  approved-commit: d853c9538ffa86649b6a6a8b07d251ae594833e7
+  approved-commit: 52af6730bf08b47148029ed042bfc46901d87903
   approval-ref: cmsg_01X43rfNYp4H1dL1V2dkfkwNE4CEcCqGmC8P12PqS7Tp4Q
   approval-names: "the owner's typed answers of 2026-11-29T06:12:23Z to the numbered list cmsg_01X43rfNYp4H1dL1V2dkfkwNQyeCVbe1ikWrMJ7FdaoMAH, whose item 1 was \"Accept decision record D-0062\"; his first answer, \"yes\" to item 1, accepts D-0062 (the list id and its item 1 text were relayed by the coordinator at 06:15Z and by the orchestrator thread; the list was not read in the project chat). The record is D-0062 as it stands on main at d853c95, unchanged since that commit, apart from these acceptance fields"
   check: "the thread \"Land the stuck central-hub PRs\" read the owner's message by id, and the orchestrator thread's relay of the list item; this PR changes only this record's status, date and accepted-evidence and its index row (D-0042 rule 3); draft PR #599, which corrects D-0017 rule 3 to match, follows in its own PR"
