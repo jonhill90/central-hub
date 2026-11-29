@@ -276,7 +276,15 @@ WATCH = """query($o: String!, $n: String!) {
 
 WORK_PRS = """query($q: String!) {
   search(query: $q, type: ISSUE, first: 20) {
-    nodes { ... on PullRequest { number state merged isDraft body repository { nameWithOwner }
+    nodes { ... on PullRequest { number state merged body repository { nameWithOwner } } }
+  }
+}"""
+
+# The same search with each open PR's draft flag and check state. It needs a token with Checks (read), so it runs only
+# for a doing task whose work PR is open, with its own token, apart from WORK_PRS: a refusal here never hides work or close.
+REPAIR_PRS = """query($q: String!) {
+  search(query: $q, type: ISSUE, first: 20) {
+    nodes { ... on PullRequest { number state merged isDraft body
       commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } } }
   }
 }"""
@@ -307,20 +315,35 @@ def watch_prs(gh, t):
     return out
 
 
-def work_step(prs, label, now=None):
-    """'work' | 'close' | 'wait' | 'repair' for a doing task, from the pull requests a search returned (body checked exactly).
-    'repair': an open work PR sits for WATCH_PR_AGE or more as a draft with green checks (nobody marked it ready) or with red checks."""
+def work_step(prs, label):
+    """'work' | 'close' | 'wait' for a doing task, from the pull requests a search returned (body checked exactly)."""
     line = WORK_LINE % label
     mine = [pr for pr in prs if isinstance(pr, dict)
             and line in [x.strip() for x in str(pr.get("body") or "").splitlines()]]
-    opened = [pr for pr in mine if pr.get("state") == "OPEN"]
-    if opened:
-        if now is not None and any(sits(pr, now) for pr in opened):
-            return "repair"
+    if any(pr.get("state") == "OPEN" for pr in mine):
         return "wait"
     if any(pr.get("merged") for pr in mine):
         return "close"
     return "work"
+
+
+def repair_step(q, label, now, res):
+    """'repair' when an open work PR of the task sits as a green draft or with red checks (see sits), else 'wait'.
+    It reads check state with a Checks-capable token; if that read fails, the answer stays 'wait' and one finding says so."""
+    wgh = None
+    try:
+        wgh = GitHub(checks=True)
+        found = ((wgh.graphql(REPAIR_PRS, {"q": q}).get("search") or {}).get("nodes")) or []
+    except ScanError as e:
+        res["findings"].append("scan error: check state of the work pull request of %s: %s" % (label, e))
+        return "wait"
+    finally:
+        if wgh is not None:
+            wgh.close()
+    line = WORK_LINE % label
+    mine = [pr for pr in found if isinstance(pr, dict) and pr.get("state") == "OPEN"
+            and line in [x.strip() for x in str(pr.get("body") or "").splitlines()]]
+    return "repair" if any(sits(pr, now) for pr in mine) else "wait"
 
 
 def sits(pr, now):
@@ -458,7 +481,9 @@ def judge(gh, res, projects, t, mode):
                         res["findings"].append("scan error: work pull requests of %s: %s" % (label, e))
                         res["held"].append(project)    # its step is unknown: no ring and no ack this run
                         continue
-                    step = work_step(found, label, n)
+                    step = work_step(found, label)
+                    if step == "wait":
+                        step = repair_step(q, label, n, res)
                     if step in ("work", "close") and watching() and n - m > WATCH_CLAIM_AGE.total_seconds() // 60:
                         res["findings"].append("watch: %s (%s) is doing and no open pull request touches its task note" % (label, project))
                     if step != "wait":
