@@ -43,6 +43,11 @@ LOG = "/var/log/box-apply.log"
 KEEP_RUNS = 50
 # On main, outside the role, so adding a line is not itself a limit change. Read from the commit being applied.
 APPROVALS = "hosts/ansible/agent-box-limit-approvals.txt"
+# The reviewer's recorded digest passes (pass-record digest-pass), one JSON line each. Written by user keys through
+# pass-record; root reads it. It replaces the separate approval PR (the owner's order of 2026-11-22 00:10 UTC).
+LEDGER = "/var/lib/agent-box/passes/limits.jsonl"
+# The owner's standing go for box installs: his order that dropped the box-install cards (2026-11-17 06:21:09 UTC).
+STANDING_TAP = "cmsg_01X43rfNYp4H1dL1V2dkfkwN9ubbtsV3Wpcx228ZrApLVh"
 
 run = {"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "mode": None}
 
@@ -176,12 +181,37 @@ HEX64 = re.compile(r"[0-9a-f]{64}")
 REF = re.compile(r"[A-Za-z0-9_.:-]{6,200}")
 
 
+def ledger_entries(base):
+    """The reviewer's recorded digest passes for this baseline, from the pass ledger (`pass-record digest-pass`), as
+    (label, from, to, digest, pass, tap) rows. The standing tap is the owner's go that replaced the approval PR for
+    box installs (2026-11-22). The ledger is written through pass-record, which only the orchestrator or reviewer may name
+    themselves for a digest pass; a line that is not well formed is left out."""
+    out = []
+    try:
+        with open(LEDGER) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return out
+    for n, line in enumerate(lines, 1):
+        try:
+            e = json.loads(line)
+            frm, to, digest, ref = e["from"], e["to"], e["digest"], e["relay_ref"]
+        except (ValueError, KeyError, TypeError):
+            say(f"{LEDGER} line {n} is not a digest pass; left out")
+            continue
+        if e.get("recorder") not in ("orchestrator", "reviewer") or frm != base:
+            continue
+        out.append((f"{LEDGER} line {n}", frm, to, digest, ref, STANDING_TAP))
+    return out
+
+
 def approved_limit_change(rules, repo, base, new):
-    """The approval line on main for the limit change since the baseline, or None. A line counts when its from is
-    the baseline, its to is on main, its digest matches, and its pass and tap are ids (the box can't check either;
-    a tap of "none" never counts). A limit that changed again after to doesn't spoil the line: only to is applied."""
+    """The approval for the limit change since the baseline, or None. It comes from a line on main
+    (`<from> <to> <digest> <pass> <tap>`) or from the reviewer's recorded digest pass in the ledger. A candidate counts
+    when its from is the baseline, its to is on main, its digest matches, and its pass and tap are ids (the box can't
+    check either; a tap of "none" never counts). A limit that changed again after to doesn't spoil it: only to is applied."""
     text = git(repo, "show", f"{new}:{APPROVALS}", check=False).stdout
-    fallback = None
+    cands = []
     for n, line in enumerate(text.splitlines(), 1):
         words = line.split("#", 1)[0].split()
         if not words:
@@ -189,37 +219,42 @@ def approved_limit_change(rules, repo, base, new):
         if len(words) != 5:
             say(f"{APPROVALS} line {n} is not <from> <to> <digest> <pass> <tap>; left out")
             continue
-        frm, to, digest, pass_ref, tap = words
-        if frm != base:
+        if words[0] != base:
             continue
+        cands.append((f"{APPROVALS} line {n}", *words))
+    cands += ledger_entries(base)
+    fallback = None
+    for label, frm, to, digest, pass_ref, tap in cands:
         if not (HEX40.fullmatch(to) and HEX64.fullmatch(digest) and REF.fullmatch(pass_ref) and REF.fullmatch(tap)) \
                 or tap.lower() == "none" or to == base:
-            say(f"{APPROVALS} line {n} is malformed; left out")
+            say(f"{label} is malformed; left out")
             continue
         if git(repo, "merge-base", "--is-ancestor", to, new, check=False).returncode != 0:
-            say(f"{APPROVALS} line {n}: {to[:8]} is not on main; left out")
+            say(f"{label}: {to[:8]} is not on main; left out")
             continue
-        # A limit that changed again after to is not in this line's digest. The apply checks out to itself, never
-        # main, so that later change stays out until its own line, from to, approves it; the line still counts.
+        # A limit that changed again after to is not in this candidate's digest. The apply checks out to itself, never
+        # main, so that later change stays out until its own approval, from to; the candidate still counts.
         after = [f for f in git(repo, "diff", "--name-only", "--no-renames", "-z", to, new).stdout.split("\0") if f]
         later = bool(limit_files(rules, after) + limit_keys(rules, repo, to, new, after))
         changed = [f for f in git(repo, "diff", "--name-only", "--no-renames", "-z", base, to).stdout.split("\0") if f]
         files = hit_files(limit_files(rules, changed) + limit_keys(rules, repo, base, to, changed))
         if not files:
-            say(f"{APPROVALS} line {n}: no limit changed from {base[:8]} to {to[:8]}; left out")
+            say(f"{label}: no limit changed from {base[:8]} to {to[:8]}; left out")
             continue
         if limit_digest(repo, base, to, files) != digest:
-            say(f"{APPROVALS} line {n}: its digest is not the diff of {', '.join(files)}; left out")
+            say(f"{label}: its digest is not the diff of {', '.join(files)}; left out")
             continue
-        ok = {"line": n, "to": to, "digest": digest, "pass": pass_ref, "tap": tap, "files": files}
+        ok = {"line": label, "to": to, "digest": digest, "pass": pass_ref, "tap": tap, "files": files}
         if not later:
             return ok
-        # A line whose to has a later limit change is kept in case no line reaches further.
-        if fallback is None:
+        # A candidate whose to has a later limit change is kept in case none reaches further. Of two such the one that
+        # reaches further wins (the other's to is an ancestor of its to), not the first one met: an old one that
+        # stalled would otherwise shadow every newer one for good.
+        if fallback is None or git(repo, "merge-base", "--is-ancestor", fallback["to"], to, check=False).returncode == 0:
             fallback = ok
     if fallback is not None:
-        say(f"{APPROVALS} line {fallback['line']}: a limit changed again after {fallback['to'][:8]}; this applies "
-            f"{fallback['to'][:8]} only, and the later change needs its own line from it")
+        say(f"{fallback['line']}: a limit changed again after {fallback['to'][:8]}; this applies "
+            f"{fallback['to'][:8]} only, and the later change needs its own approval from it")
     return fallback
 
 
@@ -392,6 +427,30 @@ def changed_results(out):
                         yield t.get("task", {}).get("name", "?"), r
 
 
+def failed_tasks(out):
+    """The names of the tasks whose result failed or was unreachable, names only (never a message: it can carry a
+    value), so that a failed run can be read without root."""
+    names = []
+    for pl in out.get("plays", []):
+        for t in pl.get("tasks", []):
+            for res in t.get("hosts", {}).values():
+                rs = [res] + list(res.get("results", []) if isinstance(res.get("results"), list) else [])
+                if any(isinstance(r, dict) and (r.get("failed") or r.get("unreachable")) for r in rs):
+                    names.append(t.get("task", {}).get("name", "?"))
+    return names
+
+
+def failed_note(out):
+    names = failed_tasks(out)
+    return " Failed tasks: " + "; ".join(names[:10]) + "." if names else ""
+
+
+def result_user(r):
+    """The user a result is about: the module's name, or the loop label of a one-item loop (a check run's result
+    that the role marks changed for a group that does not exist yet carries no name)."""
+    return r.get("name") or r.get("_ansible_item_label")
+
+
 def touched_paths(r):
     found = set()
 
@@ -421,8 +480,8 @@ def check_hits(rules, out):
         for p in touched_paths(r):
             if any(fnmatch.fnmatchcase(p, g) for g in rules["box"]) or p in rules["dir"]:
                 hits.append(f"{name}: {p}")
-        if r.get("name") in rules["user"] and ("uid" in r or "groups" in r or "shell" in r):
-            hits.append(f"{name}: user {r['name']}")
+        if result_user(r) in rules["user"] and ("uid" in r or "groups" in r or "shell" in r or "msg" in r):
+            hits.append(f"{name}: user {result_user(r)}")
     return sorted(set(hits))
 
 
@@ -433,9 +492,56 @@ def predicted(rules, out):
         for p in touched_paths(r):
             if any(fnmatch.fnmatchcase(p, g) for g in rules["box"]) or p in rules["dir"]:
                 paths.add(p)
-        if r.get("name") in rules["user"]:
-            paths.add(r["name"])
+        if result_user(r) in rules["user"]:
+            paths.add(result_user(r))
     return paths
+
+
+# Where an added limit file may be named by the bytes of its source alone: the box's own libexec and library folders.
+# Every other limit path (sudoers, systemd units, managed settings, trust anchors) must be named by its path.
+COPY_DIRS = ("/usr/local/libexec/agent-box/", "/var/lib/agent-box/")
+
+
+def copied_sources(out, repo):
+    """sha256 -> [path, how many changed results name it] for each file of the checkout that a changed result of the
+    check run names as the source of a new file. A copy of a repository file to a destination that is not on the box
+    yet gives a check run no dest and no path: its only path is that source (after_header). The destination is then
+    known only by the source's bytes, and each result justifies one added file."""
+    root = os.path.realpath(repo) + os.sep
+    found = {}
+    for _, r in changed_results(out):
+        seen = set()
+        for d in r.get("diff", []) if isinstance(r.get("diff"), list) else []:
+            h = d.get("after_header") if isinstance(d, dict) else None
+            if not isinstance(h, str) or not os.path.realpath(h).startswith(root):
+                continue
+            try:
+                with open(os.path.realpath(h), "rb") as fh:
+                    seen.add((hashlib.sha256(fh.read()).hexdigest(), h))
+            except OSError:
+                pass
+        for sha, h in seen:
+            found.setdefault(sha, [h, 0])[1] += 1
+    return found
+
+
+def claim_copy(path, sources):
+    """True, and uses up one result, when path is under COPY_DIRS and is a regular file, not a link, whose bytes are
+    those of a source with a result left."""
+    if not path.startswith(COPY_DIRS):
+        return False
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    with os.fdopen(fd, "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            return False
+        sha = hashlib.sha256(fh.read()).hexdigest()
+    if sha in sources and sources[sha][1] > 0:
+        sources[sha][1] -= 1
+        return True
+    return False
 
 
 def failures(out):
@@ -450,20 +556,24 @@ def limit_apply(s, rules, repo, base, ok, mode):
     run.update(new=to, approval={k: ok[k] for k in ("line", "digest", "pass", "tap")})
     git(repo, "checkout", "--quiet", "--detach", "--force", to)
     git(repo, "clean", "-ffdxq")
-    say(f"approved limit change, {APPROVALS} line {ok['line']}: {base[:8]} to {to[:8]}, digest {ok['digest'][:12]}, "
+    say(f"approved limit change, {ok['line']}: {base[:8]} to {to[:8]}, digest {ok['digest'][:12]}, "
         f"pass {ok['pass']}, tap {ok['tap']} (the box can't check the pass or the tap): {', '.join(ok['files'])}")
     rc, out = play(s, repo, check=True, limits=True)
     if failures(out) or rc not in (0, 2):
-        stop(f"the check run failed (exit {rc}); nothing applied. Its output is in {STATE}/runs/")
+        stop(f"the check run failed (exit {rc}); nothing applied.{failed_note(out)} Its output is in {STATE}/runs/")
     allowed = predicted(rules, out)
+    sources = copied_sources(out, repo)
     say("check run: limit paths it would change: " + ("; ".join(sorted(allowed)) if allowed else "none"))
+    if sources:
+        say("check run: files it copies to a destination it cannot name (an added limit file passes only with these "
+            "bytes): " + "; ".join(sorted(os.path.relpath(v[0], repo) for v in sources.values())))
     if mode == "plan":
         record("planned", f"approved limit change to {to[:8]}: {len(allowed)} limit path(s)")
         return
     before = snapshot(rules, os.path.join(STATE, "before"))
     rc, out = play(s, repo, check=False, limits=True)
     diff = compare(rules, before)
-    extra = [(k, p) for k, p in diff if p not in allowed]
+    extra = [(k, p) for k, p in diff if p not in allowed and not (k == "added" and claim_copy(p, sources))]
     if extra:
         left = put_back(before, diff)
         what = "; ".join(f"{k} {p}" for k, p in extra)
@@ -473,7 +583,7 @@ def limit_apply(s, rules, repo, base, ok, mode):
              "change of this run" + (f", except: {'; '.join(left)}" if left else "")
              + ". Self-applies are stopped until the next full apply from the controller.", code=4)
     if failures(out) or rc != 0:
-        stop(f"the approved apply failed (exit {rc}); the baseline stays {base[:8]}. Its output is in {STATE}/runs/")
+        stop(f"the approved apply failed (exit {rc}); the baseline stays {base[:8]}.{failed_note(out)} Its output is in {STATE}/runs/")
     with open(os.path.join(STATE, "baseline.new"), "w") as f:
         f.write(to + "\n")
     os.replace(os.path.join(STATE, "baseline.new"), os.path.join(STATE, "baseline"))
@@ -535,16 +645,18 @@ def main():
     if hits:
         ok = approved_limit_change(rules, repo, base, new)
         if ok is None:
+            digest = limit_digest(repo, base, new, hit_files(hits))
             stop("a limit changed since the baseline and main holds no approval line for it, so this waits "
-                 f"(D-0036 rule 6): {'; '.join(hits)}. To approve exactly this change, a merged line in "
-                 f"{APPROVALS}: {base} {new} {limit_digest(repo, base, new, hit_files(hits))} <pass> <tap>", code=3)
+                 f"(D-0036 rule 6): {'; '.join(hits)}. To approve exactly this change, the reviewer records "
+                 f"`pass-record digest-pass {base} {new} {digest} <ref> <time>`, or a merged line in "
+                 f"{APPROVALS}: {base} {new} {digest} <pass> <tap>", code=3)
         limit_apply(s, rules, repo, base, ok, mode)
         return
     say(f"{len(changed)} file(s) changed since the baseline, none of them a limit")
 
     rc, out = play(s, repo, check=True)
     if failures(out) or rc not in (0, 2):
-        stop(f"the check run failed (exit {rc}); nothing applied. Its output is in {STATE}/runs/")
+        stop(f"the check run failed (exit {rc}); nothing applied.{failed_note(out)} Its output is in {STATE}/runs/")
     hits = check_hits(rules, out)
     if hits:
         stop("the check run would change a limit on the box, so nothing is applied: " + "; ".join(hits), code=3)
@@ -566,7 +678,7 @@ def main():
              + (f", except: {'; '.join(left)}" if left else "")
              + ". Self-applies are stopped until the next full apply from the controller.", code=4)
     if failures(out) or rc != 0:
-        stop(f"the apply failed (exit {rc}); the baseline stays {base[:8]}. Its output is in {STATE}/runs/")
+        stop(f"the apply failed (exit {rc}); the baseline stays {base[:8]}.{failed_note(out)} Its output is in {STATE}/runs/")
     with open(os.path.join(STATE, "baseline.new"), "w") as f:
         f.write(new + "\n")
     os.replace(os.path.join(STATE, "baseline.new"), os.path.join(STATE, "baseline"))

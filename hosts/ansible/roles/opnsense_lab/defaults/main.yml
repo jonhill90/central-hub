@@ -36,6 +36,25 @@ opnsense_lab_parent: vtnet0
 # goes in the inventory.
 opnsense_lab_host_overrides: []
 
+# App short aliases <app>.<zone> (STD-0001 rule 5) that need no private value of their own: each
+# becomes an Unbound host override pointing at the c1 Gateway, k8s_gateway_address. The names are
+# the apps' own (they are already public here), so they live in the role, not in the private
+# inventory. Do not list the same alias in opnsense_lab_host_overrides as well: both tasks match on
+# the same host and domain, so if their value or description differs, each run rewrites the record
+# twice.
+opnsense_lab_short_app_names:
+  - hub
+  - homeassistant
+  - mealie
+  - headlamp
+  - openbao
+  - vault
+
+# Short aliases that are retired (the app was renamed): each has its Unbound host override removed, so a rename does
+# not leave the old name answering. central-hub-app became hub (2026-11-21), but the owner chose on 2026-11-22 to leave
+# its old override in place, so the list is empty; add central-hub-app here to remove it.
+opnsense_lab_short_app_names_retired: []
+
 # The DNS server the proof (tag dns_proof) asks. Empty means the mgmt gateway, Unbound itself; on a
 # tailnet device, 100.100.100.100 proves split DNS end to end.
 opnsense_lab_dns_proof_server: ""
@@ -70,15 +89,20 @@ opnsense_lab_app_access_sequences: [11, 12]
 # Optional and private (addresses), from the inventory; unset = no such rules, and any left from an earlier run are
 # removed. Applying a change is a firewall change on the owner's go (D-0036 rule 8).
 # opnsense_lab_backup_target:
-#   vlan: 10                     # the sources' VLAN tag (prod)
+#   vlan: 10                     # the sources' VLAN tag (prod); a source may name its own `vlan`
 #   host: <address>              # the host's address on VNet mgmt (proxmox_host_mgmt_address)
 #   sources:
 #     - { name: prod node 200, address: <VM 200's address> }
 #     - { name: prod node 201, address: <VM 201's address> }
+#     - { name: dev worker, address: <dev worker's address>, vlan: 30 }   # dev's read-only restore (runbook P3)
 # The names the rules may have; a name that is not a current source loses its rule.
-opnsense_lab_backup_target_names: [prod node 200, prod node 201]
+# Sources added from outside the inventory, each {name, address, vlan} like the sources above: the agent box's firewall job puts the
+# dev worker's address here from its handoff file (hosts/ansible/roles/agent_box/files/dev-worker-address.sh). They are joined to
+# opnsense_lab_backup_target.sources and go through the same checks. Empty: nothing is added.
+opnsense_lab_backup_target_extra_sources: []
+opnsense_lab_backup_target_names: [prod node 200, prod node 201, dev worker, agent box]
 # The rules' sequence numbers, in source order, clear of every other rule the role numbers; the role checks it.
-opnsense_lab_backup_target_sequences: [13, 14]
+opnsense_lab_backup_target_sequences: [13, 14, 17, 18]
 
 # One pass rule from the agent box to the secrets store's admin address in prod's c1 on 443 (tasks/store_admin.yml,
 # D-0062 rule 4). Optional and private (addresses), from the inventory; unset = no such rule, and one left from an
@@ -90,3 +114,14 @@ opnsense_lab_backup_target_sequences: [13, 14]
 # The rule's sequence number: ahead of the dev VLAN's own rules (90 and up with today's VLAN file) and clear of every
 # other rule the role numbers, the app access and backup target rules included; the role checks both.
 opnsense_lab_store_admin_sequence: 15
+
+# One pass rule from the agent box to the Proxmox host's web UI on 443 (tasks/proxmox_web.yml), so the scripted Proxmox
+# sign-in check reaches the web UI's name. Optional and private (addresses), from the inventory; unset = no such rule, and
+# one left from an earlier run is removed. Applying a change is a firewall change on the owner's go (D-0036 rule 8).
+# opnsense_lab_proxmox_web:
+#   vlan: 30                     # the box's VLAN tag (dev)
+#   source: <address>            # VM 258's dev address
+#   address: <address>           # the host's address on VNet mgmt (proxmox_host_mgmt_address)
+# The rule's sequence number: ahead of the dev VLAN's own rules (90 and up with today's VLAN file) and clear of every
+# other rule the role numbers; the role checks both.
+opnsense_lab_proxmox_web_sequence: 16

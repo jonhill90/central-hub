@@ -42,6 +42,12 @@ metadata:
 {% endif %}
 spec:
   keycloakCRName: {{ k8s_identity_name }}
+{% if k8s_identity_realm_import_memory | length > 0 %}
+  # The import job's memory (k8s_identity_realm_import_memory); without it the operator gives the job its own default.
+  resources:
+    requests: {memory: {{ k8s_identity_realm_import_memory }}}
+    limits: {memory: {{ k8s_identity_realm_import_memory }}}
+{% endif %}
   placeholders:
 {% for key in k8s_identity_value_keys %}
     {{ key }}:
@@ -49,7 +55,7 @@ spec:
 {% endfor %}
   realm:
     realm: {{ k8s_identity_realm }}
-    displayName: Lab sign-in
+    displayName: Hub sign-in
     enabled: true
     sslRequired: external
     registrationAllowed: false
@@ -70,9 +76,14 @@ spec:
       realm:
         - {name: admin, description: "Admin in lab apps"}
         - {name: viewer, description: "Read-only in lab apps"}
+      # hill90-app reads client roles, never realm roles (its API authorises on resource_access.<client>.roles).
+      client:
+        {{ k8s_identity_hill90_app_name }}:
+          - {name: admin, description: "Administrator in hill90-app"}
+          - {name: user, description: "User in hill90-app"}
     groups:
 {% for group in k8s_identity_groups %}
-      - {name: {{ group.name }}, path: /{{ group.name }}, realmRoles: [{{ group.role }}]}
+      - {name: {{ group.name }}, path: /{{ group.name }}, realmRoles: [{{ group.role }}], clientRoles: {{ '{' }}{{ k8s_identity_hill90_app_name }}: [{{ 'admin, user' if group.role == 'admin' else 'user' }}]{{ '}' }}}
 {% endfor %}
     users:
 {% for user in k8s_identity_users %}
@@ -120,6 +131,84 @@ spec:
           pkce.code.challenge.method: S256
           # Keycloak separates several post-logout redirect URIs with "##".
           post.logout.redirect.uris: "{{ k8s_identity_grafana_hosts | map('regex_replace', '^(.*)$', 'https://\\1/login') | join('##') }}"
+{{ mappers }}
+      # The Central Hub web app: a confidential client, code flow with PKCE S256 (its spec 0007). It calls back to
+      # /auth/callback and returns to its home page after sign-out; it reads the `groups` claim.
+      - clientId: {{ k8s_identity_central_hub_app_name }}
+        name: Central Hub app
+        protocol: openid-connect
+        publicClient: false
+        clientAuthenticatorType: client-secret
+        secret: "${CENTRAL_HUB_APP_CLIENT_SECRET}"
+        standardFlowEnabled: true
+        directAccessGrantsEnabled: false
+        implicitFlowEnabled: false
+        serviceAccountsEnabled: false
+        rootUrl: https://{{ k8s_identity_central_hub_app_hosts | first }}
+        baseUrl: /
+        redirectUris: {{ k8s_identity_central_hub_app_hosts | map('regex_replace', '^(.*)$', 'https://\\1/auth/callback') | list | to_json }}
+        webOrigins: {{ k8s_identity_central_hub_app_hosts | map('regex_replace', '^(.*)$', 'https://\\1') | list | to_json }}
+        attributes:
+          pkce.code.challenge.method: S256
+          post.logout.redirect.uris: "{{ k8s_identity_central_hub_app_hosts | map('regex_replace', '^(.*)$', 'https://\\1/') | join('##') }}"
+{{ mappers }}
+      # hill90-app (the owner's agent platform, Auth.js "Keycloak" provider): confidential, code flow. It calls back on
+      # /api/auth/callback/keycloak and returns to its home page after sign-out. Its roles are the client roles above.
+      - clientId: {{ k8s_identity_hill90_app_name }}
+        name: hill90-app
+        protocol: openid-connect
+        publicClient: false
+        clientAuthenticatorType: client-secret
+        secret: "${HILL90_APP_CLIENT_SECRET}"
+        standardFlowEnabled: true
+        directAccessGrantsEnabled: false
+        implicitFlowEnabled: false
+        serviceAccountsEnabled: false
+        rootUrl: https://{{ k8s_identity_hill90_app_hosts | first }}
+        baseUrl: /
+        redirectUris: {{ k8s_identity_hill90_app_hosts | map('regex_replace', '^(.*)$', 'https://\\1/api/auth/callback/keycloak') | list | to_json }}
+        webOrigins: {{ k8s_identity_hill90_app_hosts | map('regex_replace', '^(.*)$', 'https://\\1') | list | to_json }}
+        attributes:
+          post.logout.redirect.uris: "{{ k8s_identity_hill90_app_hosts | map('regex_replace', '^(.*)$', 'https://\\1/') | join('##') }}"
+{{ mappers }}
+      # Mealie, the recipe manager (its own OpenID Connect, docs.mealie.io "OpenID Connect"): confidential, code flow. It
+      # calls back on /login and, with sign-out on, returns there after the identity provider's sign-out.
+      - clientId: {{ k8s_identity_mealie_name }}
+        name: Mealie
+        protocol: openid-connect
+        publicClient: false
+        clientAuthenticatorType: client-secret
+        secret: "${MEALIE_CLIENT_SECRET}"
+        standardFlowEnabled: true
+        directAccessGrantsEnabled: false
+        implicitFlowEnabled: false
+        serviceAccountsEnabled: false
+        rootUrl: https://{{ k8s_identity_mealie_hosts | first }}
+        baseUrl: /
+        redirectUris: {{ k8s_identity_mealie_hosts | map('regex_replace', '^(.*)$', 'https://\\1/login') | list | to_json }}
+        webOrigins: {{ k8s_identity_mealie_hosts | map('regex_replace', '^(.*)$', 'https://\\1') | list | to_json }}
+        attributes:
+          post.logout.redirect.uris: "{{ k8s_identity_mealie_hosts | map('regex_replace', '^(.*)$', 'https://\\1/login') | join('##') }}"
+{{ mappers }}
+      # Headlamp, behind oauth2-proxy (oauth2-proxy docs, "Keycloak OIDC"): confidential, code flow with PKCE S256. The
+      # proxy calls back on /oauth2/callback and reads the `groups` claim for its --allowed-group.
+      - clientId: {{ k8s_identity_headlamp_name }}
+        name: Headlamp
+        protocol: openid-connect
+        publicClient: false
+        clientAuthenticatorType: client-secret
+        secret: "${HEADLAMP_CLIENT_SECRET}"
+        standardFlowEnabled: true
+        directAccessGrantsEnabled: false
+        implicitFlowEnabled: false
+        serviceAccountsEnabled: false
+        rootUrl: https://{{ k8s_identity_headlamp_hosts | first }}
+        baseUrl: /
+        redirectUris: {{ k8s_identity_headlamp_hosts | map('regex_replace', '^(.*)$', 'https://\\1/oauth2/callback') | list | to_json }}
+        webOrigins: {{ k8s_identity_headlamp_hosts | map('regex_replace', '^(.*)$', 'https://\\1') | list | to_json }}
+        attributes:
+          pkce.code.challenge.method: S256
+          post.logout.redirect.uris: "{{ k8s_identity_headlamp_hosts | map('regex_replace', '^(.*)$', 'https://\\1/') | join('##') }}"
 {{ mappers }}
       # Argo CD's web UI (Argo CD docs, "Keycloak"): confidential, code flow. PKCE is allowed, not
       # required, so it works whether or not argocd-cm sets enablePKCEAuthentication. Argo CD's
@@ -176,6 +265,23 @@ spec:
           - "https://{{ host }}/sso/OID/r/{{ k8s_identity_jellyfin_provider }}"
 {% endfor %}
         webOrigins: {{ k8s_identity_jellyfin_hosts | map('regex_replace', '^(.*)$', 'https://\\1') | list | to_json }}
+{{ mappers }}
+      # Home Assistant, through the custom component hass-oidc-auth (MIT): a public client with PKCE, as the
+      # component recommends, so no secret exists. The component calls back on /auth/oidc/callback.
+      - clientId: {{ k8s_identity_homeassistant_name }}
+        name: Home Assistant
+        protocol: openid-connect
+        publicClient: true
+        standardFlowEnabled: true
+        directAccessGrantsEnabled: false
+        implicitFlowEnabled: false
+        serviceAccountsEnabled: false
+        rootUrl: https://{{ k8s_identity_homeassistant_hosts | first }}
+        baseUrl: /
+        redirectUris: {{ k8s_identity_homeassistant_hosts | map('regex_replace', '^(.*)$', 'https://\\1/auth/oidc/callback') | list | to_json }}
+        webOrigins: {{ k8s_identity_homeassistant_hosts | map('regex_replace', '^(.*)$', 'https://\\1') | list | to_json }}
+        attributes:
+          pkce.code.challenge.method: S256
 {{ mappers }}
 {% if k8s_identity_proxmox_hosts | length > 0 %}
       # Proxmox VE's web UI, through its own OpenID Connect realm (role proxmox_sso; Proxmox wiki, "User
@@ -239,7 +345,7 @@ spec:
         serviceAccountsEnabled: false
         rootUrl: https://{{ k8s_identity_openbao_hosts | first }}
         baseUrl: /ui/
-        redirectUris: {{ k8s_identity_openbao_hosts | map('regex_replace', '^(.*)$', 'https://\\1/ui/vault/auth/oidc/oidc/callback') | list | to_json }}
+        redirectUris: {{ (k8s_identity_openbao_hosts | map('regex_replace', '^(.*)$', 'https://\\1/ui/vault/auth/oidc/oidc/callback') | list + ['http://localhost:8250/oidc/callback']) | to_json }}
         webOrigins: {{ k8s_identity_openbao_hosts | map('regex_replace', '^(.*)$', 'https://\\1') | list | to_json }}
 {{ mappers }}
 {% endif %}

@@ -67,8 +67,12 @@ k8s_identity_realm_replace: true
 # Seconds the role waits for the realm import to finish (KeycloakRealmImport condition Done). The dev
 # rebuild raises it (hosts/rebuild-k8s.sh, stage identity-keycloak): at a 6144 MiB worker the run of
 # 2026-11-17 04:33 UTC timed out at 600 s, while at 7168 MiB the whole stage took 176 s. Dev's worker is
-# 6656 MiB since 2026-11-18 (DEV_MEMORY_MB_WORKER).
+# 8192 MiB since 2026-11-19, 6400 before that (DEV_MEMORY_MB_WORKER).
 k8s_identity_realm_import_timeout: 600
+# The realm import job's memory, set as both its request and its limit (KeycloakRealmImport spec.resources).
+# Empty: the operator's default for the job, request 1700Mi and limit 2Gi in operator 26.8.2. The dev rebuild sets
+# 1Gi (hosts/rebuild-k8s.sh, DEV_REALM_IMPORT_MEMORY).
+k8s_identity_realm_import_memory: ""
 # Short aliases (STD-0001 rules 5 and 7): Keycloak's own name, and so the issuer, is sso.<zone>, and
 # every client also accepts its app's short name <app>.<zone> next to the long one. Needs the
 # short names in the lab DNS and on the Gateway first (docs/runbooks/set-up-short-app-names.md).
@@ -88,6 +92,36 @@ k8s_identity_grafana_name: grafana
 k8s_identity_grafana_namespace: monitoring
 k8s_identity_grafana_deployment: kube-prometheus-stack-grafana
 
+# The Central Hub web app's client (hosts/kubernetes/home/c1/apps/central-hub-app; spec 0007 in jonhill90/central-hub-app).
+# Its secret is copied to Secret <ns>/central-hub-app-sso, key client-secret, and the two public names it needs
+# (the issuer and the origins it is served on) to Secret <ns>/central-hub-app-oidc, which the pod mounts as files.
+k8s_identity_central_hub_app_name: central-hub-app
+# The first label of the hostnames it is served on: hub.<zone> and hub.apps.c1.prod.<zone> (the gateway route key).
+k8s_identity_central_hub_app_host_label: hub
+k8s_identity_central_hub_app_namespace: central-hub-app
+
+# hill90-app's client (hosts/kubernetes/home/c1/apps/hill90-app): the owner's older agent platform, whose UI signs in with Auth.js
+# and whose API reads the client roles admin and user from the token's resource_access (so the client carries both, and the
+# groups map to them below). Secret copy: <ns>/hill90-app-sso (key client-secret); the issuer and origin: <ns>/hill90-app-oidc.
+# Served on the long name only: hill90.apps.c1.prod.<zone> (the gateway route key is hill90).
+k8s_identity_hill90_app_name: hill90-app
+k8s_identity_hill90_app_host_label: hill90
+k8s_identity_hill90_app_namespace: hill90-app
+
+# Mealie's client (apps/mealie): its own OpenID Connect, confidential, calling back on /login. The secret is copied to
+# Secret <ns>/mealie-sso, key client-secret, and Mealie's Deployment is restarted when it changes (Mealie reads it as an
+# environment variable). The names it is served on: mealie.<zone> and mealie.apps.c1.prod.<zone> (the chart's route).
+k8s_identity_mealie_name: mealie
+k8s_identity_mealie_host_label: mealie
+k8s_identity_mealie_namespace: mealie
+
+# Headlamp's client (apps/headlamp): oauth2-proxy is the OpenID Connect client, confidential, code flow with PKCE, calling
+# back on /oauth2/callback. The secret is copied to Secret <ns>/headlamp-sso, key client-secret, and oauth2-proxy's
+# Deployment (headlamp-auth) is restarted when it changes. Served on headlamp.<zone> and headlamp.apps.c1.prod.<zone>.
+k8s_identity_headlamp_name: headlamp
+k8s_identity_headlamp_host_label: headlamp
+k8s_identity_headlamp_namespace: headlamp
+
 # Argo CD's clients (k8s_gitops): argocd for the web UI, argocd-cli (public, PKCE) for
 # `argocd login --sso`. The secret is copied to Secret <argocd ns>/argocd-sso, key clientSecret,
 # labelled part-of argocd so argocd-cm can name it as $argocd-sso:clientSecret.
@@ -106,6 +140,10 @@ k8s_identity_jellyfin_provider: keycloak
 # setup Job skips the sign-in step.
 k8s_identity_jellyfin_root_ca_file: ""
 
+# Home Assistant's client (hosts/kubernetes/home/c1/apps/home-assistant), for the hass-oidc-auth component. A public
+# client with PKCE, so no secret and no Secret copy. The first label of its hostnames, which is also the gateway route name.
+k8s_identity_homeassistant_name: homeassistant
+
 # Proxmox VE's web UI (role proxmox_sso): its DNS names, the same as proxmox_cert_names. Private, from the
 # inventory. The client allows https://<name> for each, because the UI sends its own origin as the redirect
 # (pve-manager www/manager6/window/LoginWindow.js). Empty: realm lab has no proxmox client. Its secret,
@@ -114,17 +152,26 @@ k8s_identity_jellyfin_root_ca_file: ""
 k8s_identity_proxmox_hosts: []
 
 # The secrets store's web page (the owner's sign-in, agent pick 233): the names the owner's
-# browser uses for it. Private, from the inventory. The client allows the store's OIDC callback on each.
-# Empty: realm lab has no openbao client and the values file needs no OPENBAO_CLIENT_SECRET, so adding the
-# client is a realm change only when a name is set. The store's sign-in reads that secret from the same file.
-k8s_identity_openbao_hosts: []
+# browser uses for it. The client allows the store's OIDC callback on each. The default is the short name the
+# store's route gets (openbao.<zone>, #812), so no inventory value is needed; set the list to [] (or turn
+# k8s_identity_openbao_client off, or short names off) for a realm with no openbao client, which then needs no
+# OPENBAO_CLIENT_SECRET in the values file. The store's sign-in reads that secret from the same file.
+k8s_identity_openbao_client: true
+k8s_identity_openbao_hosts: "{{ ['openbao.' ~ k8s_identity_zone] if (k8s_identity_openbao_client | bool and k8s_identity_short_names | bool) else [] }}"
 
 # The OPNsense web GUI, through the community plugin os-openid-connect (D-0037 rule 5): the names the
-# browser uses for the GUI. Private, from the inventory. The client allows the plugin's callback for its
-# application code on each name, and its lifecycle-test logout return. Empty: realm lab has no opnsense client
-# and the values file needs no OPNSENSE_CLIENT_SECRET, so adding the client is a realm change only when a
-# name is set.
-k8s_identity_opnsense_hosts: []
+# browser uses for the GUI. The client allows the plugin's callback for its application code on each name, and
+# its lifecycle-test logout return. No inventory value is needed: the default is the GUI names the inventory
+# already holds for the firewall's certificate (opnsense_cert_names on the `opnsense` group's first host, as
+# roles/opnsense_cert/tasks/main.yml uses them, hosts.example.yml), else opnsense.<zone>, the name the firewall
+# has everywhere in the runbooks (hosts.example.yml, opnsense_api_host). Set the list to [] (or turn
+# k8s_identity_opnsense_client off) for a realm with no opnsense client, which then needs no OPNSENSE_CLIENT_SECRET.
+k8s_identity_opnsense_client: true
+k8s_identity_opnsense_hosts: >-
+  {{ (hostvars[groups['opnsense'][0]].opnsense_cert_names
+      if (groups['opnsense'] | default([]) | length) > 0 and (hostvars[groups['opnsense'][0]].opnsense_cert_names | default([]) | length) > 0
+      else (['opnsense.' ~ k8s_identity_zone] if k8s_identity_zone | default('') | length > 0 else []))
+     if k8s_identity_opnsense_client | bool else [] }}
 # The plugin's application code (its setting openidconnect_app_code; its Keycloak guide uses keycloak). Every
 # callback path ends in it.
 k8s_identity_opnsense_app_code: keycloak
@@ -154,3 +201,9 @@ k8s_identity_oidc_handoff_file: ""
 # clients of realm.yaml.j2. Use it to add a client without the realm replace, which ends every open
 # sign-in: for example [proxmox] once k8s_identity_proxmox_hosts is set.
 k8s_identity_ensure_clients: []
+
+# Users that tasks/users.yml adds to the live realm (tag users), by user name. They must be users of
+# realm.yaml.j2 (the owner or k8s_identity_extra_users). Use it to add a user, such as the sign-in test
+# user, without the realm replace, which ends every open sign-in. A user that is already there is not
+# changed.
+k8s_identity_ensure_users: []

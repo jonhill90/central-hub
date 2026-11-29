@@ -14,7 +14,8 @@
 #      the line's commit stops and prints the digest to approve; a matching line applies that commit with the
 #      limit tasks on and moves the baseline to it, and the next run goes on to main; an approved apply that
 #      changes a limit path its check run did not name is put back and stops self-applies; a file the apply adds
-#      is named by the loop label (the destination) in the check run, and passes only then.
+#      is named by the loop label (the destination) in the check run, and passes only then; a file copied from a
+#      repository file without a loop is named by its source, and passes only with the source's bytes.
 # Usage: .github/hosts-check/tests/test_box_apply.sh   (needs git and python3)
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -50,11 +51,11 @@ c0=$(g rev-parse HEAD)
 commit() { g add -A && g commit -qm "$1" && g push -q "$t/origin.git" main 2>/dev/null && g rev-parse HEAD; }
 
 # The box: limit files, a key folder, and box-apply with its paths moved under $t.
-mkdir -p "$t/box/sudoers.d" "$t/box/keys" "$t/etc" "$t/state" "$t/bin"
+mkdir -p "$t/box/sudoers.d" "$t/box/libexec" "$t/box/keys" "$t/etc" "$t/state" "$t/bin"
 echo 'claude ALL=(keys) NOPASSWD: /x plan' > "$t/box/sudoers.d/agent-box"
 chmod 700 "$t/box/keys"
 sed -e "s|^SETTINGS = .*|SETTINGS = \"$t/etc/settings.json\"|" -e "s|^LIMITS = .*|LIMITS = \"$t/etc/limits.txt\"|" \
-    -e "s|^STATE = .*|STATE = \"$t/state\"|" -e "s|^LOG = .*|LOG = \"$t/box-apply.log\"|" \
+    -e "s|^STATE = .*|STATE = \"$t/state\"|" -e "s|^COPY_DIRS = .*|COPY_DIRS = (\"$t/box/libexec/\",)|" -e "s|^LOG = .*|LOG = \"$t/box-apply.log\"|" -e "s|^LEDGER = .*|LEDGER = \"$t/ledger.jsonl\"|" \
     "$root/$r/files/box-apply.py" > "$t/box-apply.py"
 grep -q "^STATE = \"$t/state\"" "$t/box-apply.py" || { echo "FAIL the paths were not moved"; exit 1; }
 cat > "$t/etc/settings.json" <<EOF
@@ -70,6 +71,7 @@ path hosts/ansible/playbooks/agent-box.yml
 path hosts/ansible/ansible.cfg
 free-keys $r/defaults/main.yml agent_box_tofu_version
 box $t/box/sudoers.d/*
+box $t/box/libexec/*
 dir $t/box/keys
 user $(id -un)
 EOF
@@ -238,6 +240,18 @@ set +e; out=$(ba plan); rc=$?; set -e
 [[ $rc == 0 && $out == *"a limit changed again after ${l9:0:8}; this applies ${l9:0:8} only"* \
   && $out == *"approved limit change"*"to ${l9:0:8}"* && $(base) == "$b9" ]] \
   && ok "8g. a limit change after the line's commit leaves the line good for its own commit only" || bad "8g: exit $rc: $out"
+# 8g2: two lines from the baseline, an older one (to l9) and a newer one that reaches further (to lx, which holds l9),
+# with a limit change after both: the box applies the newer line, not the first one met.
+printf -- '- name: x\n  ansible.builtin.debug:\n' >> "$t/src/$r/tasks/main.yml"
+lx=$(commit c9x)
+wx=$(git -C "$t/src" diff --no-renames --binary --full-index "$b9" "$lx" -- "$r/tasks/main.yml" | sha256sum | cut -d' ' -f1)
+echo "$b9 $lx $wx cmsg_pass02x card_tap02x" >> "$t/src/$appr"
+printf -- '- name: z\n  ansible.builtin.debug:\n' >> "$t/src/$r/tasks/main.yml"
+commit c9y >/dev/null
+set +e; out=$(ba plan); rc=$?; set -e
+[[ $rc == 0 && $out == *"a limit changed again after ${lx:0:8}; this applies ${lx:0:8} only"* && $out != *"this applies ${l9:0:8} only"* \
+  && $out == *"line "*": ${b9:0:8} to ${lx:0:8}"* && $(base) == "$b9" ]] \
+  && ok "8g2. of two lines that both have a later limit change, the one that reaches further is applied" || bad "8g2: exit $rc: $out"
 git -C "$t/src" checkout -q "$l9" -- "$r/tasks/main.yml"
 commit c9c >/dev/null
 echo '{"plays":[{"tasks":[{"task":{"name":"One sudoers line per wrapper"},"hosts":{"box1":{"changed":true,"diff":[{"before_header":"'"$t"'/box/sudoers.d/agent-box"}]}}}]}],"stats":{"box1":{"failures":0,"unreachable":0}}}' > "$t/check.json"
@@ -268,7 +282,61 @@ echo '{"plays":[{"tasks":[{"task":{"name":"Wrappers, root-owned"},"hosts":{"box1
 out=$(ba apply) || bad "8j: the approved apply failed: $out"
 [[ $out == *"applied the approved limit change ${l10:0:8}"* && $out == *"$newf"* && -f $newf && $(base) == "$l10" && ! -f $t/state/stopped ]] \
   && ok "8j. the same new file, named by the loop label's destination, passes the guard and moves the baseline" || bad "8j: $out"
+# 8k to 8n: a file added by a copy of a repository file to a destination the check run cannot name. For such a result
+# the check run's only path is the source in the checkout (after_header), with no dest and no loop label. The apply
+# may add a limit file under the box's libexec folder whose bytes equal that source, one file for each such result;
+# any other added file is put back: other bytes (8k), a path outside that folder such as sudoers.d (8l), a second
+# file for one result (8m). One copy of the source passes (8n).
+printf -- '- name: v\n  ansible.builtin.debug:\n' >> "$t/src/$r/tasks/main.yml"
+l11=$(commit c11)
+w11=$(git -C "$t/src" diff --no-renames --binary --full-index "$l10" "$l11" -- "$r/tasks/main.yml" | sha256sum | cut -d' ' -f1)
+echo "$l10 $l11 $w11 cmsg_pass04 card_tap04" >> "$t/src/$appr"
+commit c11b >/dev/null
+srcf="$t/state/central-hub/$r/tasks/main.yml"
+newg="$t/box/libexec/copied.py"; newh="$t/box/libexec/copied2.py"; news="$t/box/sudoers.d/agent-box-copied"
+echo '{"plays":[{"tasks":[{"task":{"name":"The helper, root-owned"},"hosts":{"box1":{"changed":true,"diff":[{"before":"","after_header":"'"$srcf"'","after":"x"}]}}}]}],"stats":{"box1":{"failures":0,"unreachable":0}}}' > "$t/check.json"
+stops() { # name file... : the apply stops with exit 4 and each file is gone
+  local n=$1 f; shift
+  set +e; out=$(ba apply); rc=$?; set -e
+  for f in "$@"; do [[ ! -e $f ]] || { bad "$n: $f was left"; return; }; done
+  [[ $rc == 4 && $out == *"did not name"* && $(base) == "$l10" && -f $t/state/stopped ]] && ok "$n" || bad "$n: exit $rc: $out"
+  rm -f "$t/state/stopped"
+}
+printf '#!/bin/bash\necho "different bytes" > "%s"\n' "$newg" > "$t/apply-hook"
+stops "8k. a new file whose bytes are not those of the source the check run named is put back and stops" "$newg"
+printf '#!/bin/bash\ncp "%s" "%s"\n' "$srcf" "$news" > "$t/apply-hook"
+stops "8l. a copy of the named source under sudoers.d is put back and stops" "$news"
+printf '#!/bin/bash\ncp "%s" "%s"\ncp "%s" "%s"\n' "$srcf" "$newg" "$srcf" "$newh" > "$t/apply-hook"
+stops "8m. two copies of one named source, from one result, are put back and stop" "$newg" "$newh"
+printf '#!/bin/bash\ncp "%s" "%s"\n' "$srcf" "$newg" > "$t/apply-hook"
+out=$(ba apply) || bad "8n: the approved apply failed: $out"
+[[ $out == *"applied the approved limit change ${l11:0:8}"* && $out == *"$newg"* && -f $newg && $(base) == "$l11" && ! -f $t/state/stopped ]] \
+  && ok "8n. one copy of the named source under the libexec folder, with no dest or label, passes the guard" || bad "8n: $out"
 rm -f "$t/apply-hook"
+
+# 9: the reviewer's recorded digest pass replaces the approval line (the owner's order of 2026-11-22). The ledger holds one
+# JSON line per pass (pass-record digest-pass). Only recorder "reviewer" or "orchestrator" counts, from and digest must match, and the pass
+# and tap are ids; the standing tap is the box's own constant.
+b12=$(base)
+printf -- '- name: w\n  ansible.builtin.debug:\n' >> "$t/src/$r/tasks/main.yml"
+l12=$(commit c12)
+w12=$(git -C "$t/src" diff --no-renames --binary --full-index "$b12" "$l12" -- "$r/tasks/main.yml" | sha256sum | cut -d' ' -f1)
+echo 0 > "$t/rc"; echo "$quiet" > "$t/apply.json"; echo "$quiet" > "$t/check.json"
+set +e; out=$(ba apply); rc=$?; set -e
+[[ $rc == 3 && $out == *"pass-record digest-pass $b12 $l12 $w12"* && $(base) == "$b12" ]] \
+  && ok "9a. with no line and no ledger entry the stop names the digest-pass command" || bad "9a: exit $rc: $out"
+printf '%s\n' '{"from":"'"$b12"'","to":"'"$l12"'","digest":"'"$w12"'","relay_ref":"cmsg_pass12","recorder":"builder"}' > "$t/ledger.jsonl"
+set +e; out=$(ba apply); rc=$?; set -e
+[[ $rc == 3 && $(base) == "$b12" ]] && ok "9b. a digest pass recorded by a builder never counts" || bad "9b: exit $rc: $out"
+printf '%s\n' '{"from":"'"$b12"'","to":"'"$l12"'","digest":"'"$(printf "%064d" 0)"'","relay_ref":"cmsg_pass12","recorder":"reviewer"}' > "$t/ledger.jsonl"
+set +e; out=$(ba apply); rc=$?; set -e
+[[ $rc == 3 && $out == *"its digest is not the diff"* && $(base) == "$b12" ]] && ok "9c. a digest pass with a wrong digest stops" || bad "9c: exit $rc: $out"
+printf '%s\n' 'not json' '{"from":"'"$b12"'","to":"'"$l12"'","digest":"'"$w12"'","relay_ref":"cmsg_pass12","recorder":"orchestrator"}' > "$t/ledger.jsonl"
+out=$(ba apply) || bad "9d: the apply on the reviewer's digest pass failed: $out"
+[[ $out == *"applied the approved limit change ${l12:0:8}"* && $(base) == "$l12" && ! -f $t/state/stopped ]] \
+  && tail -n 1 "$t/box-apply.log" | grep -q '"pass": "cmsg_pass12"' \
+  && tail -n 1 "$t/box-apply.log" | grep -q '"tap": "cmsg_01X43rfNYp4H1dL1V2dkfkwN9ubbtsV3Wpcx228ZrApLVh"' \
+  && ok "9d. the reviewer's recorded digest pass applies its commit with no approval line, and the log names the pass and the standing tap" || bad "9d: $out"
 
 [[ $fail == 0 ]] || exit 1
 echo "box-apply: all checks passed"

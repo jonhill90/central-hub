@@ -13,7 +13,8 @@ The steps follow the plugin's own page script (jellyfin-plugin-sso 5.1.1, SSOCon
 so no browser is needed. Each is printed as "<number> <name>: HTTP <code> <ok or FAIL: reason>" and nothing else:
   1 sso start        GET /sso/OID/start/<provider> on Jellyfin's own host; Jellyfin must redirect to Keycloak's
                      authorization endpoint for client jellyfin.
-  2 login page       GET that URL; the login form must come back (200).
+  2 login page       GET that URL; the login form must come back (200), after at most one redirect to Keycloak's
+                     login-actions page, which is where a pushed authorization request leads.
   3 password only    POST user name and password; Keycloak must answer with the one-time-code form, never a redirect.
   4 password + code  POST a code computed from the seed; Keycloak must redirect back to Jellyfin's
                      /sso/OID/redirect/<provider> with a code.
@@ -42,6 +43,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+
+def wait_next_window(cfg):
+    """Sleep until the next one-time-code window starts (retry_wait, in seconds, replaces that; a test sets it).
+    Keycloak refuses a code it has already accepted, so a check that finds its code used, because another check of this run
+    signed in with the same seed in the same window, tries again with the next window's own code."""
+    period = int(cfg.get("period", 30))
+    time.sleep(float(cfg["retry_wait"]) if "retry_wait" in cfg else period - time.time() % period + 1)
 
 
 def totp(seed, offset=0, digits=6, period=30):
@@ -139,7 +148,14 @@ def main():
                 "no redirect to keycloak's authorization endpoint for client jellyfin"):
         return 1
 
-    code, _, body = call(loc)
+    code, headers, body = call(loc)
+    # The plugin starts the flow with a pushed authorization request (the link holds only client_id and request_uri), and Keycloak
+    # answers that link with one redirect to its login-actions page, where the form is. Followed once, and only to that path on
+    # Keycloak's own host. Measured on prod on 2026-11-19: step 2 ended "HTTP 302 FAIL: no login form" without this.
+    redirect = headers.get("Location", "") if headers else ""
+    if code in (301, 302, 303) and redirect.startswith(base + "/realms/" + cfg["realm"] + "/login-actions/"):
+        loc = redirect
+        code, _, body = call(loc)
     form = action(body)
     if not line(2, "login page", code, code == 200 and form is not None and 'name="password"' in body, "no login form"):
         return 1
@@ -151,7 +167,10 @@ def main():
         return 1
 
     loc = ""
-    for offset in (0, 1):  # the second try is the next window, if the first sat on a boundary
+    for attempt in range(3):  # a rejected code is tried again in the next window, with that window's own code
+        offset = 0
+        if attempt:
+            wait_next_window(cfg)
         code, headers, body = call(form, {"otp": totp(cfg["seed"], offset, int(cfg.get("digits", 6)), int(cfg.get("period", 30))),
                                           "credentialId": ""})
         loc = headers.get("Location", "") if headers else ""

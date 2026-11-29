@@ -26,6 +26,18 @@ argument_specs:
         type: bool
         default: true
         description: "Run the sign-in checks (app login-probe); false passes loginProbe false to the root chart (dev)."
+      k8s_gitops_source_jellyfin_setup:
+        type: bool
+        default: true
+        description: "Run Jellyfin's setup CronJob; false passes jellyfinSetup false to the root chart (dev, which restores prod's Jellyfin config)."
+      k8s_gitops_source_hub_feed:
+        type: bool
+        default: true
+        description: "Give the Central Hub app its feed; false passes hubFeed false to the root chart (dev, where nothing writes c1/hub-feed)."
+      k8s_gitops_source_panel_check_suspended:
+        type: bool
+        default: false
+        description: "Suspend monitoring-extras' panel-check CronJob; true passes panelCheckSuspended true to the root chart (dev)."
       k8s_gitops_source_openbao_in_cluster:
         type: bool
         default: false
@@ -44,7 +56,7 @@ argument_specs:
         type: str
         description: >-
           The store's name as the agent box reaches it, private, read only with the in-cluster store on. Passed
-          as openbaoStoreHost: the box's TLS passthrough path through Gateway apps (apps/openbao-store, box-path.yaml).
+          as openbaoStoreHost: the name on the store's certificate, which the box sends on the admin path (apps/openbao-store).
       k8s_gitops_source_openbao_admin_address:
         type: str
         description: >-
@@ -71,6 +83,10 @@ argument_specs:
           k8s_gitops_source_openbao_in_cluster). Set openbao only once every value is in OpenBao and SOPS.
       k8s_gitops_source_url: {type: str, default: "https://github.com/jonhill90/central-hub", description: Repository read over anonymous HTTPS.}
       k8s_gitops_source_branch: {type: str, default: main, description: Branch the cluster follows (D-0002).}
+      k8s_gitops_source_target_revision:
+        type: str
+        default: ""
+        description: "Revision the child Applications read; set, it goes to the root chart as targetRevision (dev's rebuild sets the run's commit)."
       k8s_gitops_source_path: {type: str, default: hosts/kubernetes/home/c1, description: Folder the cluster reads.}
       k8s_gitops_source_interval: {type: str, default: 5m, description: How often the engine checks git.}
       k8s_gitops_cluster_name:
@@ -115,7 +131,7 @@ argument_specs:
         type: bool
         default: false
         description: "Sign-in to Argo CD through Keycloak realm lab (tag sso). Needs the UI route and Secret argocd/argocd-sso."
-      k8s_gitops_sso_name: {type: str, default: Lab sign-in, description: Button text on Argo CD's sign-in page.}
+      k8s_gitops_sso_name: {type: str, default: Hub sign-in, description: Button text on Argo CD's sign-in page.}
       k8s_gitops_sso_issuer: {type: str, description: "Issuer URL. Default: realm lab on sso.<zone> (on sso.apps.<cluster>.<env>.<zone> without short names)."}
       k8s_gitops_sso_client_id: {type: str, default: argocd, description: Keycloak client for the web UI.}
       k8s_gitops_sso_cli_client_id: {type: str, default: argocd-cli, description: "Public Keycloak client for argocd login --sso."}

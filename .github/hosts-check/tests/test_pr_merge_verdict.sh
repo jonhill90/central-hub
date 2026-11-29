@@ -18,12 +18,12 @@ def ledger(path, roles, head=H, pr=PR, full=FULL, refs=None):
         for r in roles:
             f.write(json.dumps({"role": r, "repo": full, "pr": pr, "head": head, "relay_ref": (refs or {}).get(r, "cmsg_ABCDEFGHIJ"), "relay_time": "2026-11-14T13:00:00Z", "recorder": "orchestrator", "box_time": "2026-11-14T13:00:01Z"}) + "\n")
 
-def fx(files, removed=(), roles=ROLES, pr_over=None, checks=None, base_status=None, head_text=None, base_text=None, cmp_head=None, approved=None, approved_roles=ROLES, raw_ledger=None, refs=None):
+def fx(files, removed=(), roles=ROLES, full=FULL, patches=None, pr_over=None, checks=None, base_status=None, head_text=None, base_text=None, cmp_head=None, approved=None, approved_roles=ROLES, raw_ledger=None, refs=None):
     d = tempfile.mkdtemp(dir=tmp)
-    pr = {"state": "open", "draft": False, "base": {"ref": "main", "sha": "c" * 40}, "head": {"sha": H}, "mergeable": True, "mergeable_state": "clean"}
+    pr = {"state": "open", "draft": False, "base": {"ref": "main", "sha": "c" * 40}, "head": {"sha": H, "repo": {"full_name": full}}, "mergeable": True, "mergeable_state": "clean"}
     pr.update(pr_over or {})
     json.dump(pr, open(d + "/pr.json", "w"))
-    json.dump([{"filename": f, "status": "removed" if f in removed else "modified"} for f in files], open(d + "/files.json", "w"))
+    json.dump([dict({"filename": f, "status": "removed" if f in removed else "modified"}, **({} if (patches or {}).get(f, "x") is None else {"patch": (patches or {}).get(f, "@@ -1 +1 @@\n+a plain line")})) for f in files], open(d + "/files.json", "w"))
     json.dump(checks or {"total_count": 1, "check_runs": [{"name": "docs", "status": "completed", "conclusion": "success"}]}, open(d + "/checks.json", "w"))
     json.dump({}, open(d + "/status.json", "w"))
     if raw_ledger is not None:
@@ -68,8 +68,41 @@ def check(name, got, want, mutant=None, d=None):
 DOC = ["docs/runbooks/x.md"]
 d = fx(DOC, roles=["reviewer"]);                            check("the reviewer's pass alone on a green PR is GREEN", run(d), "GREEN")
 d = fx(DOC);                                               check("a ledger that still holds the councils' lines is GREEN too", run(d), "GREEN")
-d = fx(DOC, roles=ROLES[1:]);                              check("councils without the reviewer is not green", run(d), "NOT GREEN: ledger lacks reviewer", mutate('missing = [r for r in ROLES if r not in roles]', 'missing = []'), d)
-d = fx(DOC, roles=None);                                   check("no ledger is not green", run(d), "NOT GREEN: no ledger")
+G = [".github/workflows/x.yml"]
+d = fx(G, roles=ROLES[1:]);                                check("councils without the reviewer is not green on a guarded path", run(d), "NOT GREEN: ledger lacks reviewer", mutate('missing = [r for r in ROLES if r not in roles]', 'missing = []'), d)
+d = fx(G, roles=None);                                     check("no ledger is not green on a guarded path", run(d), "NOT GREEN: no ledger")
+# The owner's order of 2026-11-23 00:52 UTC: a green PR that changes no guarded path merges with no reviewer round.
+d = fx(DOC, roles=None);                                   check("no ledger on an unguarded green PR is GREEN", run(d), "GREEN", mutate('    if hit:\n        notes.append("NOTE: guarded', '    if True:\n        notes.append("NOTE: guarded'), d)
+d = fx(["src/app.css"], roles=None, full="jonhill90/central-hub-app"); r = subprocess.run([sys.executable, "-I", SRC, "jonhill90/central-hub-app", str(PR), H, d], capture_output=True, text=True).stdout.strip().splitlines()[-1]
+check("a style change in the app repo with no ledger is GREEN", r, "GREEN")
+d = fx([".github/workflows/x.yml"], roles=None, full="jonhill90/agent-notebook"); r = subprocess.run([sys.executable, "-I", SRC, "jonhill90/agent-notebook", str(PR), H, d], capture_output=True, text=True).stdout.strip().splitlines()[-1]
+check("a workflow change in another repo still needs the reviewer's pass", r, "NOT GREEN: no ledger")
+d = fx(["AGENTS.md"], roles=None);                         check("a change to the agents' rules still needs the reviewer's pass", run(d), "NOT GREEN: no ledger")
+for gp in ("hosts/opnsense/rules.yml", "hosts/tailnet/policy.hujson", "k8s/apps/x/secret.sops.yaml", "hosts/ansible/roles/openbao/tasks/main.yml", "hosts/wrappers/mac/x.sh"):
+    d = fx([gp], roles=None);                              check("%s still needs the reviewer's pass" % gp, run(d), "NOT GREEN: no ledger")
+d = fx(DOC, roles=None, full="someone/fork");               check("a green PR from a fork with no ledger is not green", run(d), "NOT GREEN: no ledger", mutate('    if ((pr.get("head")', '    if False and ((pr.get("head")'), d)
+# A secret or password in a changed line guards a file of any name (as in #925's app.yaml and #929's identity role).
+APP = "hosts/kubernetes/home/c1/apps/central-hub-app/templates/app.yaml"
+d = fx([APP], roles=None, patches={APP: "@@ -1 +1,3 @@\n env:\n+  - name: X\n+    valueFrom: {secretKeyRef: {name: s, key: k}}"}); check("an added secretKeyRef line needs the reviewer's pass", run(d), "NOT GREEN: no ledger", mutate('    return any(l[:1] in "+-"', '    return False and any(l[:1] in "+-"'), d)
+for line in ("+kind: ExternalSecret", "+kind: Secret", "-  password: x"):
+    d = fx([APP], roles=None, patches={APP: "@@ -1 +1 @@\n" + line}); check("a changed line %r needs the reviewer's pass" % line, run(d), "NOT GREEN: no ledger")
+d = fx([APP], roles=None, patches={APP: "@@ -1 +1 @@\n-  replicas: 1\n+  replicas: 2"}); check("a plain manifest change merges on green", run(d), "GREEN")
+d = fx([APP], roles=None, patches={APP: "@@ -1 +1 @@\n kind: Secret\n-  replicas: 1\n+  replicas: 2"}); check("an unchanged context line about a Secret does not guard", run(d), "GREEN")
+# The notebook's notes are prose: naming a password in one guards nothing, but its other file types still guard.
+def notebook(path, line):
+    d = fx([path], roles=None, full="jonhill90/agent-notebook", patches={path: "@@ -1 +1 @@\n" + line})
+    return subprocess.run([sys.executable, "-I", SRC, "jonhill90/agent-notebook", str(PR), H, d], capture_output=True, text=True).stdout.strip().splitlines()[-1]
+check("a notebook note that says password merges on green", notebook("01-notes/01a-atomic/x.md", "+No key or password is in it"), "GREEN")
+check("a notebook yaml file with a password line still needs the reviewer's pass", notebook("x/values.yaml", "+  password: x"), "NOT GREEN: no ledger")
+d = fx([APP], roles=None, patches={APP: None});          check("a file with changes and no patch needs the reviewer's pass", run(d), "NOT GREEN: no ledger")
+for gp in ("hosts/ansible/roles/k8s_identity/files/ensure-user.sh", "hosts/ansible/roles/k8s_identity/templates/realm.yaml.j2"):
+    d = fx([gp], roles=None, patches={gp: "@@ -1 +1 @@\n+x"}); check("%s needs the reviewer's pass" % gp, run(d), "NOT GREEN: no ledger")
+for ev in ("docs/evidence/allowed.sha256", "docs/evidence/shot.png"):
+    d = fx([ev], roles=None, full="jonhill90/central-hub-app"); r = subprocess.run([sys.executable, "-I", SRC, "jonhill90/central-hub-app", str(PR), H, d], capture_output=True, text=True).stdout.strip().splitlines()[-1]
+    check("central-hub-app %s needs the reviewer's pass" % ev, r, "NOT GREEN: no ledger")
+d = fx(DOC, raw_ledger="not json\n");                     check("a broken ledger still refuses on an unguarded PR", run(d), "NOT GREEN: ledger line 1 is not JSON")
+d = fx(["k8s/apps/central-hub-app/deployment.yaml"], roles=None, checks={"total_count": 1, "check_runs": [{"name": "docs", "status": "completed", "conclusion": "failure"}]})
+check("an unguarded PR with a failed check is not green", run(d), "NOT GREEN: check docs: failure")
 d = fx(DOC, raw_ledger='{"role": "reviewer"');             check("a partial ledger line is not green", run(d), "NOT GREEN: ledger ends mid-line")
 d = fx(DOC, raw_ledger='not json\n');                      check("a ledger line that is not JSON is not green", run(d), "NOT GREEN: ledger line 1 is not JSON")
 d = fx(DOC, raw_ledger='{"role": "boss", "repo": "%s", "pr": 7, "head": "%s", "relay_ref": "r", "relay_time": "t", "recorder": "x", "box_time": "t"}\n' % (FULL, H)); check("an unknown role is not green", run(d), "NOT GREEN: ledger line 1 has an unknown role")
@@ -90,11 +123,12 @@ d = fx(["hosts/ansible/roles/proxmox_proxy/tasks/main.yml"]);  check("the host j
 for f in ["docs/decisions/0042-let-the-reviewer.md", "docs/decisions/0034-x.md", "hosts/ansible/roles/agent_box/files/pr-merge.sh", "hosts/ansible/roles/agent_box/files/pr-merge-verdict.py", "hosts/ansible/roles/agent_box/files/pass-record.sh", "hosts/ansible/roles/agent_box/defaults/main.yml"]:
     d = fx([f], head_text={f: "---\nid: D-0042\nstatus: proposed\nsupersedes: []\n---\n"}, base_text={f: "---\nid: D-0042\nstatus: proposed\nsupersedes: []\n---\nold\n"}); check("%s merges on the reviewer's pass with no owner tap" % f.split("/")[-1], run(d), "GREEN")
 d = fx(["docs/decisions/0099-x.md"], head_text={"docs/decisions/0099-x.md": "---\nid: D-0099\nstatus: proposed\nsupersedes: [D-0042]\n---\nThis amends rule 2 of D-0042.\n"}); check("a record that supersedes or amends D-0042 merges on the reviewer's pass", run(d), "GREEN")
-d = fx(["hosts/ansible/roles/agent_box/files/pr-merge.sh"], roles=ROLES[1:]); check("a guard file still needs the reviewer's pass", run(d), "NOT GREEN: ledger lacks reviewer")
-d = fx(DOC); r = subprocess.run([sys.executable, "-I", SRC, FULL, str(PR), H, d], capture_output=True, text=True).stdout
+d = fx(["hosts/ansible/roles/agent_box/files/pr-merge.sh"], roles=None); check("a box-role file merges on green (box-apply's digest pass guards its install)", run(d), "GREEN")
+d = fx(["hosts/ansible/roles/proxmox_proxy/tasks/main.yml"], roles=ROLES[1:]); check("the host job's role still needs the reviewer's pass", run(d), "NOT GREEN: ledger lacks reviewer")
+d = fx(G); r = subprocess.run([sys.executable, "-I", SRC, FULL, str(PR), H, d], capture_output=True, text=True).stdout
 check("every run prints the verdict v2 marker", r, "NOTE: verdict v2")
-check("a GREEN prints the role it needs and found", r.replace("NOTE: verdict v2\n", "", 1), "LEDGER: reviewer")
-d = fx(DOC, roles=ROLES[1:]); r = subprocess.run([sys.executable, "-I", SRC, FULL, str(PR), H, d], capture_output=True, text=True).stdout
+check("a GREEN prints the role it needs and found", ([l for l in r.splitlines() if l.startswith("LEDGER")] or ["none"])[0], "LEDGER: reviewer")
+d = fx(G, roles=ROLES[1:]); r = subprocess.run([sys.executable, "-I", SRC, FULL, str(PR), H, d], capture_output=True, text=True).stdout
 check("a NOT GREEN prints no LEDGER line", "x" + ("bad" if "LEDGER:" in r else "ok"), "xok")
 check("a NOT GREEN still prints the verdict v2 marker", r, "NOTE: verdict v2")
 # Fold-in (D-0042 rule 3).
@@ -119,7 +153,7 @@ check("an approved commit without the reviewer's pass refuses", run(d), "NOT GRE
 d = fx([REC], head_text={REC: rec("accepted")}, base_text={REC: base}, cmp_head=cmp_(), approved=None)
 check("a fold-in whose approved commit cannot be read refuses", run(d), "NOT GREEN: docs/decisions/0099-x.md: approved-commit bbbbbbb lacks the reviewer's pass")
 d = fx([REC], head_text={REC: rec("accepted").replace("approved-by: agents", "approved-by: someone")}, base_text={REC: base}, cmp_head=cmp_(), approved=cmp_(status_line=False))
-check("approved-by other than agents or owner refuses an acceptance", run(d), "NOT GREEN: docs/decisions/0099-x.md: status accepted needs approved-by: agents or owner", mutate('nev.get("approved-by") != "agents"', 'False'), d)
+check("approved-by other than agents or owner refuses an acceptance", run(d), "NOT GREEN: docs/decisions/0099-x.md: status accepted needs approved-by: agents or owner", mutate('nev.get("approved-by") not in ("agents", "owner")', 'False'), d)
 # The owner's own card tap (approved-by: owner): an owner-tap line whose relay ref is the approval-ref, and only the acceptance fields change.
 TAP = "cmsg_DECIDEEVENT01"
 def own(ref=TAP, commit=False):
@@ -127,17 +161,21 @@ def own(ref=TAP, commit=False):
     return t if commit else t.replace("  approved-commit: %s\n" % ME, "")
 OWN_PATCH = "@@ -1,9 +1,10 @@\n+status: accepted\n-status: proposed\n+  approved-by: owner\n+  approval-ref: %s\n" % TAP
 def ocmp(extra=()): return {"files": [{"filename": REC, "patch": OWN_PATCH, "changes": 4}] + [{"filename": n, "patch": p, "changes": 1} for n, p in extra]}
-GUARD = ('if not ref or not any(l.get("role") == "owner-tap" and l.get("relay_ref") == ref for l in lines):', 'if False:')
+GUARD = ('nev.get("approved-by") == "owner" and tapped:', 'nev.get("approved-by") == "owner":')
 d = fx([REC], roles=ROLES + ["owner-tap"], refs={"owner-tap": TAP}, head_text={REC: own()}, base_text={REC: base}, cmp_head=ocmp())
 check("an owner-approved acceptance with a matching owner-tap line is GREEN with no approved-commit passes", run(d), "GREEN")
 d = fx([REC], roles=ROLES + ["owner-tap"], refs={"owner-tap": TAP}, head_text={REC: own()}, base_text={REC: base}, cmp_head=ocmp())
 check("an owner-approved acceptance prints the NOTE that names the tap ref", subprocess.run([sys.executable, "-I", SRC, FULL, str(PR), H, d], capture_output=True, text=True).stdout, "NOTE: verdict v2\nNOTE: " + REC + " is accepted on the owner's card tap " + TAP)
 d = fx([REC], roles=ROLES + ["owner-tap"], refs={"owner-tap": "cmsg_CARDMESSAGE01"}, head_text={REC: own()}, base_text={REC: base}, cmp_head=ocmp())
-check("an owner-tap line with another relay ref refuses", run(d), "NOT GREEN: docs/decisions/0099-x.md: approved-by owner needs an owner-tap line", mutate(*GUARD), d)
+check("an owner-tap line with another relay ref does not take the tap path (no approved-commit, so it refuses)", run(d), "NOT GREEN: docs/decisions/0099-x.md: status accepted needs a full approved-commit", mutate(*GUARD), d)
 d = fx([REC], roles=ROLES, head_text={REC: own()}, base_text={REC: base}, cmp_head=ocmp())
-check("an owner-approved acceptance with no owner-tap line refuses", run(d), "NOT GREEN: docs/decisions/0099-x.md: approved-by owner needs an owner-tap line")
+check("an owner-approved acceptance with no owner-tap line and no approved-commit refuses", run(d), "NOT GREEN: docs/decisions/0099-x.md: status accepted needs a full approved-commit")
+# The owner's card tap of 2026-11-29 (the reviewer thread's clearance of a record's head accepts it): an owner-approved record with no owner-tap line
+# merges on the reviewer's pass of its approved-commit, like an agents' one.
+d = fx([REC], head_text={REC: own(commit=True)}, base_text={REC: base}, cmp_head=cmp_(), approved=cmp_(status_line=False))
+check("an owner-approved acceptance with no owner-tap line is GREEN on the reviewer's pass of its approved-commit", run(d), "GREEN", mutate('nev.get("approved-by") not in ("agents", "owner")', 'nev.get("approved-by") != "agents"'), d)
 d = fx([REC], roles=ROLES + ["owner-tap"], refs={"owner-tap": TAP}, head_text={REC: own("")}, base_text={REC: base}, cmp_head=ocmp())
-check("an owner-approved acceptance with an empty approval-ref refuses", run(d), "NOT GREEN: docs/decisions/0099-x.md: approved-by owner needs an owner-tap line")
+check("an owner-approved acceptance with an empty approval-ref and no approved-commit refuses", run(d), "NOT GREEN: docs/decisions/0099-x.md: status accepted needs a full approved-commit")
 d = fx([REC], roles=ROLES + ["owner-tap"], refs={"owner-tap": TAP}, head_text={REC: own()}, base_text={REC: base}, cmp_head={"files": [{"filename": REC, "patch": OWN_PATCH + "+one more body line\n", "changes": 5}]})
 check("an extra changed line in the owner-approved record refuses", run(d), "NOT GREEN: docs/decisions/0099-x.md: approved-by owner allows only the acceptance fields", mutate('if e2 or h:', 'if False:'), d)
 d = fx([REC, "hosts/x.sh"], roles=ROLES + ["owner-tap"], refs={"owner-tap": TAP}, head_text={REC: own()}, base_text={REC: base}, cmp_head=ocmp(extra=[("hosts/x.sh", "@@\n+rm -rf\n")]))
@@ -153,7 +191,7 @@ def ownc(name, headcmp, want, ref=TAP, mut=False):
 ownc("an owner-approved PR whose net change equals the approved commit's is GREEN", acmp_(SPREAD), "GREEN")
 ownc("an owner-approved PR with one extra line outside the front matter is refused", acmp_(SPREAD + [("docs/other.md", "@@\n+extra\n")]), "NOT GREEN: docs/decisions/0099-x.md: the PR's net change differs from the owner-approved commit", mut=True)
 ownc("an owner-approved PR that lacks a line of the approved commit is refused", acmp_([(REC, OWN_PATCH)]), "NOT GREEN: docs/decisions/0099-x.md: the PR's net change differs from the owner-approved commit")
-ownc("an owner-approved PR with a tap ref that does not match is refused", acmp_(SPREAD), "NOT GREEN: docs/decisions/0099-x.md: approved-by owner needs an owner-tap line", ref="cmsg_CARDMESSAGE01")
+ownc("an owner-approved PR with a tap ref that does not match takes the agents' path and is refused without the approved commit's pass", acmp_(SPREAD), "NOT GREEN: docs/decisions/0099-x.md: approved-commit bbbbbbb lacks the reviewer's pass", ref="cmsg_CARDMESSAGE01")
 d = fx([REC, OTHER], roles=ROLES + ["owner-tap"], refs={"owner-tap": TAP}, head_text={REC: own(commit=True)}, base_text={REC: base}, cmp_head=acmp_(SPREAD), approved=None)
 check("an owner-approved PR whose approved-commit compare cannot be read is refused", run(d), "NOT GREEN: docs/decisions/0099-x.md: the compare for approved-commit")
 REC2 = "docs/decisions/0098-y.md"
@@ -198,6 +236,34 @@ d = fx(DOC, pr_over=BLK)
 check("blocked with no commits file still refuses, without a commit reason", "is not verified" in run(d), False)
 d = fx(DOC, roles=["reviewer"]); commits(d, [("d141d16" + "0" * 33, False, "unknown_key")])
 check("a clean merge stays GREEN even if a commit reads unverified", run(d), "GREEN")
+# A newer run of the same Actions job replaces an older one (editing the description runs spec-line again).
+def cr(i, name, concl, suite): return {"id": i, "name": name, "status": "completed", "conclusion": concl, "check_suite": {"id": suite}}
+def wr(suite, wf, event="pull_request", sha=H): return {"check_suite_id": suite, "workflow_id": wf, "event": event, "head_sha": sha}
+def runs(d, wruns, total=None): json.dump({"total_count": len(wruns) if total is None else total, "workflow_runs": wruns}, open(d + "/runs.json", "w"))
+OLDNEW = {"total_count": 3, "check_runs": [cr(10, "line", "failure", 1), cr(20, "line", "success", 2), cr(21, "tests", "success", 2)]}
+d = fx(DOC, roles=["reviewer"], checks=OLDNEW); runs(d, [wr(1, 77), wr(2, 77)])
+check("a failed run replaced by a newer run of the same job is GREEN", run(d), "GREEN", mutate('    gone = superseded(runs, d, head)', '    gone = set()'), d)
+d = fx(DOC, roles=["reviewer"], checks=OLDNEW)
+check("without runs.json every run counts", run(d), "NOT GREEN: check line: failure")
+d = fx(DOC, roles=["reviewer"], checks=OLDNEW); runs(d, [wr(1, 77), wr(2, 78)])
+check("a passing job of the same name in another workflow does not hide a failure", run(d), "NOT GREEN: check line: failure", mutate('job = {w["check_suite_id"]: (w["workflow_id"], w["event"])', 'job = {w["check_suite_id"]: (0, w["event"])'), d)
+d = fx(DOC, roles=["reviewer"], checks=OLDNEW); runs(d, [wr(1, 77, "push"), wr(2, 77)])
+check("a run of another event does not hide a failure", run(d), "NOT GREEN: check line: failure", mutate('job = {w["check_suite_id"]: (w["workflow_id"], w["event"])', 'job = {w["check_suite_id"]: (w["workflow_id"], 0)'), d)
+d = fx(DOC, roles=["reviewer"], checks=OLDNEW); runs(d, [wr(1, 77, sha="f" * 40), wr(2, 77)])
+check("a workflow run of another head is not used", run(d), "NOT GREEN: check line: failure", mutate('for w in wruns if w.get("head_sha") == head}', 'for w in wruns}'), d)
+d = fx(DOC, roles=["reviewer"], checks=OLDNEW); runs(d, [wr(1, 77), wr(2, 77)], total=300)
+check("a partial runs.json drops nothing", run(d), "NOT GREEN: check line: failure", mutate('if wr.get("total_count", len(wruns)) != len(wruns): return set()', 'pass'), d)
+d = fx(DOC, roles=["reviewer"], checks={"total_count": 2, "check_runs": [cr(10, "line", "success", 1), cr(20, "line", "failure", 2)]}); runs(d, [wr(1, 77), wr(2, 77)])
+check("a newer failed run is not hidden by an older pass", run(d), "NOT GREEN: check line: failure", mutate('if k not in newest or r["id"] > newest[k]', 'if k not in newest or r["id"] < newest[k]'), d)
+d = fx(DOC, roles=["reviewer"], checks={"total_count": 2, "check_runs": [cr(10, "tests", "failure", 1), cr(20, "tests", "skipped", 2)]}); runs(d, [wr(1, 77), wr(2, 77)])
+check("a newer skipped run does not hide a failure", run(d), "NOT GREEN: check tests: failure", mutate('and n.get("conclusion") == "success"', ''), d)
+pend = {"id": 20, "name": "tests", "status": "in_progress", "conclusion": None, "check_suite": {"id": 2}}
+d = fx(DOC, roles=["reviewer"], checks={"total_count": 2, "check_runs": [cr(10, "tests", "failure", 1), pend]}); runs(d, [wr(1, 77), wr(2, 77)])
+check("a newer pending run does not hide a failure", run(d), "NOT GREEN: check tests: failure")
+d = fx(DOC, roles=["reviewer"], checks={"total_count": 2, "check_runs": [cr(10, "CodeQL", "failure", 5), cr(20, "CodeQL", "success", 6)]}); runs(d, [])
+check("check runs with no workflow run behind them all count", run(d), "NOT GREEN: check CodeQL: failure")
+d = fx(DOC, roles=["reviewer"], checks=OLDNEW); open(d + "/runs.json", "w").write("not json")
+check("a runs.json that does not parse drops nothing", run(d), "NOT GREEN: check line: failure")
 d = tempfile.mkdtemp(dir=tmp)
 check("a missing input is a refusal, not a pass", run(d), "NOT GREEN: could not decide")
 shutil.rmtree(tmp)

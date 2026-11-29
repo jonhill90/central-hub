@@ -115,15 +115,15 @@ components:
     checked: 2026-11-14
   - name: Debian
     kind: software
-    used-for: the base of the Proxmox host
+    used-for: the base of the Proxmox host, and of CI's stand-in Proxmox host, whose pinned nginx build comes from Debian's snapshot archive
     licence: DFSG-free; "the Debian system and all its components will be free"
     licence-source: https://www.debian.org/social_contract.html
     paid-edition: none
     paid-edition-source: https://www.debian.org/social_contract.html
     verdict: pass
-    sources: []
-    not-detected: installed with Proxmox VE from its ISO
-    checked: 2026-11-14
+    sources: [url:snapshot.debian.org]
+    not-detected: the host's Debian is installed with Proxmox VE from its ISO
+    checked: 2026-11-19
   - name: FreeBSD
     kind: software
     used-for: the cloud image the throwaway OPNsense test VM boots before the OPNsense bootstrap (opnsense-test)
@@ -296,6 +296,16 @@ components:
     verdict: pass
     sources: [url:openbao.github.io/openbao-helm, image:quay.io/openbao/, url:github.com/openbao/openbao/releases/download/]
     checked: 2026-11-18
+  - name: opkssh
+    kind: software
+    used-for: dev only, the SSH sign-in proof (stage ssh-ca-proof, playbooks/files/opkssh-proof.sh), which tests whether the lab's Linux boxes can trust a Keycloak ID token inside an SSH key; v0.19.2, its release binary, install script and SELinux policy each checked by SHA-256, installed on dev's first control-plane node only and gone with dev at the end of the run
+    licence: Apache-2.0
+    licence-source: https://raw.githubusercontent.com/openpubkey/opkssh/main/LICENSE
+    paid-edition: none found; it builds on OpenPubkey, which states it is a Linux Foundation project under Apache-2.0
+    paid-edition-source: https://raw.githubusercontent.com/openpubkey/openpubkey/main/README.md
+    verdict: pass
+    sources: [url:github.com/openpubkey/opkssh/releases/download, url:raw.githubusercontent.com/openpubkey/opkssh/refs/tags]
+    checked: 2026-11-21
   - name: SOPS
     kind: software
     used-for: encrypting the agent box's daily bundle of its private files to age recipients (proposed D-0038 rule 10)
@@ -326,6 +336,16 @@ components:
     verdict: pass
     sources: [image:docker.io/library/postgres]
     checked: 2026-11-14
+  - name: pgvector
+    kind: software
+    used-for: Postgres with the vector extension for the hill90-app knowledge manager's semantic search on c1
+    licence: PostgreSQL License
+    licence-source: https://raw.githubusercontent.com/pgvector/pgvector/master/LICENSE
+    paid-edition: none found; the README (read 2026-11-29) names no paid edition, plan or hosted-only feature
+    paid-edition-source: https://raw.githubusercontent.com/pgvector/pgvector/master/README.md
+    verdict: pass
+    sources: [image:docker.io/pgvector/pgvector]
+    checked: 2026-11-29
   - name: Jellyfin
     kind: software
     used-for: media server on c1
@@ -346,6 +366,56 @@ components:
     verdict: pass
     sources: [url:github.com/K0lin/jellyfin-plugin-sso/releases/download/]
     checked: 2026-11-18
+  - name: Mealie
+    kind: software
+    used-for: recipe manager on c1
+    licence: AGPL-3.0
+    licence-source: https://raw.githubusercontent.com/mealie-recipes/mealie/mealie-next/LICENSE
+    paid-edition: none found; the docs name GitHub Sponsors as the project's only funding
+    paid-edition-source: https://docs.mealie.io/
+    verdict: pass
+    sources: [image:ghcr.io/mealie-recipes/mealie]
+    checked: 2026-11-23
+  - name: Headlamp
+    kind: software
+    used-for: read-only view of c1 in the browser
+    licence: Apache-2.0
+    licence-source: https://raw.githubusercontent.com/kubernetes-sigs/headlamp/main/LICENSE
+    paid-edition: none found; Headlamp is a Kubernetes SIG project with no commercial edition
+    paid-edition-source: https://headlamp.dev/
+    verdict: pass
+    sources: [image:ghcr.io/headlamp-k8s/headlamp]
+    checked: 2026-11-24
+  - name: oauth2-proxy
+    kind: software
+    used-for: sign-in in front of Headlamp, through Keycloak
+    licence: MIT
+    licence-source: https://raw.githubusercontent.com/oauth2-proxy/oauth2-proxy/master/LICENSE
+    paid-edition: none found; the project is community run
+    paid-edition-source: https://oauth2-proxy.github.io/oauth2-proxy/
+    verdict: pass
+    sources: [image:quay.io/oauth2-proxy/oauth2-proxy]
+    checked: 2026-11-24
+  - name: Home Assistant
+    kind: software
+    used-for: home automation on c1 (container install)
+    licence: Apache-2.0
+    licence-source: https://raw.githubusercontent.com/home-assistant/core/dev/LICENSE.md
+    paid-edition: none for the software; Nabu Casa Cloud is a paid hosted service (remote access, voice assistants) that we don't use
+    paid-edition-source: https://www.home-assistant.io/cloud/
+    verdict: pass
+    sources: [image:ghcr.io/home-assistant/home-assistant]
+    checked: 2026-11-23
+  - name: hass-oidc-auth (OpenID Connect for Home Assistant)
+    kind: software
+    used-for: sign-in to Home Assistant through Keycloak on c1
+    licence: MIT
+    licence-source: https://raw.githubusercontent.com/christiaangoossens/hass-oidc-auth/main/LICENSE.md
+    paid-edition: none found; the repository's README names no paid edition or premium features
+    paid-edition-source: https://github.com/christiaangoossens/hass-oidc-auth
+    verdict: pass
+    sources: [url:github.com/christiaangoossens/hass-oidc-auth/archive/refs/tags/]
+    checked: 2026-11-23
   - name: ntfy
     kind: software
     used-for: alert notifications from c1
@@ -386,6 +456,16 @@ components:
     verdict: pass
     sources: [image:docker.io/library/python]
     checked: 2026-11-18
+  - name: Node.js
+    kind: software
+    used-for: builds and runs the Central Hub web app on c1 (the official node image, on a Debian base)
+    licence: MIT (the permission grant at the top of the project's LICENSE file; the file also lists third-party licences for bundled parts)
+    licence-source: https://raw.githubusercontent.com/nodejs/node/main/LICENSE
+    paid-edition: none found on the project's about page, read 2026-11-20
+    paid-edition-source: https://nodejs.org/en/about
+    verdict: pass
+    sources: [image:docker.io/library/node]
+    checked: 2026-11-20
   - name: restic
     kind: software
     used-for: backups of c1 and of OPNsense's configuration
@@ -599,6 +679,17 @@ components:
     sources: [url:api.github.com, url:github.com/jonhill90/, url:github.com/actions/, action:actions/]
     carries: [url:github.com/, url:raw.githubusercontent.com/, image:ghcr.io/]
     checked: 2026-11-14
+  - name: Claude Code scheduled tasks (API trigger)
+    kind: hosted
+    used-for: the hub dispatcher's wake (hub-fire.py), which starts a project's worker task through its API trigger; off until the owner's card
+    licence: closed service
+    licence-source: https://code.claude.com/docs/en/routines
+    paid-edition: available on paid claude.ai plans only (Pro, Max, Ultra, Team, Enterprise); runs draw down subscription usage
+    paid-edition-source: https://code.claude.com/docs/en/routines
+    verdict: hosted
+    exit-path: the pickup scan's comment on the standing pull request already wakes a session with no trigger; turning hub-fire off (agent_box_hub_fire_mode off) falls back to it
+    sources: [url:api.anthropic.com/v1/claude_code/routines/]
+    checked: 2026-11-28
   - name: Azure
     kind: hosted
     used-for: off-site backups, a Key Vault and app registrations (D-0033)

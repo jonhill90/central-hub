@@ -1,14 +1,22 @@
 ---
 id: D-0062
 title: Give the secrets store an admin address of its own, announced only from the node its pod is pinned to, so the admin login sees the agent box's address
-status: proposed
-date: 2026-11-18
+status: accepted
+date: 2026-11-29
 decision-makers: [owner]
 proposed-by: drafting-agent
 consulted: []
 waits-on: [D-0017, D-0038, D-0058]
 supersedes: []
 superseded-by:
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-11-29T06:12:23Z
+  approved-commit: 52af6730bf08b47148029ed042bfc46901d87903
+  approval-ref: cmsg_01X43rfNYp4H1dL1V2dkfkwNE4CEcCqGmC8P12PqS7Tp4Q
+  approval-names: "the owner's typed answers of 2026-11-29T06:12:23Z to the numbered list cmsg_01X43rfNYp4H1dL1V2dkfkwNQyeCVbe1ikWrMJ7FdaoMAH, whose item 1 was \"Accept decision record D-0062\"; his first answer, \"yes\" to item 1, accepts D-0062 (the list id and its item 1 text were relayed by the coordinator at 06:15Z and by the orchestrator thread; the list was not read in the project chat). The record is D-0062 as it stands on main at d853c95, unchanged since that commit, apart from these acceptance fields"
+  check: "the thread \"Land the stuck central-hub PRs\" read the owner's message by id, and the orchestrator thread's relay of the list item; this PR changes only this record's status, date and accepted-evidence and its index row (D-0042 rule 3); draft PR #599, which corrects D-0017 rule 3 to match, follows in its own PR"
+  merged: not yet
 revisit-when: the store runs more than one pod or its pod can move off its node; Cilium L2 announcements learn externalTrafficPolicy Local or leave beta; the lab gets BGP; the admin login stops being bound to the box's address; or the CNI is replaced
 ---
 
@@ -62,7 +70,7 @@ Chosen option: 1. OpenBao's one pod can run only on the seal node: its seal key'
 
 ## More Information
 
-- **What changes elsewhere.** D-0017 rule 3 is updated to read as the current rule, with its `CORRECTIONS.md` line, in the PR that accepts this record (D-0001: the later record keeps the reasons; D-0042 rule 3).
+- **What changes elsewhere.** D-0017 rule 3 is updated to read as the current rule, with its `CORRECTIONS.md` line, in a correction PR of its own after this record is accepted. D-0006 counts that edit as a correction, since this record keeps the reasons, and D-0042 rule 3 lets the acceptance PR change only `status`, `date` and `accepted-evidence`.
 - **Where it is built:** `hosts/kubernetes/home/c1/apps/openbao-store/templates/admin-path.yaml`, `hosts/ansible/roles/k8s_control_plane/tasks/main.yml`, and the settings `admin_address` in `docs/runbooks/set-up-the-secrets-store.md`.
 - **Exit path:** unset `openbaoAdminAddress`, delete the three objects, and drop the general policy's selector. With BGP or another announcer that honours `Local`, the Service keeps working without its own policy.
 - Related records: D-0017, D-0036, D-0038, D-0058.

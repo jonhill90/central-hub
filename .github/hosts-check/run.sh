@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run the hosts checks (STD-0005). CI runs the same commands.
-# Usage: .github/hosts-check/run.sh [terraform|ansible|manifests|identity|scripts|backup|proxy|all]   (default: all)
+# Usage: .github/hosts-check/run.sh [terraform|ansible|manifests|identity|scripts|backup|proxy|all] [K/N]   (default: all)
+# K/N (backup, ansible and proxy only) runs one shard of the job: see the shard note below.
 # Needs: python3 with requirements.txt installed; tofu, tflint, kubeconform and helm on PATH, or
 # TOOLS=<dir> holding them (install-tools.sh builds them); for ansible and manifests, the
 # collections in hosts/ansible/requirements.yml (this script installs them when missing); for
@@ -15,6 +16,35 @@ tools=${TOOLS:-$here/.tools/bin}
 [ -d "$tools" ] && PATH="$tools:$PATH"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+
+# Shards (D-0019's CI speed note): `run.sh <job> K/N` runs every N-th test suite of the job, starting at the K-th, so the
+# job can be split over N runners. Every suite belongs to exactly one K by its position, so the N shards together run
+# each suite once. The steps that are not test suites (syntax check, lint, python checks) run in shard 1 only. With no
+# K/N everything runs, as before.
+shard_k=1 shard_n=1 suite_i=0 suite_rr=0 suite_ran=0
+if [[ -n ${2:-} ]]; then
+  [[ ${2} =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || { echo "run.sh: the shard is K/N, for example 2/3" >&2; exit 2; }
+  shard_k=${BASH_REMATCH[1]} shard_n=${BASH_REMATCH[2]}
+  (( shard_k <= shard_n )) || { echo "run.sh: shard $2: K is more than N" >&2; exit 2; }
+fi
+run_suite() {
+  suite_ran=$((suite_ran + 1))
+  # HOSTS_CHECK_LIST=1 prints the suites this shard would run, runs nothing (tests/test_run_shards.sh uses it).
+  if [[ -n ${HOSTS_CHECK_LIST:-} ]]; then echo "suite: $*"; else "$@"; fi
+}
+# suite <command>: spread over the shards in turn (the light suites).
+suite() {
+  suite_i=$((suite_i + 1)) suite_rr=$((suite_rr + 1))
+  if (( (suite_rr - 1) % shard_n + 1 == shard_k )); then run_suite "$@"; fi
+}
+# suite_in <shard> <command>: a heavy suite pinned to one shard (the shard number wraps when there are fewer shards), so
+# the few slow suites do not land together by chance of their position.
+suite_in() {
+  local pin=$1; shift
+  suite_i=$((suite_i + 1))
+  if (( (pin - 1) % shard_n + 1 == shard_k )); then run_suite "$@"; fi
+}
+shard_report() { echo "run.sh: shard $shard_k/$shard_n ran $suite_ran of $suite_i test suites"; }
 
 check_terraform() {
   # STD-0004 rules a script can see, with its own test cases.
@@ -59,6 +89,7 @@ check_terraform() {
 }
 
 collections() {
+  [[ -z ${HOSTS_CHECK_LIST:-} ]] || return 0
   [ -d hosts/ansible/collections/ansible_collections ] && return 0
   # Galaxy sometimes answers without its results list, and ansible-galaxy then keeps that broken
   # answer in its cache (seen in CI on 2026-11-08), so each try skips the cache and waits longer.
@@ -71,46 +102,97 @@ collections() {
   done
 }
 
-check_ansible() {
-  collections
+ansible_syntax_all() {
   local playbook
   for playbook in hosts/ansible/playbooks/*.yml; do
     (cd hosts/ansible && ansible-playbook --syntax-check -i localhost, "${playbook#hosts/ansible/}")
   done
+}
+ansible_lint_all() {
   (cd hosts/ansible && ansible-lint --project-dir . -c "$here/ansible-lint.yml" playbooks roles)
-  python3 "$here/check-deny-rules.py"
-  bash "$here/tests/test_box_apply_baseline.sh"
-  python3 -I "$here/check-loop-labels.py" hosts/ansible/roles/agent_box/tasks
-  bash "$here/tests/test_loop_labels.sh"
-  bash "$here/tests/test_check_realm_otp.sh"
-  bash "$here/tests/test_proxmox_sso.sh"
-  bash "$here/tests/test_proxmox_signin_check.sh"
-  bash "$here/tests/test_identity_external_secrets.sh"
-  bash "$here/tests/test_identity_db_move.sh"
-  bash "$here/tests/test_tailnet_stack_args.sh"
-  bash "$here/tests/test_tailnet_stack_args.sh" tailnet-policy
-  bash "$here/tests/test_tailnet_policy_log.sh"
-  bash "$here/tests/test_tailnet_policy_sections.sh"
-  bash "$here/tests/test_proxmox_host_args.sh"
-  bash "$here/tests/test_jellyfin_plugin_name.sh"
-  bash "$here/tests/test_sudoers_session_args.sh"
+}
+
+check_ansible() {
+  collections
+  suite ansible_syntax_all
+  suite ansible_lint_all
+  suite python3 "$here/check-deny-rules.py"
+  suite bash "$here/tests/test_box_apply_baseline.sh"
+  suite python3 -I "$here/check-loop-labels.py" hosts/ansible/roles/agent_box/tasks
+  suite bash "$here/tests/test_loop_labels.sh"
+  suite bash "$here/tests/test_node_ports.sh"
+  suite bash "$here/tests/test_restore_check_log.sh"
+  suite bash "$here/tests/test_check_realm_otp.sh"
+  suite bash "$here/tests/test_proxmox_sso.sh"
+  suite bash "$here/tests/test_proxmox_signin_check.sh"
+  suite bash "$here/tests/test_agent_access_rights.sh"
+  suite bash "$here/tests/test_iac_access_pools.sh"
+  suite bash "$here/tests/test_web_shot_modes.sh"
+  suite bash "$here/tests/test_lab_token.sh"
+  suite bash "$here/tests/test_opnsense_sso_secret.sh"
+  suite bash "$here/tests/test_sftp_key_carry.sh"
+  suite bash "$here/tests/test_prod_lab_root.sh"
+  suite bash "$here/tests/test_agent_browser.sh"
+  suite bash "$here/tests/test_argocd_signin_check.sh"
+  suite bash "$here/tests/test_grafana_signin_check.sh"
+  suite bash "$here/tests/test_proxmox_host_workflow.sh"
+  suite bash "$here/tests/test_inventory_wrapper.sh"
+  suite bash "$here/tests/test_inventory_wiring.sh"
+  suite bash "$here/tests/test_secrets_bundle_sealed.sh"
+  suite bash "$here/tests/test_identity_external_secrets.sh"
+  suite bash "$here/tests/test_identity_db_move.sh"
+  suite bash "$here/tests/test_tailnet_stack_args.sh"
+  suite bash "$here/tests/test_tailnet_stack_args.sh" tailnet-policy
+  suite bash "$here/tests/test_tailnet_policy_log.sh"
+  suite bash "$here/tests/test_tailnet_policy_sections.sh"
+  suite bash "$here/tests/test_tailnet_policy_ledger.sh"
+  suite bash "$here/tests/test_tailnet_stack_ledger.sh"
+  suite bash "$here/tests/test_proxmox_host_args.sh"
+  suite bash "$here/tests/test_opnsense_prod_args.sh"
+  suite bash "$here/tests/test_opnsense_guard_playbook.sh"
+  suite bash "$here/tests/test_c1_ansible.sh"
+  suite bash "$here/tests/test_kubelet_reservations.sh"
+  suite bash "$here/tests/test_node_probes.sh"
+  suite bash "$here/tests/test_rebuild_failure_lines.sh"
+  suite bash "$here/tests/test_observability_deletes.sh"
+  suite bash "$here/tests/test_signin_check_wrapper.sh"
+  suite bash "$here/tests/test_opnsense_cert_check.sh"
+  suite bash "$here/tests/test_jellyfin_plugin_name.sh"
+  suite bash "$here/tests/test_jellyfin_login_button.sh"
+  suite bash "$here/tests/test_client_json_check.sh"
+  suite bash "$here/tests/test_ensure_client_reason.sh"
+  suite bash "$here/tests/test_identity_admin_recover.sh"
+  suite bash "$here/tests/test_sudoers_session_args.sh"
   # A pipeline job's check run changes nothing (D-0041 rule 4): the playbooks the box's host jobs run.
-  python3 "$here/check-check-mode.py" . playbooks/proxmox-proxy.yml
-  bash "$here/tests/test_check_check_mode.sh"
-  python3 "$here/check-hook-allowlist.py" .
-  bash "$here/tests/test_runner_hook.sh"
-  bash "$here/tests/test_pr_merge_verdict.sh"
-  bash "$here/tests/test_pass_record.sh"
-  bash "$here/tests/test_pr_merge_sweep.sh"
-  bash "$here/tests/test_merge_checked.sh"
-  bash "$here/tests/test_lifeline_nmcli_read.sh"
-  bash "$here/tests/test_lifeline_cleanup.sh"
-  bash "$here/tests/test_box_apply_inventory_vars.sh"
-  bash "$here/tests/test_opnsense_lab_tenant.sh"
-  bash "$here/tests/test_desktop_configure_vars.sh"
-  bash "$here/tests/test_opnsense_app_access.sh"
-  bash "$here/tests/test_opnsense_backup_target.sh"
-  bash "$here/tests/test_opnsense_store_admin.sh"
+  suite python3 "$here/check-check-mode.py" . playbooks/proxmox-proxy.yml playbooks/proxmox-memory.yml playbooks/proxmox-connector.yml playbooks/proxmox-connector-route.yml playbooks/proxmox-ksm.yml playbooks/proxmox-ksm-off.yml playbooks/proxmox-restic-box.yml
+  suite bash "$here/tests/test_check_check_mode.sh"
+  suite python3 "$here/check-hook-allowlist.py" .
+  suite bash "$here/tests/test_runner_hook.sh"
+  suite bash "$here/tests/test_pr_merge_verdict.sh"
+  suite bash "$here/tests/test_pass_record.sh"
+  suite bash "$here/tests/test_pr_merge_sweep.sh"
+  suite bash "$here/tests/test_lead_time.sh"
+  suite bash "$here/tests/test_repo_create.sh"
+  suite bash "$here/tests/test_checkpoint_note.sh"
+  suite bash "$here/tests/test_checkpoint_scan.sh"
+  suite bash "$here/tests/test_pickup_note.sh"
+  suite bash "$here/tests/test_pickup_scan.sh"
+  suite bash "$here/tests/test_hub_fire.sh"
+  suite bash "$here/tests/test_merge_checked.sh"
+  suite bash "$here/tests/test_lifeline_nmcli_read.sh"
+  suite bash "$here/tests/test_lifeline_cleanup.sh"
+  suite bash "$here/tests/test_box_apply_inventory_vars.sh"
+  suite bash "$here/tests/test_prod_files_state_age.sh"
+  suite bash "$here/tests/test_prod_files_lab_ca.sh"
+  suite bash "$here/tests/test_opnsense_lab_tenant.sh"
+  suite bash "$here/tests/test_desktop_configure_vars.sh"
+  suite bash "$here/tests/test_opnsense_app_access.sh"
+  suite bash "$here/tests/test_opnsense_client_derive.sh"
+  suite bash "$here/tests/test_opnsense_backup_target.sh"
+  suite bash "$here/tests/test_opnsense_store_admin.sh"
+  suite bash "$here/tests/test_opnsense_proxmox_web.sh"
+  suite bash "$here/tests/test_opnsense_sso.sh"
+  suite bash "$here/tests/test_opnsense_sso_derive.sh"
 }
 
 check_manifests() {
@@ -156,6 +238,50 @@ check_manifests() {
     helm template "$(basename "$chart")" "$chart" --namespace "$(basename "$chart")" --set zone=example.com --set address=192.0.2.10 \
       > "$work/rendered/app-$(basename "$(dirname "$(dirname "$chart")")")-$(basename "$chart").yaml"
   done
+  # central-hub-app: sign-in guard. The live values have sign-in on; every off case below sets it off explicitly. oidc without
+  # secretsConfirmed must fail to render (a pod that starts
+  # with sign-in on and no Secrets answers 503 to everyone while Argo CD shows Healthy); oidc with it confirmed renders
+  # the env and the optional Secret volume.
+  local app=hosts/kubernetes/home/c1/apps/central-hub-app
+  local off=(--set auth.mode=off --set auth.secretsConfirmed=false)
+  helm template central-hub-app "$app" --namespace central-hub-app "${off[@]}" | grep -q 'name: HUB_AUTH, value: "off"' ||
+    { echo "central-hub-app: sign-in should render off when asked to" >&2; return 1; }
+  helm template central-hub-app "$app" --namespace central-hub-app | grep -q 'name: HUB_AUTH, value: "oidc"' ||
+    { echo "central-hub-app: the live values should have sign-in on" >&2; return 1; }
+  if helm template central-hub-app "$app" --namespace central-hub-app --set auth.mode=oidc --set auth.secretsConfirmed=false > /dev/null 2>&1; then
+    echo "central-hub-app: auth.mode=oidc without auth.secretsConfirmed should not render" >&2; return 1
+  fi
+  # A quoted "true" is a string, and any mode but exactly off or oidc is refused (a typo like "OIDC" or "on" must not render).
+  if helm template central-hub-app "$app" --namespace central-hub-app --set auth.mode=oidc --set-string auth.secretsConfirmed=true > /dev/null 2>&1; then
+    echo "central-hub-app: a quoted auth.secretsConfirmed string should not pass the guard" >&2; return 1
+  fi
+  local badmode
+  for badmode in OIDC on true ""; do
+    if helm template central-hub-app "$app" --namespace central-hub-app --set-string auth.mode="$badmode" > /dev/null 2>&1; then
+      echo "central-hub-app: auth.mode '$badmode' should not render" >&2; return 1
+    fi
+  done
+  helm template central-hub-app "$app" --namespace central-hub-app --set auth.mode=oidc --set auth.secretsConfirmed=true \
+    > "$work/rendered/app-central-hub-app-oidc.yaml"
+  grep -q 'name: central-hub-app-oidc' "$work/rendered/app-central-hub-app-oidc.yaml" && grep -q 'name: HUB_OIDC_DIR' "$work/rendered/app-central-hub-app-oidc.yaml" ||
+    { echo "central-hub-app: oidc render lacks the Secret volume or env" >&2; return 1; }
+  # The feed (notebook sync and the c1/hub-feed ExternalSecret) is private data, so it renders only with sign-in on, and the
+  # app container never mounts the notebook token.
+  if helm template central-hub-app "$app" --namespace central-hub-app "${off[@]}" | grep -q -e 'notebook-sync' -e 'central-hub-app-feed' -e HUB_NOTEBOOK_DIR; then
+    echo "central-hub-app: the feed must not render while sign-in is off" >&2; return 1
+  fi
+  local on="$work/rendered/app-central-hub-app-oidc.yaml"
+  grep -q 'name: notebook-sync' "$on" && grep -q 'name: central-hub-app-feed-token$' "$on" && grep -q 'name: central-hub-app-feed-app$' "$on" && grep -q 'name: HUB_NOTEBOOK_DIR' "$on" ||
+    { echo "central-hub-app: the oidc render lacks the notebook sync, the two feed ExternalSecrets or HUB_NOTEBOOK_DIR" >&2; return 1; }
+  if ! grep -q 'feed-app' "$on" || python3 - "$on" <<'PY'
+import sys, yaml
+d = [x for x in yaml.safe_load_all(open(sys.argv[1])) if x and x.get("kind") == "Deployment"][0]
+app = next(c for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "app")
+sys.exit(0 if any(m["name"] == "feed-token" for m in app["volumeMounts"]) else 1)
+PY
+  then
+    echo "central-hub-app: the app container must mount only the snapshot, never the notebook token" >&2; return 1
+  fi
   # The secret-store app with OpenBao in the cluster turned on (dev first, D-0058), so its `openbao`
   # store and test ExternalSecret are schema-checked too.
   helm template secret-store hosts/kubernetes/home/c1/apps/secret-store --namespace external-secrets \
@@ -172,16 +298,16 @@ check_manifests() {
   helm template monitoring-extras hosts/kubernetes/home/c1/apps/monitoring-extras --namespace monitoring \
     --set openbao.inCluster=true > "$work/rendered/app-c1-monitoring-extras-openbao.yaml"
   # The dev-only measurement of the box's path through the Gateway (MEASURE-1) turned on: the root's
-  # switches and the four charts it changes, so its routes, listener and policy are schema-checked too.
+  # switch and the chart it changes, so its routes and policy are schema-checked too.
   helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
     --set openbaoInCluster=true --set openbaoSealNode=node-1 --set openbaoBoxCidr=192.0.2.30/32 --set openbaoMeasure=true \
     > "$work/rendered/root-c1-openbao-measure.yaml"
   helm template openbao-measure hosts/kubernetes/home/c1/apps/openbao-measure --namespace openbao \
     --set zone=example.com --set measure=true > "$work/rendered/app-c1-openbao-measure-on.yaml"
-  helm template gateway hosts/kubernetes/home/c1/apps/gateway --namespace gateway \
-    --set zone=example.com --set address=192.0.2.10 --set openbaoMeasure=true > "$work/rendered/app-c1-gateway-measure.yaml"
-  helm template openbao-store hosts/kubernetes/home/c1/apps/openbao-store --namespace openbao \
-    --set zone=example.com --set sealNode=node-1 --set measure=true > "$work/rendered/app-c1-openbao-store-measure.yaml"
+  if grep -qE '^kind: (ListenerSet|TLSRoute)$' "$work/rendered/app-c1-openbao-measure-on.yaml"; then
+    echo "manifests: the measurement renders a ListenerSet or TLSRoute; its passthrough path b is gone" >&2
+    return 1
+  fi
   # With openbaoMeasure unset, the root renders exactly as with it false, with and without OpenBao in
   # the cluster, and passes no measure switch to any app: prod's root is as before (MEASURE-1).
   local set unset
@@ -199,30 +325,24 @@ check_manifests() {
       return 1
     fi
   done
-  # The agent box's path to the store through the Gateway (openbaoStoreHost; apps/openbao-store,
-  # box-path.yaml): the root with it set and the two charts it changes, so the ListenerSet, TLSRoute
-  # and CiliumNetworkPolicy are schema-checked. Unset, nothing of it renders and the root passes no
-  # store name to any app; set, the store's certificate names the host and the Gateway lets
-  # namespace openbao attach a listener.
+  # The store's name (openbaoStoreHost): the root with it set and the chart. Set, the store's certificate
+  # names it, so the box checks the store by that name on the admin path; nothing else renders for it, since
+  # the box's passthrough path through Gateway apps is gone (no ListenerSet, TLSRoute or allowedListeners).
+  # Unset, the root passes no store name to any app.
   helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
     --set openbaoInCluster=true --set openbaoSealNode=node-1 --set openbaoStoreHost=bao.example.com \
-    > "$work/rendered/root-c1-openbao-box-path.yaml"
+    > "$work/rendered/root-c1-openbao-store-host.yaml"
   helm template openbao-store hosts/kubernetes/home/c1/apps/openbao-store --namespace openbao \
-    --set zone=example.com --set sealNode=node-1 --set boxHost=bao.example.com > "$work/rendered/app-c1-openbao-store-box-path.yaml"
-  helm template gateway hosts/kubernetes/home/c1/apps/gateway --namespace gateway \
-    --set zone=example.com --set address=192.0.2.10 --set openbaoBoxHost=bao.example.com > "$work/rendered/app-c1-gateway-box-path.yaml"
-  local box_kinds
-  box_kinds=$(grep -E '^kind: (ListenerSet|TLSRoute|CiliumNetworkPolicy)$' "$work/rendered/app-c1-openbao-store-box-path.yaml" | sort | tr '\n' ' ')
-  if [ "$box_kinds" != "kind: CiliumNetworkPolicy kind: ListenerSet kind: TLSRoute " ] ||
-    ! grep -q -- '- bao.example.com$' "$work/rendered/app-c1-openbao-store-box-path.yaml" ||
-    ! grep -q 'allowedListeners:' "$work/rendered/app-c1-gateway-box-path.yaml"; then
-    echo "manifests: with a box host, expected the ListenerSet, TLSRoute and CiliumNetworkPolicy, the host on the certificate and the Gateway's allowedListeners; got [$box_kinds]" >&2
+    --set sealNode=node-1 --set boxHost=bao.example.com > "$work/rendered/app-c1-openbao-store-host.yaml"
+  if ! grep -q -- '- bao.example.com$' "$work/rendered/app-c1-openbao-store-host.yaml" ||
+    grep -qE '^kind: (ListenerSet|TLSRoute|CiliumNetworkPolicy)$' "$work/rendered/app-c1-openbao-store-host.yaml" ||
+    grep -q 'allowedListeners:' "$work/rendered/root-c1-openbao-store-host.yaml" "$work/rendered/app-c1-gateway.yaml"; then
+    echo "manifests: with a store name, expected the name on the certificate and no ListenerSet, TLSRoute, CiliumNetworkPolicy or allowedListeners" >&2
     return 1
   fi
-  if grep -qE 'openbao-box|bao.example.com' "$work/rendered/app-c1-openbao-store.yaml" "$work/rendered/app-c1-openbao-store-seal.yaml" ||
-    grep -q 'allowedListeners:' "$work/rendered/app-c1-gateway.yaml" ||
+  if grep -q 'bao.example.com' "$work/rendered/app-c1-openbao-store.yaml" "$work/rendered/app-c1-openbao-store-seal.yaml" ||
     grep -Eq -- '- name: "?(boxHost|openbaoBoxHost)"?$' "$work/rendered/root-c1-openbao.yaml"; then
-    echo "manifests: with no box host, the box path, its certificate name, allowedListeners or a box host parameter rendered" >&2
+    echo "manifests: with no store name, its certificate name or a store name parameter rendered" >&2
     return 1
   fi
   # Ansible passes the store's name to the root only when it is set (cases.txt, store-host case).
@@ -231,8 +351,9 @@ check_manifests() {
     echo "manifests: k8s_gitops should pass openbaoStoreHost only when k8s_gitops_source_openbao_store_host is set" >&2
     return 1
   fi
-  if [ "$(grep -cE -- '- name: "?(boxHost|openbaoBoxHost)"?$' "$work/rendered/root-c1-openbao-box-path.yaml")" != 2 ]; then
-    echo "manifests: the root with openbaoStoreHost set should pass boxHost to openbao-store and openbaoBoxHost to gateway" >&2
+  if [ "$(grep -cE -- '- name: "?boxHost"?$' "$work/rendered/root-c1-openbao-store-host.yaml")" != 1 ] ||
+    grep -Eq -- '- name: "?openbaoBoxHost"?$' "$work/rendered/root-c1-openbao-store-host.yaml"; then
+    echo "manifests: the root with openbaoStoreHost set should pass boxHost to openbao-store only" >&2
     return 1
   fi
   # The store's admin address (openbaoAdminAddress; apps/openbao-store, admin-path.yaml; D-0062): the root
@@ -256,7 +377,7 @@ check_manifests() {
     echo "manifests: with an admin address, expected the Service (its address, Local, the label), the policy on node-1 and the box's /32; got [$admin_kinds]" >&2
     return 1
   fi
-  if grep -q 'openbao-admin' "$work/rendered/app-c1-openbao-store-seal.yaml" "$work/rendered/app-c1-openbao-store-box-path.yaml" ||
+  if grep -q 'openbao-admin' "$work/rendered/app-c1-openbao-store-seal.yaml" "$work/rendered/app-c1-openbao-store-host.yaml" ||
     grep -Eq -- '- name: "?(adminAddress|openbaoAdminAddress)"?$' "$work/rendered/root-c1-openbao.yaml" ||
     grep -q 'openbaoAdminAddress' "$work/rendered/gitops-source-argocd-openbao.yaml"; then
     echo "manifests: with no admin address, the admin path or an admin address parameter rendered" >&2
@@ -268,6 +389,36 @@ check_manifests() {
     echo "manifests: the admin address should pass from Ansible to the root and to openbao-store, and the project allow its L2 policy" >&2
     return 1
   fi
+  # The store's names on Gateway apps (openbaoRoute; apps/openbao-store, route.yaml): set, two HTTPRoutes on
+  # https-short and http-short for openbao.<zone> and vault.<zone>, a BackendTLSPolicy against the CA ConfigMap
+  # and a CiliumNetworkPolicy for Cilium's ingress identity on 8200; unset, none of it renders. The root passes
+  # the route switch and the zone to openbao-store only with openbaoRoute true.
+  helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
+    --set openbaoInCluster=true --set openbaoSealNode=node-1 --set openbaoRoute=true \
+    > "$work/rendered/root-c1-openbao-route.yaml"
+  helm template openbao-store hosts/kubernetes/home/c1/apps/openbao-store --namespace openbao \
+    --set sealNode=node-1 --set route=true --set zone=example.com \
+    > "$work/rendered/app-c1-openbao-store-route.yaml"
+  local route=$work/rendered/app-c1-openbao-store-route.yaml route_kinds
+  route_kinds=$(grep -E '^kind: (HTTPRoute|BackendTLSPolicy|CiliumNetworkPolicy)$' "$route" | sort | tr '\n' ' ')
+  if [ "$route_kinds" != "kind: BackendTLSPolicy kind: CiliumNetworkPolicy kind: HTTPRoute kind: HTTPRoute " ] ||
+    ! grep -q -- '- openbao.example.com$' "$route" || ! grep -q -- '- vault.example.com$' "$route" ||
+    ! grep -q 'sectionName: https-short' "$route" || ! grep -q 'sectionName: http-short' "$route" ||
+    ! grep -q 'name: openbao-ca-bundle' "$route" || ! grep -q 'fromEntities: \[ingress\]' "$route"; then
+    echo "manifests: with route on, expected two routes, a backend TLS policy and an ingress policy for openbao.example.com and vault.example.com; got [$route_kinds]" >&2
+    return 1
+  fi
+  if grep -qE '^kind: (HTTPRoute|BackendTLSPolicy)$' "$work/rendered/app-c1-openbao-store-seal.yaml" ||
+    ! grep -Eq -- '- name: "?route"?$' "$work/rendered/root-c1-openbao-route.yaml" ||
+    grep -Eq -- '- name: "?route"?$' "$work/rendered/root-c1-openbao-store-host.yaml"; then
+    echo "manifests: the openbao-store route should render only with openbaoRoute true" >&2
+    return 1
+  fi
+  if helm template openbao-store hosts/kubernetes/home/c1/apps/openbao-store --namespace openbao \
+    --set sealNode=node-1 --set route=true >/dev/null 2>&1; then
+    echo "manifests: openbao-store rendered its route without a zone" >&2
+    return 1
+  fi
   if helm template openbao-store hosts/kubernetes/home/c1/apps/openbao-store --namespace openbao \
     --set sealNode=node-1 --set adminAddress=192.0.2.40 >/dev/null 2>&1; then
     echo "manifests: openbao-store rendered an admin path without the box's /32" >&2
@@ -277,17 +428,29 @@ check_manifests() {
     echo "manifests: role k8s_control_plane's L2 policy no longer leaves out Services labelled central-hub/l2-policy" >&2
     return 1
   fi
-  # A cluster without ClusterIssuer lab-ca and with names that are not its own (dev: labCaIssuer and loginProbe
-  # false, from k8s_gitops_source_lab_ca_issuer and _login_probe): the root passes jellyfin
-  # sso.labRoot.certificate false and makes no login-probe, and jellyfin then makes no Certificate on lab-ca. c1,
-  # which leaves both true, renders neither change, and Ansible passes them only when false (cases.txt).
+  # A cluster without ClusterIssuer lab-ca and with names that are not its own (dev: labCaIssuer, loginProbe
+  # and jellyfinSetup false and panelCheckSuspended true, from k8s_gitops_source_lab_ca_issuer, _login_probe and _jellyfin_setup): the root passes
+  # jellyfin sso.labRoot.certificate and setup.enabled false and makes no login-probe, and jellyfin then makes no Certificate on lab-ca, and a setup CronJob that is suspended, with its admin Secret objects still rendered (the Application does not prune, so a CronJob an earlier render made would keep failing; c1 renders it with suspend false). c1, which leaves all three true, renders none of these changes, and Ansible passes them only when false (cases.txt).
   helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
-    --set labCaIssuer=false --set loginProbe=false > "$work/rendered/root-c1-dev-no-lab-ca.yaml"
+    --set labCaIssuer=false --set loginProbe=false --set jellyfinSetup=false --set hubFeed=false --set panelCheckSuspended=true > "$work/rendered/root-c1-dev-no-lab-ca.yaml"
+  helm template monitoring-extras hosts/kubernetes/home/c1/apps/monitoring-extras --namespace monitoring \
+    --set panelCheck.suspend=true > "$work/rendered/app-c1-monitoring-extras-dev-suspended.yaml"
   helm template jellyfin hosts/kubernetes/home/c1/apps/jellyfin --namespace media --set zone=example.com \
-    --set sso.labRoot.certificate=false > "$work/rendered/app-c1-jellyfin-no-lab-ca.yaml"
+    --set sso.labRoot.certificate=false --set setup.enabled=false > "$work/rendered/app-c1-jellyfin-no-lab-ca.yaml"
   if ! grep -q 'name: "sso.labRoot.certificate"' "$work/rendered/root-c1-dev-no-lab-ca.yaml" ||
     grep -q 'name: login-probe$' "$work/rendered/root-c1-dev-no-lab-ca.yaml" ||
     grep -q 'kind: Certificate' "$work/rendered/app-c1-jellyfin-no-lab-ca.yaml" ||
+    ! grep -q 'name: "setup.enabled"' "$work/rendered/root-c1-dev-no-lab-ca.yaml" ||
+    ! grep -q 'name: "panelCheck.suspend"' "$work/rendered/root-c1-dev-no-lab-ca.yaml" ||
+    grep -q 'panelCheck.suspend' "$work/rendered/root-c1.yaml" ||
+    ! grep -qE '^  suspend: true$' "$work/rendered/app-c1-monitoring-extras-dev-suspended.yaml" ||
+    ! grep -qE '^  suspend: false$' "$work/rendered/app-c1-monitoring-extras.yaml" ||
+    ! grep -q 'kind: ExternalSecret' "$work/rendered/app-c1-jellyfin-no-lab-ca.yaml" ||
+    ! grep -q 'kind: CronJob' "$work/rendered/app-c1-jellyfin-no-lab-ca.yaml" ||
+    ! grep -qE '^  suspend: true$' "$work/rendered/app-c1-jellyfin-no-lab-ca.yaml" ||
+    ! grep -qE '^  suspend: false$' "$work/rendered/app-c1-jellyfin.yaml" ||
+    grep -q 'setup.enabled' "$work/rendered/root-c1.yaml" ||
+    ! grep -q 'kind: CronJob' "$work/rendered/app-c1-jellyfin.yaml" ||
     grep -q 'sso.labRoot.certificate' "$work/rendered/root-c1.yaml" ||
     ! grep -q 'name: login-probe$' "$work/rendered/root-c1.yaml" ||
     ! grep -q 'kind: Certificate' "$work/rendered/app-c1-jellyfin.yaml"; then
@@ -296,8 +459,14 @@ check_manifests() {
   fi
   if ! grep -q 'name: labCaIssuer' "$work/rendered/gitops-source-argocd-dev.yaml" ||
     ! grep -q 'name: loginProbe' "$work/rendered/gitops-source-argocd-dev.yaml" ||
-    grep -qE 'labCaIssuer|loginProbe' "$work/rendered/gitops-source-argocd.yaml"; then
-    echo "manifests: k8s_gitops should pass labCaIssuer and loginProbe only when they are false" >&2
+    ! grep -q 'name: jellyfinSetup' "$work/rendered/gitops-source-argocd-dev.yaml" ||
+    ! grep -q 'name: hubFeed' "$work/rendered/gitops-source-argocd-dev.yaml" ||
+    ! grep -q 'name: "feed.enabled"' "$work/rendered/root-c1-dev-no-lab-ca.yaml" ||
+    grep -q 'feed.enabled' "$work/rendered/root-c1.yaml" ||
+    ! grep -q 'name: panelCheckSuspended' "$work/rendered/gitops-source-argocd-dev.yaml" ||
+    ! grep -A1 'name: targetRevision' "$work/rendered/gitops-source-argocd-dev.yaml" | grep -q '0123456789abcdef0123456789abcdef01234567' ||
+    grep -qE 'labCaIssuer|loginProbe|jellyfinSetup|hubFeed|panelCheckSuspended|name: targetRevision' "$work/rendered/gitops-source-argocd.yaml"; then
+    echo "manifests: k8s_gitops should pass labCaIssuer, loginProbe, jellyfinSetup and hubFeed only when they are false, and panelCheckSuspended only when true" >&2
     return 1
   fi
   # The apps' secrets read from OpenBao (appSecretsStore openbao, D-0058 rule 8): the root with it on,
@@ -319,6 +488,42 @@ check_manifests() {
     echo "manifests: with store openbao, expected 6 remoteRef keys under c1/, found $keys" >&2
     return 1
   fi
+  # Jellyfin's admin password (plan step 8a): with adminSecret.store openbao an ExternalSecret reads c1/jellyfin-admin key password through
+  # store openbao and the in-cluster generator is still rendered (the Application does not prune); with it unset the generator and its
+  # CreatedOnce ExternalSecret are all there is. The root passes the store from appSecretsStore.
+  helm template jellyfin hosts/kubernetes/home/c1/apps/jellyfin --namespace media --set zone=example.com \
+    --set adminSecret.store=openbao > "$work/rendered/app-c1-jellyfin-admin-openbao.yaml"
+  helm template jellyfin hosts/kubernetes/home/c1/apps/jellyfin --namespace media --set zone=example.com \
+    > "$work/rendered/app-c1-jellyfin-admin-generator.yaml"
+  if ! grep -q 'remoteRef: {key: c1/jellyfin-admin, property: password}' "$work/rendered/app-c1-jellyfin-admin-openbao.yaml" ||
+    grep -q 'refreshPolicy: CreatedOnce' "$work/rendered/app-c1-jellyfin-admin-openbao.yaml" ||
+    ! grep -q 'kind: Password' "$work/rendered/app-c1-jellyfin-admin-openbao.yaml" ||
+    grep -q 'remoteRef: {key: c1/jellyfin-admin' "$work/rendered/app-c1-jellyfin-admin-generator.yaml" ||
+    ! grep -q 'refreshPolicy: CreatedOnce' "$work/rendered/app-c1-jellyfin-admin-generator.yaml"; then
+    echo "manifests: jellyfin's admin Secret should read c1/jellyfin-admin with store openbao (generator still rendered), and be the generator's otherwise" >&2
+    return 1
+  fi
+  helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
+    --set openbaoInCluster=true --set openbaoSealNode=node-1 --set appSecretsStore=openbao > "$work/rendered/root-c1-jellyfin-store.yaml"
+  if ! grep -A40 '^  name: jellyfin$' "$work/rendered/root-c1-jellyfin-store.yaml" | grep -q 'adminSecret.store'; then
+    echo "manifests: the root should pass adminSecret.store to jellyfin when appSecretsStore is set" >&2
+    return 1
+  fi
+  # Grafana's admin account (plan step 8a): with appSecretsStore openbao the root passes grafana.admin.existingSecret, userKey and passwordKey
+  # to kube-prometheus-stack and grafanaAdmin.store to monitoring-extras, whose ExternalSecret grafana-admin then reads c1/grafana-admin;
+  # a root with no store passes none of them and the chart renders no such ExternalSecret.
+  helm template monitoring-extras hosts/kubernetes/home/c1/apps/monitoring-extras --namespace monitoring \
+    --set grafanaAdmin.store=openbao > "$work/rendered/app-c1-monitoring-extras-grafana-admin.yaml"
+  if [ "$(grep -c 'grafana.admin.existingSecret' "$work/rendered/root-c1-jellyfin-store.yaml")" != 1 ] ||
+    ! grep -q 'grafana.admin.passwordKey' "$work/rendered/root-c1-jellyfin-store.yaml" ||
+    ! grep -q 'grafanaAdmin.store' "$work/rendered/root-c1-jellyfin-store.yaml" ||
+    grep -q 'grafana.admin.existingSecret' "$work/rendered/root-c1-openbao.yaml" ||
+    [ "$(grep -c 'remoteRef: {key: c1/grafana-admin' "$work/rendered/app-c1-monitoring-extras-grafana-admin.yaml")" != 2 ]; then
+    echo "manifests: with appSecretsStore openbao the root should pass grafana.admin.* and grafanaAdmin.store, and monitoring-extras should read c1/grafana-admin; without it none of that" >&2
+    return 1
+  fi
+  # The keys those charts read, the names dev's secret-source file holds and the runbook's list agree.
+  bash "$here/tests/test_app_secrets_contract.sh"
   if helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
     --set appSecretsStore=openbao >/dev/null 2>&1; then
     echo "manifests: the root rendered appSecretsStore openbao without openbaoInCluster" >&2
@@ -365,64 +570,98 @@ check_identity() {
     -e dest="$work/identity/realm.yaml" \
     -e '{"k8s_identity_owner_email":"owner@example.com","k8s_identity_extra_users":[{"username":"viewer.one","groups":["lab-viewers"]}],"k8s_identity_proxmox_hosts":["pve.example.com"],"k8s_identity_openbao_hosts":["bao.example.com"],"k8s_identity_opnsense_hosts":["fw.example.com"]}' \
     -e k8s_identity_theme_dir="$here/identity/theme/lab" >/dev/null)
+  bash "$here/tests/test_user_json.sh"
   bash "$here/identity/test_realm.sh" "$work/identity/realm.yaml" "$here/identity/theme/lab"
 }
 
 check_backup() {
   # The c1 backup and restore-test scripts end to end, against a real etcd and restic repository, and
   # the agent box's off-box OPNsense copy against a local restic repository.
-  bash "$here/tests/test_backup.sh"
-  bash "$here/tests/test_backup_azure_cert.sh"
-  bash "$here/tests/test_backup_metrics.sh"
-  bash "$here/tests/test_backup_repo_init.sh"
-  bash "$here/tests/test_opnsense_offbox.sh"
-  bash "$here/tests/test_opnsense_escrow.sh"
-  bash "$here/tests/test_secrets_bundle_offbox.sh"
-  bash "$here/tests/test_secrets_store_offbox.sh"
-  bash "$here/tests/test_secrets_store_restore.sh"
-  bash "$here/tests/test_secrets_store_snapshots.sh"
-  bash "$here/tests/test_secrets_store_kv.sh"
-  bash "$here/tests/test_secrets_store_kv_openbao.sh"
-  bash "$here/tests/test_secrets_store_wrapper.sh"
-  bash "$here/tests/test_openbao_prod.sh"
-  bash "$here/tests/test_rebuild_prod.sh"
-  bash "$here/tests/test_openbao_handover.sh"
-  bash "$here/tests/test_opnsense_backup_user_cleanup.sh"
-  bash "$here/tests/test_opnsense_backup_keyfile.sh"
-  bash "$here/tests/test_identity_signin.sh"
-  bash "$here/tests/test_jellyfin_signin_check.sh"
-  bash "$here/tests/test_rebuild_dev_stages.sh"
-  bash "$here/tests/test_rebuild_preflight.sh"
-  bash "$here/tests/test_agent_access_desktop.sh"
-  bash "$here/tests/test_rebuild_short_log.sh"
-  bash "$here/tests/test_rebuild_l2_report.sh"
-  bash "$here/tests/test_rebuild_box_inventory.sh"
-  bash "$here/tests/test_rebuild_log_pick.sh"
-  bash "$here/tests/test_rebuild_diag_vms.sh"
-  bash "$here/tests/test_opnsense_test.sh"
-  bash "$here/tests/test_lab_test.sh"
-  bash "$here/tests/test_notebook_runner.sh"
+  suite_in 1 bash "$here/tests/test_backup.sh"
+  suite bash "$here/tests/test_ios_trust_profile.sh"
+  suite_in 2 bash "$here/tests/test_restore_pv.sh"
+  suite bash "$here/tests/test_restore_hold.sh"
+  suite bash "$here/tests/test_restore_skip_env.sh"
+  suite bash "$here/tests/test_backup_azure_cert.sh"
+  suite bash "$here/tests/test_backup_metrics.sh"
+  suite bash "$here/tests/test_backup_repo_init.sh"
+  suite bash "$here/tests/test_opnsense_offbox.sh"
+  suite bash "$here/tests/test_opnsense_escrow.sh"
+  suite bash "$here/tests/test_secrets_bundle_offbox.sh"
+  suite bash "$here/tests/test_secrets_store_offbox.sh"
+  suite bash "$here/tests/test_secrets_store_restore.sh"
+  suite bash "$here/tests/test_secrets_store_snapshots.sh"
+  suite bash "$here/tests/test_dev_secrets_teardown.sh"
+  suite bash "$here/tests/test_dev_worker_address.sh"
+  suite bash "$here/tests/test_box_prove.sh"
+  suite bash "$here/tests/test_offbox_manifest.sh"
+  suite bash "$here/tests/test_host_escrow.sh"
+  suite bash "$here/tests/test_proxmox_firewall_box_rule.sh"
+  suite bash "$here/tests/test_proxmox_restic_reader.sh"
+  suite bash "$here/tests/test_secrets_store_kv.sh"
+  suite bash "$here/tests/test_secrets_store_kv_openbao.sh"
+  suite bash "$here/tests/test_secrets_store_wrapper.sh"
+  suite bash "$here/tests/test_secrets_store_owner.sh"
+  suite bash "$here/tests/test_secrets_store_ssh.sh"
+  suite bash "$here/tests/test_ssh_ca_trust.sh"
+  suite bash "$here/tests/test_openbao_prod.sh"
+  suite bash "$here/tests/test_rebuild_prod.sh"
+  suite bash "$here/tests/test_wait_apps.sh"
+  suite bash "$here/tests/test_rebuild_certs_order.sh"
+  suite bash "$here/tests/test_rebuild_cronjob_jobs.sh"
+  suite bash "$here/tests/test_rebuild_argocd_signin.sh"
+  suite bash "$here/tests/test_prod_root_vars.sh"
+  suite bash "$here/tests/test_root_gateway_prune.sh"
+  suite bash "$here/tests/test_openbao_handover.sh"
+  suite bash "$here/tests/test_openbao_refresh.sh"
+  suite bash "$here/tests/test_openbao_measure.sh"
+  suite bash "$here/tests/test_opnsense_backup_user_cleanup.sh"
+  suite bash "$here/tests/test_opnsense_backup_keyfile.sh"
+  suite bash "$here/tests/test_identity_signin.sh"
+  suite bash "$here/tests/test_jellyfin_signin_check.sh"
+  suite bash "$here/tests/test_rebuild_dev_stages.sh"
+  suite bash "$here/tests/test_rebuild_panels.sh"
+  suite bash "$here/tests/test_rebuild_app_secrets.sh"
+  suite bash "$here/tests/test_rebuild_preflight.sh"
+  suite bash "$here/tests/test_agent_access_desktop.sh"
+  suite bash "$here/tests/test_rebuild_short_log.sh"
+  suite bash "$here/tests/test_rebuild_l2_report.sh"
+  suite bash "$here/tests/test_rebuild_box_inventory.sh"
+  suite bash "$here/tests/test_rebuild_log_pick.sh"
+  suite bash "$here/tests/test_rebuild_pin.sh"
+  suite bash "$here/tests/test_rebuild_auto.sh"
+  suite bash "$here/tests/test_rebuild_diag_vms.sh"
+  suite bash "$here/tests/test_opnsense_test.sh"
+  suite_in 3 bash "$here/tests/test_lab_test.sh"
+  suite bash "$here/tests/test_notebook_runner.sh"
 }
 
 check_proxy() {
   # Role proxmox_proxy against a stand-in Proxmox host in a container: the install beside nginx, the move from
   # nginx, its rollbacks, a run killed part-way, an open console across a graceful reload, a host with no nginx.
-  bash "$here/tests/test_proxy.sh"
+  suite_in 1 bash "$here/tests/test_proxy.sh"
   # The Proxmox host as c1's restic target on the same stand-in: a real sftp backup, restore and read-only reader.
-  bash "$here/tests/test_backup_sftp.sh"
+  suite_in 2 bash "$here/tests/test_backup_sftp.sh"
+  # The agent box's own backup user on the same stand-in: a real restic backup and restore through its key, and every refusal.
+  suite_in 2 bash "$here/tests/test_restic_box.sh"
   # The Proxmox host job end to end on the same stand-in (key line, check, refusal, apply), and the lifeline's
   # per-user entry loaded by nft.
   collections
-  bash "$here/tests/test_proxmox_host_job.sh"
-  bash "$here/tests/test_lifeline_uid.sh"
+  suite_in 3 bash "$here/tests/test_proxmox_host_job.sh"
+  suite_in 3 bash "$here/tests/test_lifeline_uid.sh"
 }
 
 check_scripts() {
   # Warnings and errors fail; style notes do not (an agent pick, STD-0005).
   git ls-files -z -- '*.sh' | xargs -0 shellcheck --severity=warning
   echo "scripts: ShellCheck passed on $(git ls-files -- '*.sh' | wc -l) scripts"
+  bash "$here/tests/test_run_shards.sh"
   bash "$here/tests/test_c1_read.sh"
   bash "$here/tests/test_box_apply.sh"
+  bash "$here/tests/test_box_user_check_group.sh"
+  bash "$here/tests/test_proxmox_memory_report.sh"
+  bash "$here/tests/test_proxmox_ksm_job.sh"
+  bash "$here/tests/test_desktop_allow_ksm.sh"
   bash "$here/tests/test_narrow_agent_access.sh"
   bash "$here/tests/test_desktop_trust_check.sh"
   actionlint -shellcheck="$(command -v shellcheck)"
@@ -444,5 +683,10 @@ case "${1:-all}" in
   proxy) check_proxy ;;
   plugin-pin) check_plugin_pin ;;
   all) check_terraform; check_ansible; check_manifests; check_identity; check_scripts; check_backup; check_proxy ;;
-  *) echo "usage: $0 [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|all] [K/N]" >&2; exit 2 ;;
 esac
+if (( shard_n > 1 )); then
+  shard_report
+  # A shard that ran nothing means the job has fewer suites than shards: the split is wrong, not green.
+  (( suite_ran > 0 )) || { echo "run.sh: shard $shard_k/$shard_n ran no suite" >&2; exit 1; }
+fi

@@ -51,6 +51,16 @@ argument_specs:
           it in, and the node env file gets RESTIC_REPOSITORY=sftp:<alias>:/<repo>. Not with k8s_backup_azure_identity.
       k8s_backup_sftp_address: {type: str, default: "", description: "The host's address on VNet mgmt; the playbook passes proxmox_host_mgmt_address. Private."}
       k8s_backup_sftp_host_key: {type: str, default: "", description: "The host's ssh-ed25519 public key; the playbook reads it from the host."}
+      k8s_backup_sftp_seed_dir:
+        type: str
+        default: ""
+        description: >-
+          A folder holding <node>.key and <node>.pub carried off each node before a teardown; a rebuilt node gets its old key back instead of making a new one.
+      k8s_backup_sftp_seed_address:
+        type: str
+        default: ""
+        description: >-
+          The host's address on VNet mgmt for an inventory with no proxmox group (the agent box's copy). Private.
       k8s_backup_sftp_alias: {type: str, default: c1-backup-target, description: "The ssh alias RESTIC_REPOSITORY names."}
       k8s_backup_sftp_repo: {type: str, default: c1, description: "The repository's folder inside the host's chroot."}
       k8s_backup_sftp_user: {type: str, default: "c1backup, or c1restore in reader mode", description: "The host user the node signs in as."}
@@ -107,6 +117,13 @@ argument_specs:
         description: Short host name of the prod node whose newest volume snapshot a reader restores. Private.
       k8s_backup_restore_path: {type: str, default: /var/lib/c1-data/local-path, description: The folder a reader restores.}
       k8s_backup_restore_snapshot: {type: str, default: latest, description: A snapshot ID instead of the newest one.}
+      k8s_backup_restore_skip_claims:
+        type: list
+        elements: str
+        default: [openbao/data-openbao-0, openbao/audit-openbao-0, openbao/openbao-snapshots]
+        description: >-
+          Claims (namespace/claim) whose folders a restore of another node's snapshot leaves out.
+          Restoring the own snapshot skips none.
       k8s_backup_restore_check_namespace: {type: str, default: media, description: Namespace of the app-level restore check.}
       k8s_backup_restore_check_deployment: {type: str, default: jellyfin, description: Deployment of the app-level restore check.}
       k8s_backup_restore_check_claim: {type: str, default: jellyfin-config, description: Claim of the app-level restore check.}
