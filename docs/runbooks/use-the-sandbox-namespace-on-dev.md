@@ -19,9 +19,11 @@ Namespace `sandbox` exists on dev only: the root value `sandbox` is true there (
 ## Steps
 
 1. Run the trial in the namespace.
+
    ```sh
    <dev kubectl> -n sandbox run trial --image=<pinned image> -- <command>
    ```
+
    expect: the pod starts, or the quota says which limit it hit.
 
 2. Write what you saw in the notebook the same turn. A trial that needs a secret, a route or a firewall name is not a sandbox trial: stop and ask for the card.
