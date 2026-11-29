@@ -741,6 +741,19 @@ def c15():
     rings, out, _ = scan_with([{"number": 5, "state": "MERGED", "merged": True, "body": body},
                                {"number": 6, "state": "OPEN", "merged": False, "body": body}])
     assert rings == [("ack", "agent-notebook")], rings
+    # repair: an open work PR that sits as a green draft, or with red checks, for 10 minutes or more rings repair; a fresh one, a pending one
+    # and a ready green one wait (the sweep merges it)
+    def open_pr(draft, state, minutes_old):
+        return {"number": 6, "state": "OPEN", "merged": False, "isDraft": draft, "body": body,
+                "commits": {"nodes": [{"commit": {"committedDate": ago(minutes=minutes_old), "statusCheckRollup": {"state": state}}}]}}
+    ring_repair = [("ring", "agent-notebook", "TASK-0011", "--step", "repair"), ("ack", "agent-notebook", "--keep", "TASK-0011")]
+    rings, out, _ = scan_with([open_pr(True, "SUCCESS", 30)])
+    assert rings == ring_repair, rings
+    rings, out, _ = scan_with([open_pr(False, "FAILURE", 30)])
+    assert rings == ring_repair, rings
+    for wait in (open_pr(True, "SUCCESS", 3), open_pr(True, "PENDING", 30), open_pr(False, "SUCCESS", 30), open_pr(False, "PENDING", 30)):
+        rings, out, _ = scan_with([wait])
+        assert rings == [("ack", "agent-notebook")], (wait, rings)
     # the line must be exact: a longer label, or the line quoted inside other text, is not this task's work
     rings, out, _ = scan_with([{"number": 7, "state": "MERGED", "merged": True, "body": "Notebook-Work: TASK-00111\nsee Notebook-Work: TASK-0011 later"}])
     assert rings == [("ring", "agent-notebook", "TASK-0011", "--step", "work"), ("ack", "agent-notebook", "--keep", "TASK-0011")], rings

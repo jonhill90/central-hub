@@ -276,7 +276,8 @@ WATCH = """query($o: String!, $n: String!) {
 
 WORK_PRS = """query($q: String!) {
   search(query: $q, type: ISSUE, first: 20) {
-    nodes { ... on PullRequest { number state merged body repository { nameWithOwner } } }
+    nodes { ... on PullRequest { number state merged isDraft body repository { nameWithOwner }
+      commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } } }
   }
 }"""
 
@@ -306,16 +307,31 @@ def watch_prs(gh, t):
     return out
 
 
-def work_step(prs, label):
-    """'work' | 'close' | 'wait' for a doing task, from the pull requests a search returned (body checked exactly)."""
+def work_step(prs, label, now=None):
+    """'work' | 'close' | 'wait' | 'repair' for a doing task, from the pull requests a search returned (body checked exactly).
+    'repair': an open work PR sits for WATCH_PR_AGE or more as a draft with green checks (nobody marked it ready) or with red checks."""
     line = WORK_LINE % label
     mine = [pr for pr in prs if isinstance(pr, dict)
             and line in [x.strip() for x in str(pr.get("body") or "").splitlines()]]
-    if any(pr.get("state") == "OPEN" for pr in mine):
+    opened = [pr for pr in mine if pr.get("state") == "OPEN"]
+    if opened:
+        if now is not None and any(sits(pr, now) for pr in opened):
+            return "repair"
         return "wait"
     if any(pr.get("merged") for pr in mine):
         return "close"
     return "work"
+
+
+def sits(pr, now):
+    """True when an open work PR is a green draft or has red checks, and its last commit is WATCH_PR_AGE old or older."""
+    nodes = (pr.get("commits") or {}).get("nodes") or []
+    commit = (nodes[0] if nodes else {}).get("commit") or {}
+    state = (commit.get("statusCheckRollup") or {}).get("state")
+    m = minutes(str(commit.get("committedDate", ""))[:16] + "Z")
+    if m is None or now - m < WATCH_PR_AGE.total_seconds() // 60:
+        return False
+    return state == "FAILURE" or state == "ERROR" or (state == "SUCCESS" and pr.get("isDraft") is True)
 
 
 def settings():
@@ -442,8 +458,8 @@ def judge(gh, res, projects, t, mode):
                         res["findings"].append("scan error: work pull requests of %s: %s" % (label, e))
                         res["held"].append(project)    # its step is unknown: no ring and no ack this run
                         continue
-                    step = work_step(found, label)
-                    if step != "wait" and watching() and n - m > WATCH_CLAIM_AGE.total_seconds() // 60:
+                    step = work_step(found, label, n)
+                    if step in ("work", "close") and watching() and n - m > WATCH_CLAIM_AGE.total_seconds() // 60:
                         res["findings"].append("watch: %s (%s) is doing and no open pull request touches its task note" % (label, project))
                     if step != "wait":
                         res["steps"].append((project, label, step))
