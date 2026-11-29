@@ -1372,7 +1372,9 @@
     owner: root
     group: root
     mode: "0644"
-    backup: true
+    # The old file is kept from the controller's runs only: a backup made during a self-apply is a new file in a
+    # limit path, which box-apply reads as a change it did not expect and puts back (measured 2026-11-29, #1032).
+    backup: "{{ not (agent_box_self_applying | bool) }}"
   vars:
     agent_box_managed_settings: >-
       {{ {'permissions': {'allow': agent_box_allow, 'deny': agent_box_deny},
