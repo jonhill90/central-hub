@@ -3,7 +3,7 @@
 
 Run by the signin-check wrapper (as the keys user, through sudo) with Playwright's Python from the box's virtual environment. <config.json> is
 the wrapper's private file (mode 0600): base (Keycloak's https address), realm, user, password, seed (base32 TOTP seed), digits, period, verify,
-and each app's address: jellyfin_base, grafana_base, argocd_base, pve_base, hub_base, mealie_base, homeassistant_base, headlamp_base, openbao_base, ntfy_base, opnsense_base. It makes nothing in
+and each app's address: jellyfin_base, grafana_base, argocd_base, pve_base, hub_base, hill90_base, mealie_base, homeassistant_base, headlamp_base, openbao_base, ntfy_base, opnsense_base. It makes nothing in
 any app: it only signs in as the test user and reads.
 
 Twelve apps (Mealie, Home Assistant and Headlamp added once they had Keycloak clients), each printed as "<n> <app>: <result>" and nothing more (no password, seed, code, state, token or page text):
@@ -29,9 +29,10 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
-SSO = ("hub", "jellyfin", "grafana", "argocd", "pve", "mealie", "homeassistant", "headlamp", "sso")
+SSO = ("hub", "hill90", "jellyfin", "grafana", "argocd", "pve", "mealie", "homeassistant", "headlamp", "sso")
 NO_SSO = ("openbao", "ntfy", "opnsense")
-ORDER = ("hub", "jellyfin", "grafana", "argocd", "pve", "mealie", "homeassistant", "headlamp", "sso", "openbao", "ntfy", "opnsense")
+SHOTS_DIR = {"d": "."}  # set by main(): where the extra hill90 page screenshots go
+ORDER = ("hub", "hill90", "jellyfin", "grafana", "argocd", "pve", "mealie", "homeassistant", "headlamp", "sso", "openbao", "ntfy", "opnsense")
 NO_SSO_NOTE = {"opnsense": "its own login page"}
 LAST_WINDOW = {"w": None}
 
@@ -91,10 +92,11 @@ def keycloak_sign_in(page, cfg):
     raise RuntimeError("Keycloak did not accept the one-time code in three windows")
 
 
-def wait_for_origin(page, base, seconds=30):
+def wait_for_origin(page, base, seconds=30, idle=True):
     host = urlsplit(base).netloc
     page.wait_for_url(lambda u: urlsplit(u).netloc == host, timeout=seconds * 1000)
-    page.wait_for_load_state("networkidle", timeout=seconds * 1000)
+    # idle=False for an app that keeps polling its API (hill90-app's Home page never goes network-idle, seen 2026-11-28).
+    page.wait_for_load_state("networkidle" if idle else "load", timeout=seconds * 1000)
 
 
 def api(page, url):
@@ -130,6 +132,34 @@ def sign_in_app(app, page, cfg):
         if rows < 1:
             raise RuntimeError("/systems shows no guest rows (%s)" % re.sub(r"\s+", " ", page.inner_text("body"))[:120])
         return "the hub opens, /api/v1/catalog answers HTTP 200 for the test user, /notebook lists %s notes and /systems lists %d guests" % (notes, rows)
+    if app == "hill90":
+        # hill90-app (Auth.js): a protected page sends the browser to its sign-in page, whose one button goes to Keycloak.
+        page.goto(cfg["hill90_base"] + "/dashboard", wait_until="networkidle", timeout=60000)
+        page.locator('button:has-text("Keycloak"), button:has-text("Sign in")').first.click(timeout=30000)
+        keycloak_sign_in(page, cfg)
+        wait_for_origin(page, cfg["hill90_base"], idle=False)
+        page.wait_for_timeout(2000)
+        if urlsplit(page.url).path.startswith("/api/auth/"):
+            raise RuntimeError("hill90-app stayed on its sign-in path %s" % urlsplit(page.url).path)
+        code, _ = api(page, cfg["hill90_base"] + "/api/health")
+        if code != 200:
+            raise RuntimeError("/api/health answered HTTP %s" % code)
+        # Pages that read the API through the UI: each must open (not bounce to sign-in) and show text; the last one is photographed.
+        seen = []
+        # Every page is photographed too: 101-agents.png, 102-connections.png, 103-library.png, 104-knowledge.png, 105-models.png, 106-dashboard.png.
+        pages = (("/agents", "agents"), ("/connections", "connections"), ("/harness/shared-knowledge", "library"),
+                 ("/harness/knowledge", "knowledge"), ("/harness/models", "models"), ("/dashboard", "dashboard"))
+        for i, (path, label) in enumerate(pages, 101):
+            page.goto(cfg["hill90_base"] + path, wait_until="load", timeout=60000)
+            page.wait_for_timeout(3000)
+            try:
+                shot(page, os.path.join(SHOTS_DIR["d"], "%d-%s.png" % (i, label)))
+            except Exception:
+                pass
+            if urlsplit(page.url).path.startswith("/api/auth/"):
+                raise RuntimeError("%s bounced to sign-in" % path)
+            seen.append("%s %d chars" % (path, len(page.inner_text("body"))))
+        return "hill90-app opens for the test user, /api/health answers HTTP 200, pages: " + ", ".join(seen)
     if app == "jellyfin":
         page.goto(cfg["jellyfin_base"] + "/web/", wait_until="networkidle", timeout=60000)
         page.locator('button:has-text("Sign in with")').first.click(timeout=30000)
@@ -257,6 +287,7 @@ def main(argv):
     cfg = json.load(open(path))
     LAST_WINDOW["w"] = int(time.time() // int(cfg.get("period", 30)))  # the scripted checks before this used the windows up to now
     os.makedirs(shots, exist_ok=True)
+    SHOTS_DIR["d"] = shots
     urls = {"hub": cfg["hub_base"], "openbao": cfg["openbao_base"].rstrip("/") + "/ui/", "ntfy": cfg["ntfy_base"], "opnsense": cfg["opnsense_base"]}
     results = {}
     with sync_playwright() as p:

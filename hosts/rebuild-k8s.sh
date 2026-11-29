@@ -753,6 +753,7 @@ run_stage() {
   # Keycloak panel has no data before the `identity-keycloak` stage; the OpenBao panels and Jellyfin's request rate
   # also printed no data in the run that failed, cause not measured (k8s_gitops_source_panel_check_suspended).
   if [ "$ENV_NAME" = dev ]; then
+    rootvars+=(-e k8s_gitops_source_sandbox=true)
     rootvars+=(-e k8s_gitops_source_lab_ca_issuer=false -e k8s_gitops_source_login_probe=false -e k8s_gitops_source_panel_check_suspended=true)
   fi
   # Dev's Argo CD follows the commit the run is made from, not `main`: the root Application reads it

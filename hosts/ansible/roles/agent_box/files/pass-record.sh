@@ -2,7 +2,9 @@
 # /usr/local/libexec/agent-box/pass-record.sh: the pass ledger the merge sweep reads (D-0042 rule 2, rule 8).
 # Runs as user `keys` through sudo. Installed by the agent_box role; root owns it.
 #   pass-record add ROLE OWNER/REPO PR HEAD RELAY_REF RELAY_TIME RECORDER   append one pass for this exact head
-#                                                                            (RECORDER: orchestrator, builder or reviewer; the reviewer records the role reviewer only)
+#                                                                            (RECORDER: orchestrator, builder, reviewer or review-runner; the reviewer records the role reviewer only;
+#                                                                            review-runner is the box's stateless reviewer: role reviewer, RELAY_REF run_<16 hex>, and only when its own
+#                                                                            clear verdict for this exact head is on the box, see review-runner.sh)
 #   pass-record show OWNER/REPO HEAD                                         print that head's ledger
 #   pass-record digest-pass FROM TO DIGEST RELAY_REF RELAY_TIME reviewer     the reviewer's pass of one agent-box limit change
 #                                                                            (box-apply reads it in place of an approval PR; the owner's order of 2026-11-22)
@@ -36,9 +38,29 @@ case ${1:-} in
     repo_ok "$full"
     [[ $pr =~ ^[0-9]{1,6}$ ]] || die "PR must be a number"
     [[ $head =~ ^[0-9a-f]{40}$ ]] || die "HEAD must be the full 40-character head"
-    ref_ok "$ref" || die "RELAY_REF must be a cmsg_ message id"
     [[ $rtime =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || die "RELAY_TIME must be an ISO time like 2026-11-14T13:00:00Z"
-    case $recorder in orchestrator | builder | reviewer) ;; *) die "RECORDER must be orchestrator, builder or reviewer" ;; esac
+    case $recorder in orchestrator | builder | reviewer | review-runner) ;; *) die "RECORDER must be orchestrator, builder, reviewer or review-runner" ;; esac
+    if [[ $recorder == review-runner ]]; then
+      # The stateless reviewer's line. Its ref is not a chat message: it is the first 16 hex digits of the sha256 of the verdict file
+      # review-runner.sh wrote for this head, and the line is refused unless that file is here, says clear for this repository,
+      # PR and head, and hashes to the ref. A session that names itself review-runner has no such file to point at.
+      [[ $role == reviewer ]] || die "the review-runner records only the role reviewer"
+      [[ $ref =~ ^run_[0-9a-f]{16}$ ]] || die "RELAY_REF must be run_ and 16 hex digits for the review-runner"
+      python3 -I -c '
+import hashlib, json, sys
+f, full, pr, head, ref = sys.argv[1:6]
+try:
+    raw = open(f, "rb").read()
+    o = json.loads(raw)
+except (OSError, ValueError):
+    sys.exit(1)
+ok = (isinstance(o, dict) and o.get("verdict") == "clear" and o.get("repo") == full and o.get("pr") == int(pr)
+      and o.get("head") == head and "run_" + hashlib.sha256(raw).hexdigest()[:16] == ref)
+sys.exit(0 if ok else 1)
+' "$work/reviews/${full#*/}/$head.json" "$full" "$pr" "$head" "$ref" || die "no clear verdict file of the review-runner matches this repository, PR, head and ref"
+    else
+      ref_ok "$ref" || die "RELAY_REF must be a cmsg_ message id"
+    fi
     # The reviewer lane records its own pass, so a merge does not wait for the orchestrator (an agent pick, relayed by the
     # orchestrator on 2026-11-18). It records the role reviewer only: never a council line (earlier ledgers keep theirs) and never an owner-tap.
     [[ $recorder != reviewer || $role == reviewer ]] || die "the reviewer records only the role reviewer"

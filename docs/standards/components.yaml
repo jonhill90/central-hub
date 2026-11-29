@@ -336,6 +336,26 @@ components:
     verdict: pass
     sources: [image:docker.io/library/postgres]
     checked: 2026-11-14
+  - name: pgvector
+    kind: software
+    used-for: Postgres with the vector extension for the hill90-app knowledge manager's semantic search on c1
+    licence: PostgreSQL License
+    licence-source: https://raw.githubusercontent.com/pgvector/pgvector/master/LICENSE
+    paid-edition: none found; the README (read 2026-11-29) names no paid edition, plan or hosted-only feature
+    paid-edition-source: https://raw.githubusercontent.com/pgvector/pgvector/master/README.md
+    verdict: pass
+    sources: [image:docker.io/pgvector/pgvector]
+    checked: 2026-11-29
+  - name: Garage
+    kind: software
+    used-for: S3-compatible object storage for the hill90-app lab copy on c1 (avatars, chat attachments), in place of MinIO
+    licence: AGPL-3.0
+    licence-source: https://raw.githubusercontent.com/deuxfleurs-org/garage/main-v2/LICENSE
+    paid-edition: none found; Deuxfleurs is a non-profit, and the README (read 2026-11-29) names no paid edition, plan or hosted-only feature
+    paid-edition-source: https://raw.githubusercontent.com/deuxfleurs-org/garage/main-v2/README.md
+    verdict: pass
+    sources: [image:docker.io/dxflrs/garage]
+    checked: 2026-11-29
   - name: Jellyfin
     kind: software
     used-for: media server on c1
@@ -680,6 +700,17 @@ components:
     exit-path: build a code graph of a clone of the repository with Graphify (Apache-2.0) or CodeGraph (MIT) and read its docs; nothing else depends on DeepWiki, so removing the server loses only that lookup
     sources: [url:mcp.deepwiki.com/]
     checked: 2026-11-29
+  - name: Claude Code scheduled tasks (API trigger)
+    kind: hosted
+    used-for: the hub dispatcher's wake (hub-fire.py), which starts a project's worker task through its API trigger; off until the owner's card
+    licence: closed service
+    licence-source: https://code.claude.com/docs/en/routines
+    paid-edition: available on paid claude.ai plans only (Pro, Max, Ultra, Team, Enterprise); runs draw down subscription usage
+    paid-edition-source: https://code.claude.com/docs/en/routines
+    verdict: hosted
+    exit-path: the pickup scan's comment on the standing pull request already wakes a session with no trigger; turning hub-fire off (agent_box_hub_fire_mode off) falls back to it
+    sources: [url:api.anthropic.com/v1/claude_code/routines/]
+    checked: 2026-11-28
   - name: Azure
     kind: hosted
     used-for: off-site backups, a Key Vault and app registrations (D-0033)

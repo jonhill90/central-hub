@@ -36,6 +36,8 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 | [Make the agent box's encrypted bundle of its private files](make-the-box-secrets-bundle.md) | manual | draft |
 | [Test the agents' own GitHub account before the switch](test-the-agents-github-account.md) | manual | draft |
 | [Create the c1 node VMs on Proxmox from code](create-c1-node-vms.md) | automated | draft |
+| [Set up Hermes Agent on the VPS](set-up-hermes-agent-on-the-vps.md) | automated | draft |
+| [Set up OpenClaw on the VPS](set-up-openclaw-on-the-vps.md) | automated | draft |
 | [Set up the VPS apps host](set-up-the-vps-app-host.md) | automated | draft |
 | [Restore the home lab from its backups](restore-home-lab-from-backups.md) | manual | draft |
 | [Seed namespace secret-source on c1 from the controller](seed-secret-source.md) | manual | draft |
@@ -62,7 +64,9 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 | [Check c1's health from its dashboard and alerts](check-c1-alerts-and-dashboard.md) | manual | draft |
 | [Get c1's alerts on a phone or in a browser](get-c1-alerts-on-your-phone.md) | manual | draft |
 | [Run the Central Hub web app on c1](run-the-central-hub-app-on-c1.md) | manual | draft |
+| [Use the sandbox namespace on dev](use-the-sandbox-namespace-on-dev.md) | manual | draft |
 | [Turn on sign-in to the Central Hub app through the lab's Keycloak](sign-in-to-the-central-hub-app-with-keycloak.md) | automated | draft |
+| [Run hill90-app on c1](run-hill90-app-on-c1.md) | manual | draft |
 | [Deploy Mealie and sign in to it through the lab's Keycloak](use-mealie-recipe-manager.md) | automated | draft |
 | [View c1 in the browser with Headlamp, signed in through the lab's Keycloak](use-headlamp-to-view-c1.md) | automated | draft |
 | [Know when c1 itself is down, from a heartbeat outside the lab](know-when-c1-is-down.md) | manual | draft |

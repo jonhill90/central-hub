@@ -1,0 +1,14 @@
+# Managed by the agent_box role (central-hub hosts/ansible). The stateless reviewer: one fresh Claude Code process per PR head that needs only
+# the reviewer's pass. Runs as the keys user. It reads the halt flag first and does nothing while it is set.
+[Unit]
+Description=Stateless reviewer: review each PR head that needs only the reviewer's pass
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User={{ agent_box_keys_user }}
+Group={{ agent_box_keys_user }}
+Environment=REVIEW_MODEL={{ agent_box_review_runner_model }} REVIEW_PARALLEL={{ agent_box_review_runner_parallel }}
+ExecStart={{ agent_box_libexec_dir }}/review-runner.sh sweep
+TimeoutStartSec=15min

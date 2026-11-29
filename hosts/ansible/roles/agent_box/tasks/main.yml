@@ -736,6 +736,16 @@
   when: agent_box_checkpoint_note | length > 0
   tags: [wrappers]
 
+- name: The ntfy-note wrapper's address (no wrapper but ntfy-note names the file)
+  ansible.builtin.copy:
+    dest: "{{ agent_box_work_dir }}/ntfy-note.json"
+    content: "{{ agent_box_ntfy_note | to_nice_json }}\n"
+    owner: "{{ agent_box_keys_user }}"
+    group: "{{ agent_box_keys_user }}"
+    mode: "0600"
+  when: agent_box_ntfy_note | length > 0
+  tags: [wrappers]
+
 - name: The checkpoint scan's checks, root's (checkpoint-scan.sh runs it)
   ansible.builtin.copy:
     src: checkpoint-scan.py
@@ -786,7 +796,7 @@
 - name: The pickup scan's and the pickup wrapper's one list of projects (no wrapper but pickup-note names the file)
   ansible.builtin.copy:
     dest: "{{ agent_box_work_dir }}/pickup.json"
-    content: "{{ {'projects': agent_box_pickup_projects} | to_nice_json }}\n"
+    content: "{{ {'projects': agent_box_pickup_projects, 'watch': agent_box_pickup_watch} | to_nice_json }}\n"
     owner: root
     group: root
     mode: "0644"
@@ -800,6 +810,24 @@
     owner: root
     group: root
     mode: "0755"
+  tags: [wrappers]
+
+- name: The hub dispatcher's wake, root's (pickup-scan.py calls it; files/hub-fire.py)
+  ansible.builtin.copy:
+    src: hub-fire.py
+    dest: "{{ agent_box_libexec_dir }}/hub-fire.py"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [wrappers]
+
+- name: The hub dispatcher's settings (mode and each project's trigger id; no token)
+  ansible.builtin.copy:
+    dest: "{{ agent_box_work_dir }}/hub-fire.json"
+    content: "{{ {'mode': agent_box_hub_fire_mode, 'projects': agent_box_hub_fire_projects} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
   tags: [wrappers]
 
 - name: Pickup scan service and timer
@@ -1245,6 +1273,38 @@
     state: started
     daemon_reload: "{{ agent_box_merge_sweep_units is changed }}"
   when: agent_box_merge_sweep | bool and not (ansible_check_mode and agent_box_merge_sweep_units is changed)
+  tags: [wrappers]
+
+- name: The stateless reviewer's one-shot Claude Code call, root's (runs as the session user through sudo)
+  ansible.builtin.copy:
+    src: review-claude.sh
+    dest: "{{ agent_box_libexec_dir }}/review-claude.sh"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [wrappers]
+
+- name: Stateless reviewer service and timer
+  ansible.builtin.template:
+    src: "review-runner.{{ item }}.j2"
+    dest: "/etc/systemd/system/review-runner.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  loop_control:
+    label: "/etc/systemd/system/review-runner.{{ item }}"
+  register: agent_box_review_runner_units
+  when: agent_box_review_runner | bool
+  tags: [wrappers]
+
+- name: Stateless reviewer timer on
+  ansible.builtin.systemd_service:
+    name: review-runner.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ agent_box_review_runner_units is changed }}"
+  when: agent_box_review_runner | bool and not (ansible_check_mode and agent_box_review_runner_units is changed)
   tags: [wrappers]
 
 - name: The runner's job-started hook, root's (refuses every job but the listed workflows on main, whose file hash it checks)

@@ -1,0 +1,164 @@
+# Throwaway namespace for agent trials: no access to anything else, a quota, and a nightly wipe.
+# Pod Security is baseline, not restricted, so a trial may run an ordinary image. Deleting the child
+# Application leaves its objects (the root chart sets no finalizer), so to remove the namespace after
+# turning the root value off, delete it by hand.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespace }}
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    central-hub/purpose: throwaway
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: sandbox
+  namespace: {{ .Values.namespace }}
+spec:
+  hard:
+    pods: {{ .Values.quota.pods | quote }}
+    requests.cpu: {{ .Values.quota.requestsCpu | quote }}
+    requests.memory: {{ .Values.quota.requestsMemory }}
+    limits.cpu: {{ .Values.quota.limitsCpu | quote }}
+    limits.memory: {{ .Values.quota.limitsMemory }}
+    persistentvolumeclaims: {{ .Values.quota.pvcs | quote }}
+    requests.storage: {{ .Values.quota.storage }}
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+---
+# Gives pods that name no limits a default, which the quota above needs before it admits them.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: sandbox
+  namespace: {{ .Values.namespace }}
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: 500m
+        memory: 512Mi
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+---
+# Nothing in the sandbox may be reached from other namespaces, and trial pods may not reach private
+# ranges: they may call out to the internet and to cluster DNS only. The wipe pods (label
+# sandbox/role=wipe) are left out of the policy, because they must reach the API server, whose
+# address (the Service IP and the control plane's node address) is in a private range. The policy
+# needs no private address written here. A trial pod that labels itself sandbox/role=wipe escapes it;
+# agents are trusted, the policy guards against mistakes, not attacks.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: isolate
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: sandbox/role, operator: NotIn, values: [wipe]}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wipe
+  namespace: {{ .Values.namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: wipe
+  namespace: {{ .Values.namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, configmaps, persistentvolumeclaims]
+    verbs: [deletecollection]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [deletecollection]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [deletecollection]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wipe
+  namespace: {{ .Values.namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: wipe
+    namespace: {{ .Values.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: wipe
+---
+# The auto-cleanup: every night it deletes the namespace's workloads and claims unless they carry
+# sandbox/keep=true. The wipe CronJob, its Jobs and its pods carry that label, so it survives.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: wipe
+  namespace: {{ .Values.namespace }}
+  labels:
+    sandbox/keep: "true"
+spec:
+  schedule: {{ .Values.wipeSchedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    metadata:
+      labels:
+        sandbox/keep: "true"
+    spec:
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            sandbox/keep: "true"
+            sandbox/role: wipe
+        spec:
+          serviceAccountName: wipe
+          restartPolicy: Never
+          containers:
+            - name: wipe
+              image: {{ .Values.image }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                runAsNonRoot: true
+                capabilities: {drop: [ALL]}
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  api=https://kubernetes.default.svc
+                  tok=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
+                  ns={{ .Values.namespace }}
+                  sel='labelSelector=sandbox%2Fkeep%21%3Dtrue'
+                  for p in api/v1/pods api/v1/services api/v1/configmaps api/v1/persistentvolumeclaims \
+                           apis/apps/v1/deployments apis/apps/v1/statefulsets apis/apps/v1/daemonsets \
+                           apis/batch/v1/cronjobs apis/batch/v1/jobs; do
+                    code=$(curl -s -o /dev/null -w '%{http_code}' --cacert /var/run/secrets/kubernetes.io/serviceaccount/ca.crt \
+                      -H "Authorization: Bearer $tok" -X DELETE "$api/${p%/*}/namespaces/$ns/${p##*/}?$sel")
+                    echo "$p $code"
+                    case "$code" in 200|202|404) ;; *) exit 1 ;; esac
+                  done

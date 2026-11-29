@@ -34,6 +34,9 @@ openbaoMarkEnv: ""
 # headers at its first start. Only hosts/rebuild-k8s.sh sets it, on dev with the
 # in-cluster store (k8s_gitops_source_openbao_measure); c1 keeps false and renders as before.
 openbaoMeasure: false
+# The dev-only throwaway namespace for agent trials (app sandbox): a quota, a network policy and a nightly
+# wipe. Only hosts/rebuild-k8s.sh sets it, on dev (k8s_gitops_source_sandbox); c1 keeps false and renders as before.
+sandbox: false
 # Names for the store's web UI and API on Gateway apps: openbao.<zone> and vault.<zone> (apps/openbao-store,
 # templates/route.yaml). Ansible sets it from k8s_gitops_source_openbao_route; false renders as before.
 openbaoRoute: false
@@ -247,6 +250,13 @@ apps:
     # No feed on a cluster the box's timer does not write for (dev, hubFeed false): its ExternalSecrets would never be Ready.
     switchOffParameters:
       feed.enabled: hubFeed
+    autoSync: true
+    prune: false
+  # hill90-app (spec 2026-11-hill90-app-on-c1): the UI, the API and their own Postgres, built at pod start from a pinned
+  # commit of its public repository. Its route is in the gateway app (routes: hill90).
+  hill90-app:
+    namespace: hill90-app
+    local: true
     autoSync: true
     prune: false
   # Logs (spec step 3): two releases in namespace logging, as k8s_observability installed them.
@@ -483,6 +493,15 @@ apps:
     switchParameters:
       measure: openbaoMeasure
     # After openbao (0): its routes point at OpenBao's Service.
+    wave: 1
+    autoSync: true
+    prune: true
+  # Throwaway namespace for agent trials, dev only (no `local` secrets, no routes). It renders its objects only
+  # while the root value sandbox is true, and the objects stay after it is turned off, as for every child (no finalizer).
+  sandbox:
+    namespace: sandbox
+    local: true
+    enabledBy: sandbox
     wave: 1
     autoSync: true
     prune: true

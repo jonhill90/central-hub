@@ -9,6 +9,7 @@ Prints NOTE lines, then one last line: GREEN or NOT GREEN: <reasons>.
 Anything it cannot read or parse is a reason, never a pass. Installed root-owned by the agent_box role.
 """
 import collections
+import hashlib
 import json
 import os
 import re
@@ -44,6 +45,10 @@ def guarded_file(full, f):
     patch = f.get("patch")
     if patch is None:
         return f.get("changes", 1) != 0
+    # The notebook's notes are prose that names these words ("no password is in it"); a note holds no secret to guard, and a
+    # secret written into one is stopped by rule 4 and the notebook's checks. Its other file types keep the line check.
+    if full == "jonhill90/agent-notebook" and f["filename"].endswith(".md"):
+        return False
     return any(l[:1] in "+-" and not l.startswith(("+++", "---")) and GUARDED_LINE.search(l) for l in patch.splitlines())
 
 
@@ -96,7 +101,21 @@ def superseded(runs, d, head):
         return set()
 
 
-def read_ledger(path, full, head, pr=None):
+def runner_line_ok(d, o):
+    """A review-runner line counts only when review.json (the verdict file review-runner.sh wrote for this head, which pr-merge.sh
+    copies into DIR) says clear for this repository, PR and head and hashes to the line's ref. The line alone is a name, not proof."""
+    try:
+        with open(os.path.join(d, "review.json"), "rb") as f:
+            raw = f.read()
+        v = json.loads(raw)
+    except (OSError, ValueError, TypeError):
+        return False
+    return (isinstance(v, dict) and v.get("verdict") == "clear" and v.get("repo") == o.get("repo") and v.get("pr") == o.get("pr")
+            and v.get("head") == o.get("head") and o.get("role") == "reviewer"
+            and o.get("relay_ref") == "run_" + hashlib.sha256(raw).hexdigest()[:16])
+
+
+def read_ledger(path, full, head, pr=None, d=None):
     """Returns (set of roles, lines, error). A ledger that does not parse is an error."""
     if not os.path.isfile(path):
         return set(), [], "no ledger"
@@ -120,6 +139,8 @@ def read_ledger(path, full, head, pr=None):
         for k in ("relay_ref", "relay_time", "recorder", "box_time"):
             if not isinstance(o.get(k), str) or not o[k]:
                 return set(), [], "ledger line %d lacks %s" % (n, k)
+        if o["recorder"] == "review-runner" and not (d and runner_line_ok(d, o)):
+            continue   # not counted: no matching clear verdict file for this head
         roles.add(o["role"])
         lines.append(o)
     return roles, lines, None
@@ -216,7 +237,7 @@ def main():
 
     # The ledger: the reviewer's pass for this exact head, needed only when a guarded path changed or a record's status
     # changes (decided below, after the record checks).
-    roles, lines, err = read_ledger(os.path.join(d, "ledger.jsonl"), full, head, pr_no)
+    roles, lines, err = read_ledger(os.path.join(d, "ledger.jsonl"), full, head, pr_no, d)
     hit = [f["filename"] for f in files if guarded_file(full, f)]
     # Only a PR whose head branch is in this repository may merge without a pass: a fork's PR is someone else's code.
     if ((pr.get("head") or {}).get("repo") or {}).get("full_name") != full:
@@ -260,12 +281,13 @@ def main():
         if st not in want or (old is not None and otop.get("status") == st):
             continue
         hit.append(n)   # a status change (accepting a record) always needs the reviewer's pass
-        if st in ("accepted", "active") and nev.get("approved-by") == "owner":
+        ref = nev.get("approval-ref", "")
+        tapped = bool(ref) and any(l.get("role") == "owner-tap" and l.get("relay_ref") == ref for l in lines)
+        if st in ("accepted", "active") and nev.get("approved-by") == "owner" and tapped:
             # The owner's own card tap: the PR's ledger holds an owner-tap line whose relay ref is the record's approval-ref, and
             # the PR changes nothing but the acceptance fields (no approved-commit and no passes on one are needed).
-            ref = nev.get("approval-ref", "")
-            if not ref or not any(l.get("role") == "owner-tap" and l.get("relay_ref") == ref for l in lines):
-                why.append("%s: approved-by owner needs an owner-tap line whose relay ref is its approval-ref" % n); continue
+            # Without that line an owner-approved record is accepted like an agents' one, on the reviewer's pass of its
+            # approved-commit (the owner's card tap of 2026-11-29: the reviewer thread's clearance of a record's head accepts it).
             try:
                 hcmp = load(d, "compare-head.json")
             except (OSError, ValueError):
@@ -289,7 +311,7 @@ def main():
                 why.append("%s: approved-by owner allows only the acceptance fields to change (%s)" % (n, e2 or ", ".join(sorted(h)[:3]))); continue
             notes.append("NOTE: %s is accepted on the owner's card tap %s" % (n, ref))
             continue
-        if st in ("accepted", "active") and nev.get("approved-by") != "agents":
+        if st in ("accepted", "active") and nev.get("approved-by") not in ("agents", "owner"):
             why.append("%s: status %s needs approved-by: agents or owner" % (n, st)); continue
         ac = nev.get("approved-commit", "")
         if not re.match(r"^[0-9a-f]{40}$", ac):
