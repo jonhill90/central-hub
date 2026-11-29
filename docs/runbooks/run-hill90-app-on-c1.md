@@ -61,6 +61,10 @@ Sign-in: realm lab's client `hill90-app` (confidential). The API authorises on c
 - It waits for the issuer file of Secret `hill90-app-oidc`, so after a rebuild it starts when the identity stage has run.
 - LiteLLM stays off c1: it fails STD-0006 rule 2 (paid Enterprise tier). Options for whenever Chat comes back: list it in `foss-exceptions.yaml` as pending (owner-only), or write a small OpenAI-compatible forwarder.
 
+## The dashboard's System Health
+
+- The panel asks four services for health from the UI pod: the API, the model router (the API's Service port `model-router`, 8000), Keycloak (its Service without the realm path, plus the realm name) and the MCP gateway (port `mcp`). All four are values the chart sets for the UI (`AI_URL`, `KEYCLOAK_INTERNAL_URL`, `KC_REALM`, `MCP_URL`); with any one unset the app falls back to `localhost` or realm `platform` and the panel shows it down.
+
 ## Take it off
 
 Delete `apps/hill90-app/`, its entry in `root/values.yaml` and its route in `apps/gateway/values.yaml`; delete namespace `hill90-app` with the owner's say (it holds the Postgres volume, lab data only).
