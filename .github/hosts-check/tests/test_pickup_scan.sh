@@ -102,6 +102,7 @@ class FakeGH:
     calls = []
     prs = {}        # label: [pull request nodes] the work search returns
     search_fail = False
+    repair_fail = False
 
     def __init__(self, checks=False):
         FakeGH.calls.append("open+checks" if checks else "open")
@@ -110,10 +111,15 @@ class FakeGH:
         if "q" in v:            # the work pull request search for a doing task
             label = v["q"].split('"')[1].split(": ")[1]
             assert v == {"q": '"Notebook-Work: %s" in:body is:pr user:jonhill90 author:jonhill90' % label}, v
+            if "statusCheckRollup" in q:        # the repair search: only through a Checks token (GitHub(checks=True))
+                FakeGH.calls.append(("repair-search", label))
+                if FakeGH.repair_fail:
+                    raise m.ScanError("GitHub's GraphQL API returned 403 with errors")
+                return {"search": {"nodes": FakeGH.prs.get(label, [])}}
             FakeGH.calls.append(("search", label))
             if FakeGH.search_fail:
                 raise m.ScanError("GitHub's GraphQL API returned 502")
-            return {"search": {"nodes": FakeGH.prs.get(label, [])}}
+            return {"search": {"nodes": [{k: x for k, x in pr.items() if k not in ("commits", "isDraft")} for pr in FakeGH.prs.get(label, [])]}}
         FakeGH.calls.append(("graphql", v))
         if "p" not in v:
             assert v == {"o": "jonhill90", "n": "agent-notebook"}, v
@@ -134,7 +140,7 @@ def setup(name, projects=None):
     global m
     m = fresh(name)
     FakeGH.answer, FakeGH.fail, FakeGH.calls, FakeGH.prs = None, False, [], {}
-    FakeGH.watch, FakeGH.watch_fail, FakeGH.search_fail = None, False, False
+    FakeGH.watch, FakeGH.watch_fail, FakeGH.search_fail, FakeGH.repair_fail = None, False, False, False
     m.GitHub = FakeGH
     settings(m, projects if projects is not None else {"agent-notebook": {"repo": "agent-notebook", "number": 7}})
     posts = []
@@ -722,8 +728,9 @@ def c14():
 
 def c15():
     # the loop's next step for a doing task that is not stale, rung through hub-fire with --step
-    def scan_with(prs, extra_prs=()):
+    def scan_with(prs, extra_prs=(), repair_fail=False):
         posts = setup("step%d" % len(FakeGH.calls))
+        FakeGH.repair_fail = repair_fail
         rings = []
         m.hub = lambda args: rings.append(tuple(args))
         FakeGH.prs = {"TASK-0011": prs}
@@ -741,6 +748,24 @@ def c15():
     rings, out, _ = scan_with([{"number": 5, "state": "MERGED", "merged": True, "body": body},
                                {"number": 6, "state": "OPEN", "merged": False, "body": body}])
     assert rings == [("ack", "agent-notebook")], rings
+    # repair: an open work PR that sits as a green draft, or with red checks, for 10 minutes or more rings repair; a fresh one, a pending one
+    # and a ready green one wait (the sweep merges it)
+    def open_pr(draft, state, minutes_old):
+        return {"number": 6, "state": "OPEN", "merged": False, "isDraft": draft, "body": body,
+                "commits": {"nodes": [{"commit": {"committedDate": ago(minutes=minutes_old), "statusCheckRollup": {"state": state}}}]}}
+    ring_repair = [("ring", "agent-notebook", "TASK-0011", "--step", "repair"), ("ack", "agent-notebook", "--keep", "TASK-0011")]
+    rings, out, _ = scan_with([open_pr(True, "SUCCESS", 30)])
+    assert rings == ring_repair, rings
+    rings, out, _ = scan_with([open_pr(False, "FAILURE", 30)])
+    assert rings == ring_repair, rings
+    for wait in (open_pr(True, "SUCCESS", 3), open_pr(True, "PENDING", 30), open_pr(False, "SUCCESS", 30), open_pr(False, "PENDING", 30)):
+        rings, out, _ = scan_with([wait])
+        assert rings == [("ack", "agent-notebook")], (wait, rings)
+    # a refused check-state read (no Checks permission): the step stays wait, one finding says so, and work and close are not affected
+    rings, out, _ = scan_with([open_pr(True, "SUCCESS", 30)], repair_fail=True)
+    assert rings == [("ack", "agent-notebook")] and "scan error: check state of the work pull request of TASK-0011" in out, (rings, out)
+    rings, out, _ = scan_with([{"number": 5, "state": "MERGED", "merged": True, "body": body}], repair_fail=True)
+    assert rings == [("ring", "agent-notebook", "TASK-0011", "--step", "close"), ("ack", "agent-notebook", "--keep", "TASK-0011")], rings
     # the line must be exact: a longer label, or the line quoted inside other text, is not this task's work
     rings, out, _ = scan_with([{"number": 7, "state": "MERGED", "merged": True, "body": "Notebook-Work: TASK-00111\nsee Notebook-Work: TASK-0011 later"}])
     assert rings == [("ring", "agent-notebook", "TASK-0011", "--step", "work"), ("ack", "agent-notebook", "--keep", "TASK-0011")], rings

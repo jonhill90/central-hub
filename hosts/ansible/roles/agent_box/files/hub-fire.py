@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The hub dispatcher's wake: it starts a project's worker task through that task's API trigger, at most once per ring.
 
-  hub-fire.py ring <project> <TASK-NNNN> [--step claim|work|close] [--dry-run]
+  hub-fire.py ring <project> <TASK-NNNN> [--step claim|work|close|repair] [--dry-run]
                                                        the pickup scan says this step of this task is next: fire, or not
   hub-fire.py ack <project> [--keep TASK-a,TASK-b]     the scan saw nothing to do for the project (or for any task not kept): those rings are answered
   hub-fire.py show                                     print the rings and their attempts
@@ -9,7 +9,7 @@
 Run by pickup-scan.py as the keys user (installed root-owned by the agent_box role). No model runs here.
 
 A ring is per project and names a task and a step: claim (the task is first ready), work (its claim is on main and no
-work pull request exists yet) or close (its work pull request merged and the task is still doing). A project may have one open ring per task (so several tasks can be in flight); a ring for another step of the same task answers
+work pull request exists yet) or close (its work pull request merged and the task is still doing) or repair (its work pull request is open but sits as a green draft or with red checks). A project may have one open ring per task (so several tasks can be in flight); a ring for another step of the same task answers
 that task's open ring and starts a new one, so each step of the loop is rung once; ack answers the rings of tasks not kept. The worker rereads main and decides the step itself; the ring carries no text.
 
 The rows in hub-wakes.sqlite are the record, and are kept across restarts and crashes:
@@ -48,7 +48,7 @@ ATTEMPTS = 3
 GAPS = [30, 60, 120]                     # minutes to wait after attempt n before attempt n+1 (or, after the last, before unanswered)
 PROJECT = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 LABEL = re.compile(r"^TASK-\d{4,}$")
-STEPS = ("claim", "work", "close")
+STEPS = ("claim", "work", "close", "repair")
 TRIGGER = re.compile(r"^trig_[A-Za-z0-9]{10,60}$")
 SESSION = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 
@@ -166,7 +166,7 @@ def token(project):
 def ring(project, label, dry, step="claim"):
     s = settings()
     if not PROJECT.match(project) or not LABEL.match(label) or step not in STEPS:
-        raise Bad("ring needs a project name, a TASK-NNNN label and a step claim, work or close")
+        raise Bad("ring needs a project name, a TASK-NNNN label and a step claim, work, close or repair")
     if s["mode"] == "off":
         print("hub-fire: off")
         return 0
@@ -271,7 +271,7 @@ def main(argv):
     except Bad as e:
         print("hub-fire: %s" % e, file=sys.stderr)
         return 2
-    print("usage: hub-fire ring <project> <TASK-NNNN> [--step claim|work|close] [--dry-run] | ack <project> [--keep TASK-a,TASK-b] | show", file=sys.stderr)
+    print("usage: hub-fire ring <project> <TASK-NNNN> [--step claim|work|close|repair] [--dry-run] | ack <project> [--keep TASK-a,TASK-b] | show", file=sys.stderr)
     return 2
 
 
