@@ -11,4 +11,4 @@ python -m venv /kout/venv
 cd "$SRC"
 VIRTUAL_ENV=/kout/venv POETRY_VIRTUALENVS_CREATE=false /kout/venv/bin/poetry install --only main --no-root --no-interaction --no-ansi
 cp -r "$SRC/app" /kout/app
-echo "built knowledge $(cd /work/src && git rev-parse HEAD)"
+echo "built knowledge $COMMIT"
