@@ -52,7 +52,7 @@ cat > "$t/bin/git" <<'S'
 #!/bin/bash
 case "$*" in
   *"remote get-url"*) echo https://example.invalid/central-hub.git ;;
-  clone*) mkdir -p "${@: -1}/.git" "${@: -1}/hosts/ansible/playbooks"; for pb in identity-admin-check identity-admin-recover identity gateway gitops observability certs backup-status backup-restore-test backup restore-inspect node-ports; do : > "${@: -1}/hosts/ansible/playbooks/k8s-$pb.yml"; done ;;
+  clone*) mkdir -p "${@: -1}/.git" "${@: -1}/hosts/ansible/playbooks"; for pb in identity-admin-check identity-admin-recover identity gateway gitops observability certs backup-status backup-restore-test backup restore-inspect node-ports ntfy-restart; do : > "${@: -1}/hosts/ansible/playbooks/k8s-$pb.yml"; done ;;
   *rev-parse*) echo abc1234 ;;
 esac
 exit 0
@@ -95,7 +95,7 @@ if [[ $r1 == "2:none 2:none 2:none 2:none 2:none 2:none 2:none 2:none " ]]; then
 
 run list; l=$out
 run check identity
-if [[ $l == $'backup-check\nbackup-restore-test\nbackup-status\ncerts\nclients\ngateway\ngitops\nidentity\nidentity-admin-check\nidentity-admin-recover\nidentity-values\nnode-ports\nobservability\nrestore-inspect\nusers' && $rc -ne 0 && $out == *"identity.env is missing"* && -z $calls ]]; then ok "2. list; a missing values file stops the run"; else bad "2. $l $rc $out"; fi
+if [[ $l == $'backup-check\nbackup-restore-test\nbackup-status\ncerts\nclients\ngateway\ngitops\nidentity\nidentity-admin-check\nidentity-admin-recover\nidentity-values\nnode-ports\nntfy-restart\nobservability\nrestore-inspect\nusers' && $rc -ne 0 && $out == *"identity.env is missing"* && -z $calls ]]; then ok "2. list; a missing values file stops the run"; else bad "2. $l $rc $out"; fi
 
 echo "X=1" > "$t/keys/prod/identity.env"
 ens='{"k8s_identity_ensure_clients":["proxmox"]}'
@@ -326,4 +326,13 @@ if ! grep -qiE 'helm|kubectl|ansible.builtin.(command|shell|raw|script)|delete|s
    [[ $(grep -c "^    - name:\|^  - name:" "$pb") -eq 1 ]]; then
   ok "17b. the node-ports playbook and its task file hold no Helm, kubectl, command, shell or delete task: one include of the firewalld task file"
 else bad "17b. the node-ports play holds more than the firewalld task"; fi
+run check ntfy-restart; n1=$calls; n1rc=$rc
+if [[ $n1rc -eq 0 && $n1 == *"playbooks/k8s-ntfy-restart.yml --check --diff" && $n1 != *" -e "* && $n1 != *--tags* ]]; then
+  ok "18. ntfy-restart: its own playbook, no tags, no extra variables"
+else bad "18. $n1rc [$n1]"; fi
+nr=hosts/ansible/playbooks/k8s-ntfy-restart.yml
+nc=$(grep -v '^ *#' "$nr")
+if [[ $(grep -c "'rollout', 'restart'" <<< "$nc") -eq 1 ]] && ! grep -qiE "delete|state: absent|'get', 'secret|-o', '(yaml|json)|jsonpath" <<< "$nc"; then
+  ok "18b. the ntfy-restart playbook has one restart, no delete, and no read of a Secret's data"
+else bad "18b. the ntfy-restart playbook does more than restart or reads data"; fi
 exit "$fail"

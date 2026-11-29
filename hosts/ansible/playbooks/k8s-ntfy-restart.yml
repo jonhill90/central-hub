@@ -1,0 +1,34 @@
+---
+# Restart ntfy in prod's c1 so it re-reads its user and token list (it reads them only at start; the list comes from
+# ExternalSecret ntfy-auth, docs/runbooks/get-c1-alerts-on-your-phone.md, "Who may read and post"). For the agent box's
+# `c1-ansible check ntfy-restart` and `c1-ansible apply ntfy-restart <clearance id>`. It runs one fixed command, no variable
+# changes it, and it prints no Secret value: check only lists the pod and the ExternalSecret's condition; apply runs
+# `kubectl rollout restart deploy/ntfy` and waits for the new pod. It changes nothing else, and it never deletes.
+#   ansible-playbook -i <the box's prod inventory> playbooks/k8s-ntfy-restart.yml
+- name: Restart ntfy so it reads its new user list
+  hosts: k8s_control_plane[0]
+  become: true
+  gather_facts: false
+  vars:
+    ntfy_restart_kc: [kubectl, --kubeconfig, /etc/kubernetes/admin.conf, -n, alerts]
+  tasks:
+    - name: ntfy | The pod and the ExternalSecret's condition now (names, ages and a condition only)
+      ansible.builtin.command:
+        argv: "{{ ntfy_restart_kc + ['get', 'pods,externalsecret', '-o', 'custom-columns=KIND:.kind,NAME:.metadata.name,AGE:.metadata.creationTimestamp,READY:.status.conditions[0].status,REASON:.status.conditions[0].reason'] }}"
+      register: ntfy_restart_before
+      changed_when: false
+      check_mode: false
+
+    - name: ntfy | What is there now
+      ansible.builtin.debug:
+        msg: "{{ ntfy_restart_before.stdout_lines }}"
+
+    - name: ntfy | Restart the deployment
+      ansible.builtin.command:
+        argv: "{{ ntfy_restart_kc + ['rollout', 'restart', 'deploy/ntfy'] }}"
+      changed_when: true
+
+    - name: ntfy | Wait for the new pod
+      ansible.builtin.command:
+        argv: "{{ ntfy_restart_kc + ['rollout', 'status', 'deploy/ntfy', '--timeout=180s'] }}"
+      changed_when: false
