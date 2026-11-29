@@ -822,15 +822,6 @@
     append: false
   tags: [users, wrappers]
 
-- name: The pickup gate's folder for throwaway copies of main, the keys user's (the scan unpacks into it)
-  ansible.builtin.file:
-    path: "{{ agent_box_work_dir }}/gate"
-    state: directory
-    owner: "{{ agent_box_keys_user }}"
-    group: root
-    mode: "0750"
-  tags: [wrappers]
-
 - name: The pickup gate, root's (pickup-scan.py runs it through sudo; files/pickup-gate.sh)
   ansible.builtin.copy:
     src: pickup-gate.sh

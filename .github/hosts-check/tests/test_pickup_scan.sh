@@ -906,8 +906,8 @@ def c21():
     def scan_once(name_oid, extra, mode="run", code=0, line="ok"):
         rings = []
         m.hub = lambda args: rings.append(tuple(args))
-        m.fetch_main = lambda token, oid, dest: (ran.append(("fetch", token, oid)), os.makedirs(dest))[1]
-        m.run_gate = lambda cmd, folder: (ran.append(("gate", cmd)), (code, line))[1]
+        m.fetch_main = lambda token, oid: (ran.append(("fetch", token, oid)), b"archive")[1]
+        m.run_gate = lambda cmd, archive: (ran.append(("gate", cmd)), (code, line))[1]
         FakeGH.prs = {"TASK-0011": merged}
         FakeGH.answer = data(board(note("TASK-0010"), note("TASK-0011", state="doing", extra=["doing-since: " + ago(hours=1)] + extra)), oid=name_oid)
         rc, out = run(mode)
@@ -982,25 +982,34 @@ cat "$t/h.out"
 grep -E '^ +parity:' "$t/h.err" | sed 's/^ */      /'
 if [[ $rc != 0 ]]; then fail=1; sed -n '1,20p' "$t/h.err"; fi
 
-# 21b. the gate script (pickup-gate.sh): bad folders are refused (99); where root can make a network namespace and a user, a
-# check runs as pickup-gate with no network, cannot read a root-only file, cannot write outside its copy, and is time-limited
+# 21b. the gate script (pickup-gate.sh) takes no argument and reads the command (base64, line 1) and main's archive from
+# stdin; it makes its own folder and drops to pickup-gate before it unpacks or runs anything
 gate=$files/pickup-gate.sh
 if bash -n "$gate" && grep -q 'unshare --net setpriv' "$gate" && grep -q -- '--no-new-privs' "$gate" && grep -q -- '--clear-groups' "$gate" \
-   && grep -q 'pickup-gate' "$role/templates/sudoers.j2" 2>/dev/null || grep -q 'pickup-gate.sh' "$role/templates/sudoers.j2"; then
-  bash "$gate" /tmp >/dev/null 2>&1; r1=$?
-  bash "$gate" >/dev/null 2>&1; r2=$?
-  if [[ $r1 == 99 && $r2 == 99 ]]; then ok "21b. pickup-gate.sh refuses a folder outside the gate folder and a call with no folder (exit 99); it drops privileges and the network before the command"; else bad "21b. pickup-gate.sh refusals gave $r1 and $r2"; fi
+   && grep -q 'pickup-gate.sh ""' "$role/templates/sudoers.j2"; then
+  bash "$gate" /tmp </dev/null >/dev/null 2>&1; r1=$?
+  printf '%s\n' "$(printf '' | base64)" | bash "$gate" >/dev/null 2>&1; r2=$?
+  if [[ $r1 == 99 && $r2 == 99 ]]; then ok "21b. pickup-gate.sh refuses any argument and an empty command (exit 99); the sudoers line takes no argument; it drops privileges and the network before it unpacks or runs"; else bad "21b. pickup-gate.sh refusals gave $r1 and $r2"; fi
 else
   bad "21b. pickup-gate.sh or its sudoers line is missing the isolation"
 fi
-if [[ $(id -u) == 0 ]] && id -u pickup-gate >/dev/null 2>&1 && unshare --net true 2>/dev/null && [[ -d /var/lib/agent-box ]]; then
-  g=/var/lib/agent-box/gate/test-$$; mkdir -p "$g"; echo hi > "$g/x"
-  mkdir -p "$t/keys"; echo s > "$t/keys/k"; chmod 0700 "$t/keys"; chmod 0400 "$t/keys/k"
-  echo "test -f x; id -un; cat $t/keys/k 2>&1; curl -s -m 3 -o /dev/null https://example.com; echo curl=\$?; touch /usr/zz 2>&1" > "$g/.done-check"
-  o=$(bash "$gate" "$g" 2>&1); rm -rf "$g"
-  if grep -q '^pickup-gate$' <<<"$o" && grep -q 'Permission denied' <<<"$o" && ! grep -q '^s$' <<<"$o" && ! grep -q 'curl=0' <<<"$o"; then ok "21c. a check runs as pickup-gate, cannot read a root-only file, has no network and cannot write outside its copy"; else bad "21c. $o"; fi
+# 21c. as root, for real: the user is made if it is missing, a check runs as pickup-gate on an archive piped in, cannot read a
+# root-only file (also through a symlink inside the archive), has no network, cannot write outside its folder, and is time-limited
+made=0
+if [[ $(id -u) == 0 ]] && command -v useradd >/dev/null && unshare --net true 2>/dev/null; then
+  id -u pickup-gate >/dev/null 2>&1 || { useradd -r -s /usr/sbin/nologin pickup-gate && made=1; }
+  mkdir -p "$t/keys" "$t/arc/main-abc"; echo s > "$t/keys/k"; chmod 0700 "$t/keys"; chmod 0400 "$t/keys/k"
+  echo hi > "$t/arc/main-abc/x"; ln -s "$t/keys/k" "$t/arc/main-abc/link"
+  tar -czf "$t/arc.tgz" -C "$t/arc" main-abc
+  chk="test -f x; id -un; cat $t/keys/k 2>&1; cat link 2>&1; curl -s -m 3 -o /dev/null https://example.com; echo curl=\$?; touch /usr/zz 2>&1"
+  o=$( { printf '%s\n' "$(printf '%s' "$chk" | base64 -w0)"; cat "$t/arc.tgz"; } | bash "$gate" 2>&1 )
+  o2=$( { printf '%s\n' "$(printf '%s' 'sleep 30' | base64 -w0)"; cat "$t/arc.tgz"; } | PICKUP_GATE_SECONDS=2 bash "$gate" 2>&1 ); r3=$?
+  if grep -q '^pickup-gate$' <<<"$o" && grep -q 'Permission denied' <<<"$o" && ! grep -q '^s$' <<<"$o" && ! grep -q 'curl=0' <<<"$o" && [[ $r3 == 124 ]]; then
+    ok "21c. a check runs as pickup-gate on an archive from stdin, cannot read a root-only file (also through a symlink in the archive), has no network, cannot write outside its folder, and stops at the time limit (124)"
+  else bad "21c. $o / rc $r3"; fi
+  [[ $made == 1 ]] && userdel pickup-gate 2>/dev/null
 else
-  echo "skip 21c (needs root, the pickup-gate user and network namespaces): not tested here"
+  echo "skip 21c (needs root, useradd and network namespaces): not tested here"
 fi
 
 # 9

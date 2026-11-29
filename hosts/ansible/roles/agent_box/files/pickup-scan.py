@@ -48,8 +48,8 @@ The hub dispatcher's wake (hub-fire.py) is rung for the next step of each projec
   close  the same, when a merged pull request carries that line and none open does;
   repair a work pull request that sits as a green draft or red (see repair_step).
 A doing task whose note has a `done-check:` line (one shell command) is gated before `close` is rung: the scan fetches
-notebook main (its read token stays in this process), and pickup-gate.sh runs the command on a throwaway copy as the
-keyless user pickup-gate with no network and a 120 second limit. PASS rings `close`. FAIL rings `work` again (at most
+notebook main (its read token stays in this process) and pipes the archive and the command to pickup-gate.sh, which
+unpacks it and runs the command as the keyless user pickup-gate with no network and a 120 second limit. PASS rings `close`. FAIL rings `work` again (at most
 GATE_TRIES, counted once per main head, with the finding `gate: TASK-NNNN attempt N of 3 failed: <first output line>`);
 the third failure rings nothing and leaves the claim to the stale reset. A task that was handed back is never retried.
 A task with no `done-check:` closes as before, and `dry-run` never runs the command.
@@ -84,7 +84,6 @@ WATCH_CLAIM_AGE = datetime.timedelta(minutes=30)    # a `doing` claim with no op
 GATE_TRIES = 3                                      # a failed done-check rings work again at most this many times per task
 GATE_SECONDS = 120                                  # pickup-gate.sh's limit for one done-check
 GATE_SCRIPT = "/usr/local/libexec/agent-box/pickup-gate.sh"
-GATE_DIR = "gate"                                   # under WORK: the throwaway copies of main
 RESET_HINT = "; reset it to ready by a PR"          # the exit from a stale claim, said in the finding
 PROJECT = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 LABEL = r"TASK-\d{4,}"
@@ -373,9 +372,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def fetch_main(token, oid, dest):
-    """Notebook main at `oid` unpacked into `dest` (made here). The read token goes only to api.github.com: the archive
-    itself is fetched from the address GitHub redirects to, with no credential."""
+def fetch_main(token, oid):
+    """The gzipped archive of notebook main at `oid`, as bytes. The read token goes only to api.github.com: the archive
+    itself is fetched from the address GitHub redirects to, with no credential. Nothing is unpacked here."""
     if not re.fullmatch(r"[0-9a-f]{40}", oid or ""):
         raise ScanError("no valid main commit to check")
     req = urllib.request.Request("%s/repos/%s/%s/tarball/%s" % (API, OWNER, NOTEBOOK, oid), headers={
@@ -389,22 +388,19 @@ def fetch_main(token, oid, dest):
         raise ScanError("GitHub did not answer the archive request (%s)" % type(e).__name__)
     if not where.startswith("https://"):
         raise ScanError("GitHub gave no archive address")
-    os.makedirs(dest)
     try:
         with urllib.request.urlopen(urllib.request.Request(where, headers={"User-Agent": "central-hub-pickup-scan"}), timeout=120) as r:
-            p = subprocess.run(["tar", "-xz", "--no-same-owner", "--strip-components=1", "-C", dest], input=r.read(), capture_output=True)
+            return r.read()
     except (urllib.error.URLError, OSError) as e:
         raise ScanError("the archive did not download (%s)" % type(e).__name__)
-    if p.returncode != 0:
-        raise ScanError("the archive did not unpack")
 
 
-def run_gate(cmd, folder):
-    """(exit code, first output line): pickup-gate.sh runs `cmd` on a copy of `folder`, keyless, offline, time-limited.
+def run_gate(cmd, archive):
+    """(exit code, first output line): pickup-gate.sh gets the command (base64, first line) and the archive (the rest) on
+    stdin, so no path crosses to root, unpacks it as the keyless user and runs `cmd` offline with a time limit.
     Exit 99 is the gate itself failing, not the check."""
-    with open(os.path.join(folder, ".done-check"), "w") as f:
-        f.write(cmd + "\n")
-    p = subprocess.run(["sudo", "-n", GATE_SCRIPT, folder], capture_output=True, timeout=GATE_SECONDS + 60)
+    stdin = base64.b64encode(cmd.encode()) + b"\n" + archive
+    p = subprocess.run(["sudo", "-n", GATE_SCRIPT], input=stdin, capture_output=True, timeout=GATE_SECONDS + 60)
     text = p.stdout.decode("utf-8", "replace")
     line = next((" ".join(x.split())[:120] for x in text.splitlines() if x.strip()), "no output")
     return p.returncode, "".join(c if c.isprintable() else " " for c in line)
@@ -421,15 +417,11 @@ def gate_step(gh, project, label, fm, oid, res, memory):
     if mem.get("head") == oid and fails:
         code = 1                                    # this head failed already: no second run, no second count
     else:
-        folder = os.path.join(WORK, GATE_DIR, "%s-%s" % (label, oid[:12]))
         try:
-            fetch_main(gh.token, oid, folder)
-            code, line = run_gate(cmd, folder)
+            code, line = run_gate(cmd, fetch_main(gh.token, oid))
         except (ScanError, subprocess.TimeoutExpired, OSError) as e:
             res["findings"].append("gate: %s could not run (%s); closing as before" % (label, type(e).__name__))
             return "close"
-        finally:
-            subprocess.run(["rm", "-rf", "--one-file-system", folder], capture_output=True)
         if code == 99:
             res["findings"].append("gate: %s could not run (the gate failed); closing as before" % label)
             return "close"

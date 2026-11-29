@@ -16,10 +16,10 @@ Defaults:{{ c.user }} env_reset
 {{ c.user }} ALL=({{ w.run_as | default(agent_box_keys_user) }}) NOPASSWD: {{ c.args | map('regex_replace', '^', agent_box_libexec_dir ~ '/' ~ w.name ~ '.sh ') | join(', ') }}
 {% endfor %}
 {% endfor %}
-# The pickup scan (user {{ agent_box_keys_user }}) runs the gate on one folder under its own gate folder; the gate checks the path
-# itself and drops to pickup-gate, so a done-check never runs with the keys.
+# The pickup scan (user {{ agent_box_keys_user }}) runs the gate with no argument: the command and the archive of notebook main come on stdin, and
+# the gate drops to the keyless user pickup-gate before it unpacks or runs anything, so a done-check never runs with the keys.
 Defaults:{{ agent_box_keys_user }} env_reset
-{{ agent_box_keys_user }} ALL=(root) NOPASSWD: {{ agent_box_libexec_dir }}/pickup-gate.sh {{ agent_box_work_dir }}/gate/*
+{{ agent_box_keys_user }} ALL=(root) NOPASSWD: {{ agent_box_libexec_dir }}/pickup-gate.sh ""
 {% if agent_box_inventory_user | length > 0 %}
 # inventory.sh's first fill (spec 2026-11-private-values-on-the-box, choice 7): {{ agent_box_inventory_user }} reads the two old copies of the inventory, each as
 # its owner, with one exact command and no argument that a caller chooses.
