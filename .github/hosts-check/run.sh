@@ -484,8 +484,8 @@ PY
   local keys
   keys=$(cat "$work/rendered/app-c1-alerts-openbao.yaml" "$work/rendered/app-c1-monitoring-extras-secrets-openbao.yaml" \
     "$work/rendered/app-c1-share-pod-openbao.yaml" | grep -c 'remoteRef: {key: c1/')
-  if [ "$keys" != 6 ]; then
-    echo "manifests: with store openbao, expected 6 remoteRef keys under c1/, found $keys" >&2
+  if [ "$keys" != 7 ]; then
+    echo "manifests: with store openbao, expected 7 remoteRef keys under c1/, found $keys" >&2
     return 1
   fi
   # Jellyfin's admin password (plan step 8a): with adminSecret.store openbao an ExternalSecret reads c1/jellyfin-admin key password through
