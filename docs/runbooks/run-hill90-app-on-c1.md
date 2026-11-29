@@ -7,7 +7,7 @@ runner: an agent on the agent box, with the owner's say for any apply
 outcome: the hill90-app UI answers on its Gateway name, signs in through the lab's Keycloak, and talks to its API and database
 needs: the agent box's read-only c1 account (c1-read); c1's Argo CD reading central-hub main; realm lab with client hill90-app
 private-values: [k8s_gateway_zone]
-files: [docs/specs/2026-11-hill90-app-on-c1.md, docs/specs/2026-11-hill90-knowledge-on-c1.md, docs/specs/2026-11-hill90-model-router-on-c1.md, hosts/kubernetes/home/c1/apps/hill90-app/, hosts/kubernetes/home/c1/root/values.yaml, hosts/kubernetes/home/c1/apps/gateway/values.yaml, hosts/ansible/roles/k8s_identity/]
+files: [docs/specs/2026-11-hill90-app-on-c1.md, docs/specs/2026-11-hill90-knowledge-on-c1.md, docs/specs/2026-11-hill90-model-router-on-c1.md, docs/specs/2026-11-hill90-s3-on-c1.md, hosts/kubernetes/home/c1/apps/hill90-app/, hosts/kubernetes/home/c1/root/values.yaml, hosts/kubernetes/home/c1/apps/gateway/values.yaml, hosts/ansible/roles/k8s_identity/]
 last-tested: never, written with the change before its first sync
 superseded-by:
 ---
@@ -48,6 +48,12 @@ Sign-in: realm lab's client `hill90-app` (confidential). The API authorises on c
 - A third container in the API's pod (`model-router`, spec `2026-11-hill90-model-router-on-c1`). State: the API pod shows `3/3`; `c1-read -n hill90-app logs deploy/hill90-app-api -c build-ai --tail=3` ends with `built model-router <sha>`; `c1-read -n hill90-app logs deploy/hill90-app-api -c model-router --tail=20` shows it serving on port 8000.
 - LiteLLM is not deployed, so no model answers and `/health/ready` on the router reports `litellm_unreachable`. That is expected until LiteLLM and a provider key exist; the provider key is the owner's, added in the app's Connections page.
 - Crash loop with a `DATABASE_URL` or table error: the API has not finished its migrations yet; the container retries.
+
+## S3 (Garage)
+
+- Two more containers in the API's pod, `s3` (Garage) and `s3-setup` (spec `2026-11-hill90-s3-on-c1`); state: the API pod shows `5/5`; `c1-read -n hill90-app logs deploy/hill90-app-api -c s3-setup` shows `layout applied`, `key imported` and `bucket created` lines (later lines are quiet; it rechecks every five minutes).
+- `garage setup waiting: ...` lines repeat while Garage starts; if they never stop, read `-c s3`: a refused secret file means `/state/garage-rpc` is not mode 0600 or not owned by the pod's user.
+- The app's own variable names are `MINIO_*`; they point at Garage.
 
 ## Take it off
 
