@@ -9,6 +9,11 @@ umask 077
 [ -s $S/mr-token ] || openssl rand -hex 32 > $S/mr-token
 [ -s $S/akm.pem ] || openssl genpkey -algorithm ed25519 -out $S/akm.pem 2>/dev/null
 [ -s $S/mr.pem ] || openssl genpkey -algorithm ed25519 -out $S/mr.pem 2>/dev/null
+# The S3 access key pair is made by the s3-secrets init container (the app's variable names are MINIO_*).
+MINIO_ACCESS_KEY="$(cat $S/minio-access)"
+export MINIO_ACCESS_KEY
+MINIO_SECRET_KEY="$(cat $S/minio-secret)"
+export MINIO_SECRET_KEY
 PROVIDER_KEY_ENCRYPTION_KEY="$(cat $S/provider-key)"
 export PROVIDER_KEY_ENCRYPTION_KEY
 CHAT_CALLBACK_TOKEN="$(cat $S/chat-callback)"

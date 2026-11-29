@@ -346,6 +346,16 @@ components:
     verdict: pass
     sources: [image:docker.io/pgvector/pgvector]
     checked: 2026-11-29
+  - name: Garage
+    kind: software
+    used-for: S3-compatible object storage for the hill90-app lab copy on c1 (avatars, chat attachments), in place of MinIO
+    licence: AGPL-3.0
+    licence-source: https://raw.githubusercontent.com/deuxfleurs-org/garage/main-v2/LICENSE
+    paid-edition: none found; Deuxfleurs is a non-profit, and the README (read 2026-11-29) names no paid edition, plan or hosted-only feature
+    paid-edition-source: https://raw.githubusercontent.com/deuxfleurs-org/garage/main-v2/README.md
+    verdict: pass
+    sources: [image:docker.io/dxflrs/garage]
+    checked: 2026-11-29
   - name: Jellyfin
     kind: software
     used-for: media server on c1
