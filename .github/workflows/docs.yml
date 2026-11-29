@@ -80,6 +80,18 @@ jobs:
         env:
           DOCS_BASE: HEAD^1
 
+  runbooks:                # check 5, warn only: never a gate (the script always exits 0)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2     # the PR merge commit and its first parent, the base
+      - run: .github/docs-check/run.sh runbooks
+        env:
+          DOCS_BASE: HEAD^1
+
   outside-links:           # report only, never a gate
     if: github.event_name == 'schedule'
     runs-on: ubuntu-24.04
