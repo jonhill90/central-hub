@@ -259,7 +259,7 @@ print(m.group(1) if m else "")') || exit 1
     ;;
   review-bundle)
     setup_repo "$full"
-    bundle "$pr" "$head" "$4" || { echo "pr-merge: the review bundle could not be made" >&2; exit 1; }
+    bundle "$pr" "$head" "$5" || { echo "pr-merge: the review bundle could not be made" >&2; exit 1; }
     ;;
   review-comment)
     setup_repo "$full"

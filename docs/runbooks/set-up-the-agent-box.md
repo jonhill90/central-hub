@@ -68,6 +68,8 @@ There are thirty-three wrappers (the entries of `agent_box_wrappers` in the role
    ansible-playbook -i inventories/home/ playbooks/agent-box.yml
    ```
 
+   If the run stops with exit 2 and `changed=0` because Ansible could not set permissions on its temporary files while switching to another user (seen 2026-11-29 on a Proxmox host-key task that the check run skips), run it again as `ANSIBLE_PIPELINING=true ansible-playbook -i inventories/home/ playbooks/agent-box.yml`. That run then finished with exit 0.
+
    expect: `failed=0`. The hostname is the STD-0001 name and stays so after a reboot (cloud-init keeps it), and cloud-init no longer runs its first boot again when the VM is renamed (`manual_cache_clean: true`). The last tasks are the proofs: user `claude` can't open `/etc/agent-keys`, `sudo -l -U claude` lists only the wrappers, as `keys`, and `/etc/hosts` names the box once per address with no repeated line. When `agent_box_tls_check_url` is set, the last proof fetches it with certificate checks on and gets 200 or 401: the box trusts the Proxmox CA, so tofu will too.
    A backup of the old settings file stays beside it (`managed-settings.json.<date>~`).
 
