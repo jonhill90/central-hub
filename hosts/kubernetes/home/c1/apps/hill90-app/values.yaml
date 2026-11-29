@@ -25,6 +25,13 @@ knowledge:
   outSize: 1Gi
   port: 8002
   url: http://127.0.0.1:8002
+# The model router (services/ai): beside the API like the knowledge manager, same image and method. LiteLLM, the proxy it calls the
+# providers through, is not deployed, so the router starts and answers its own routes but no model answers until LiteLLM and a
+# provider key (the owner's, added in the app's Connections page) exist. litellmUrl points at where it would run.
+modelRouter:
+  port: 8000
+  url: http://127.0.0.1:8000
+  litellmUrl: http://hill90-app-litellm:4000
 uid: 1000
 postgresUid: 999
 
