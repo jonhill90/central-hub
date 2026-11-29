@@ -812,6 +812,25 @@
     mode: "0755"
   tags: [wrappers]
 
+- name: The pickup gate's user, a system user with no login, no group, no keys and no sudo (it runs one task's done-check)
+  ansible.builtin.user:
+    name: pickup-gate
+    system: true
+    shell: /sbin/nologin
+    create_home: false
+    groups: ""
+    append: false
+  tags: [users, wrappers]
+
+- name: The pickup gate, root's (pickup-scan.py runs it through sudo; files/pickup-gate.sh)
+  ansible.builtin.copy:
+    src: pickup-gate.sh
+    dest: "{{ agent_box_libexec_dir }}/pickup-gate.sh"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [wrappers]
+
 - name: The hub dispatcher's wake, root's (pickup-scan.py calls it; files/hub-fire.py)
   ansible.builtin.copy:
     src: hub-fire.py
