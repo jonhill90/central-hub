@@ -177,6 +177,7 @@ check_ansible() {
   suite bash "$here/tests/test_checkpoint_note.sh"
   suite bash "$here/tests/test_checkpoint_scan.sh"
   suite bash "$here/tests/test_pickup_note.sh"
+  suite bash "$here/tests/test_box_proof.sh"
   suite bash "$here/tests/test_pickup_scan.sh"
   suite bash "$here/tests/test_hub_fire.sh"
   suite bash "$here/tests/test_merge_checked.sh"
