@@ -821,6 +821,49 @@ def c17():
     assert "open+checks" in FakeGH.calls and FakeGH.calls.count("close") == 2, FakeGH.calls
 
 
+# ---- 19 ntfy after two failed findings posts
+def c19():
+    posts = setup("ntfy")
+    sent = []
+    m.ntfy_findings = lambda n: sent.append(n) or 0
+    B = [note("TASK-0011", state="doing", extra=["doing-since: " + ago(hours=5)])]
+    FakeGH.answer = data(board(*B))
+    m.post_findings = lambda n: posts.append(("findings", n)) or 1
+    rc, out = run("run")
+    assert sent == [] and "checkpoint-note failed (rc 1)" in out, (sent, out)       # one failed post: no ntfy line
+    rc, out = run("run")
+    assert sent == [1] and "sent the finding count through ntfy after 2 failed posts" in out, (sent, out)
+    rc, out = run("run")
+    assert sent == [1] and "ntfy" not in out, (sent, out)                           # a third failing run sends none
+    rep = json.load(open(os.path.join(m.WORK, "state", "pickup-scan.json")))
+    assert rep["post_fails"] == 3 and rep["ntfy_sent"] is True, rep
+    m.post_findings = lambda n: posts.append(("findings", n)) or 0                  # a success resets the count
+    run("run")
+    rep = json.load(open(os.path.join(m.WORK, "state", "pickup-scan.json")))
+    assert rep["post_fails"] == 0 and rep["ntfy_sent"] is False, rep
+    # dry-run never counts or sends
+    posts = setup("ntfy-dry")
+    m.ntfy_findings = lambda n: sent.append(("dry", n)) or 0
+    FakeGH.answer = data(board(*B))
+    m.post_findings = lambda n: posts.append(("findings", n)) or 1
+    run("dry-run"); run("dry-run"); run("dry-run")
+    assert [x for x in sent if isinstance(x, tuple)] == [], sent
+    # a failing ntfy-note (no token) prints one line, sends nothing, and is tried again; the scan does not crash
+    posts = setup("ntfy-fail")
+    tries = []
+    m.ntfy_findings = lambda n: tries.append(n) or 1
+    FakeGH.answer = data(board(*B))
+    m.post_findings = lambda n: 1
+    run("run")
+    rc, out = run("run")
+    rc, out2 = run("run")
+    assert tries == [1, 1] and "ntfy-note failed (rc 1); the next run tries again" in out and "ntfy-note failed (rc 1)" in out2, (tries, out, out2)
+    # the real wrapper's absence is a returned code, not a crash
+    mm = fresh("ntfy-missing")
+    mm.LIBEXEC = os.path.join(tmp, "no-such-folder")
+    assert mm.ntfy_findings(2) == 127
+
+
 CASES = {"1": ("token for the notebook alone, Contents and Pull requests read only, signed JWT, revoked", c1),
          "2": ("parity with task_board.py next and stale on 300 random task sets (skip list included)", c2),
          "3": ("announces the first ready task; cap 1; a claim over 3 hours, or with no doing-since, is a finding", c3),
@@ -837,6 +880,7 @@ CASES = {"1": ("token for the notebook alone, Contents and Pull requests read on
          "16": ("a GraphQL error finding names GitHub's first error type and message, cut to one line", c16),
          "17": ("the watch call's own token also asks Checks and Commit statuses (read), drops statuses if refused, and is closed", c17),
          "18": ("the cap: a project may have up to its pickup.json cap in flight, 1 by default; a ring is per task and the ack keeps the tasks rung", c18),
+         "19": ("two failed findings posts in a row send one ntfy line, a third none, a success resets the count; dry-run counts nothing; a failing ntfy-note retries", c19),
          "11": ("read-only and no model: one DELETE (its own token), two POSTs (token, GraphQL), no model named", c11)}
 for n, (text, fn) in CASES.items():
     check(n, text, fn)
@@ -898,5 +942,36 @@ fi
 if (cd "$oracle" && grep -q "$(sha256sum task_board.py | cut -d' ' -f1)" README.md && grep -q "$(sha256sum task_owners.py | cut -d' ' -f1)" README.md); then
   ok "10. the oracle's copies still have the hashes its README records"
 else bad "10. pickup-oracle/ differs from the hashes in its README"; fi
+
+# 20 the ntfy-note wrapper, against a fake curl and a throwaway keys folder
+mkdir -p "$t/nwork/state" "$t/nkeys/ntfy" "$t/nbin"
+sed "s|^keys=/etc/agent-keys|keys=$t/nkeys|; s|^work=/var/lib/agent-box|work=$t/nwork|; s|^export HOME=\$work PATH=.*|export HOME=\$work PATH=$t/nbin:/usr/local/bin:/usr/bin:/bin|" \
+  "$files/ntfy-note.sh" > "$t/ntfy-note.sh"
+cat > "$t/nbin/curl" <<'F'
+#!/bin/bash
+cat >> "$FAKE_STDIN"
+printf '%s\n' "$*" >> "$FAKE_ARGV"
+printf '200'
+F
+chmod +x "$t/nbin/curl"
+export FAKE_STDIN=$t/n.stdin FAKE_ARGV=$t/n.argv
+n1=$(bash "$t/ntfy-note.sh" post 2 2>&1; echo "rc=$?")
+echo '{"url": "https://ntfy.example.test/box"}' > "$t/nwork/ntfy-note.json"
+n2=$(bash "$t/ntfy-note.sh" post 2 2>&1; echo "rc=$?")
+printf 'tk_SECRETVALUE\n' > "$t/nkeys/ntfy/agent-box.token"
+n3=$(bash "$t/ntfy-note.sh" post 2 2>&1; echo "rc=$?")
+n4=$(bash "$t/ntfy-note.sh" post 0 2>&1; echo "rc=$?")
+n5=$(bash "$t/ntfy-note.sh" post 2 extra 2>&1; echo "rc=$?")
+if [[ $n1 == *"ntfy-note.json is missing"*"rc=1" && $n2 == *"no publish token"*"rc=1" &&
+      $n3 == *"sent one line through ntfy"*"rc=0" && $n4 == *"rc=2" && $n5 == *"rc=2" &&
+      $(cat "$t/n.stdin") == *"Bearer tk_SECRETVALUE"* && $(cat "$t/n.argv") != *SECRETVALUE* &&
+      $(cat "$t/n.argv") == *"https://ntfy.example.test/box"* && $(cat "$t/n.argv") == *"2 finding(s) on the agent box"* &&
+      $n3 != *SECRETVALUE* && $(cat "$t/nwork/state/ntfy-note.log") != *SECRETVALUE* && $(cat "$t/nwork/state/ntfy-note.log") != *ntfy.example* ]]; then
+  ok "20. ntfy-note: no address or token is a printed line and exit 1; post N publishes one line with the token on stdin only; a bad count is a usage error; the token and address are never printed or logged"
+else bad "20. ntfy-note [$n1] [$n2] [$n3] [$n4] [$n5]"; fi
+if [[ $(cat "$role/tasks/main.yml") == *'dest: "{{ agent_box_work_dir }}/ntfy-note.json"'* &&
+      $(cat "$role/defaults/main.yml") == *"- name: ntfy-note"*'args: ["post *", log]'*"session_args: []"* ]]; then
+  ok "20b. the role writes the ntfy-note address file and gives sessions no sudo line for the wrapper"
+else bad "20b. role wiring for ntfy-note"; fi
 
 exit $fail

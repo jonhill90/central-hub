@@ -260,6 +260,13 @@ argument_specs:
           The one pull request the checkpoint-note wrapper comments on, written to <work_dir>/checkpoint-note.json:
           repo, one the App is installed on, and number. No other wrapper names the file. The wrapper
           takes no pull request as an argument. Empty skips the file, and the wrapper refuses.
+      agent_box_ntfy_note:
+        type: dict
+        default: {}
+        description: >-
+          Where the ntfy-note wrapper publishes, written to <work_dir>/ntfy-note.json: url, the full address with the
+          topic. Private; set it in the inventory. The publish-only token is a file in the keys folder, not here.
+          Empty skips the file, and the wrapper prints one line and sends nothing.
       agent_box_checkpoint_scan:
         type: bool
         default: true
