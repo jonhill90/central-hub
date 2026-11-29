@@ -13,6 +13,7 @@ runner), ingress only from the Gateway.
 {{- fail "auth.mode oidc needs auth.secretsConfirmed: true (a real boolean, not a quoted string), set only after the realm client and the Secrets central-hub-app-sso and central-hub-app-oidc exist (runbook sign-in-to-the-central-hub-app-with-keycloak.md, Turn it on)" }}
 {{- end }}
 {{- $feed := and (eq $v.auth.mode "oidc") $v.feed.enabled }}
+{{- $loop := and $feed $v.loop.enabled }}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -138,6 +139,11 @@ spec:
             - {name: HUB_WORK_FILE, value: {{ $v.feed.workFile | quote }}}
             - {name: HUB_FEED_DIR, value: /var/run/hub/feed}
 {{- end }}
+{{- if $loop }}
+            - {name: HUB_LOOP, value: {{ $v.loop.mode | quote }}}
+            - {name: HUB_LOOP_DIR, value: /var/run/hub/loop}
+            - {name: HUB_LOOP_TASK_DIR, value: {{ $v.loop.taskDir | quote }}}
+{{- end }}
           ports:
             - {name: http, containerPort: {{ $v.port }}}
           startupProbe:
@@ -168,6 +174,9 @@ spec:
             - {name: notebook, mountPath: /notebook, readOnly: true}
             - {name: feed-app, mountPath: /var/run/hub/feed, readOnly: true}
 {{- end }}
+{{- if $loop }}
+            - {name: loop, mountPath: /var/run/hub/loop, readOnly: true}
+{{- end }}
       volumes:
         - name: build-script
           configMap: {name: {{ $v.name }}-build}
@@ -192,6 +201,14 @@ spec:
             secretName: {{ $v.name }}-feed-app
             optional: true
             items: [{key: proxmox-json, path: proxmox.json}]
+{{- end }}
+{{- if $loop }}
+        # optional: the pod starts without the tokens; a project with no token file is simply not woken.
+        - name: loop
+          projected:
+            sources:
+              - configMap: {name: {{ $v.name }}-loop}
+              - secret: {name: {{ $v.name }}-loop, optional: true}
 {{- end }}
 {{- if eq $v.auth.mode "oidc" }}
         # optional: a rebuild starts this pod before the identity stage makes the Secrets; the kubelet fills the
@@ -298,4 +315,34 @@ spec:
   data:
     - secretKey: proxmox-json
       remoteRef: {key: {{ $v.feed.key }}, property: proxmox-json}
+{{- end }}
+{{- if $loop }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $v.name }}-loop
+  namespace: {{ .Release.Namespace }}
+data:
+  projects.json: {{ dict "projects" $v.loop.projects | toJson | quote }}
+---
+# One token per project in the store, at {{ $v.loop.key }}, property token-<project>. Nothing is read until someone puts them there.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.name }}-loop
+  namespace: {{ .Release.Namespace }}
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $v.loop.store }}
+  target:
+    name: {{ $v.name }}-loop
+    creationPolicy: Owner
+  data:
+{{- range $name, $_ := $v.loop.projects }}
+    - secretKey: token-{{ $name }}
+      remoteRef: {key: {{ $v.loop.key }}, property: token-{{ $name }}}
+{{- end }}
 {{- end }}

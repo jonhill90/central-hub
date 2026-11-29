@@ -5,7 +5,7 @@ name: central-hub-app
 # (Activation gate items 3 and 6: no token, no image automation; a new commit is a reviewed pull request).
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "df07df3ce95874c11b3f0b95c6c65697ac31fe37"
+  commit: "e0ccbf97e46bbe881e21447bd4673d14ea2d859b"
 
 # One stock image builds and runs the app: it has git and npm. Node 22.21.1 on Debian bookworm, tag last
 # pushed 2026-01-13 (Docker Hub tag API), multi-arch index digest. D-0054: Docker Hub by digest, no account.
@@ -47,6 +47,19 @@ feed:
   # The work graph the notebook's agents write into the notebook (app spec 0012), read from the synced checkout at /work.
   workFile: 99-meta/tools/vocabulary/data/work-graph.json
   notebookSize: 1Gi
+
+# The pickup loop (app spec 0013): wakes each project's worker through its routine API trigger. Off until enabled.
+# mode: dry-run logs what it would wake and calls nothing; on wakes. The wake token of each project comes from the secrets
+# store (key c1/hub-loop, property token-<project>); no token is in this repository. A project without its token is not woken.
+# The trigger ids below are names of routines, not credentials.
+loop:
+  enabled: true
+  mode: dry-run
+  store: openbao
+  key: c1/hub-loop
+  taskDir: 01-notes/01t-tasks
+  projects:
+    agent-notebook: {trigger: trig_01N7hNNHrXz77QFYuv5xrJEZ}
 
 resources:
   build:
