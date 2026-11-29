@@ -35,7 +35,10 @@ A finding is a line of text with no age or run time in it, so the same finding r
 announcement, a stale wake (key `stale <project> <label>`, its own key, apart from the ready key) or a finding that
 was not in the last `run`'s set posts: an announcement through pickup-note, findings
 through `checkpoint-note post <count>` (the checkpoint's own pull request). One that stays posts nothing; one that
-drops out and comes back posts again; a failed post is tried again next run. A scan that cannot run, and a crash
+drops out and comes back posts again; a failed post is tried again next run. After two runs in a row where that checkpoint post fails, the scan sends the same count through `ntfy-note post <count>`
+(c1's ntfy, a publish-only token) once, and sends no more until a post succeeds, so an alert still reaches the owner
+with GitHub blocked. The count of failed runs and whether the line went out are kept in the state file
+(`post_fails`, `ntfy_sent`); a missing token or address is a printed line, and the next run tries again. A scan that cannot run, and a crash
 of the scan, are findings too, so a broken scan never reads as a quiet board. `dry-run` never changes that memory,
 so the first `run` after it still announces everything ready, and no repeat post is counted.
 The hub dispatcher's wake (hub-fire.py) is rung for the next step of each project's loop, read from the board alone:
@@ -75,6 +78,7 @@ RESET_HINT = "; reset it to ready by a PR"          # the exit from a stale clai
 PROJECT = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 LABEL = r"TASK-\d{4,}"
 SINCE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})Z$")
+NTFY_AFTER = 2                                      # consecutive failed findings posts before one ntfy line goes out
 MAX_POST = 999                                      # checkpoint-note's largest count
 
 KEYS = "/etc/agent-keys"
@@ -495,6 +499,15 @@ def post_findings(count):
     return subprocess.run([os.path.join(LIBEXEC, "checkpoint-note.sh"), "post", str(min(count, MAX_POST))]).returncode
 
 
+def ntfy_findings(count):
+    """GitHub has refused the findings post twice in a row: the same count line goes out through ntfy-note (c1's ntfy,
+    publish only token). A wrapper that is missing or fails is a returned code, never a crash."""
+    try:
+        return subprocess.run([os.path.join(LIBEXEC, "ntfy-note.sh"), "post", str(min(count, MAX_POST))]).returncode
+    except OSError:
+        return 127
+
+
 def hub(args):
     """The hub dispatcher's wake (hub-fire.py, its own rows and mode; off unless hub-fire.json turns it on). Its outcome
     is printed and never changes the scan's own posts or exit code; a missing or failing hub-fire is a printed line only."""
@@ -531,6 +544,8 @@ def run(mode):
         last = {}
     known = set(last.get("known", []))
     old = last.get("posts") if isinstance(last.get("posts"), dict) else {}
+    fails = last.get("post_fails") if isinstance(last.get("post_fails"), int) and last.get("post_fails") >= 0 else 0
+    ntfy_sent = last.get("ntfy_sent") is True
     announce = [(p, l, key(p, l)) for p, l in res["announce"]]
     # What each announcement still announced has had posted: {key: {first, last, count}}. A known key with no entry
     # (written before this memory existed) counts as posted once, now.
@@ -606,6 +621,16 @@ def run(mode):
                 bits.append("posted %d finding(s)" % len(new_other))
             else:
                 bits.append("checkpoint-note failed (rc %d); the next run tries again" % rc)
+            fails = 0 if rc == 0 else fails + 1
+            if rc == 0:
+                ntfy_sent = False
+            elif fails >= NTFY_AFTER and not ntfy_sent:
+                nrc = ntfy_findings(len(new_other))
+                if nrc == 0:
+                    ntfy_sent = True
+                    bits.append("sent the finding count through ntfy after %d failed posts" % fails)
+                else:
+                    bits.append("ntfy-note failed (rc %d); the next run tries again" % nrc)
         if bits:
             wake = "; ".join(bits)
     print("pickup-scan: wake: " + wake)
@@ -629,7 +654,9 @@ def run(mode):
         known_next = sorted(known)
         posts_next = old
     report = {"time": iso(t), "mode": mode, "main": res["main"], "lists": res["lists"], "capped": res["capped"],
-              "findings": res["findings"], "known": known_next, "posts": posts_next, "wake": wake}
+              "findings": res["findings"], "known": known_next, "posts": posts_next, "wake": wake,
+              "post_fails": fails if mode == "run" else last.get("post_fails", 0),
+              "ntfy_sent": ntfy_sent if mode == "run" else last.get("ntfy_sent", False)}
     tmp = statef + ".part"
     with open(tmp, "w") as f:
         json.dump(report, f, indent=1, sort_keys=True)
