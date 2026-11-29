@@ -1367,7 +1367,7 @@
 - name: DeepWiki MCP server in the claude user's config
   ansible.builtin.shell: |
     set -eu
-    # become does not read the user's profile: find the home folder and the claude binary there.
+    # become does not read a login profile: find the home folder and the claude binary here.
     HOME="$(getent passwd {{ agent_box_user | quote }} | cut -d: -f6)"
     export HOME
     export PATH="$HOME/.local/bin:$PATH"
