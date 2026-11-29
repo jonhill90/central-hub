@@ -34,6 +34,12 @@ data:
 {{ .Files.Get "files/build-knowledge.sh" | indent 4 }}
   run-knowledge.sh: |
 {{ .Files.Get "files/run-knowledge.sh" | indent 4 }}
+  garage.toml: |
+{{ .Files.Get "files/garage.toml" | indent 4 }}
+  garage-secrets.py: |
+{{ .Files.Get "files/garage-secrets.py" | indent 4 }}
+  garage-setup.py: |
+{{ .Files.Get "files/garage-setup.py" | indent 4 }}
   build-ai.sh: |
 {{ .Files.Get "files/build-ai.sh" | indent 4 }}
   run-ai.sh: |
@@ -205,6 +211,17 @@ spec:
   resources:
     requests: {storage: {{ $v.knowledge.dataSize }}}
 ---
+# Garage's metadata and objects (avatars, chat attachments).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $v.name }}-s3-data
+  namespace: {{ $ns }}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: {{ $v.s3.size }}}
+---
 {{- range $svc := list "api" "ui" }}
 {{- $port := ternary 3000 3000 (eq $svc "api") }}
 apiVersion: apps/v1
@@ -231,6 +248,23 @@ spec:
         fsGroup: {{ $v.uid }}
         seccompProfile: {type: RuntimeDefault}
       initContainers:
+{{- if eq $svc "api" }}
+        # The S3 server's secrets and the API's access key pair, made once on the state volume before anything starts.
+        - name: s3-secrets
+          image: {{ $v.knowledge.image }}
+          command: [python, /scripts/garage-secrets.py]
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: state, mountPath: /state}
+            - {name: tmp, mountPath: /tmp}
+{{- end }}
         - name: build
           image: {{ $v.image }}
           command: [/bin/sh, /scripts/build-{{ $svc }}.sh]
@@ -365,6 +399,8 @@ spec:
             # The model router runs in this pod too (sidecar below). It has no LiteLLM behind it yet, so no model can answer.
             - {name: AI_SERVICE_URL, value: {{ $v.modelRouter.url | quote }}}
             - {name: MODEL_ROUTER_URL, value: {{ $v.modelRouter.url | quote }}}
+            # S3 for avatars and chat attachments: Garage, a sidecar in this pod (the variable names are the app's own, from MinIO days).
+            - {name: MINIO_ENDPOINT, value: {{ $v.s3.url | quote }}}
 {{- else }}
             - {name: API_URL, value: http://{{ $v.name }}-api:3000}
             # The MCP gateway runs in the API's pod; the dashboard pings its /health.
@@ -482,6 +518,38 @@ spec:
             - {name: mcpout, mountPath: /mcpout, readOnly: true}
             - {name: tmp, mountPath: /tmp}
             - {name: oidc, mountPath: /var/run/hill90/oidc, readOnly: true}
+        - name: s3
+          image: {{ $v.s3.image }}
+          # No readiness probe on purpose (a sidecar must not take the API out of its Service).
+          ports:
+            - {name: s3, containerPort: 3900}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: scripts, mountPath: /etc/garage.toml, subPath: garage.toml, readOnly: true}
+            - {name: s3-data, mountPath: /var/lib/garage}
+            - {name: state, mountPath: /state, readOnly: true}
+        - name: s3-setup
+          image: {{ $v.knowledge.image }}
+          command: [python, -u, /scripts/garage-setup.py]
+          env:
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: state, mountPath: /state, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
 {{- end }}
       volumes:
         - name: scripts
@@ -503,6 +571,8 @@ spec:
           emptyDir: {sizeLimit: {{ $v.knowledge.outSize }}}
         - name: mcpout
           emptyDir: {sizeLimit: {{ $v.knowledge.outSize }}}
+        - name: s3-data
+          persistentVolumeClaim: {claimName: {{ $v.name }}-s3-data}
 {{- end }}
         # optional: a rebuild starts the pods before the identity stage makes the Secrets; the kubelet fills the folder
         # when they appear. Files: client-secret, issuer, public-urls.

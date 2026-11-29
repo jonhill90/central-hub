@@ -701,6 +701,14 @@ def c14():
     FakeGH.watch = wprs()
     rc, out = run("dry-run")
     assert "is doing and no open pull request" not in out, out
+    # a claim whose open Notebook-Work pull request leaves its task note alone is covered: no false watch finding
+    posts = setup("w2b")
+    json.dump({"projects": {"agent-notebook": {"repo": "agent-notebook", "number": 7}}, "watch": True}, open(os.path.join(m.WORK, "pickup.json"), "w"))
+    FakeGH.answer = data(board(claim))
+    FakeGH.watch = wprs()
+    FakeGH.prs = {"TASK-0010": [{"number": 30, "state": "OPEN", "merged": False, "body": "Notebook-Work: TASK-0010"}]}
+    rc, out = run("dry-run")
+    assert "is doing and no open pull request" not in out, out
     # a watch failure is its own finding and does not stop the board scan
     posts = setup("w3")
     json.dump({"projects": {"agent-notebook": {"repo": "agent-notebook", "number": 7}}, "watch": True}, open(os.path.join(m.WORK, "pickup.json"), "w"))
