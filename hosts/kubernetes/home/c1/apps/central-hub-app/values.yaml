@@ -5,7 +5,7 @@ name: central-hub-app
 # (Activation gate items 3 and 6: no token, no image automation; a new commit is a reviewed pull request).
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "a4e74c4325314623cf5dc3e15c197bf5d34c76d4"
+  commit: "df07df3ce95874c11b3f0b95c6c65697ac31fe37"
 
 # One stock image builds and runs the app: it has git and npm. Node 22.21.1 on Debian bookworm, tag last
 # pushed 2026-01-13 (Docker Hub tag API), multi-arch index digest. D-0054: Docker Hub by digest, no account.
@@ -44,6 +44,8 @@ feed:
   key: c1/hub-feed
   notebookRepo: https://github.com/jonhill90/agent-notebook.git
   syncSeconds: 300
+  # The work graph the notebook's agents write into the notebook (app spec 0012), read from the synced checkout at /work.
+  workFile: 99-meta/tools/vocabulary/data/work-graph.json
   notebookSize: 1Gi
 
 resources:
