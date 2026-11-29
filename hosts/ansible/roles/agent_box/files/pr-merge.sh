@@ -5,6 +5,11 @@
 #   pr-merge check OWNER/REPO PR_NUMBER HEAD_SHA   read the PR and print its verdict; changes nothing.
 #   pr-merge merge OWNER/REPO PR_NUMBER HEAD_SHA   the same, then squash-merge pinned to HEAD_SHA (no sudo line gives it to a session).
 #   pr-merge lane  OWNER/REPO PR_NUMBER            print the PR body's Author-Lane label (pass-record uses it).
+#   pr-merge review-list                           print "OWNER/REPO PR HEAD" for each open, non-draft PR whose only missing piece is the
+#                                                  reviewer's pass and that has no verdict file yet (review-runner.sh reads this).
+#   pr-merge review-bundle OWNER/REPO PR HEAD OUT  write what a stateless reviewer reads, as JSON, to OUT: the PR's title, body, lane,
+#                                                  the changed files with their patches, and the repository's AGENTS.md at the PR's base.
+#   pr-merge review-comment OWNER/REPO PR HEAD FILE  post FILE as a comment on the PR, only while its head is still HEAD.
 #   pr-merge sweep                                 what the systemd timer runs: for each open, non-draft PR, the same checks, then
 #                                                  merge (a guarded path also needs the reviewer's recorded pass). Skips everything while
 #                                                  the halt flag is set. It is not GitHub's auto-merge.
@@ -15,12 +20,13 @@ set -euo pipefail
 umask 077
 
 repos=(jonhill90/central-hub jonhill90/inpara jonhill90/agent-notebook jonhill90/obsidian-graph-3d jonhill90/wizards jonhill90/central-hub-app)
-usage() { echo "usage: pr-merge check|merge OWNER/REPO PR_NUMBER HEAD_SHA | lane OWNER/REPO PR_NUMBER | sweep" >&2; exit 2; }
+usage() { echo "usage: pr-merge check|merge OWNER/REPO PR_NUMBER HEAD_SHA | lane OWNER/REPO PR_NUMBER | review-list | review-bundle OWNER/REPO PR_NUMBER HEAD_SHA OUT | review-comment OWNER/REPO PR_NUMBER HEAD_SHA FILE | sweep" >&2; exit 2; }
 action=${1:-}
 case $action in
   check | merge) [[ $# == 4 ]] || usage ;;
   lane) [[ $# == 3 ]] || usage ;;
-  sweep) [[ $# == 1 ]] || usage ;;
+  review-bundle | review-comment) [[ $# == 5 ]] || usage ;;
+  review-list | sweep) [[ $# == 1 ]] || usage ;;
   *) usage ;;
 esac
 check_repo() {
@@ -30,7 +36,7 @@ check_repo() {
   esac
 }
 full=${2:-}; pr=${3:-}; head=${4:-}
-if [[ $action != sweep ]]; then
+if [[ $action != sweep && $action != review-list ]]; then
   check_repo "$full"
   [[ $pr =~ ^[0-9]{1,6}$ ]] || { echo "pr-merge: PR_NUMBER must be a number" >&2; exit 2; }
   if [[ $action != lane ]]; then
@@ -156,6 +162,7 @@ evaluate() { # pr head
   { [[ -n $atok ]] && BEARER=$atok api "$base/actions/runs?head_sha=$head&per_page=100" > "$d/runs.json" 2>/dev/null; } || rm -f "$d/runs.json"
   if [[ $have_status == 1 ]]; then gh "$base/commits/$head/status" > "$d/status.json" || return 1; else echo '{}' > "$d/status.json"; fi
   [[ -f $passes/$name/$head.jsonl ]] && cp "$passes/$name/$head.jsonl" "$d/ledger.jsonl" || true
+  [[ -f $work/reviews/$name/$head.json ]] && cp "$work/reviews/$name/$head.json" "$d/review.json" || true
   if [[ $full == jonhill90/central-hub ]]; then
     local recs
     recs=$(python3 -I -c '
@@ -212,6 +219,31 @@ PY
     gh -X POST -d @"$tmp/comment.json" "$base/issues/$pr/comments" > /dev/null || echo "pr-merge: the PR comment could not be posted (the merge stands)" >&2
 }
 
+# Writes the stateless reviewer's input for one exact head to $out: the PR as GitHub shows it, every changed file with its patch, and
+# the repository's AGENTS.md as it is at the PR's base (never the head's copy, so a PR cannot rewrite the rules it is judged by).
+bundle() { # pr head out
+  local pr=$1 head=$2 out=$3 d=$tmp/b
+  rm -rf "$d"; mkdir -p "$d"
+  gh "$base/pulls/$pr" > "$d/pr.json" || return 1
+  fetch_pr_files "$pr" "$d/files.json" || return 1
+  gh "$base/contents/AGENTS.md?ref=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["base"]["sha"])' "$d/pr.json")" > "$d/rules.json" 2>/dev/null || echo '{}' > "$d/rules.json"
+  python3 -I - "$d" "$head" "$full" "$pr" "$out" <<'PY'
+import base64, json, sys
+d, head, full, pr, out = sys.argv[1:6]
+p = json.load(open(d + "/pr.json"))
+if p["head"]["sha"] != head or p.get("state") != "open":
+    sys.exit("the PR head moved or the PR is not open")
+import re
+m = re.search(r"^Author-Lane:[ \t]*(.+?)[ \t]*$", p.get("body") or "", re.M)
+rules = json.load(open(d + "/rules.json")).get("content", "")
+json.dump({"repo": full, "pr": int(pr), "head": head, "title": p["title"], "body": (p.get("body") or "")[:6000],
+           "author_lane": m.group(1) if m else "", "base": p["base"]["ref"],
+           "rules_agents_md_at_base": base64.b64decode(rules).decode(errors="replace") if rules else "",
+           "files": [{k: f.get(k) for k in ("filename", "status", "additions", "deletions", "patch")} for f in json.load(open(d + "/files.json"))]},
+          open(out, "w"))
+PY
+}
+
 halted() { [[ -e $passes/HALT || -L $passes/HALT ]]; }   # a flag that exists in any state, even unreadable, stops the sweep
 
 case $action in
@@ -224,6 +256,33 @@ print(m.group(1) if m else "")') || exit 1
     [[ -n $lane ]] || { echo "pr-merge: no Author-Lane line" >&2; exit 1; }
     echo "$lane"
     exit 0
+    ;;
+  review-bundle)
+    setup_repo "$full"
+    bundle "$pr" "$head" "$4" || { echo "pr-merge: the review bundle could not be made" >&2; exit 1; }
+    ;;
+  review-comment)
+    setup_repo "$full"
+    [[ -f $5 ]] || { echo "pr-merge: $5 is not a file" >&2; exit 2; }
+    [[ $(gh "$base/pulls/$pr" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["head"]["sha"])') == "$head" ]] || { echo "pr-merge: the head moved; no comment" >&2; exit 1; }
+    python3 -I -c 'import json,sys; print(json.dumps({"body": open(sys.argv[1]).read()[:8000]}))' "$5" > "$tmp/c.json"
+    gh -X POST -d @"$tmp/c.json" "$base/issues/$pr/comments" > /dev/null
+    ;;
+  review-list)
+    # Read-only. A PR is listed when the verdict's one reason is the reviewer's missing pass and no verdict file exists for its head:
+    # a head the runner already judged (clear or block) is not judged again, a new head is.
+    for r in "${repos[@]}"; do
+      setup_repo "$r" || continue
+      gh "$base/pulls?state=open&per_page=100" > "$tmp/open.json" || continue
+      while read -r n h; do
+        [[ -f $work/reviews/$name/$h.json ]] && continue
+        evaluate "$n" "$h" || continue
+        case $verdict in "NOT GREEN: no ledger" | "NOT GREEN: ledger lacks reviewer") echo "$r $n $h" ;; esac
+      done < <(python3 -I -c '
+import json, sys
+for p in sorted(json.load(open(sys.argv[1])), key=lambda p: p["number"]):
+    if not p.get("draft"): print(p["number"], p["head"]["sha"])' "$tmp/open.json")
+    done
     ;;
   check | merge)
     if [[ $action == merge ]] && halted; then echo "pr-merge: the halt flag is set; nothing merged" >&2; exit 1; fi
