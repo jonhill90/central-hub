@@ -1,0 +1,5 @@
+apiVersion: v2
+name: sandbox
+description: Dev-only throwaway namespace where agents try tools in the cluster, with a quota and a nightly wipe
+type: application
+version: 0.1.0
