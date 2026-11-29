@@ -9,6 +9,7 @@ Prints NOTE lines, then one last line: GREEN or NOT GREEN: <reasons>.
 Anything it cannot read or parse is a reason, never a pass. Installed root-owned by the agent_box role.
 """
 import collections
+import hashlib
 import json
 import os
 import re
@@ -100,7 +101,21 @@ def superseded(runs, d, head):
         return set()
 
 
-def read_ledger(path, full, head, pr=None):
+def runner_line_ok(d, o):
+    """A review-runner line counts only when review.json (the verdict file review-runner.sh wrote for this head, which pr-merge.sh
+    copies into DIR) says clear for this repository, PR and head and hashes to the line's ref. The line alone is a name, not proof."""
+    try:
+        with open(os.path.join(d, "review.json"), "rb") as f:
+            raw = f.read()
+        v = json.loads(raw)
+    except (OSError, ValueError, TypeError):
+        return False
+    return (isinstance(v, dict) and v.get("verdict") == "clear" and v.get("repo") == o.get("repo") and v.get("pr") == o.get("pr")
+            and v.get("head") == o.get("head") and o.get("role") == "reviewer"
+            and o.get("relay_ref") == "run_" + hashlib.sha256(raw).hexdigest()[:16])
+
+
+def read_ledger(path, full, head, pr=None, d=None):
     """Returns (set of roles, lines, error). A ledger that does not parse is an error."""
     if not os.path.isfile(path):
         return set(), [], "no ledger"
@@ -124,6 +139,8 @@ def read_ledger(path, full, head, pr=None):
         for k in ("relay_ref", "relay_time", "recorder", "box_time"):
             if not isinstance(o.get(k), str) or not o[k]:
                 return set(), [], "ledger line %d lacks %s" % (n, k)
+        if o["recorder"] == "review-runner" and not (d and runner_line_ok(d, o)):
+            continue   # not counted: no matching clear verdict file for this head
         roles.add(o["role"])
         lines.append(o)
     return roles, lines, None
@@ -220,7 +237,7 @@ def main():
 
     # The ledger: the reviewer's pass for this exact head, needed only when a guarded path changed or a record's status
     # changes (decided below, after the record checks).
-    roles, lines, err = read_ledger(os.path.join(d, "ledger.jsonl"), full, head, pr_no)
+    roles, lines, err = read_ledger(os.path.join(d, "ledger.jsonl"), full, head, pr_no, d)
     hit = [f["filename"] for f in files if guarded_file(full, f)]
     # Only a PR whose head branch is in this repository may merge without a pass: a fork's PR is someone else's code.
     if ((pr.get("head") or {}).get("repo") or {}).get("full_name") != full:

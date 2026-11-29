@@ -32,6 +32,12 @@ modelRouter:
   port: 8000
   url: http://127.0.0.1:8000
   litellmUrl: http://hill90-app-litellm:4000
+# S3 for the app's avatars and chat attachments: Garage (AGPL-3.0, no paid edition) as one more container in the API's pod, instead of
+# MinIO (a paid edition holds features back, STD-0006). One node, 2 GiB, lab data only; the app's variables still say MINIO_*.
+s3:
+  image: docker.io/dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5
+  size: 2Gi
+  url: http://127.0.0.1:3900
 uid: 1000
 postgresUid: 999
 
