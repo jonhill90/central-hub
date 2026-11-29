@@ -251,7 +251,9 @@ apps:
     switchOffParameters:
       feed.enabled: hubFeed
     autoSync: true
-    prune: false
+    # Prunes: #1031 stopped the loop's token object, and with prune false the old one stayed, so the app stayed OutOfSync and
+    # Degraded. Everything the app makes is in its own chart, so an object that leaves git should leave the cluster.
+    prune: true
   # hill90-app (spec 2026-11-hill90-app-on-c1): the UI, the API and their own Postgres, built at pod start from a pinned
   # commit of its public repository. Its route is in the gateway app (routes: hill90).
   hill90-app:
