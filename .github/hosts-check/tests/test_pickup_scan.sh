@@ -104,11 +104,17 @@ class FakeGH:
     search_fail = False
     repair_fail = False
     token = "fake-token"
+    by_number = {}
 
     def __init__(self, checks=False):
         FakeGH.calls.append("open+checks" if checks else "open")
 
     def graphql(self, q, v):
+        if "k" in v:            # one pull request by number (a claim or close PR on the task note), Checks token only
+            FakeGH.calls.append(("repair-num", v["k"]))
+            if FakeGH.repair_fail:
+                raise m.ScanError("GitHub's GraphQL API returned 403 with errors")
+            return {"repository": {"pullRequest": FakeGH.by_number.get(v["k"])}}
         if "q" in v:            # the work pull request search for a doing task
             label = v["q"].split('"')[1].split(": ")[1]
             assert v == {"q": '"Notebook-Work: %s" in:body is:pr user:jonhill90 author:jonhill90' % label}, v
@@ -142,6 +148,7 @@ def setup(name, projects=None):
     m = fresh(name)
     FakeGH.answer, FakeGH.fail, FakeGH.calls, FakeGH.prs = None, False, [], {}
     FakeGH.watch, FakeGH.watch_fail, FakeGH.search_fail, FakeGH.repair_fail = None, False, False, False
+    FakeGH.by_number = {}
     m.GitHub = FakeGH
     settings(m, projects if projects is not None else {"agent-notebook": {"repo": "agent-notebook", "number": 7}})
     posts = []
@@ -949,6 +956,36 @@ def c21():
     assert steps == ["close"] and "gate: TASK-0011 could not run (the gate failed); closing as before" in out, (steps, out)
     # done_check reads one line, strips quotes, refuses a multi-line or empty value
     assert m.done_check({"done-check": "'make test'"}) == "make test" and m.done_check({}) == "" and m.done_check({"done-check": "x" * 501}) == ""
+def c22():
+    # a claim or close PR on the task's note that sits as a green draft or red is rung for repair; a fresh, pending or ready-green one waits
+    def pr(draft, state, minutes_old, n=40):
+        return {"number": n, "state": "OPEN", "isDraft": draft,
+                "commits": {"nodes": [{"commit": {"committedDate": ago(minutes=minutes_old), "statusCheckRollup": {"state": state}}}]}}
+    def go(task_state, prnode, files_of=None, repair_fail=False):
+        posts = setup("rn%d" % len(FakeGH.calls))
+        FakeGH.repair_fail = repair_fail
+        rings = []
+        m.hub = lambda args: rings.append(tuple(args))
+        extra = ["doing-since: " + ago(hours=1)] if task_state == "doing" else []
+        FakeGH.prs = {}
+        FakeGH.by_number = {40: prnode}
+        FakeGH.answer = data(board(note("TASK-0011", state=task_state, extra=extra)), prs=[(40, [TASKS + "/" + files_of or "x"])])
+        rc, out = run("run")
+        return rings, out
+    # which file the note has: the fixture names it from the label; take it from the board helper
+    nm = board(note("TASK-0011"))[0][0]
+    rep = [("ring", "agent-notebook", "TASK-0011", "--step", "repair"), ("ack", "agent-notebook", "--keep", "TASK-0011")]
+    for state in ("doing", "ready"):
+        rings, out = go(state, pr(True, "SUCCESS", 30), nm)
+        assert rings == rep, (state, rings, out)
+        rings, out = go(state, pr(False, "FAILURE", 30), nm)
+        assert rings == rep, (state, rings)
+        for wait in (pr(True, "SUCCESS", 3), pr(True, "PENDING", 30), pr(False, "SUCCESS", 30)):
+            rings, out = go(state, wait, nm)
+            assert rings == [("ack", "agent-notebook")], (state, wait, rings)
+    # a refused check read: wait, one finding
+    rings, out = go("doing", pr(True, "SUCCESS", 30), nm, repair_fail=True)
+    assert rings == [("ack", "agent-notebook")] and "scan error: check state of the pull request on the note of TASK-0011" in out, (rings, out)
 
 
 CASES = {"1": ("token for the notebook alone, Contents and Pull requests read only, signed JWT, revoked", c1),
@@ -969,6 +1006,7 @@ CASES = {"1": ("token for the notebook alone, Contents and Pull requests read on
          "18": ("the cap: a project may have up to its pickup.json cap in flight, 1 by default; a ring is per task and the ack keeps the tasks rung", c18),
          "19": ("two failed findings posts in a row send one ntfy line, a third none, a success resets the count; dry-run counts nothing; a failing ntfy-note retries", c19),
          "21": ("the close gate: a task with a done-check is re-run before close; a pass closes, a failure rings work (once per main head, 3 at most, then nothing); no check closes as before; dry-run runs nothing; a gate fault closes with a finding", c21),
+         "22": ("a claim or close PR on the task note that sits as a green draft or red for 10 minutes is rung for repair; fresh, pending and ready-green wait; a refused check read is a finding", c22),
          "11": ("read-only and no model: one DELETE (its own token), two POSTs (token, GraphQL), no model named", c11)}
 for n, (text, fn) in CASES.items():
     check(n, text, fn)
