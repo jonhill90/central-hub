@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the docs checks (D-0019 rule 1). CI runs the same commands.
-# Usage: .github/docs-check/run.sh [front-matter|links|markdown|words|all]   (default: all)
+# Usage: .github/docs-check/run.sh [front-matter|links|markdown|words|runbooks|all]   (default: all)
 # Needs: python3 with requirements.txt installed; lychee 0.24.2 on PATH, or LYCHEE=/path/to/lychee;
 # for markdown, `npm ci --prefix .github/docs-check`; for words, Vale 3.25.1 on PATH, or VALE=/path/to/vale.
 # DOCS_BASE is the commit to compare with (default: where this branch left origin/main).
@@ -65,11 +65,18 @@ words() {
   "$vale" --config .github/vale/vale.ini --output line --filter='.Name in ["CentralHub.OwnerWords", "CentralHub.OwnerName"]' $files
 }
 
+runbooks() {
+  # Check 5, warn only: a hosts/ file this branch changes that a runbook names while the runbook stays unchanged.
+  python3 "$here/runbook_paths.py" . "${DOCS_BASE:-$(git merge-base origin/main HEAD)}"
+  bash "$here/tests/test_runbook_paths.sh"
+}
+
 case "${1:-all}" in
   front-matter) front_matter ;;
   links) links ;;
   markdown) markdown ;;
   words) words ;;
-  all) front_matter; links; markdown; words ;;
-  *) echo "usage: $0 [front-matter|links|markdown|words|all]" >&2; exit 2 ;;
+  runbooks) runbooks ;;
+  all) front_matter; links; markdown; words; runbooks ;;
+  *) echo "usage: $0 [front-matter|links|markdown|words|runbooks|all]" >&2; exit 2 ;;
 esac
