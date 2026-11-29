@@ -67,6 +67,7 @@ TASKS = "01-notes/01t-tasks"
 WORK_LINE = "Notebook-Work: %s"                     # the line a worker's work pull request carries in its body
 STALE_AGE = datetime.timedelta(hours=3)             # a `doing` claim older than this is a finding (the work-in-progress cap's age)
 REANNOUNCE_AGE = datetime.timedelta(minutes=30)     # an announcement nobody claimed is posted again after this long
+MAX_CAP = 5                                         # the most tasks a project may have in flight at once (pickup.json "cap")
 REANNOUNCE_POSTS = 3                                # at most this many posts in all for one announcement, then a finding
 WATCH_PR_AGE = datetime.timedelta(minutes=10)       # a green, clean, open PR or a red head older than this is a finding
 WATCH_CLAIM_AGE = datetime.timedelta(minutes=30)    # a `doing` claim with no open PR on its task file, older than this, is a finding
@@ -227,6 +228,13 @@ def minutes(since):
     except ValueError:
         return None
     return int((t - datetime.datetime(1970, 1, 1)).total_seconds() // 60)
+
+
+def cap_of(cfg):
+    """How many tasks a project may have in flight (doing, or claimed by an open pull request): pickup.json's `cap`,
+    a whole number from 1 to MAX_CAP; 1 when it is missing or anything else."""
+    c = cfg.get("cap") if isinstance(cfg, dict) else None
+    return c if isinstance(c, int) and not isinstance(c, bool) and 1 <= c <= MAX_CAP else 1
 
 
 def doing(tasks, project):
@@ -405,6 +413,11 @@ def judge(gh, res, projects, t, mode):
         rows = ready(tasks, project, skip)
         res["lists"][project] = [label for label, _ in rows]
         claims = doing(tasks, project)
+        # a task whose claim pull request is still open is in flight too: counting it keeps the next task from being
+        # announced while it is claimed (measured 2026-11-29: two tasks doing at once under a cap of 1)
+        opening = [label for label, fm in tasks if fm.get("state") == "ready" and fm.get("pickup", "").strip() == project
+                   and label in skip]
+        room = len(claims) + len(opening) < cap_of(cfg)
         if claims:
             res["capped"][project] = [label for label, _ in claims]
             for label, fm in claims:
@@ -430,10 +443,11 @@ def judge(gh, res, projects, t, mode):
                     step = work_step(found, label)
                     if step != "wait":
                         res["steps"].append((project, label, step))
+        if claims and not (room and rows):
             continue
         if mode == "run" and not isinstance(cfg.get("number"), int):
             res["findings"].append("scan error: %s has no standing pull request in pickup.json, so nothing can be posted" % project)
-        if rows:
+        if rows and room:
             res["announce"].append((project, rows[0][0]))
     res["findings"] = sorted(set(res["findings"]))
     res["stale"] = sorted(set(res["stale"]))
@@ -596,18 +610,18 @@ def run(mode):
             wake = "; ".join(bits)
     print("pickup-scan: wake: " + wake)
     dry = ["--dry-run"] if mode == "dry-run" else []
-    rung = set()
+    rung = {}
     for p, l, _ in announce:                       # the first ready task: hub-fire decides whether to fire
         hub(["ring", p, l, "--step", "claim"] + dry)
-        rung.add(p)
+        rung.setdefault(p, []).append(l)
     for p, l, step in res.get("steps", []):        # a doing task's next step: work or close
         print("step %s: %s %s" % (p, step, l))
         hub(["ring", p, l, "--step", step] + dry)
-        rung.add(p)
-    for project in sorted(res["lists"]):           # nothing to ring: the project's open ring is answered
-        if (project not in rung and mode == "run" and project not in res.get("held", [])
+        rung.setdefault(p, []).append(l)
+    for project in sorted(res["lists"]):           # a ring of a task that is not rung now is answered
+        if (mode == "run" and project not in res.get("held", [])
                 and not any(p == project for p, _ in res["stale"])):
-            hub(["ack", project])
+            hub(["ack", project] + (["--keep", ",".join(sorted(set(rung[project])))] if project in rung else []))
     if mode == "run":
         known_next = sorted(k for k in [k for _, _, k in announce] + [k for _, _, k in stale] + res["findings"] if k in known or k in posted)
         posts_next = {k: posts_now[k] for k in known_next if k in posts_now}

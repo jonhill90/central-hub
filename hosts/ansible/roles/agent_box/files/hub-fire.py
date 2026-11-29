@@ -3,15 +3,14 @@
 
   hub-fire.py ring <project> <TASK-NNNN> [--step claim|work|close] [--dry-run]
                                                        the pickup scan says this step of this task is next: fire, or not
-  hub-fire.py ack <project>                            the pickup scan saw nothing to do for the project: the ring is answered
+  hub-fire.py ack <project> [--keep TASK-a,TASK-b]     the scan saw nothing to do for the project (or for any task not kept): those rings are answered
   hub-fire.py show                                     print the rings and their attempts
 
 Run by pickup-scan.py as the keys user (installed root-owned by the agent_box role). No model runs here.
 
 A ring is per project and names a task and a step: claim (the task is first ready), work (its claim is on main and no
-work pull request exists yet) or close (its work pull request merged and the task is still doing). A ring for a different
-task or step answers the open one and starts a new ring, so each step of the loop is rung once; ack answers the open ring
-when the project has nothing to do. The worker rereads main and decides the step itself; the ring carries no text.
+work pull request exists yet) or close (its work pull request merged and the task is still doing). A project may have one open ring per task (so several tasks can be in flight); a ring for another step of the same task answers
+that task's open ring and starts a new one, so each step of the loop is rung once; ack answers the rings of tasks not kept. The worker rereads main and decides the step itself; the ring carries no text.
 
 The rows in hub-wakes.sqlite are the record, and are kept across restarts and crashes:
   1. ring with no open ring for the project opens one and makes attempt 1.
@@ -108,7 +107,11 @@ def lock():
     return f
 
 
-def open_ring(c, project):
+def open_ring(c, project, label=None):
+    """The newest open ring of the project, or, with a label, of that task (a project may have one open ring per task)."""
+    if label is not None:
+        return c.execute("SELECT ring, label, opened, shown, step FROM rings WHERE project = ? AND label = ?"
+                         " AND answered IS NULL ORDER BY ring DESC LIMIT 1", (project, label)).fetchone()
     return c.execute("SELECT ring, label, opened, shown, step FROM rings WHERE project = ? AND answered IS NULL"
                      " ORDER BY ring DESC LIMIT 1", (project,)).fetchone()
 
@@ -120,8 +123,8 @@ def attempts(c, ring):
 def decide(c, project, label, step, t):
     """('fire', ring or None, n) | ('wait', ring, n) | ('unanswered', ring, n) | ('quiet', ring, n): what a ring does now.
     A ring of another task or step than the open one is ('fire', None, 1) and names the ring it answers in 'old'."""
-    r = open_ring(c, project)
-    if r is None or (r[1], r[4]) != (label, step):
+    r = open_ring(c, project, label)
+    if r is None or r[4] != step:
         return "fire", None, 1
     ring, _, _, shown, _ = r
     rows = attempts(c, ring)
@@ -177,7 +180,7 @@ def ring(project, label, dry, step="claim"):
     try:
         c = db()
         what, rid, n = decide(c, project, label, step, t)
-        old = open_ring(c, project)
+        old = open_ring(c, project, label)
         if what == "wait":
             print("hub-fire: %s rung, attempt %d of %d is waiting for its claim; nothing fired" % (project, n, ATTEMPTS))
             return 0
@@ -213,20 +216,22 @@ def ring(project, label, dry, step="claim"):
         lk.close()
 
 
-def ack(project):
-    if not PROJECT.match(project):
-        raise Bad("ack needs a project name")
+def ack(project, keep=None):
+    """Answer the project's open rings, except those of the tasks in `keep` (the tasks the scan rang this run)."""
+    if not PROJECT.match(project) or (keep is not None and not all(LABEL.match(x) for x in keep)):
+        raise Bad("ack needs a project name, and --keep a list of TASK-NNNN labels")
     if settings()["mode"] != "on":
         return 0
     t = now()
     lk = lock()
     try:
         c = db()
-        r = open_ring(c, project)
-        if r is None:
-            return 0
-        c.execute("UPDATE rings SET answered = ? WHERE ring = ?", (iso(t), r[0]))
-        print("hub-fire: %s ring for %s %s answered: nothing to do" % (project, r[4], r[1]))
+        for ring_, label, step in c.execute("SELECT ring, label, step FROM rings WHERE project = ? AND answered IS NULL",
+                                            (project,)).fetchall():
+            if keep is not None and label in keep:
+                continue
+            c.execute("UPDATE rings SET answered = ? WHERE ring = ?", (iso(t), ring_))
+            print("hub-fire: %s ring for %s %s answered: nothing to do" % (project, step, label))
         return 0
     finally:
         lk.close()
@@ -259,12 +264,14 @@ def main(argv):
                 return ring(argv[1], argv[2], dry, step)
         if len(argv) == 2 and argv[0] == "ack":
             return ack(argv[1])
+        if len(argv) == 4 and argv[0] == "ack" and argv[2] == "--keep":
+            return ack(argv[1], [x for x in argv[3].split(",") if x])
         if argv == ["show"]:
             return show()
     except Bad as e:
         print("hub-fire: %s" % e, file=sys.stderr)
         return 2
-    print("usage: hub-fire ring <project> <TASK-NNNN> [--step claim|work|close] [--dry-run] | ack <project> | show", file=sys.stderr)
+    print("usage: hub-fire ring <project> <TASK-NNNN> [--step claim|work|close] [--dry-run] | ack <project> [--keep TASK-a,TASK-b] | show", file=sys.stderr)
     return 2
 
 

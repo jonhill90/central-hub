@@ -339,7 +339,12 @@ def c4():
     notes = board(note("TASK-0010"), note("TASK-0011"))
     FakeGH.answer = data(notes, prs=[(5, [TASKS + "/" + notes[0][0], "README.md"])])
     rc, out = run("run")
-    assert posts == [("ready", "agent-notebook", "TASK-0011")] and "list agent-notebook: TASK-0011\n" in out, (posts, out)
+    # under the default cap of 1 a task whose claim pull request is open is in flight: the next task is not announced
+    assert posts == [] and "list agent-notebook: TASK-0011\n" in out, (posts, out)
+    posts = setup("skip2", {"agent-notebook": {"repo": "agent-notebook", "number": 7, "cap": 2}})
+    FakeGH.answer = data(notes, prs=[(5, [TASKS + "/" + notes[0][0], "README.md"])])
+    rc, out = run("run")
+    assert posts == [("ready", "agent-notebook", "TASK-0011")], (posts, out)
     posts = setup("skipmore")
     FakeGH.answer = data(notes, prs=[(5, [])], files_more=(5,))
     rc, out = run("run")
@@ -348,6 +353,33 @@ def c4():
     FakeGH.answer = data(notes, prs=[], prs_more=True)
     rc, out = run("run")
     assert "scan error: more than 100 open pull requests" in out and ("findings", 1) in posts, (posts, out)
+
+
+# ---- 18 the cap: how many tasks a project may have in flight
+def c18():
+    def scan_cap(name, cfg, tasks, prs=()):
+        posts = setup(name, {"agent-notebook": dict({"repo": "agent-notebook", "number": 7}, **cfg)})
+        rings = []
+        m.hub = lambda args: rings.append(tuple(args))
+        notes = board(*tasks)
+        FakeGH.prs = {t: [] for t in ("TASK-0011", "TASK-0012", "TASK-0013")}
+        FakeGH.answer = data(notes, prs=list(prs))
+        run("run")
+        return posts, rings
+    doing1 = lambda lab: note(lab, state="doing", extra=["doing-since: " + ago(hours=1)])
+    # cap 3: one doing task, a ready task: the ready one is announced and rung for its claim, the doing one for its work
+    posts, rings = scan_cap("cap3a", {"cap": 3}, [note("TASK-0010"), doing1("TASK-0011")])
+    assert posts == [("ready", "agent-notebook", "TASK-0010")], posts
+    assert ("ring", "agent-notebook", "TASK-0010", "--step", "claim") in rings and ("ring", "agent-notebook", "TASK-0011", "--step", "work") in rings, rings
+    assert rings[-1] == ("ack", "agent-notebook", "--keep", "TASK-0010,TASK-0011"), rings
+    # cap 3: three tasks doing: nothing more is announced
+    posts, rings = scan_cap("cap3b", {"cap": 3}, [note("TASK-0010"), doing1("TASK-0011"), doing1("TASK-0012"), doing1("TASK-0013")])
+    assert posts == [] and not any(r[2] == "TASK-0010" for r in rings if r[0] == "ring"), (posts, rings)
+    # the cap default is 1, and a value that is not a whole number from 1 to 5 reads as 1
+    for name, cap in (("capnone", None), ("capstr", "3"), ("capbool", True), ("cap0", 0), ("cap9", 9)):
+        posts, _ = scan_cap(name, {} if cap is None else {"cap": cap}, [note("TASK-0010"), doing1("TASK-0011")])
+        assert posts == [], (name, posts)
+    assert m.cap_of({"cap": 5}) == 5 and m.cap_of({"cap": 2}) == 2 and m.cap_of({}) == 1
 
 
 # ---- 5 dry-run
@@ -692,18 +724,18 @@ def c15():
         return rings, out, posts
     body = "Did the work.\nNotebook-Work: TASK-0011\n"
     rings, out, posts = scan_with([])
-    assert rings == [("ring", "agent-notebook", "TASK-0011", "--step", "work")] and posts == [], (rings, out)
+    assert rings == [("ring", "agent-notebook", "TASK-0011", "--step", "work"), ("ack", "agent-notebook", "--keep", "TASK-0011")] and posts == [], (rings, out)
     assert "step agent-notebook: work TASK-0011\n" in out, out
     assert ("search", "TASK-0011") in FakeGH.calls, FakeGH.calls
     rings, out, _ = scan_with([{"number": 5, "state": "MERGED", "merged": True, "body": body}])
-    assert rings == [("ring", "agent-notebook", "TASK-0011", "--step", "close")], rings
+    assert rings == [("ring", "agent-notebook", "TASK-0011", "--step", "close"), ("ack", "agent-notebook", "--keep", "TASK-0011")], rings
     # an open work pull request is waiting: nothing is rung, the open ring is answered
     rings, out, _ = scan_with([{"number": 5, "state": "MERGED", "merged": True, "body": body},
                                {"number": 6, "state": "OPEN", "merged": False, "body": body}])
     assert rings == [("ack", "agent-notebook")], rings
     # the line must be exact: a longer label, or the line quoted inside other text, is not this task's work
     rings, out, _ = scan_with([{"number": 7, "state": "MERGED", "merged": True, "body": "Notebook-Work: TASK-00111\nsee Notebook-Work: TASK-0011 later"}])
-    assert rings == [("ring", "agent-notebook", "TASK-0011", "--step", "work")], rings
+    assert rings == [("ring", "agent-notebook", "TASK-0011", "--step", "work"), ("ack", "agent-notebook", "--keep", "TASK-0011")], rings
     # an open notebook pull request on the task note (the claim, a close or a reset) is waiting: no search, no ring
     rings, out, _ = scan_with([], extra_prs=[(9, ["01-notes/01t-tasks/%016d.md" % 2])])
     assert rings == [("ack", "agent-notebook")] and ("search", "TASK-0011") not in FakeGH.calls, (rings, FakeGH.calls)
@@ -793,7 +825,7 @@ CASES = {"1": ("token for the notebook alone, Contents and Pull requests read on
          "2": ("parity with task_board.py next and stale on 300 random task sets (skip list included)", c2),
          "3": ("announces the first ready task; cap 1; a claim over 3 hours, or with no doing-since, is a finding", c3),
          "3b": ("two notes with one label sort and do not crash the scan", c3b),
-         "4": ("a task an open pull request changes is left out; a cut-off list is a finding", c4),
+         "4": ("a task an open pull request changes is left out and counts as in flight; a cut-off list is a finding", c4),
          "5": ("dry-run prints what it would post, posts nothing and keeps no memory", c5),
          "6": ("posts a new label once; a returning label posts again; failed posts retry; findings post as a count", c6),
          "12": ("an unclaimed announcement is posted again after 30 minutes, 3 posts at most, then an unclaimed finding; a claim resets it; dry-run keeps no memory", c12),
@@ -804,6 +836,7 @@ CASES = {"1": ("token for the notebook alone, Contents and Pull requests read on
          "15": ("a doing task is rung for work, then close once a pull request with the exact Notebook-Work line merged; an open one or an open PR on its note waits; stale is not stepped; a failed search neither rings nor acks", c15),
          "16": ("a GraphQL error finding names GitHub's first error type and message, cut to one line", c16),
          "17": ("the watch call's own token also asks Checks and Commit statuses (read), drops statuses if refused, and is closed", c17),
+         "18": ("the cap: a project may have up to its pickup.json cap in flight, 1 by default; a ring is per task and the ack keeps the tasks rung", c18),
          "11": ("read-only and no model: one DELETE (its own token), two POSTs (token, GraphQL), no model named", c11)}
 for n, (text, fn) in CASES.items():
     check(n, text, fn)
@@ -836,7 +869,7 @@ run = [l for l in txt.splitlines() if l.startswith("run ALL=")]
 print(ws["pickup-scan"]["args"] == ["dry-run", "run", "show"], ws["pickup-note"]["args"] == ["post *", "log"], sess == [
     "sess ALL=(keys) NOPASSWD: /x/pickup-scan.sh dry-run, /x/pickup-scan.sh show",
     "sess ALL=(keys) NOPASSWD: /x/pickup-note.sh log"], run == [],
-    d["agent_box_pickup_mode"] == "run", d["agent_box_pickup_scan"] is True, d["agent_box_pickup_projects"] == {"agent-notebook": {"repo": "agent-notebook", "number": 753}, "hub": {"repo": "agent-notebook", "number": 1057},
+    d["agent_box_pickup_mode"] == "run", d["agent_box_pickup_scan"] is True, d["agent_box_pickup_projects"] == {"agent-notebook": {"repo": "agent-notebook", "number": 753, "cap": 3}, "hub": {"repo": "agent-notebook", "number": 1057},
     "central-hub": {"repo": "agent-notebook", "number": 1077}},
     d["agent_box_pickup_scan_on_calendar"] == "*-*-* *:00/2:00 UTC")
 PY
