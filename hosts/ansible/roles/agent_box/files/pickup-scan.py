@@ -45,7 +45,8 @@ The hub dispatcher's wake (hub-fire.py) is rung for the next step of each projec
   claim  the project's first ready task, when nothing is doing (the announcement above);
   work   a doing task that is not stale, when no open notebook pull request changes its note and no pull request
          carries the line `Notebook-Work: TASK-NNNN` in its body;
-  close  the same, when a merged pull request carries that line and none open does.
+  close  the same, when a merged pull request carries that line and none open does;
+  repair a work pull request (or a claim or close pull request on the task's note) that sits as a green draft or red.
 A doing task with an open pull request on its note, or an open work pull request, is waiting: nothing is rung. The
 work pull requests are found by GitHub's search (the notebook and public repositories the scan's token can read).
 A project with nothing to ring gets `ack`, which answers its open ring; a project whose work search failed gets neither,
@@ -290,6 +291,14 @@ REPAIR_PRS = """query($q: String!) {
 }"""
 
 
+# One open pull request's draft flag and check state, by number: for a claim or close PR (it changes the task note and
+# carries no Notebook-Work line, so the search above cannot find it). Same Checks token as REPAIR_PRS.
+REPAIR_NUM = """query($o: String!, $n: String!, $k: Int!) {
+  repository(owner: $o, name: $n) { pullRequest(number: $k) { number state isDraft
+    commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } } }
+}"""
+
+
 def watch_prs(gh, t):
     """Findings for open PRs that sit: green and clean (W1), or red (W3). Read-only; no age or time in the text."""
     out = []
@@ -344,6 +353,24 @@ def repair_step(q, label, now, res):
     mine = [pr for pr in found if isinstance(pr, dict) and pr.get("state") == "OPEN"
             and line in [x.strip() for x in str(pr.get("body") or "").splitlines()]]
     return "repair" if any(sits(pr, now) for pr in mine) else "wait"
+
+
+def repair_note(numbers, label, now, res):
+    """'repair' when an open PR on the task's note (its claim or its close) sits as a green draft or red for WATCH_PR_AGE,
+    else 'wait'. Like repair_step, a failed check read leaves 'wait' and one finding."""
+    wgh = None
+    try:
+        wgh = GitHub(checks=True)
+        for k in sorted(numbers):
+            pr = (wgh.graphql(REPAIR_NUM, {"o": OWNER, "n": NOTEBOOK, "k": k}).get("repository") or {}).get("pullRequest") or {}
+            if pr.get("state") == "OPEN" and sits(pr, now):
+                return "repair"
+    except ScanError as e:
+        res["findings"].append("scan error: check state of the pull request on the note of %s: %s" % (label, e))
+    finally:
+        if wgh is not None:
+            wgh.close()
+    return "wait"
 
 
 def sits(pr, now):
@@ -443,6 +470,7 @@ def judge(gh, res, projects, t, mode):
     # Tasks an open pull request already changes are not taken again (the board's --skip).
     prs = repo.get("pullRequests") or {}
     changed = set()
+    on_file = {}                                   # a path -> the numbers of the open PRs that change it
     if (prs.get("pageInfo") or {}).get("hasNextPage"):
         res["findings"].append("scan error: more than 100 open pull requests; the skip list may be incomplete")
     for pr in prs.get("nodes") or []:
@@ -450,6 +478,8 @@ def judge(gh, res, projects, t, mode):
         if (files.get("pageInfo") or {}).get("hasNextPage"):
             res["findings"].append("scan error: open pull request #%s lists more than 100 files; the skip list may be incomplete" % pr.get("number"))
         changed |= {f.get("path") for f in files.get("nodes") or []}
+        for f in files.get("nodes") or []:
+            on_file.setdefault(f.get("path"), set()).add(pr.get("number"))
     skip = {label for label, fm in tasks if fm["file"] in changed}
     n = minutes(iso(t)[:16] + "Z")
     for project, cfg in projects.items():
@@ -461,6 +491,9 @@ def judge(gh, res, projects, t, mode):
         opening = [label for label, fm in tasks if fm.get("state") == "ready" and fm.get("pickup", "").strip() == project
                    and label in skip]
         room = len(claims) + len(opening) < cap_of(cfg)
+        for label, fm in tasks:                    # a claim PR that sits as a green draft or red is repaired too
+            if label in opening and repair_note(on_file.get(fm["file"], ()), label, n, res) == "repair":
+                res["steps"].append((project, label, "repair"))
         if claims:
             res["capped"][project] = [label for label, _ in claims]
             for label, fm in claims:
@@ -473,6 +506,10 @@ def judge(gh, res, projects, t, mode):
                 if n - m > STALE_AGE.total_seconds() // 60:
                     res["findings"].append("stale: %s (%s) has been doing since %s%s" % (label, project, since, RESET_HINT))
                     res["stale"].append((project, label))
+                elif fm["file"] in changed:
+                    # its close (or a reset) PR is open: waiting, unless that PR sits as a green draft or red
+                    if repair_note(on_file.get(fm["file"], ()), label, n, res) == "repair":
+                        res["steps"].append((project, label, "repair"))
                 elif fm["file"] not in changed:
                     q = '"%s" in:body is:pr user:%s author:%s' % (WORK_LINE % label, OWNER, OWNER)
                     try:
