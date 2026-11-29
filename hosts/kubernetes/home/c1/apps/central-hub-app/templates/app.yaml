@@ -136,6 +136,7 @@ spec:
 {{- end }}
 {{- if $feed }}
             - {name: HUB_NOTEBOOK_DIR, value: /notebook/repo}
+            - {name: HUB_WORK_FILE, value: {{ $v.feed.workFile | quote }}}
             - {name: HUB_FEED_DIR, value: /var/run/hub/feed}
 {{- end }}
 {{- if $loop }}

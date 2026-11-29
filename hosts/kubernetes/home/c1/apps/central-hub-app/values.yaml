@@ -44,6 +44,8 @@ feed:
   key: c1/hub-feed
   notebookRepo: https://github.com/jonhill90/agent-notebook.git
   syncSeconds: 300
+  # The work graph the notebook's agents write into the notebook (app spec 0012), read from the synced checkout at /work.
+  workFile: 99-meta/tools/vocabulary/data/work-graph.json
   notebookSize: 1Gi
 
 # The pickup loop (app spec 0013): wakes each project's worker through its routine API trigger. Off until enabled.
