@@ -48,7 +48,7 @@ The ntfy page is reachable only from the lab network and the tailnet, through th
 
 - **Swap the receiver** (Gotify, email, Matrix and so on): change only `alertmanager.config.receivers` in both `apps/kube-prometheus-stack/values.yaml` and `k8s_observability` `vars/main.yml`. CI's parity check fails if the two differ.
 - **Fewer or more alerts:** change the rules (see [Check c1's health](check-c1-alerts-and-dashboard.md)), or add routes to `alertmanager.config.route.routes`.
-- **Rotate a password or token:** delete its line from the controller's secret-source file, run `playbooks/ntfy-access.yml` and step 0's seeding again, wait for the ExternalSecrets to refresh (up to an hour, or annotate them `force-sync`), then `kubectl -n alerts rollout restart deploy/ntfy`. For Proxmox's token, run `proxmox-safety.yml --tags notify` too; for Alertmanager's, nothing more (it reads the file at each send).
+- **Rotate a password or token:** delete its line from the controller's secret-source file, run `playbooks/ntfy-access.yml` and step 0's seeding again, wait for the ExternalSecrets to refresh (up to an hour, or annotate them `force-sync`), then `kubectl -n alerts rollout restart deploy/ntfy`, or from the agent box `sudo -n -u keys /usr/local/libexec/agent-box/c1-ansible.sh check ntfy-restart` (lists the pod and the `ntfy-auth` condition) and then `apply ntfy-restart <clearance id>` (the restart and a wait for the new pod; the box needs its install of that name first). For Proxmox's token, run `proxmox-safety.yml --tags notify` too; for Alertmanager's, nothing more (it reads the file at each send).
 
 ## Rebuild from nothing
 
