@@ -153,7 +153,7 @@ check("an approved commit without the reviewer's pass refuses", run(d), "NOT GRE
 d = fx([REC], head_text={REC: rec("accepted")}, base_text={REC: base}, cmp_head=cmp_(), approved=None)
 check("a fold-in whose approved commit cannot be read refuses", run(d), "NOT GREEN: docs/decisions/0099-x.md: approved-commit bbbbbbb lacks the reviewer's pass")
 d = fx([REC], head_text={REC: rec("accepted").replace("approved-by: agents", "approved-by: someone")}, base_text={REC: base}, cmp_head=cmp_(), approved=cmp_(status_line=False))
-check("approved-by other than agents or owner refuses an acceptance", run(d), "NOT GREEN: docs/decisions/0099-x.md: status accepted needs approved-by: agents or owner", mutate('nev.get("approved-by") != "agents"', 'False'), d)
+check("approved-by other than agents or owner refuses an acceptance", run(d), "NOT GREEN: docs/decisions/0099-x.md: status accepted needs approved-by: agents or owner", mutate('nev.get("approved-by") not in ("agents", "owner")', 'False'), d)
 # The owner's own card tap (approved-by: owner): an owner-tap line whose relay ref is the approval-ref, and only the acceptance fields change.
 TAP = "cmsg_DECIDEEVENT01"
 def own(ref=TAP, commit=False):
@@ -161,17 +161,21 @@ def own(ref=TAP, commit=False):
     return t if commit else t.replace("  approved-commit: %s\n" % ME, "")
 OWN_PATCH = "@@ -1,9 +1,10 @@\n+status: accepted\n-status: proposed\n+  approved-by: owner\n+  approval-ref: %s\n" % TAP
 def ocmp(extra=()): return {"files": [{"filename": REC, "patch": OWN_PATCH, "changes": 4}] + [{"filename": n, "patch": p, "changes": 1} for n, p in extra]}
-GUARD = ('if not ref or not any(l.get("role") == "owner-tap" and l.get("relay_ref") == ref for l in lines):', 'if False:')
+GUARD = ('nev.get("approved-by") == "owner" and tapped:', 'nev.get("approved-by") == "owner":')
 d = fx([REC], roles=ROLES + ["owner-tap"], refs={"owner-tap": TAP}, head_text={REC: own()}, base_text={REC: base}, cmp_head=ocmp())
 check("an owner-approved acceptance with a matching owner-tap line is GREEN with no approved-commit passes", run(d), "GREEN")
 d = fx([REC], roles=ROLES + ["owner-tap"], refs={"owner-tap": TAP}, head_text={REC: own()}, base_text={REC: base}, cmp_head=ocmp())
 check("an owner-approved acceptance prints the NOTE that names the tap ref", subprocess.run([sys.executable, "-I", SRC, FULL, str(PR), H, d], capture_output=True, text=True).stdout, "NOTE: verdict v2\nNOTE: " + REC + " is accepted on the owner's card tap " + TAP)
 d = fx([REC], roles=ROLES + ["owner-tap"], refs={"owner-tap": "cmsg_CARDMESSAGE01"}, head_text={REC: own()}, base_text={REC: base}, cmp_head=ocmp())
-check("an owner-tap line with another relay ref refuses", run(d), "NOT GREEN: docs/decisions/0099-x.md: approved-by owner needs an owner-tap line", mutate(*GUARD), d)
+check("an owner-tap line with another relay ref does not take the tap path (no approved-commit, so it refuses)", run(d), "NOT GREEN: docs/decisions/0099-x.md: status accepted needs a full approved-commit", mutate(*GUARD), d)
 d = fx([REC], roles=ROLES, head_text={REC: own()}, base_text={REC: base}, cmp_head=ocmp())
-check("an owner-approved acceptance with no owner-tap line refuses", run(d), "NOT GREEN: docs/decisions/0099-x.md: approved-by owner needs an owner-tap line")
+check("an owner-approved acceptance with no owner-tap line and no approved-commit refuses", run(d), "NOT GREEN: docs/decisions/0099-x.md: status accepted needs a full approved-commit")
+# The owner's card tap of 2026-11-29 (the reviewer thread's clearance of a record's head accepts it): an owner-approved record with no owner-tap line
+# merges on the reviewer's pass of its approved-commit, like an agents' one.
+d = fx([REC], head_text={REC: own(commit=True)}, base_text={REC: base}, cmp_head=cmp_(), approved=cmp_(status_line=False))
+check("an owner-approved acceptance with no owner-tap line is GREEN on the reviewer's pass of its approved-commit", run(d), "GREEN", mutate('nev.get("approved-by") not in ("agents", "owner")', 'nev.get("approved-by") != "agents"'), d)
 d = fx([REC], roles=ROLES + ["owner-tap"], refs={"owner-tap": TAP}, head_text={REC: own("")}, base_text={REC: base}, cmp_head=ocmp())
-check("an owner-approved acceptance with an empty approval-ref refuses", run(d), "NOT GREEN: docs/decisions/0099-x.md: approved-by owner needs an owner-tap line")
+check("an owner-approved acceptance with an empty approval-ref and no approved-commit refuses", run(d), "NOT GREEN: docs/decisions/0099-x.md: status accepted needs a full approved-commit")
 d = fx([REC], roles=ROLES + ["owner-tap"], refs={"owner-tap": TAP}, head_text={REC: own()}, base_text={REC: base}, cmp_head={"files": [{"filename": REC, "patch": OWN_PATCH + "+one more body line\n", "changes": 5}]})
 check("an extra changed line in the owner-approved record refuses", run(d), "NOT GREEN: docs/decisions/0099-x.md: approved-by owner allows only the acceptance fields", mutate('if e2 or h:', 'if False:'), d)
 d = fx([REC, "hosts/x.sh"], roles=ROLES + ["owner-tap"], refs={"owner-tap": TAP}, head_text={REC: own()}, base_text={REC: base}, cmp_head=ocmp(extra=[("hosts/x.sh", "@@\n+rm -rf\n")]))
@@ -187,7 +191,7 @@ def ownc(name, headcmp, want, ref=TAP, mut=False):
 ownc("an owner-approved PR whose net change equals the approved commit's is GREEN", acmp_(SPREAD), "GREEN")
 ownc("an owner-approved PR with one extra line outside the front matter is refused", acmp_(SPREAD + [("docs/other.md", "@@\n+extra\n")]), "NOT GREEN: docs/decisions/0099-x.md: the PR's net change differs from the owner-approved commit", mut=True)
 ownc("an owner-approved PR that lacks a line of the approved commit is refused", acmp_([(REC, OWN_PATCH)]), "NOT GREEN: docs/decisions/0099-x.md: the PR's net change differs from the owner-approved commit")
-ownc("an owner-approved PR with a tap ref that does not match is refused", acmp_(SPREAD), "NOT GREEN: docs/decisions/0099-x.md: approved-by owner needs an owner-tap line", ref="cmsg_CARDMESSAGE01")
+ownc("an owner-approved PR with a tap ref that does not match takes the agents' path and is refused without the approved commit's pass", acmp_(SPREAD), "NOT GREEN: docs/decisions/0099-x.md: approved-commit bbbbbbb lacks the reviewer's pass", ref="cmsg_CARDMESSAGE01")
 d = fx([REC, OTHER], roles=ROLES + ["owner-tap"], refs={"owner-tap": TAP}, head_text={REC: own(commit=True)}, base_text={REC: base}, cmp_head=acmp_(SPREAD), approved=None)
 check("an owner-approved PR whose approved-commit compare cannot be read is refused", run(d), "NOT GREEN: docs/decisions/0099-x.md: the compare for approved-commit")
 REC2 = "docs/decisions/0098-y.md"
