@@ -31,6 +31,7 @@ from playwright.sync_api import sync_playwright
 
 SSO = ("hub", "hill90", "jellyfin", "grafana", "argocd", "pve", "mealie", "homeassistant", "headlamp", "sso")
 NO_SSO = ("openbao", "ntfy", "opnsense")
+SHOTS_DIR = {"d": "."}  # set by main(): where the extra hill90 page screenshots go
 ORDER = ("hub", "hill90", "jellyfin", "grafana", "argocd", "pve", "mealie", "homeassistant", "headlamp", "sso", "openbao", "ntfy", "opnsense")
 NO_SSO_NOTE = {"opnsense": "its own login page"}
 LAST_WINDOW = {"w": None}
@@ -145,9 +146,16 @@ def sign_in_app(app, page, cfg):
             raise RuntimeError("/api/health answered HTTP %s" % code)
         # Pages that read the API through the UI: each must open (not bounce to sign-in) and show text; the last one is photographed.
         seen = []
-        for path in ("/agents", "/connections", "/harness/shared-knowledge", "/harness/knowledge", "/dashboard"):
+        # Every page is photographed too: 101-agents.png, 102-connections.png, 103-library.png, 104-knowledge.png, 105-models.png, 106-dashboard.png.
+        pages = (("/agents", "agents"), ("/connections", "connections"), ("/harness/shared-knowledge", "library"),
+                 ("/harness/knowledge", "knowledge"), ("/harness/models", "models"), ("/dashboard", "dashboard"))
+        for i, (path, label) in enumerate(pages, 101):
             page.goto(cfg["hill90_base"] + path, wait_until="load", timeout=60000)
             page.wait_for_timeout(3000)
+            try:
+                shot(page, os.path.join(SHOTS_DIR["d"], "%d-%s.png" % (i, label)))
+            except Exception:
+                pass
             if urlsplit(page.url).path.startswith("/api/auth/"):
                 raise RuntimeError("%s bounced to sign-in" % path)
             seen.append("%s %d chars" % (path, len(page.inner_text("body"))))
@@ -279,6 +287,7 @@ def main(argv):
     cfg = json.load(open(path))
     LAST_WINDOW["w"] = int(time.time() // int(cfg.get("period", 30)))  # the scripted checks before this used the windows up to now
     os.makedirs(shots, exist_ok=True)
+    SHOTS_DIR["d"] = shots
     urls = {"hub": cfg["hub_base"], "openbao": cfg["openbao_base"].rstrip("/") + "/ui/", "ntfy": cfg["ntfy_base"], "opnsense": cfg["opnsense_base"]}
     results = {}
     with sync_playwright() as p:
