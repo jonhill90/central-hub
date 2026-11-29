@@ -689,6 +689,17 @@ components:
     sources: [url:api.github.com, url:github.com/jonhill90/, url:github.com/actions/, action:actions/]
     carries: [url:github.com/, url:raw.githubusercontent.com/, image:ghcr.io/]
     checked: 2026-11-14
+  - name: DeepWiki
+    kind: hosted
+    used-for: the agents' questions about public GitHub repositories, through an MCP server added to the agent box's claude user config
+    licence: closed service
+    licence-source: https://docs.devin.ai/work-with-devin/deepwiki-mcp
+    paid-edition: the MCP server is free and needs no sign-in for public repositories; private repositories need a Devin account, which the lab does not use
+    paid-edition-source: https://docs.devin.ai/work-with-devin/deepwiki-mcp
+    verdict: hosted
+    exit-path: build a code graph of a clone of the repository with Graphify (Apache-2.0) or CodeGraph (MIT) and read its docs; nothing else depends on DeepWiki, so removing the server loses only that lookup
+    sources: [url:mcp.deepwiki.com/]
+    checked: 2026-11-29
   - name: Claude Code scheduled tasks (API trigger)
     kind: hosted
     used-for: the hub dispatcher's wake (hub-fire.py), which starts a project's worker task through its API trigger; off until the owner's card

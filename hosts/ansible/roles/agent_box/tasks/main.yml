@@ -1361,6 +1361,28 @@
           'autoMode': agent_box_auto_mode} | combine(agent_box_managed_settings_extra, recursive=true) }}
   tags: [settings]
 
+# DeepWiki answers questions about public GitHub repositories. It goes in the claude user's own Claude
+# config, not in a managed MCP file, because that file takes exclusive control and would block every
+# other server a session adds.
+- name: DeepWiki MCP server in the claude user's config
+  ansible.builtin.shell: |
+    set -euo pipefail
+    # become does not read a login profile: find the home folder and the claude binary here.
+    HOME="$(getent passwd {{ agent_box_user | quote }} | cut -d: -f6)"
+    export HOME
+    export PATH="$HOME/.local/bin:$PATH"
+    claude mcp get deepwiki >/dev/null 2>&1 && exit 0
+    claude mcp add --scope user --transport http deepwiki {{ agent_box_deepwiki_mcp_url | quote }}
+    echo added
+  args:
+    executable: /bin/bash
+  become: true
+  become_user: "{{ agent_box_user }}"
+  register: agent_box_deepwiki_add
+  changed_when: "'added' in agent_box_deepwiki_add.stdout"
+  when: agent_box_deepwiki_mcp | bool and not ansible_check_mode
+  tags: [settings]
+
 # --- Proofs --------------------------------------------------------------------------------
 # The proofs read the box as it is, so they mean nothing in check mode, where nothing was written.
 - name: Proofs, after a real run
