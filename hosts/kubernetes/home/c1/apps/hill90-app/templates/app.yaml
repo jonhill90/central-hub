@@ -405,6 +405,11 @@ spec:
             - {name: API_URL, value: http://{{ $v.name }}-api:3000}
             # The MCP gateway runs in the API's pod; the dashboard pings its /health.
             - {name: MCP_URL, value: http://{{ $v.name }}-api:{{ $v.mcp.port }}}
+            # The model router is a sidecar of the API's pod too. These three feed only the dashboard's health panel: the
+            # router's address, and Keycloak's address without the realm path (internalURL ends in it) plus the realm's name.
+            - {name: AI_URL, value: http://{{ $v.name }}-api:{{ $v.modelRouter.port }}}
+            - {name: KEYCLOAK_INTERNAL_URL, value: {{ regexReplaceAll "/realms/[^/]+$" $v.auth.internalURL "" | quote }}}
+            - {name: KC_REALM, value: {{ regexFind "[^/]+$" $v.auth.internalURL | quote }}}
             - {name: AUTH_TRUST_HOST, value: "true"}
             - {name: AUTH_KEYCLOAK_ID, value: {{ $v.auth.clientId }}}
             - {name: KEYCLOAK_INTERNAL_ISSUER, value: {{ $v.auth.internalURL }}}
@@ -593,6 +598,7 @@ spec:
     - {name: http, port: {{ $port }}, targetPort: http}
 {{- if eq $svc "api" }}
     - {name: mcp, port: {{ $v.mcp.port }}, targetPort: mcp}
+    - {name: model-router, port: {{ $v.modelRouter.port }}, targetPort: model-router}
 {{- end }}
 ---
 {{- end }}
