@@ -16,7 +16,7 @@ superseded-by:
 
 hill90-app (public repository `jonhill90/hill90-app`) is the owner's earlier agent platform. On c1 it runs three pods in namespace `hill90-app` (Argo CD app `hill90-app`): a Postgres 16 for its own data, the API, and the UI. Each of the API and the UI has an init container that fetches the commit named in `apps/hill90-app/values.yaml` (`source.commit`, a full sha) by git, runs `npm ci` and the build, and the app container runs the output; there is no image of its own, the same way as the Central Hub app ([run-the-central-hub-app-on-c1.md](run-the-central-hub-app-on-c1.md)). Name: `hill90.apps.c1.prod.<zone>` (gateway route key `hill90`).
 
-What runs and what does not: the UI, the API, Postgres and the knowledge manager (a second container in the API's pod, with its own pgvector Postgres `hill90-app-akmdb`; spec `2026-11-hill90-knowledge-on-c1`) and the model router (a third container there; no LiteLLM behind it yet). LiteLLM, the agent runtime, the MCP gateway, the CLI and the Discord bridge are not on c1, so pages that need them (chat, agents that start containers, knowledge search) show errors. Not tested when this was written.
+What runs and what does not: the UI, the API, Postgres and the knowledge manager (a second container in the API's pod, with its own pgvector Postgres `hill90-app-akmdb`; spec `2026-11-hill90-knowledge-on-c1`) and the model router (a third container there; no LiteLLM behind it yet) and the MCP gateway (a fourth, a stub in the app's code). LiteLLM (blocked by STD-0006), the agent runtime, the CLI and the Discord bridge are not on c1, so pages that need them (chat, agents that start containers, knowledge search) show errors. Not tested when this was written.
 
 Sign-in: realm lab's client `hill90-app` (confidential). The API authorises on client roles, so the client has roles `admin` and `user`, and group `lab-admins` gets both and `lab-viewers` gets `user`. The client secret reaches the namespace as Secret `hill90-app-sso` and the realm address and origin as `hill90-app-oidc` (the identity role, as for the Central Hub app, [sign-in-to-the-central-hub-app-with-keycloak.md](sign-in-to-the-central-hub-app-with-keycloak.md)). Until they exist a stand-in answers 503 and `/api/health` 200.
 
@@ -48,6 +48,12 @@ Sign-in: realm lab's client `hill90-app` (confidential). The API authorises on c
 - A third container in the API's pod (`model-router`, spec `2026-11-hill90-model-router-on-c1`). State: the API pod shows `3/3`; `c1-read -n hill90-app logs deploy/hill90-app-api -c build-ai --tail=3` ends with `built model-router <sha>`; `c1-read -n hill90-app logs deploy/hill90-app-api -c model-router --tail=20` shows it serving on port 8000.
 - LiteLLM is not deployed, so no model answers and `/health/ready` on the router reports `litellm_unreachable`. That is expected until LiteLLM and a provider key exist; the provider key is the owner's, added in the app's Connections page.
 - Crash loop with a `DATABASE_URL` or table error: the API has not finished its migrations yet; the container retries.
+
+## The MCP gateway
+
+- A fourth container in the API's pod (`mcp-gateway`, spec `2026-11-hill90-mcp-gateway-on-c1`), from hill90-app's `services/mcp`, which at the pinned commit is a stub (`/health` and `/me`). State: `c1-read -n hill90-app logs deploy/hill90-app-api -c build-mcp --tail=3` ends with `built mcp-gateway <sha>`; `-c mcp-gateway --tail=20` shows it serving on port 8001. The UI reaches it through the API's Service port `mcp`.
+- It waits for the issuer file of Secret `hill90-app-oidc`, so after a rebuild it starts when the identity stage has run.
+- LiteLLM stays off c1: it fails STD-0006 rule 2 (paid Enterprise tier). Options for whenever Chat comes back: list it in `foss-exceptions.yaml` as pending (owner-only), or write a small OpenAI-compatible forwarder.
 
 ## Take it off
 

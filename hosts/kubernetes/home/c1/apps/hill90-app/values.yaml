@@ -32,6 +32,10 @@ modelRouter:
   port: 8000
   url: http://127.0.0.1:8000
   litellmUrl: http://hill90-app-litellm:4000
+# The MCP gateway (services/mcp): beside the API, same image and method. hill90-app's code for it is a stub (/health, and /me that
+# returns the caller's token claims), so this is the app's whole gateway. The dashboard pings its /health.
+mcp:
+  port: 8001
 uid: 1000
 postgresUid: 999
 
