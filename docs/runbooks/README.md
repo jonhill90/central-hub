@@ -8,6 +8,7 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 |---|---|---|
 | [Rebuild the home lab from bare metal (top-level order)](rebuild-home-lab-from-scratch.md) | manual | draft |
 | [Rebuild one cluster's Kubernetes layer with one command](rebuild-k8s-layer-with-one-command.md) | automated | tested |
+| [Run Home Assistant on c1 and sign in with Keycloak](run-home-assistant-on-c1.md) | automated | draft |
 | [Set up the lab controller](set-up-lab-controller.md) | manual | draft |
 | [Set up the lab network, the OPNsense firewall and the tailnet connector container from code](set-up-lab-network-and-firewall.md) | automated | draft |
 | [Put the OPNsense image and the Debian 13 template on the Proxmox host](stage-lab-images-on-proxmox.md) | manual | draft |
@@ -35,6 +36,8 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 | [Make the agent box's encrypted bundle of its private files](make-the-box-secrets-bundle.md) | manual | draft |
 | [Test the agents' own GitHub account before the switch](test-the-agents-github-account.md) | manual | draft |
 | [Create the c1 node VMs on Proxmox from code](create-c1-node-vms.md) | automated | draft |
+| [Set up Hermes Agent on the VPS](set-up-hermes-agent-on-the-vps.md) | automated | draft |
+| [Set up OpenClaw on the VPS](set-up-openclaw-on-the-vps.md) | automated | draft |
 | [Set up the VPS apps host](set-up-the-vps-app-host.md) | automated | draft |
 | [Restore the home lab from its backups](restore-home-lab-from-backups.md) | manual | draft |
 | [Seed namespace secret-source on c1 from the controller](seed-secret-source.md) | manual | draft |
@@ -47,6 +50,7 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 | [Trust the Proxmox host's CA on the controller](trust-the-proxmox-host-ca-on-the-controller.md) | automated | draft |
 | [Create the lab root CA and c1's intermediate by hand](create-lab-root-ca.md) | manual | draft |
 | [Trust the lab root CA on a Mac](trust-lab-root-ca-on-mac.md) | manual | draft |
+| [Trust the lab root CA on an iPhone](trust-lab-root-ca-on-iphone.md) | manual | draft |
 | [Restore c1's intermediate CA into cert-manager](restore-c1-intermediate-ca.md) | manual | draft |
 | [Give the OPNsense web UI a certificate from the lab CA, by CLI or in the web UI](set-opnsense-gui-certificate.md) | manual | draft |
 | [Move metrics-server on c1 from Ansible to Argo CD](move-metrics-server-to-argo-cd.md) | automated | draft |
@@ -61,6 +65,9 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 | [Get c1's alerts on a phone or in a browser](get-c1-alerts-on-your-phone.md) | manual | draft |
 | [Run the Central Hub web app on c1](run-the-central-hub-app-on-c1.md) | manual | draft |
 | [Turn on sign-in to the Central Hub app through the lab's Keycloak](sign-in-to-the-central-hub-app-with-keycloak.md) | automated | draft |
+| [Run hill90-app on c1](run-hill90-app-on-c1.md) | manual | draft |
+| [Deploy Mealie and sign in to it through the lab's Keycloak](use-mealie-recipe-manager.md) | automated | draft |
+| [View c1 in the browser with Headlamp, signed in through the lab's Keycloak](use-headlamp-to-view-c1.md) | automated | draft |
 | [Know when c1 itself is down, from a heartbeat outside the lab](know-when-c1-is-down.md) | manual | draft |
 | [Turn on sign-in to Argo CD through the lab's Keycloak](sign-in-to-argo-cd-with-keycloak.md) | automated | draft |
 | [Back up c1 off the box](back-up-c1-off-box.md) | automated | draft |

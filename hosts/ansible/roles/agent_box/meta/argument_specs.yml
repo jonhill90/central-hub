@@ -280,14 +280,34 @@ argument_specs:
         description: >-
           dry-run prints what the scan would post and posts nothing; run posts a fixed comment for each newly ready
           task on its project's standing pull request.
-      agent_box_pickup_scan_on_calendar: {type: str, default: "*-*-* *:00/10:00 UTC", description: "systemd OnCalendar for the pickup scan."}
+      agent_box_pickup_scan_on_calendar: {type: str, default: "*-*-* *:00/2:00 UTC", description: "systemd OnCalendar for the pickup scan."}
+      agent_box_pickup_watch:
+        type: bool
+        default: true
+        description: >-
+          Switch off (false) or on (true) the pickup scan's read-only watch step (findings only: a green clean pull request left open,
+          red checks, a claim with no pull request on its task note).
       agent_box_pickup_projects:
         type: dict
         default: {agent-notebook: {repo: agent-notebook}}
         description: >-
           The projects the pickup scan lists, written to <work_dir>/pickup.json: project name to repo (one the App is
           installed on) and number (the project's standing draft pull request, which pickup-note comments on; left out
-          until that pull request exists). Empty skips the file, and the scan reports that as a finding.
+          until that pull request exists), and cap (how many tasks the project may have in flight at once, a whole number from
+          1 to 5; 1 when left out). Empty skips the file, and the scan reports that as a finding.
+      agent_box_hub_fire_mode:
+        type: str
+        default: "off"
+        choices: ["off", dry-run, "on"]
+        description: >-
+          The hub dispatcher's wake (files/hub-fire.py), called by the pickup scan: off does nothing, dry-run prints what
+          it would fire, on starts each listed project's worker task through its API trigger, once per ring.
+      agent_box_hub_fire_projects:
+        type: dict
+        default: {}
+        description: >-
+          Project name to {trigger: trig_..., text: false}, written with the mode to <work_dir>/hub-fire.json. The token
+          is not here: it is /etc/agent-keys/hub-fire/<project>.token, made only after the owner's card.
       agent_box_opnsense_test:
         type: dict
         default: {}

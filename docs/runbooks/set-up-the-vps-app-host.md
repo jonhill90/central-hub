@@ -37,7 +37,7 @@ No secret is made by the role. `vps-apply secrets` makes Valkey's password and O
 
 1. **The owner's go and tailnet step S1.** Each of S1, S4 and S6 gets the owner's go of its own (his typed line, or his tap on a card option the card did not recommend (D-0034 rule 9)), naming that one step and its commit, one step at a time, in that order and each when its step is next (D-0046 rule 6 lets the cards come back to back). S2 (the box's wrapper and sudo rule) is installed first, with no card (D-0042 rule 4), because S1 waits until S2 is installed (D-0046 rule 5). S1 also waits for the tailnet policy job's hold to lift: no plan or apply until the policy template carries the group and `externalTailnets` entry the live policy holds ([Change the tailnet policy file through the pipeline job](run-the-tailnet-policy-as-a-pipeline-job.md)). After S1's go, the tailnet policy job applies S1 (`.github/workflows/lab-tailnet-policy.yml`, plan then apply; [Change the tailnet policy file through the pipeline job](run-the-tailnet-policy-as-a-pipeline-job.md)).
    expect: the tailnet lets the box sign in to the VPS as `root` and `deploy`, and lets agent sessions sign in as `deploy` only.
-2. **Bootstrap (S3), once.** Start `lab-vps-host` with action `bootstrap`.
+2. **Bootstrap (S3), once.** Run `vps-host bootstrap` on the agent box (a session may), or start `lab-vps-host` with action `bootstrap`.
    why: `deploy` and `vps-apply` don't exist yet, so the first apply signs in as root.
    expect: the job prints `vps-host: bootstrap ok`. The box's log holds the playbook's output.
 3. **Tailnet step S4.** After S4's own card, the tailnet policy job applies S4, which drops `root` from the box's login and adds the `sshTests`.

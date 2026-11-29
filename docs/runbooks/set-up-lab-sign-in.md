@@ -33,7 +33,8 @@ flowchart LR
 |---|---|---|---|
 | `grafana` | confidential, PKCE S256 | `https://grafana.apps.c1.prod.<zone>/login/generic_oauth` | `monitoring/grafana-sso`, key `client-secret` |
 | `argocd` | confidential | `https://argocd.apps.c1.prod.<zone>/auth/callback` | `argocd/argocd-sso`, key `clientSecret` |
-| `central-hub-app` | confidential, PKCE S256 | `https://central-hub-app.apps.c1.prod.<zone>/auth/callback` and the short name's | `central-hub-app/central-hub-app-sso`, key `client-secret`; the issuer and origins in `central-hub-app/central-hub-app-oidc` ([runbook](sign-in-to-the-central-hub-app-with-keycloak.md)) |
+| `central-hub-app` | confidential, PKCE S256 | `https://hub.apps.c1.prod.<zone>/auth/callback` and the short name's | `central-hub-app/central-hub-app-sso`, key `client-secret`; the issuer and origins in `central-hub-app/central-hub-app-oidc` ([runbook](sign-in-to-the-central-hub-app-with-keycloak.md)) |
+| `mealie` | confidential | `https://mealie.apps.c1.prod.<zone>/login` and the short name's | `mealie/mealie-sso`, key `client-secret` ([runbook](use-mealie-recipe-manager.md)) |
 | `argocd-cli` | public, PKCE S256 | `http://localhost:8085/auth/callback` | none (public) |
 | `jellyfin` | confidential | `https://jellyfin.apps.c1.prod.<zone>/sso/OID/redirect/keycloak` and `/sso/OID/r/keycloak` | `media/jellyfin-sso`, key `client-secret` |
 | `proxmox` (only with `k8s_identity_proxmox_hosts`) | confidential | `https://<web UI name>` for each name | the controller's `identity.env`, read by role `proxmox_sso` ([runbook](sign-in-to-proxmox-through-keycloak.md)) |
@@ -56,18 +57,29 @@ Issuer for every app: `https://sso.<zone>/realms/lab` (short names on, `k8s_iden
 2. Apply: `ansible-playbook -i inventories/home/ playbooks/k8s-identity.yml --tags secrets,keycloak`
    why: the Secrets are made from the values file, then the realm import. When the import differs from the one on c1, the role deletes realm `lab` in Keycloak (`files/delete-realm.sh`, inside the Keycloak pod) and imports it again, because a KeycloakRealmImport never updates a realm that exists. Open sessions end; nothing else is lost, since every part of the realm is code.
    ※ `hosts/AGENT-PICKS.md` picks 153 and 157.
-   expect: `kubectl -n identity get keycloakrealmimport realm-lab` shows condition `Done` True; Grafana's pod restarts if its secret changed.
+   expect: `kubectl -n identity get keycloakrealmimport realm-lab` shows condition `Done` True; Grafana's pod restarts if its secret changed (with the secrets store openbao, once per new version of the `grafana-sso` Secret, noted on its ExternalSecret as `central-hub/restarted-for-version`; before this, only the store-off path restarted it, and a Grafana started before the realm import kept a client secret Keycloak refused, seen on prod 2026-11-22 at the sign-in check's step 5).
 3. Run it again: same command as step 2.
    why: proves the run is idempotent.
    expect: `changed=0`.
-4. Sign in: open `https://grafana.<zone>/` (or `https://grafana.apps.c1.prod.<zone>/` without short names), choose "Lab sign-in", and sign in with your user name and the `PASSWORD_<USER NAME>` line from `identity.env`. A member of `lab-admins` is then asked for a code: first scan their seed into an authenticator app with `bootstrap/show-totp-qr.sh <user name>` on the controller, which shows it as a QR code on the controller's own screen for 120 seconds and then deletes the image; close the image window after scanning.
+4. Sign in: open `https://grafana.<zone>/` (or `https://grafana.apps.c1.prod.<zone>/` without short names), choose "Hub sign-in", and sign in with your user name and the `PASSWORD_<USER NAME>` line from `identity.env`. A member of `lab-admins` is then asked for a code: first scan their seed into an authenticator app with `bootstrap/show-totp-qr.sh <user name>` on the controller, which shows it as a QR code on the controller's own screen for 120 seconds and then deletes the image; close the image window after scanning.
    why: proves the user, the password and Grafana's client end to end.
    expect: Grafana opens with the Admin role for a member of `lab-admins`.
 5. Argo CD and Jellyfin: this role makes their clients and secrets; it doesn't configure the apps. Argo CD's side is role `k8s_gitops`, tag `sso` ([runbook](sign-in-to-argo-cd-with-keycloak.md)). Jellyfin's side is its Argo CD chart: [the SSO section of move-jellyfin-to-argo-cd.md](move-jellyfin-to-argo-cd.md#sign-in-through-keycloak) installs the plugin and writes the provider. Sign in to each the same way.
    expect: Argo CD shows your groups under "User info"; Jellyfin's login page shows a "Sign in with Keycloak" button (the setup Job writes it into Jellyfin's branding, [move-jellyfin-to-argo-cd.md](move-jellyfin-to-argo-cd.md), step 4 of "Prove it without typing a password"), and it signs you in.
 
-6. Prove it without a password: CronJob `login-probe` in namespace `login-probe` (Argo CD app `login-probe`) runs every 10 minutes inside c1. Its checks ask Keycloak for its sign-in page for the argocd, jellyfin and grafana clients and each client's redirect, check that Argo CD lists the provider Lab sign-in and sends its login to Keycloak, and check that Jellyfin's SSO plugin starts a login at Keycloak. Read the newest Job's log with `c1-read logs -n login-probe job/<newest job>` (list them with `c1-read get jobs -n login-probe`).
+6. Prove it without a password: CronJob `login-probe` in namespace `login-probe` (Argo CD app `login-probe`) runs every 10 minutes inside c1. Its checks ask Keycloak for its sign-in page for the argocd, jellyfin and grafana clients and each client's redirect, check that Argo CD lists the provider Hub sign-in and sends its login to Keycloak, and check that Jellyfin's SSO plugin starts a login at Keycloak. Read the newest Job's log with `c1-read logs -n login-probe job/<newest job>` (list them with `c1-read get jobs -n login-probe`).
    expect: the log ends with `RESULT: PASS`. A failed check prints `FAIL:` with the HTTP code and the redirect path (no host name), the last line is `RESULT: FAIL (n checks)` and the Job fails, which marks the app Degraded until the next run passes.
+
+## Change the button name
+
+The sign-in is called "Hub sign-in" (renamed from "Lab sign-in" on 2026-11-24). The name lives in four places, and each goes live on its own path:
+
+| Where it shows | Set in | Goes live |
+|---|---|---|
+| Grafana's button | `hosts/kubernetes/home/c1/apps/kube-prometheus-stack/values-sso.yaml` (and `k8s_observability` `vars/main.yml` for an Ansible install) | on merge, Argo CD syncs |
+| Home Assistant's button | `hosts/kubernetes/home/c1/apps/home-assistant/values.yaml` `sso.displayName` | on merge, Argo CD syncs |
+| Argo CD's button | `k8s_gitops_sso_name` | `c1-ansible apply gitops <id>`; the login probe and the rebuild's `argocd_signin_listed` check look for the same name |
+| Keycloak's own sign-in page | the realm's `displayName` in `k8s_identity` `templates/realm.yaml.j2` | a new realm only: the import never changes a live realm, so a live realm needs `kcadm.sh update realms/lab -s 'displayName=Hub sign-in'` with the admin sign-in |
 
 ## Change a password or add a user
 
