@@ -17,7 +17,7 @@ IFS= read -r enc || exit 99
 cmd=$(printf '%s' "$enc" | base64 -d 2>/dev/null) || exit 99
 [[ -n $cmd && $cmd != *$'\n'* && ${#cmd} -le 500 ]] || exit 99
 run=/run/pickup-gate
-mkdir -p -m 0711 "$run" || exit 99
+mkdir -p "$run" && chmod 0711 "$run" || exit 99
 work=$(mktemp -d "$run/run.XXXXXX") || exit 99
 trap 'rm -rf --one-file-system "$work"' EXIT
 chown "$user:$user" "$work" && chmod 0700 "$work" || exit 99

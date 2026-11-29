@@ -1003,7 +1003,7 @@ if [[ $(id -u) == 0 ]] && command -v useradd >/dev/null && unshare --net true 2>
   tar -czf "$t/arc.tgz" -C "$t/arc" main-abc
   chk="test -f x; id -un; cat $t/keys/k 2>&1; cat link 2>&1; curl -s -m 3 -o /dev/null https://example.com; echo curl=\$?; touch /usr/zz 2>&1"
   o=$( { printf '%s\n' "$(printf '%s' "$chk" | base64 -w0)"; cat "$t/arc.tgz"; } | bash "$gate" 2>&1 )
-  o2=$( { printf '%s\n' "$(printf '%s' 'sleep 30' | base64 -w0)"; cat "$t/arc.tgz"; } | PICKUP_GATE_SECONDS=2 bash "$gate" 2>&1 ); r3=$?
+  { printf '%s\n' "$(printf '%s' 'sleep 30' | base64 -w0)"; cat "$t/arc.tgz"; } | PICKUP_GATE_SECONDS=2 bash "$gate" >/dev/null 2>&1; r3=$?
   if grep -q '^pickup-gate$' <<<"$o" && grep -q 'Permission denied' <<<"$o" && ! grep -q '^s$' <<<"$o" && ! grep -q 'curl=0' <<<"$o" && [[ $r3 == 124 ]]; then
     ok "21c. a check runs as pickup-gate on an archive from stdin, cannot read a root-only file (also through a symlink in the archive), has no network, cannot write outside its folder, and stops at the time limit (124)"
   else bad "21c. $o / rc $r3"; fi
