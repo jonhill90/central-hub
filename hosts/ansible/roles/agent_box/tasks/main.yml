@@ -736,6 +736,16 @@
   when: agent_box_checkpoint_note | length > 0
   tags: [wrappers]
 
+- name: The ntfy-note wrapper's address (no wrapper but ntfy-note names the file)
+  ansible.builtin.copy:
+    dest: "{{ agent_box_work_dir }}/ntfy-note.json"
+    content: "{{ agent_box_ntfy_note | to_nice_json }}\n"
+    owner: "{{ agent_box_keys_user }}"
+    group: "{{ agent_box_keys_user }}"
+    mode: "0600"
+  when: agent_box_ntfy_note | length > 0
+  tags: [wrappers]
+
 - name: The checkpoint scan's checks, root's (checkpoint-scan.sh runs it)
   ansible.builtin.copy:
     src: checkpoint-scan.py

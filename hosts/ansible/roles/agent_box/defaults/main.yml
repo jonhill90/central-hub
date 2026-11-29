@@ -104,6 +104,12 @@ agent_box_wrappers:
   - name: pickup-scan
     args: [dry-run, run, show]
     session_args: [dry-run, show]
+  # Publishes one fixed line to c1's ntfy with the box's publish-only token (files/ntfy-note.sh), called by the pickup scan as
+  # the keys user after two failed findings posts in a row. `post *` passes the count, which the wrapper checks; no session
+  # gets a line (an empty session_args).
+  - name: ntfy-note
+    args: ["post *", log]
+    session_args: []
   # Posts one fixed comment, as the GitHub App, on a project's standing pull request (files/pickup-note.sh), called by the
   # scan as the keys user. `post *` passes the project and the label, which the wrapper checks; the pull request is never an
   # argument. The scan also calls `post-stale` (not matched by `post *`, which needs a space; the scan runs as the keys user, no sudo).
@@ -438,6 +444,10 @@ agent_box_desktop: {}
 # repo (one the App is installed on) and number. A session subscribed to it wakes on each comment. Empty leaves the
 # file out, and the wrapper refuses.
 agent_box_checkpoint_note: {repo: agent-notebook, number: 729}
+# Where the ntfy-note wrapper publishes, written to <work_dir>/ntfy-note.json: url, the full address with the topic (private,
+# set in the inventory). The publish-only token is /etc/agent-keys/ntfy/agent-box.token, made by playbooks/ntfy-access.yml.
+# Empty leaves the file out, and the wrapper prints one line and does nothing.
+agent_box_ntfy_note: {}
 # The hourly checkpoint scan (files/checkpoint-scan.py): a systemd timer that runs `checkpoint-scan.sh run` as the keys
 # user. It reads only, with a token narrowed to Contents and Pull requests read; false leaves the timer off.
 agent_box_checkpoint_scan: true
