@@ -36,10 +36,10 @@ flowchart LR
 | Front scripts sessions run | `/usr/local/bin/<name>` | root, 0755 |
 | sudo | `/etc/sudoers.d/agent-box`, one line per wrapper | root, 0440, checked by `visudo` |
 | Claude Code guard | `/etc/claude-code/managed-settings.json` | root, 0644 |
-
-The managed settings no longer set `disableBypassPermissionsMode`, so a session on the box may run with `--dangerously-skip-permissions` (the owner's words of 2026-11-29 22:35 UTC: the box holds nothing personal). The deny rules still apply under bypass, and the keys stay out of reach by file ownership, not by the flag. Before this change the flag was ignored on the box (measured 2026-11-29: a `touch` outside the working directory was refused with and without it).
 | Hostname kept across reboots | `/etc/cloud/cloud.cfg.d/99-keep-hostname.cfg` (`preserve_hostname: true`) | root, 0644 |
 | Tailscale client | package `tailscale` from pkgs.tailscale.com, `tailscaled` on at boot | |
+
+The managed settings no longer set `disableBypassPermissionsMode`, so a session on the box may run with `--dangerously-skip-permissions` (the owner's words of 2026-11-29 22:35 UTC: the box holds nothing personal). The deny rules still apply under bypass, and the keys stay out of reach by file ownership, not by the flag. Before this change the flag was ignored on the box (measured 2026-11-29: a `touch` outside the working directory was refused with and without it).
 
 CT 259, the jumpbox rehearsal's container, is not the agent box. This runbook doesn't touch it. The owner chose to delete it (tap of 2026-11-18 00:00:40 UTC), and the steps are in [Grow the agent jumpbox](grow-the-agent-jumpbox.md#delete-the-rehearsals-container).
 
