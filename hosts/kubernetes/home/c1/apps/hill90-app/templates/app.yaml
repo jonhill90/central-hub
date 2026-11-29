@@ -273,6 +273,7 @@ spec:
           image: {{ $v.knowledge.image }}
           command: [/bin/sh, /scripts/build-knowledge.sh]
           env:
+            - {name: COMMIT, value: {{ required "source.commit: the full sha to build" $v.source.commit | quote }}}
             - {name: HOME, value: /work/home}
             - {name: PIP_CACHE_DIR, value: /work/pip-cache}
             - {name: POETRY_CACHE_DIR, value: /work/poetry-cache}

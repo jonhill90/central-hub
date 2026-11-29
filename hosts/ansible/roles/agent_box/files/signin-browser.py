@@ -145,7 +145,7 @@ def sign_in_app(app, page, cfg):
             raise RuntimeError("/api/health answered HTTP %s" % code)
         # Pages that read the API through the UI: each must open (not bounce to sign-in) and show text; the last one is photographed.
         seen = []
-        for path in ("/agents", "/connections", "/dashboard"):
+        for path in ("/agents", "/connections", "/harness/shared-knowledge", "/harness/knowledge", "/dashboard"):
             page.goto(cfg["hill90_base"] + path, wait_until="load", timeout=60000)
             page.wait_for_timeout(3000)
             if urlsplit(page.url).path.startswith("/api/auth/"):
