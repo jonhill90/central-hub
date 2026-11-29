@@ -14,7 +14,7 @@ superseded-by:
 
 # Use the sandbox namespace on dev
 
-Namespace `sandbox` exists on dev only: the root value `sandbox` is true there (`hosts/rebuild-k8s.sh` passes it on dev) and false on c1, so prod renders as before. It has a quota (10 pods, 2 CPU and 4 Gi requested, no LoadBalancer or NodePort Services, 2 volume claims of 10 Gi in all), default container limits, and a network policy that lets pods talk to each other, to cluster DNS and to the internet, and nothing private. A CronJob `wipe` deletes every workload, Service, ConfigMap and claim in it at 04:00 UTC each night unless it carries the label `sandbox/keep=true`.
+Namespace `sandbox` exists on dev only: the root value `sandbox` is true there (`hosts/rebuild-k8s.sh` passes it on dev) and false on c1, so prod renders as before. It has a quota (10 pods, 2 CPU and 4 Gi requested, no LoadBalancer or NodePort Services, 2 volume claims of 10 Gi in all), default container limits, and a network policy that lets pods talk to each other, to cluster DNS and to the internet, and nothing private (the wipe pods, label `sandbox/role=wipe`, are exempt so they can reach the API server). A CronJob `wipe` deletes every workload, Service, ConfigMap and claim in it at 04:00 UTC each night unless it carries the label `sandbox/keep=true`.
 
 ## Steps
 

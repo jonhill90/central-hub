@@ -43,15 +43,21 @@ spec:
         cpu: 100m
         memory: 128Mi
 ---
-# Nothing in the sandbox may be reached from other namespaces, and it may not reach them: it may call
-# out to the internet and to cluster DNS only.
+# Nothing in the sandbox may be reached from other namespaces, and trial pods may not reach private
+# ranges: they may call out to the internet and to cluster DNS only. The wipe pods (label
+# sandbox/role=wipe) are left out of the policy, because they must reach the API server, whose
+# address (the Service IP and the control plane's node address) is in a private range. The policy
+# needs no private address written here. A trial pod that labels itself sandbox/role=wipe escapes it;
+# agents are trusted, the policy guards against mistakes, not attacks.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: isolate
   namespace: {{ .Values.namespace }}
 spec:
-  podSelector: {}
+  podSelector:
+    matchExpressions:
+      - {key: sandbox/role, operator: NotIn, values: [wipe]}
   policyTypes: [Ingress, Egress]
   ingress:
     - from:
@@ -129,6 +135,7 @@ spec:
         metadata:
           labels:
             sandbox/keep: "true"
+            sandbox/role: wipe
         spec:
           serviceAccountName: wipe
           restartPolicy: Never
