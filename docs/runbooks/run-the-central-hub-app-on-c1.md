@@ -50,6 +50,12 @@ Not proven when this was written: that the agents' Proxmox token sees nodes (its
 - Init container fails at `git fetch` or `npm ci`: the pod has no route to github.com or the npm registry; read the NetworkPolicy and the Cilium policy verdicts. Strategy Recreate stops the old pod first, so the app is down until the new pod's build has finished and it is ready.
 - 503 from the Gateway with a Running pod: the Cilium ingress policy (`central-hub-app-ingress`) blocked it; check `c1-read -n central-hub-app get ciliumnetworkpolicy`.
 
+## The pickup loop in the app
+
+The app wakes the agents' pickup workers (app spec 0013). The chart's `loop` values turn it on: `mode: dry-run` logs what it would wake and calls nothing; `mode: on` wakes. Read it: `c1-read -n central-hub-app logs deploy/central-hub-app -c app --tail=20`; expect `loop: dry-run: would wake ...` lines when a project has a ready task, and nothing when the board has none.
+
+To go from dry-run to wakes: put each project's wake token in the secrets store at `c1/hub-loop`, property `token-<project>` (a secret, so it needs the owner's own words naming the step), then set `loop.mode: "on"` by pull request. A project with no token is not woken. The way back: `loop.mode: "dry-run"` or `loop.enabled: false`, then sync.
+
 ## Take it off
 
 Delete the app's folder here, its entry in `root/values.yaml` and its route in `apps/gateway/values.yaml`. Argo CD keeps no finalizer, so delete namespace `central-hub-app` with the owner's say (it holds no data).
