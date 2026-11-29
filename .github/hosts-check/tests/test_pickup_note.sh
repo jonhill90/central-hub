@@ -131,10 +131,10 @@ task=$(awk '/^- name: The pickup scan.s and the pickup wrapper.s one list of pro
 sudo=$(python3 -I -c 'import sys, yaml
 for w in yaml.safe_load(open(sys.argv[1]))["agent_box_wrappers"]:
     if w["name"] == "pickup-note": print(w.get("args"), w.get("session_args"))' "$role/defaults/main.yml" 2>&1)
-others=$(grep -l 'pickup\.json' "$role"/files/* "$role"/templates/* 2>/dev/null | grep -v -E '/pickup-(note\.sh|scan\.py)$' || true)
+others=$(grep -l 'pickup\.json' "$role"/files/* "$role"/templates/* 2>/dev/null | grep -v -E '/(pickup-(note|scan)\.(sh|py)|box-proof\.sh)$' || true)
 if [[ $task == *"dest: \"{{ agent_box_work_dir }}/pickup.json\""* && $task == *"owner: root"* && $task == *'mode: "0644"'* &&
       $sudo == "['post *', 'log'] ['log']" && -z $others ]]; then
-  ok "6. the role writes the settings file, sessions get pickup-note log only, and only the scan and this wrapper name the file"
+  ok "6. the role writes the settings file, sessions get pickup-note log only, and only the scan, this wrapper and box-proof (read-only, project and cap) name the file"
 else bad "6. [$sudo] [$task] [others: $others]"; fi
 
 exit $fail
