@@ -14,6 +14,17 @@ image: docker.io/library/node:22.21.1-bookworm@sha256:b84d52cd45bfe261096ccbf886
 postgres:
   image: docker.io/library/postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
   size: 2Gi
+# The knowledge manager (spec 2026-11-hill90-knowledge-on-c1): runs beside the API in its pod, from a stock Python image (locked
+# wheels installed at pod start) and its own Postgres with pgvector. Embeddings need a model router and a provider key, so until
+# those exist semantic search is skipped by the service itself and full-text search works.
+knowledge:
+  image: docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
+  dbImage: docker.io/pgvector/pgvector:0.8.6-pg16-bookworm@sha256:ccc6e83d6e35e931dc7c5def2022729d5a6c370318d099181995567ff1fb4d6b
+  dbSize: 2Gi
+  dataSize: 1Gi
+  outSize: 1Gi
+  port: 8002
+  url: http://127.0.0.1:8002
 uid: 1000
 postgresUid: 999
 
@@ -35,6 +46,9 @@ resources:
     limits: {memory: 768Mi}
   ui:
     requests: {cpu: 50m, memory: 192Mi}
+    limits: {memory: 768Mi}
+  knowledge:
+    requests: {cpu: 50m, memory: 256Mi}
     limits: {memory: 768Mi}
   postgres:
     requests: {cpu: 50m, memory: 128Mi}
