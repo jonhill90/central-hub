@@ -106,8 +106,18 @@ mins(clock, 119); rc, out = run(m, "ring", "agent-notebook", "TASK-0401")
 check(len(calls) == 3 and rc == 0, "2: nothing before the last gap of 120 minutes")
 mins(clock, 1); rc, out = run(m, "ring", "agent-notebook", "TASK-0401")
 check(rc == 4 and "unanswered" in out and len(calls) == 3, "2: unanswered reported after 3 calls and the last gap")
-mins(clock, 600); rc, out = run(m, "ring", "agent-notebook", "TASK-0401")
-check(rc == 0 and len(calls) == 3 and "already reported" in out, "2: unanswered is reported once and nothing more fires")
+mins(clock, 59); rc, out = run(m, "ring", "agent-notebook", "TASK-0401")
+check(rc == 0 and len(calls) == 3 and "already reported" in out, "2: unanswered is reported once and nothing more fires for 60 minutes")
+mins(clock, 1); rc, out = run(m, "ring", "agent-notebook", "TASK-0401")
+check(rc == 3 and len(calls) == 4 and "restarts" in out, "2: the watcher restarts it 60 minutes after it was reported, with a new ring")
+mins(clock, 5); run(m, "ring", "agent-notebook", "TASK-0401")
+check(len(calls) == 4, "2: the restarted ring waits for its own gap")
+rows = sqlite3.connect(os.path.join(m.WORK, "state", "hub-wakes.sqlite")).execute("SELECT count(*), sum(answered IS NULL) FROM rings").fetchone()
+check(rows == (2, 1), "2: the old ring is answered and one new ring is open")
+for _ in range(40):                      # a loop that never answers: restarts are capped per day
+    mins(clock, 61); run(m, "ring", "agent-notebook", "TASK-0401")
+n_day = sqlite3.connect(os.path.join(m.WORK, "state", "hub-wakes.sqlite")).execute("SELECT count(*) FROM attempts WHERE at > ?", (m.iso(clock[0] - datetime.timedelta(hours=24)),)).fetchone()[0]
+check(n_day <= m.DAY_FIRES, "2: no more than %d calls in any 24 hours (%d seen)" % (m.DAY_FIRES, n_day))
 
 # 3. reserved before the call; a crash counts as sent
 m, clock, calls = load("c3", result="crash")

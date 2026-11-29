@@ -19,7 +19,9 @@ The rows in hub-wakes.sqlite are the record, and are kept across restarts and cr
      code). A `reserved` row left by a crash counts as sent. Every attempt row uses one of the ATTEMPTS tries.
   3. A ring on an open ring fires again only once GAPS[n-1] minutes have passed since attempt n, so two rings close
      together give one call. After the last attempt and its gap the ring is marked shown and reported as unanswered,
-     once; nothing more is fired for it until an ack.
+     once. The watcher then restarts it: REVIVE_AFTER minutes after it was shown, the next ring answers it and opens a
+     new ring with a fresh set of tries (so a loop whose routine was paused, or whose worker died, starts again by itself
+     once the cause is gone). At most DAY_FIRES calls per project in 24 hours, restarts included; past that it stays quiet.
   4. A ring for another task or step answers the open ring and opens a new one at once. ack answers the open ring.
   5. dry-run decides and prints, and writes and calls nothing. Mode off (the default in hub-fire.json) does nothing.
 
@@ -45,6 +47,8 @@ API = "https://api.anthropic.com/v1/claude_code/routines/%s/fire"
 BETA = "experimental-cc-routine-2026-04-01"
 VERSION = "2023-06-01"
 ATTEMPTS = 3
+REVIVE_AFTER = 60                        # minutes an unanswered, already reported ring stays quiet before the watcher restarts it
+DAY_FIRES = 12                           # at most this many calls per project in 24 hours, restarts included
 GAPS = [30, 60, 120]                     # minutes to wait after attempt n before attempt n+1 (or, after the last, before unanswered)
 PROJECT = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 LABEL = re.compile(r"^TASK-\d{4,}$")
@@ -136,7 +140,14 @@ def decide(c, project, label, step, t):
         return "wait", ring, n
     if n < ATTEMPTS:
         return "fire", ring, n + 1
-    return ("quiet" if shown else "unanswered"), ring, n
+    if not shown:
+        return "unanswered", ring, n
+    if int((t - parse(shown)).total_seconds() // 60) < REVIVE_AFTER:
+        return "quiet", ring, n
+    cutoff = iso(t - datetime.timedelta(hours=24))
+    fires = c.execute("SELECT count(*) FROM attempts a JOIN rings r ON r.ring = a.ring WHERE r.project = ? AND a.at > ?",
+                      (project, cutoff)).fetchone()[0]
+    return ("revive", None, 1) if fires < DAY_FIRES else ("quiet", ring, n)
 
 
 def call(trigger, token, body):
@@ -192,6 +203,8 @@ def ring(project, label, dry, step="claim"):
                 c.execute("UPDATE rings SET shown = ? WHERE ring = ?", (iso(t), rid))
             print("hub-fire: unanswered: %s rung %d times with no claim" % (project, n))
             return 4
+        if what == "revive":
+            print("hub-fire: %s was unanswered and quiet for %d minutes; the watcher restarts it with a new ring" % (project, REVIVE_AFTER))
         if dry:
             print("hub-fire: dry-run: would fire %s for %s %s (attempt %d of %d)" % (project, step, label, n, ATTEMPTS))
             return 3
