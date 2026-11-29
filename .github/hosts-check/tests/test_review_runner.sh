@@ -76,4 +76,8 @@ check "the verdict script counts the line with its file" "$(roles)" "['reviewer'
 rm "$d/review.json"; check "and not without the file" "$(roles)" "[] None"
 python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["reasons"]=["edited after the fact"]; json.dump(d,open(p,"w"))' "$t/work/reviews/central-hub/$H.json"
 cp "$t/work/reviews/central-hub/$H.json" "$d/review.json"; check "and not when the file was changed after the pass" "$(roles)" "[] None"
+# pr-merge.sh review-bundle OWNER/REPO PR HEAD OUT: the real script must write to the fifth argument (it once wrote to the fourth, the head)
+real=$files/pr-merge.sh
+check "review-bundle writes to its fifth argument" "$(grep -n 'bundle "\$pr" "\$head"' "$real")" '"$5"'
+check "review-comment reads its fifth argument" "$(grep -n -A2 '^  review-comment)' "$real")" '$5'
 exit $fail
