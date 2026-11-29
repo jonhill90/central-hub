@@ -336,6 +336,16 @@ components:
     verdict: pass
     sources: [image:docker.io/library/postgres]
     checked: 2026-11-14
+  - name: pgvector
+    kind: software
+    used-for: Postgres with the vector extension for the hill90-app knowledge manager's semantic search on c1
+    licence: PostgreSQL License
+    licence-source: https://raw.githubusercontent.com/pgvector/pgvector/master/LICENSE
+    paid-edition: none found; the README (read 2026-11-29) names no paid edition, plan or hosted-only feature
+    paid-edition-source: https://raw.githubusercontent.com/pgvector/pgvector/master/README.md
+    verdict: pass
+    sources: [image:docker.io/pgvector/pgvector]
+    checked: 2026-11-29
   - name: Jellyfin
     kind: software
     used-for: media server on c1
