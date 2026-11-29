@@ -155,15 +155,6 @@
     mode: "0750"
   tags: [users]
 
-- name: The handoff script, root-owned (write and remove as the keys user, read as the host and firewall jobs)
-  ansible.builtin.copy:
-    src: dev-worker-address.sh
-    dest: "{{ agent_box_libexec_dir }}/dev-worker-address.sh"
-    owner: root
-    group: root
-    mode: "0755"
-  tags: [users]
-
 - name: Key folder and the keys user's work folders
   ansible.builtin.file:
     path: "{{ item }}"
@@ -194,6 +185,13 @@
     apply:
       tags: [users, guard_job]
   tags: [users, guard_job]
+
+- name: The private inventory's user and folders (spec 2026-11-private-values-on-the-box)
+  ansible.builtin.include_tasks:
+    file: inventory_job.yml
+    apply:
+      tags: [users, inventory_job]
+  tags: [users, inventory_job]
 
 # The role never writes a key into the key folder. It only makes sure every file already in it belongs to
 # the keys user and is readable by it alone.
@@ -300,6 +298,17 @@
     mode: "0755"
   register: agent_box_downloads_dir
   tags: [wrappers]
+
+# After the wrapper folder above exists: on a fresh box the copy has nowhere to go before it (tests/test_inventory_wiring.sh
+# checks that no task before the folder writes under it). It was before it, in the users section, since #791.
+- name: The handoff script, root-owned (write and remove as the keys user, read as the host and firewall jobs)
+  ansible.builtin.copy:
+    src: dev-worker-address.sh
+    dest: "{{ agent_box_libexec_dir }}/dev-worker-address.sh"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [users, wrappers]
 
 # In check mode on a fresh box the folders above only report "would create", so the steps that
 # write into them are skipped there rather than failing. A check never writes to the box.
@@ -685,6 +694,16 @@
     label: "{{ agent_box_libexec_dir }}/{{ item.name }}.sh"   # the destination, so a check run names a file that is not there yet
   tags: [wrappers]
 
+# After the wrapper folder above exists: on a fresh box the copy has nowhere to go before it (tests/test_inventory_wiring.sh).
+- name: The reviewed list of values a session may set through the inventory wrapper (names and types, no value), root-owned
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../inventories/home/editable-values.yml"
+    dest: "{{ agent_box_libexec_dir }}/editable-values.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [wrappers]
+
 - name: Front scripts that sessions run
   ansible.builtin.template:
     src: front.sh.j2
@@ -767,7 +786,7 @@
 - name: The pickup scan's and the pickup wrapper's one list of projects (no wrapper but pickup-note names the file)
   ansible.builtin.copy:
     dest: "{{ agent_box_work_dir }}/pickup.json"
-    content: "{{ {'projects': agent_box_pickup_projects} | to_nice_json }}\n"
+    content: "{{ {'projects': agent_box_pickup_projects, 'watch': agent_box_pickup_watch} | to_nice_json }}\n"
     owner: root
     group: root
     mode: "0644"
@@ -781,6 +800,24 @@
     owner: root
     group: root
     mode: "0755"
+  tags: [wrappers]
+
+- name: The hub dispatcher's wake, root's (pickup-scan.py calls it; files/hub-fire.py)
+  ansible.builtin.copy:
+    src: hub-fire.py
+    dest: "{{ agent_box_libexec_dir }}/hub-fire.py"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [wrappers]
+
+- name: The hub dispatcher's settings (mode and each project's trigger id; no token)
+  ansible.builtin.copy:
+    dest: "{{ agent_box_work_dir }}/hub-fire.json"
+    content: "{{ {'mode': agent_box_hub_fire_mode, 'projects': agent_box_hub_fire_projects} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
   tags: [wrappers]
 
 - name: Pickup scan service and timer
@@ -886,6 +923,9 @@
     - secrets-store-restore.sh     # the guarded restores, same store and rebuilt
     - secrets-store-snapshots.sh   # rotation, and setting an earlier store's snapshots aside
     - secrets-store-kv.sh          # SOPS copies: put, compare, reseed (D-0058 rule 8)
+    - secrets-store-owner.sh       # the owner's OIDC sign-in to the store's page: set up and proved from the box
+    - owner-login-check.py         # its end-to-end proof with the test user
+    - secrets-store-ssh.sh         # SSH certificate sign-in for the lab's Linux boxes (D-0064)
   loop_control:
     label: "{{ agent_box_libexec_dir }}/{{ item }}"
   when: agent_box_secrets_store | length > 0 or agent_box_secrets_store_prod | length > 0
@@ -1020,6 +1060,29 @@
     state: started
     daemon_reload: "{{ agent_box_ci_runner_units is changed }}"
   when: agent_box_ci_runner | length > 0 and not (ansible_check_mode and agent_box_ci_runner_units is changed)
+  tags: [wrappers]
+
+- name: Central Hub app feed service and timer
+  ansible.builtin.template:
+    src: "hub-feed.{{ item }}.j2"
+    dest: "/etc/systemd/system/hub-feed.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  loop_control:
+    label: "/etc/systemd/system/hub-feed.{{ item }}"
+  register: agent_box_hub_feed_units
+  when: agent_box_ci_runner | length > 0
+  tags: [wrappers]
+
+- name: Central Hub app feed timer on
+  ansible.builtin.systemd_service:
+    name: hub-feed.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ agent_box_hub_feed_units is changed }}"
+  when: agent_box_ci_runner | length > 0 and not (ansible_check_mode and agent_box_hub_feed_units is changed)
   tags: [wrappers]
 
 - name: The tailnet cleanup's limits hold (pick 214)
@@ -1159,6 +1222,15 @@
     enabled: false
     state: stopped
   when: not (agent_box_rebuild_auto | bool) and agent_box_rebuild_auto_timer.stat.exists | default(false)
+  tags: [wrappers]
+
+- name: Prod's root-Application variables, shared by rebuild-prod.sh and c1-ansible.sh, root's
+  ansible.builtin.copy:
+    src: prod-root-vars.py
+    dest: "{{ agent_box_libexec_dir }}/prod-root-vars.py"
+    owner: root
+    group: root
+    mode: "0644"
   tags: [wrappers]
 
 - name: The merge sweep's verdict script, root's (D-0042 rule 2)
@@ -1436,6 +1508,16 @@
   tags: [wrappers]
 
 # --- Off-box copy of those configurations (pick 222) ----------------------------------------------------
+
+# The off-box send's tools and scripts, with the manifest box-prove and rebuild-prod.sh check them against. Tag wrappers only, so the
+# box's self-apply installs them (the next include carries the controller-only opnsense_offbox tag and is skipped there).
+- name: Install the off-box send's tools and scripts (only when agent_box_opnsense_offbox is set)
+  ansible.builtin.include_tasks:
+    file: offbox_scripts.yml
+    apply:
+      tags: [wrappers]
+  when: agent_box_opnsense_offbox | length > 0
+  tags: [wrappers]
 
 - name: Copy the OPNsense backups off the box (only when agent_box_opnsense_offbox is set)
   ansible.builtin.include_tasks:

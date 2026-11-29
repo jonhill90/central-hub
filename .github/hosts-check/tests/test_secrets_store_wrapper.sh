@@ -16,7 +16,7 @@
 #      inventory, or a copy without k8s_gitops_source_openbao_admin_address, every action refuses before any call and
 #      says so; a gateway address in the dev inventory is never used. A prod inventory without one keeps prod's path
 #      from before the admin path: the call goes by the store's name, with no --resolve.
-#   9. put-apps refuses until sops_copies is true and on a missing file or a bad line, before any write; otherwise each
+#   9. (dev also makes jellyfin-admin's password once with put-new, random, value on stdin; prod does not) put-apps refuses until sops_copies is true and on a missing file or a bad line, before any write; otherwise each
 #      <name>=<value> line of the environment's secret-source file goes to the helper as put c1/<name> value, the value
 #      on stdin byte for byte (an = inside it kept), comments and blank lines skipped; then each KEY=value line of the
 #      identity values file as put c1/identity KEY; --prod reads prod's files only, and also puts the DNS-01 token,
@@ -28,6 +28,9 @@
 #      one that is not IPv4, or two in the prod inventory, is refused before any call.
 #  11. put and put-apps write nothing during a rebuild hold, on dev and with --prod (a key in the fresh store would make
 #      restore-rebuilt refuse); with the hold gone, both run again.
+#  12. owner-login owner, test and check-test (they write keys) refuse during a rebuild hold; remove-test and a run
+#      without the hold go through; dev is refused.
+#  13. owner-login passes the helper the zone and the owner's user name from the inventory.
 # Usage: .github/hosts-check/tests/test_secrets_store_wrapper.sh   (needs python3 with PyYAML, openssl, flock)
 set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
@@ -56,7 +59,11 @@ cat > "$t/run/secrets-store-snapshots.sh" <<EOF
 #!/bin/bash
 echo "snapshots \$1" >> $t/calls
 EOF
-chmod +x "$t/bin/curl" "$t/libexec/secrets-store-kv.sh" "$t/run/secrets-store-snapshots.sh"
+cat > "$t/libexec/secrets-store-owner.sh" <<EOF
+#!/bin/bash
+echo "owner \$1 zone=\${OWNER_LOGIN_ZONE:-} key=\${OWNER_LOGIN_ZONE_KEY:-} user=\${OWNER_LOGIN_USER:-}" >> $t/calls
+EOF
+chmod +x "$t/libexec/secrets-store-owner.sh" "$t/bin/curl" "$t/libexec/secrets-store-kv.sh" "$t/run/secrets-store-snapshots.sh"
 sed -e "s|^keys=.*|keys=$t/keys|" -e "s|^libexec=.*|libexec=$t/libexec|" -e "s|^work=.*|work=$t/work|" \
     -e "s|PATH=/usr/local/bin|PATH=$t/bin:/usr/local/bin|" \
     hosts/ansible/roles/agent_box/files/secrets-store.sh > "$t/run/secrets-store.sh"
@@ -181,11 +188,14 @@ rm -f "$t/keys/prod/cloudflare-dns01-token.txt"; run --prod put-apps; r9h=$rc o9
 printf '  \n' > "$t/keys/prod/cloudflare-dns01-token.txt"; run --prod put-apps; r9i=$rc o9i=$out c9i=$calls
 printf '  cf-token-1\n\n' > "$t/keys/prod/cloudflare-dns01-token.txt"
 rm -f "$t/kv-log"; run --prod put-apps; r9e=$rc o9e=$out log9e=$(cat "$t/kv-log" 2>/dev/null)
+rest9d=$(grep -vE 'jellyfin-admin|identity-db' <<< "$log9d"); gen9d=$(grep -E 'jellyfin-admin|identity-db' <<< "$log9d" | sed -E 's/\[[0-9a-f]{48}\]/[HEX]/')
+want_gen9d="c1/jellyfin-admin password [HEX]"$'\n'"c1/identity-db username [keycloak]"$'\n'"c1/identity-db password [HEX]"
 want9d="c1/ntfy-owner-password value [pw1]"$'\n'"c1/healthchecks-ping-url value [https://hc.invalid/a?b=c]"$'\n'"c1/ntfy-proxmox-token value [tk_last]"
 want9d+=$'\n'"c1/identity GRAFANA_CLIENT_SECRET [g=1]"$'\n'"c1/identity PASSWORD_OWNER [pw-owner]"
 want9e="c1/share-pod-authkey value [prodkey]"$'\n'"c1/identity ARGOCD_CLIENT_SECRET [a1]"$'\n'"c1/cloudflare-api-token value [cf-token-1]"
 if [[ $r9a -ne 0 && $o9a == *"wait for the owner's tap"* && -z $c9a && $r9b -ne 0 && $o9b == *"is missing or empty"* && -z $c9b &&
-      $r9c -ne 0 && $o9c == *"not <name>=<value>"* && -z $c9c && $r9d -eq 0 && $log9d == "$want9d" &&
+      $r9c -ne 0 && $o9c == *"not <name>=<value>"* && -z $c9c && $r9d -eq 0 && $rest9d == "$want9d" && $gen9d == "$want_gen9d" &&
+      $log9e != *jellyfin-admin* &&
       $o9d == *"put-apps: 3 values from rebuild-secret-source.env at c1/<name> key value, 2 from identity.env at c1/identity"* &&
       $o9d != *pw1* && $o9d != *tk_last* && $o9d != *pw-owner* && $o9d != *"DNS-01"* &&
       $r9f -ne 0 && $o9f == *"identity.env is missing or empty"* && -z $c9f &&
@@ -242,5 +252,31 @@ if [[ $r11a -ne 0 && $o11a == *"a rebuild is in progress"*"nothing written"* && 
       $r11d -ne 0 && $o11d == *"secrets-store-prod.rebuilding"* && -z $c11d && $r11e -eq 0 ]]; then
   ok "11. put and put-apps write nothing during a rebuild hold, dev and prod; without it they run"
 else bad "11. $r11a $o11a [$c11a] | $r11b $o11b [$c11b] | $r11c | $r11d $o11d [$c11d] | $r11e"; fi
+
+# 12
+echo '{"address": "bao-prod.invalid", "sops_copies": true}' > "$t/work/secrets-store-prod.json"
+date -u > "$t/work/state/secrets-store-prod.rebuilding"
+run --prod owner-login owner; r12a=$rc o12a=$out c12a=$calls
+run --prod owner-login test; r12b=$rc c12b=$calls
+run --prod owner-login check-test; r12c=$rc c12c=$calls
+run --prod owner-login remove-test; r12d=$rc c12d=$calls
+rm -f "$t/work/state/secrets-store-prod.rebuilding"
+run --prod owner-login owner; r12e=$rc c12e=$calls
+run owner-login owner; r12f=$rc o12f=$out
+if [[ $r12a -ne 0 && $r12b -ne 0 && $r12c -ne 0 && $o12a == *"a rebuild is in progress"* &&
+      -z $c12a && -z $c12b && -z $c12c && $r12d -eq 0 && $c12d == *"owner remove-test"* &&
+      $r12e -eq 0 && $c12e == *"owner owner"* && $r12f -ne 0 && $o12f == *"prod store only"* ]]; then
+  ok "12. owner-login owner, test and check-test write nothing during a rebuild hold; remove-test and a run without a hold go; dev is refused"
+else bad "12. $r12a $o12a [$c12a] | $r12d [$c12d] | $r12e [$c12e] | $r12f $o12f"; fi
+
+# 13
+printf '%s\n' "${prod_inv[@]}" "$prod_admin" "        k8s_identity_zone: zone.example.test" "        k8s_identity_owner_username: owner.name" > "$t/work/openbao-prod/inventory/hosts.yml"
+run --prod owner-login plan; r13a=$rc c13a=$calls
+printf '%s\n' "${prod_inv[@]}" "$prod_admin" "        k8s_identity_zone: \"{{ k8s_gateway_zone }}\"" "        k8s_gateway_zone: gw.example.test" > "$t/work/openbao-prod/inventory/hosts.yml"
+run --prod owner-login plan; r13b=$rc c13b=$calls
+if [[ $r13a -eq 0 && $c13a == *"owner plan zone=zone.example.test key=k8s_identity_zone user=owner.name"* &&
+      $r13b -eq 0 && $c13b == *"zone=gw.example.test key=k8s_gateway_zone user="* ]]; then
+  ok "13. owner-login derives the zone and the owner's user name from the inventory (a template value is skipped for the next key); plan needs no hold"
+else bad "13. $r13a [$c13a] | $r13b [$c13b]"; fi
 
 exit $fail

@@ -15,6 +15,10 @@
 #   8. A path outside c1/, a bad key name and an empty value are refused before anything is written.
 #   9. With SECRETS_STORE_RESOLVE set (dev: the wrapper points every call at dev's Gateway), every curl call carries
 #      --resolve with that value; without it (every run above), none does.
+#  11. put-new writes a key OpenBao lacks (SOPS, then OpenBao) and nothing when OpenBao already holds it.
+#  11b. put-new with nothing on stdin: a key OpenBao holds is kept (rc 0), a key it lacks is refused, and nothing changes either way.
+#  12. put-short writes OpenBao only: the value is in OpenBao, the SOPS file does not hold its path, and compare still passes.
+#  13. forget removes a path from SOPS only: after put then put-short, compare names the old copy; after forget it passes, OpenBao still holds the newer value, and a second forget changes nothing.
 #  10. A failed sign-in names its cause and nothing private: no HTTP answer gives curl's exit code and its name; a
 #      refusal gives the HTTP code and OpenBao's text, with the secret ID as <id>, a source address (IPv4 or IPv6) only
 #      as the box's /32, another address, or an address while SECRETS_STORE_BOX_CIDR is empty, and a tailnet name as
@@ -273,9 +277,64 @@ if [[ $r10a -ne 0 && $o10a == *"the admin AppRole did not sign in (no HTTP answe
   ok "10. a failed sign-in names its cause (curl exit and name, or HTTP code and OpenBao's text) with the ID and address masked; every login has a connect timeout"
 else bad "10. $r10a/$r10b/$r10c/$r10d/$r10e/$r10f/$r10g/$r10h logins=$logins timed=$timed | $o10a | $o10b | $o10c | $o10d | $o10e | $o10f | $o10g | $o10h"; fi
 
+# 11: put-new writes a key OpenBao lacks (SOPS first, then OpenBao) and writes nothing when OpenBao already holds it
+kv put-new c1/adopt/one password < <(printf '%s' 'adopted-value-Qm41z')
+a_rc=$rc a_out=$out
+kv put-new c1/adopt/one password < <(printf '%s' 'other-value-Rn52y')
+b_rc=$rc b_out=$out
+kv put-new c1/adopt/one user < <(printf '%s' 'adopted-user-Sp63x')
+c_rc=$rc
+if [[ $a_rc -eq 0 && $a_out == *"put-new: kv/c1/adopt/one key password written to SOPS, then OpenBao"* &&
+      $(sops_val c1/adopt/one password) == 'adopted-value-Qm41z' && $(bao_val c1/adopt/one password) == 'adopted-value-Qm41z' &&
+      $b_rc -eq 0 && $b_out == *"is in OpenBao already; kept, nothing written"* &&
+      $(sops_val c1/adopt/one password) == 'adopted-value-Qm41z' && $(bao_val c1/adopt/one password) == 'adopted-value-Qm41z' &&
+      $c_rc -eq 0 && $(bao_val c1/adopt/one user) == 'adopted-user-Sp63x' && $(sops_val c1/adopt/one user) == 'adopted-user-Sp63x' ]]; then
+  ok "11. put-new writes a key OpenBao lacks, SOPS then OpenBao; a key OpenBao holds is kept, nothing written, and a second key at the path is added"
+else bad "11. new rc=$a_rc $a_out | again rc=$b_rc $b_out | second rc=$c_rc"; fi
+
+# 11b: put-new with an empty stdin is fine only for a key OpenBao already holds (openbao-prod adopt, for a Secret the cluster no longer has)
+cp "$t/keys/dev/openbao-kv.sops.json" "$t/sops.before11b"
+kv put-new c1/adopt/one password < <(printf ''); h_rc=$rc h_out=$out
+kv put-new c1/adopt/one missing < <(printf ''); m_rc=$rc m_out=$out
+if [[ $h_rc -eq 0 && $h_out == *"is in OpenBao already; kept, nothing written"* && $m_rc -ne 0 && $m_out == *"no value on stdin; nothing written"* &&
+      $(bao_val c1/adopt/one password) == 'adopted-value-Qm41z' && -z $(bao_val c1/adopt/one missing) ]] &&
+   cmp -s "$t/sops.before11b" "$t/keys/dev/openbao-kv.sops.json"; then
+  ok "11b. put-new with nothing on stdin: a key OpenBao holds is kept, a key it lacks is refused, and nothing is written either way"
+else bad "11b. held rc=$h_rc $h_out | missing rc=$m_rc $m_out"; fi
+
+# 12: put-short writes OpenBao only: the short-lived value is not left in the SOPS file
+kv put-short c1/short/feed token < <(printf '%s' 'short-lived-Tx74v')
+s_rc=$rc s_out=$out
+kv compare
+s_cmp=$rc
+if [[ $s_rc -eq 0 && $s_out == *"put-short: kv/c1/short/feed key token written to OpenBao only, no SOPS copy"* &&
+      $(bao_val c1/short/feed token) == 'short-lived-Tx74v' &&
+      $(plain | python3 -c 'import json,sys; print("c1/short/feed" in json.load(sys.stdin))') == False &&
+      $s_cmp -eq 0 ]]; then
+  ok "12. put-short writes OpenBao only: the value is in OpenBao, SOPS holds no copy, and compare still passes"
+else bad "12. rc=$s_rc $s_out | compare rc=$s_cmp"; fi
+
+# 13: forget removes a path from SOPS only
+kv put c1/feedcopy token < <(printf '%s' 'old-copy-Ab12c')
+kv put-short c1/feedcopy token < <(printf '%s' 'newer-value-Cd34e')
+kv compare
+f_cmp1=$rc f_out1=$out
+kv forget c1/feedcopy
+f_rc=$rc f_out=$out
+kv compare
+f_cmp2=$rc
+kv forget c1/feedcopy
+f_rc2=$rc f_out2=$out
+if [[ $f_cmp1 -ne 0 && $f_out1 == *feedcopy* && $f_rc -eq 0 && $f_out == *"kv/c1/feedcopy removed from the SOPS file; OpenBao untouched"* &&
+      $(plain | python3 -c 'import json,sys; print("c1/feedcopy" in json.load(sys.stdin))') == False &&
+      $(bao_val c1/feedcopy token) == 'newer-value-Cd34e' && $f_cmp2 -eq 0 &&
+      $f_rc2 -eq 0 && $f_out2 == *"is not in the SOPS file; nothing changed"* ]]; then
+  ok "13. forget removes a path from SOPS only: compare named the old copy before and passes after, OpenBao keeps the newer value, a second forget changes nothing"
+else bad "13. compare-before rc=$f_cmp1 $f_out1 | forget rc=$f_rc $f_out | compare-after rc=$f_cmp2 | again rc=$f_rc2 $f_out2"; fi
+
 # 4 (over every run above)
 leak=0
-for s in "$v1" "$v2" first-value second-value Wv93m fifth-value tenth-value tok-secret-1 "$rid" "$sid" changed-in-bao only-in-bao 192.0.2.77 fd7a:115c:a1e0::5 box.example.ts.net; do
+for s in "$v1" "$v2" adopted-value-Qm41z other-value-Rn52y adopted-user-Sp63x short-lived-Tx74v old-copy-Ab12c newer-value-Cd34e first-value second-value Wv93m fifth-value tenth-value tok-secret-1 "$rid" "$sid" changed-in-bao only-in-bao 192.0.2.77 fd7a:115c:a1e0::5 box.example.ts.net; do
   if grep -qF -- "$s" "$t/args"; then echo "     in an argument: $s"; leak=1; fi
   if [[ $all == *"$s"* ]]; then echo "     in the output: $s"; leak=1; fi
 done

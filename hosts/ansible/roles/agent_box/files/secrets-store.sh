@@ -30,19 +30,42 @@
 set -euo pipefail
 umask 077
 
-usage() { echo "usage: secrets-store recovery|status|snapshot|restore|restore-rebuilt [raft-<time>.snap]|clear-hold|put c1/<path> <key>|put-apps|compare|reseed" >&2; exit 2; }
-named='' kv_path='' kv_key=''
+usage() { echo "usage: secrets-store recovery|status|snapshot|restore|restore-rebuilt [raft-<time>.snap]|clear-hold|put c1/<path> <key>|put-new c1/<path> <key>|put-short c1/<path> <key>|forget c1/<path>|put-apps|compare|reseed|owner-login owner|test|check-test|remove-test|plan|ssh-ca plan|apply|check|public|sign-host <names>" >&2; exit 2; }
+named='' kv_path='' kv_key='' ssh_args=()
 env=dev
 if [[ ${1:-} == --prod ]]; then env=prod; shift; fi
 case ${1:-} in
   recovery | status | snapshot | restore | clear-hold | put-apps | compare | reseed) action=$1; [[ $# -eq 1 ]] || usage ;;
-  # The value comes on stdin, never as an argument; the helper checks the path and key again.
-  put)
+  # The owner's sign-in to the store's page (secrets-store-owner.sh): prod only.
+  owner-login)
+    action=$1
+    [[ $# -eq 2 && $2 =~ ^(owner|test|check-test|remove-test|plan)$ ]] || usage
+    named=$2
+    [[ $env == prod ]] || { echo "secrets-store: owner-login is for the prod store only; refused" >&2; exit 1; }
+    ;;
+  # The SSH certificate sign-in for the lab's Linux boxes (secrets-store-ssh.sh, D-0064).
+  ssh-ca)
+    action=$1
+    [[ $# -ge 2 && $2 =~ ^(plan|apply|check|public|sign-host)$ ]] || usage
+    named=$2
+    # sign-host takes the names and nothing else (the host key comes on stdin); the others take no argument.
+    if [[ $named == sign-host ]]; then [[ $# -eq 3 ]] || usage; ssh_args=("$3"); else [[ $# -eq 2 ]] || usage; fi
+    ;;
+  # The value comes on stdin, never as an argument; the helper checks the path and key again. put-new (run by openbao-prod adopt) writes
+  # nothing when OpenBao already holds the key; put-short writes OpenBao only, for a value a timer makes again within the hour.
+  put | put-new | put-short)
     action=$1
     [[ $# -eq 3 ]] || usage
     kv_path=$2 kv_key=$3
     [[ $kv_path =~ ^c1(/[a-z0-9][a-z0-9_-]*)+$ ]] || { echo "secrets-store: the path is c1/<name>[/<name>...], lowercase letters, digits, - and _" >&2; exit 2; }
     [[ $kv_key =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || { echo "secrets-store: the key is letters, digits, _, . and -" >&2; exit 2; }
+    ;;
+  # forget removes one path from SOPS's copy only (OpenBao is untouched): for a path that moved to put-short.
+  forget)
+    action=$1
+    [[ $# -eq 2 ]] || usage
+    kv_path=$2
+    [[ $kv_path =~ ^c1(/[a-z0-9][a-z0-9_-]*)+$ ]] || { echo "secrets-store: the path is c1/<name>[/<name>...], lowercase letters, digits, - and _" >&2; exit 2; }
     ;;
   # restore-rebuilt may name one snapshot file exactly, e.g. one moved back from the kept folder (pick 239).
   restore-rebuilt)
@@ -272,9 +295,9 @@ no_hold() {
 
 # One key into SOPS, then the store (rule 8). The value is this run's stdin, passed straight to the helper.
 put() {
-  sops_copies
+  [[ $action == put-short ]] || sops_copies
   no_hold
-  kv put "$kv_path" "$kv_key"
+  kv "$action" "$kv_path" "$kv_key"
 }
 
 # Every value this environment's apps read through store c1 (namespace secret-source, docs/runbooks/seed-secret-source.md)
@@ -328,6 +351,16 @@ put_apps() {
     m=$((m + 1))
   done < "$ident"
   if [[ -n $token ]]; then printf '%s' "$value" | kv put c1/cloudflare-api-token value; fi
+  # Dev only: a value the apps need and no file holds is made here, once (put-new keeps one already there). Prod's come from
+  # `openbao-prod adopt`, the running cluster's own values: a random one made here would not match the data prod restores.
+  if [[ $env == dev ]]; then
+    # <path> <key> <value: hex for 24 random bytes, or the literal text>
+    local -a generated=("c1/jellyfin-admin password hex" "c1/identity-db username keycloak" "c1/identity-db password hex")
+    for spec in "${generated[@]}"; do
+      read -r gpath gkey gval <<< "$spec"
+      if [[ $gval == hex ]]; then openssl rand -hex 24 | tr -d '\n' | kv put-new "$gpath" "$gkey"; else printf '%s' "$gval" | kv put-new "$gpath" "$gkey"; fi
+    done
+  fi
   echo "secrets-store: put-apps: $n values from ${src##*/} at c1/<name> key value, $m from ${ident##*/} at c1/identity key <KEY>$([[ -z $token ]] || echo ", and the DNS-01 token at c1/cloudflare-api-token key value"), written to SOPS, then OpenBao"
 }
 
@@ -343,6 +376,14 @@ reseed() {
   no_hold
   kv reseed </dev/null
   ( snapshot ) || { echo "secrets-store: reseeded, but the snapshot after it failed; run secrets-store snapshot" >&2; exit 1; }
+  # On prod only: c1/hub-feed lives in OpenBao alone (put-short), so a fresh store comes back without it and the Central Hub app
+  # would sit Degraded until the 30-minute timer. Fill it now; a failure only warns, the timer tries again.
+  # hub-feed's put-short takes this wrapper's lock (flock -n), so let go of it first.
+  if [[ $env == prod && -x $libexec/ci-runner.sh ]]; then
+    flock -u 9
+    exec 9>&-
+    "$libexec/ci-runner.sh" hub-feed || echo "secrets-store: reseeded, but hub-feed failed; the 30-minute timer will try again" >&2
+  fi
 }
 
 case $action in
@@ -352,8 +393,38 @@ case $action in
   restore) restore ;;
   restore-rebuilt) restore_rebuilt ;;
   clear-hold) clear_hold ;;
-  put) put ;;
+  put | put-new | put-short) put ;;
+  forget) sops_copies; no_hold; kv forget "$kv_path" ;;
   put-apps) put_apps ;;
+  # owner, test and check-test write keys, and a key in a fresh rebuilt store makes restore-rebuilt refuse, so they wait for the
+  # hold like put; remove-test only deletes, so it may run (the reviewer's ask on #821).
+  owner-login)
+    [[ $named == remove-test || $named == plan ]] || no_hold
+    # What the page's sign-in needs, from this environment's inventory where it already holds it (the helper's settings
+    # override each): the zone (the first of k8s_gitops_source_zone, k8s_identity_zone and k8s_gateway_zone that is one plain
+    # value, not a template) and the owner's user name (k8s_identity_owner_username). A key that is missing or is a template
+    # is left empty, and the helper says which setting to give instead.
+    plain_inventory_value() { local v; v=$(inventory_value "$1" 2>/dev/null) || return 1; [[ -n $v && $v != *"{{"* ]] || return 1; printf '%s' "$v"; }
+    OWNER_LOGIN_ZONE='' OWNER_LOGIN_ZONE_KEY=''
+    for k in k8s_gitops_source_zone k8s_identity_zone k8s_gateway_zone; do
+      if OWNER_LOGIN_ZONE=$(plain_inventory_value "$k"); then OWNER_LOGIN_ZONE_KEY=$k; break; fi
+      OWNER_LOGIN_ZONE=''
+    done
+    OWNER_LOGIN_USER=$(plain_inventory_value k8s_identity_owner_username) || OWNER_LOGIN_USER=''
+    export OWNER_LOGIN_ZONE OWNER_LOGIN_ZONE_KEY OWNER_LOGIN_USER
+    "$libexec/secrets-store-owner.sh" "$named" "$(addr)" "$cacert" "$env_keys" "$settings" "$libexec" ;;
+  ssh-ca)
+    [[ $named == plan || $named == check || $named == public ]] || no_hold
+    plain_inventory_value() { local v; v=$(inventory_value "$1" 2>/dev/null) || return 1; [[ -n $v && $v != *"{{"* ]] || return 1; printf '%s' "$v"; }
+    SSH_CA_ZONE='' SSH_CA_ZONE_KEY=''
+    for k in k8s_gitops_source_zone k8s_identity_zone k8s_gateway_zone; do
+      if SSH_CA_ZONE=$(plain_inventory_value "$k"); then SSH_CA_ZONE_KEY=$k; break; fi
+      SSH_CA_ZONE=''
+    done
+    SSH_CA_ISSUER=''
+    [[ -z $SSH_CA_ZONE ]] || SSH_CA_ISSUER="https://sso.$SSH_CA_ZONE/realms/lab"
+    export SSH_CA_ZONE SSH_CA_ZONE_KEY SSH_CA_ISSUER
+    "$libexec/secrets-store-ssh.sh" "$named" "$(addr)" "$cacert" "$env_keys" "$settings" "$libexec" "${ssh_args[@]}" ;;
   compare) compare ;;
   reseed) reseed ;;
 esac
