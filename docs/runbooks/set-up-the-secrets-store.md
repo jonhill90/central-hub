@@ -368,6 +368,7 @@ Plan step 8a (D-0058 rules 5 and 8): every secret c1's apps read at run time mov
 |---|---|---|
 | `ntfy-owner-password` | ExternalSecret `alerts/ntfy-auth` | `apps/alerts/values.yaml`, `auth.sources.owner` |
 | `ntfy-alertmanager-token` | `alerts/ntfy-auth` and `monitoring/alertmanager-ntfy` | `apps/alerts/values.yaml`, `auth.sources.alertmanager`; `apps/monitoring-extras/values.yaml`, `ntfy.alertmanagerTokenSource` |
+| `ntfy-agent-box-token` | `alerts/ntfy-auth` (the agent box's own copy is the file `/etc/agent-keys/ntfy/agent-box.token`, put there from the controller's file) | `apps/alerts/values.yaml`, `auth.sources.agentbox` |
 | `ntfy-proxmox-token` | `alerts/ntfy-auth` (the Proxmox host's own copy is role `proxmox_notify`'s, from the controller's file) | `apps/alerts/values.yaml`, `auth.sources.proxmox` |
 | `healthchecks-ping-url` | `monitoring/alertmanager-heartbeat` | `apps/monitoring-extras/values.yaml`, `heartbeat.pingUrlSource` |
 | `share-pod-authkey` | `share-pod/share-pod-authkey`, only where `shareTarget` is set (none on prod: `c1-read get externalsecrets -A` lists no share-pod one, 2026-11-18) | `apps/share-pod/values.yaml`, `authKey.source` |

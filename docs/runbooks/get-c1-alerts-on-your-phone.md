@@ -25,7 +25,7 @@ The ntfy page is reachable only from the lab network and the tailnet, through th
 
 ## Steps
 
-0. Make and seed ntfy's three values, once per rebuild. On the controller: `ansible-playbook playbooks/ntfy-access.yml` (adds `ntfy-owner-password`, `ntfy-alertmanager-token` and `ntfy-proxmox-token` to `~/.config/central-hub/secret-source.env` if they aren't there; prints none). Then [Seed namespace secret-source](seed-secret-source.md).
+0. Make and seed ntfy's four values, once per rebuild. On the controller: `ansible-playbook playbooks/ntfy-access.yml` (adds `ntfy-owner-password`, `ntfy-alertmanager-token`, `ntfy-proxmox-token` and `ntfy-agent-box-token` to `~/.config/central-hub/secret-source.env` if they aren't there; prints none). Then [Seed namespace secret-source](seed-secret-source.md).
    expect: `kubectl -n alerts get externalsecret ntfy-auth` and `kubectl -n monitoring get externalsecret alertmanager-ntfy` show `SecretSynced`; ntfy and Alertmanager are Running. Until then ntfy waits for Secret `ntfy-auth` and Alertmanager for `alertmanager-ntfy`.
 
 1. Open `https://ntfy.apps.c1.prod.<zone>/c1-alerts` in a browser on the lab network.
