@@ -107,7 +107,8 @@ check "a failed sample logs one no-reading line with its error's first line" "$o
 check "the no-reading line says how long the call took and why" "$out" "s: error: Metrics API not available" ""
 [ "$(printf '%s\n' "$out" | grep -c 'no reading after [0-9]*s: ')" = 1 ] && echo "ok   one no-reading line per empty sample" || { echo "FAIL: not one no-reading line: [$out]"; fail=1; }
 out=$(log="$t/top4.log" bash -c '. "$1"; kc() { echo "junk"; }; sleep() { exit 0; }; node_top_sampler identity-keycloak "$$"' _ "$t/fn.sh"; cat "$t/top4.log")
-check "a sample with no node row and no error says so" "$out" "no reading after 0s: no node row and no error" "junk"
+# The call may cross a second boundary, so the time is 0s or 1s; the reason is what this checks.
+check "a sample with no node row and no error says so" "$out" "s: no node row and no error" "junk"
 # A sampler whose run is gone stops by itself: the PID it watches is a process that has already exited.
 sh -c 'exit 0' & gone=$!; wait "$gone" || true
 out=$(log="$t/top2.log" timeout 10 bash -c '. "$1"; kc() { echo "n1 1m 1% 1Mi 1%"; }; sleep() { :; }; node_top_sampler gone "$2"; echo "sampler-ended"' _ "$t/fn.sh" "$gone" 2>&1 || true)
@@ -118,7 +119,7 @@ grep -q 'the declared dev VMs need\[^"\]\*' "$src" && echo "ok   the short log k
 # The dev sizes reach OpenTofu on dev only, and every tofu call that takes the tfvars takes the same set.
 grep -q '^if \[ "\$ENV_NAME" = dev \]; then$' "$src" && grep -q '^  tofu_vars+=(-var "memory_mb_by_role=' "$src" && echo "ok   a dev run passes the dev sizes" || { echo "FAIL: the dev sizes are not passed on dev"; fail=1; }
 if grep -n 'tofu_k8s .*-var-file="\$TFVARS"' "$src"; then echo "FAIL: a tofu call takes the tfvars without the dev sizes"; fail=1; else echo "ok   no tofu call takes the tfvars alone"; fi
-[ "$(grep -c 'tofu_k8s [a-z]* .*"\${tofu_vars\[@\]}"' "$src")" = 3 ] && echo "ok   plan, apply and destroy take the same set" || { echo "FAIL: not every tofu call takes the same set"; fail=1; }
+[ "$(grep -c 'tofu_k8s [a-z]* .*"\${tofu_vars\[@\]}"' "$src")" = 4 ] && echo "ok   plan, apply, the teardown's refresh-only apply and destroy take the same set" || { echo "FAIL: not every tofu call takes the same set"; fail=1; }
 # Short, VM 300 running: stop it, re-read, and pass when it now fits. The marker stays until the trap starts it.
 out=$(FAKE_AFTER_AVAILABLE=$((16 * GIB)) run dev 31 28); check "short then fits: VM 300 is stopped and the run passes" "$out" "runner stop: VM 300 is stopped" "refused"
 check "it re-reads the memory and says so" "$out" "16384 MiB (field: available) after VM 300 stopped" "refused"

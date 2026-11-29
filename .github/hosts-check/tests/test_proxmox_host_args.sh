@@ -17,6 +17,7 @@
 #      the check gives the hash, the ledger holds a reviewer pass for the job, commit and hash, and an unused go for the job and
 #      commit. A pass or go for another hash, commit or job does not count; the wrong recorder is refused; a go line (by its message ID) is spent by one apply, and a new go line at the same commit works once.
 #  13. `check firewall` runs proxmox-firewall.yml with the checkout's VLAN file; the other jobs don't get it.
+#  22. (at the end) the proxy, firewall, connector and sso jobs take the settable host values from `inventory view proxmox` in a 0600 vars file deleted after the run; a failing view stops the job; read-only jobs never ask.
 #  14. `guard arm|confirm|rollback|clear|status` runs opnsense-guard.yml with that action and needs no ledger; any other guard
 #      action is refused before anything runs.
 #   9. Nothing printed holds a diff's text or the host's address; log prints the summary lines.
@@ -34,6 +35,7 @@ mkdir -p "$t/bin" "$t/dir/inventory" "$t/work" "$t/collections"
 touch "$t/dir/inventory/hosts.yml" "$t/dir/id_ed25519" "$t/dir/known_hosts"
 # main: a local repository holding the playbook path the wrapper runs.
 git init -q -b main "$t/src" && mkdir -p "$t/src/hosts/ansible/playbooks" && echo "- hosts: proxmox" > "$t/src/hosts/ansible/playbooks/proxmox-proxy.yml" && echo "- hosts: proxmox" > "$t/src/hosts/ansible/playbooks/proxmox-restic-reader.yml"
+mkdir -p "$t/src/hosts/ansible/inventories/home" && cp "$root/hosts/ansible/inventories/home/editable-values.yml" "$t/src/hosts/ansible/inventories/home/"
 git -C "$t/src" add -A && git -C "$t/src" -c user.name=t -c user.email=t@t commit -q -m one
 git clone -q --bare "$t/src" "$t/main.git"
 
@@ -45,6 +47,29 @@ case " \$* " in *" --check "*) cat "$t/out-check.json" ;; *) cat "$t/out-apply.j
 exit \$(cat "$t/rc" 2>/dev/null || echo 0)
 EOF
 chmod +x "$t/bin/ansible-playbook"
+# The inventory wrapper's `view proxmox`, through a stand-in sudo: it prints $t/view.yml (exit $t/view-rc) and records its arguments.
+# The wrapper reads the view with the venv's python, so the stand-in folder gets this machine's python3 (with yaml) under that name.
+ln -s "$(command -v python3)" "$t/bin/python3"
+cat > "$t/bin/sudo" <<EOF
+#!/bin/sh
+echo "\$*" >> "$t/sudo-calls"
+case "\$*" in "-n -u invops "*" view proxmox") cat "$t/view.yml"; exit \$(cat "$t/view-rc" 2>/dev/null || echo 0) ;; esac
+exit 99
+EOF
+chmod +x "$t/bin/sudo"
+cat > "$t/view.yml" <<'EOF'
+all:
+  vars:
+    k8s_gateway_address: 192.0.2.1
+  children:
+    proxmox:
+      hosts:
+        proxmox_host:
+          proxmox_cert_names: [test-one.example]
+          proxmox_firewall_enable: true
+          proxmox_firewall_home_lan_cidr: 192.0.2.0/24
+          proxmox_not_listed: must-not-pass
+EOF
 # json <after text> <header> <changed task> <skipped task> <extra changed task, or none>
 json() {
   python3 - "$@" <<'PY'
@@ -295,12 +320,60 @@ if [ $rc16 = 0 ] && [[ $c16 == *playbooks/proxmox-guests.yml* ]] && grep -qx 'pr
   ok "16 the guests job runs proxmox-guests.yml and prints the guest that exists"
 else bad "16 rc=$rc16 [$c16] $(cat "$t/16.out")"; fi
 
+# 16a the connector job runs proxmox-connector.yml and prints only the facts its changed tasks name
+python3 - > "$t/out-check.json" <<'PY'
+import json
+t = lambda n, **r: {"task": {"name": n}, "hosts": {"proxmox_host": r}}
+print(json.dumps({"plays": [{"play": {"name": "p"}, "tasks": [t("connector | Read the container's state", changed=False),
+      t("connector | FACT container 900 is running", changed=True), t("connector | FACT it advertises at least one lab range", changed=False)]}], "stats": {}}))
+PY
+: > "$t/calls"
+job check connector > "$t/16a.out" 2>&1; rc16a=$?
+c16a=$(cat "$t/calls")
+if [ $rc16a = 0 ] && [[ $c16a == *playbooks/proxmox-connector.yml* ]] && grep -qx 'proxmox-host: connector facts true: container 900 is running' "$t/16a.out"; then
+  ok "16a the connector job runs proxmox-connector.yml and prints the facts that are true"
+else bad "16a rc=$rc16a [$c16a] $(cat "$t/16a.out")"; fi
+
+# 16c connector-route runs proxmox-connector-route.yml
+: > "$t/calls"
+job check connector-route > "$t/16c.out" 2>&1; rc16c=$?
+c16c=$(cat "$t/calls")
+if [ $rc16c = 0 ] && [[ $c16c == *playbooks/proxmox-connector-route.yml* ]]; then ok "16c connector-route runs proxmox-connector-route.yml"
+else bad "16c rc=$rc16c [$c16c] $(cat "$t/16c.out")"; fi
+
+# 16b the memory job runs proxmox-memory.yml and prints only the report lines that match its allowlist: a line with a name, an address
+#     or any extra word is dropped, so nothing private can pass
+python3 - > "$t/out-check.json" <<'PY'
+import json
+msg = "\n".join(["guest 301 qemu running maxmem 4096 mem 3072", "kvm id 301 rss 4096", "host memavailable 8407", "host ksm run 0",
+                 "guest 302 qemu running maxmem 4096 mem 3072 name secret-host-name", "host 192.0.2.10 5", "pve-secret.example 1",
+                 "kvm id 258 rss 1024 -name other",
+                 "kvm id 258 merge off", "kvm id 100 merge on", "kvm id 100 merge maybe secret", "host ksmd utime 123", "host ksmd stime 45",
+                 "host clk_tck 100", "host ksm full_scans 7", "host ksm pages_to_scan 1000", "host ksmd comm ksmd"])
+t = lambda n, **r: {"task": {"name": n}, "hosts": {"proxmox_host": r}}
+print(json.dumps({"plays": [{"play": {"name": "p"}, "tasks": [t("memory | Read the guests' resources", changed=False),
+      t("memory | REPORT", changed=False, msg=msg)]}], "stats": {}}))
+PY
+: > "$t/calls"
+job check memory > "$t/16b.out" 2>&1; rc16b=$?
+c16b=$(cat "$t/calls")
+if [ $rc16b = 0 ] && [[ $c16b == *playbooks/proxmox-memory.yml* ]] && grep -qx 'proxmox-host: memory: guest 301 qemu running maxmem 4096 mem 3072' "$t/16b.out" \
+   && grep -qx 'proxmox-host: memory: kvm id 301 rss 4096' "$t/16b.out" && grep -qx 'proxmox-host: memory: host memavailable 8407' "$t/16b.out" \
+   && grep -qx 'proxmox-host: memory: host ksm run 0' "$t/16b.out" && grep -qx 'proxmox-host: memory: 11 line(s)' "$t/16b.out" \
+   && grep -qx 'proxmox-host: memory: kvm id 258 merge off' "$t/16b.out" && grep -qx 'proxmox-host: memory: kvm id 100 merge on' "$t/16b.out" \
+   && grep -qx 'proxmox-host: memory: host ksmd utime 123' "$t/16b.out" && grep -qx 'proxmox-host: memory: host ksmd stime 45' "$t/16b.out" \
+   && grep -qx 'proxmox-host: memory: host clk_tck 100' "$t/16b.out" && grep -qx 'proxmox-host: memory: host ksm full_scans 7' "$t/16b.out" \
+   && ! grep -q 'maybe\|ksmd comm' "$t/16b.out" \
+   && ! grep -q 'secret\|192.0.2.10\|pve-secret\|-name' "$t/16b.out"; then
+  ok "16b the memory job prints the allowlisted report lines and drops any other text"
+else bad "16b rc=$rc16b [$c16b] $(cat "$t/16b.out")"; fi
+
 # 17 restore-reader takes the dev worker's address from the handoff file, in a vars file and never on the command line;
 #    no file, or a file that is not exactly one dev node address, stops it before the playbook runs, and no output shows the value
 cat > "$t/bin/ansible-playbook" <<EOF
 #!/bin/sh
 echo "\$*" >> "$t/calls"
-for a in "\$@"; do case "\$a" in @*) cat "\${a#@}" > "$t/vars-seen.json"; echo "\${a#@}" >> "$t/vars-paths" ;; esac; done
+for a in "\$@"; do case "\$a" in @*iv-vars*) ;; @*) cat "\${a#@}" > "$t/vars-seen.json"; echo "\${a#@}" >> "$t/vars-paths" ;; esac; done
 case " \$* " in *" --check "*) cat "$t/out-check.json" ;; *) cat "$t/out-apply.json" ;; esac
 EOF
 python3 - > "$t/out-check.json" <<'PY'
@@ -327,7 +400,7 @@ printf '10.1.30.5\n10.1.30.6\n' > "$t/handoff/dev-worker-address"; : > "$t/calls
 job check restore-reader > "$t/17c.out" 2>&1; [ $? = 1 ] && [ ! -s "$t/calls" ] && ok "17c a bad shape stops it before the playbook, naming no value (8 shapes and two lines)" || bad "17c two lines"
 printf '10.1.30.12\n' > "$t/handoff/dev-worker-address"; : > "$t/calls"
 job check proxy > "$t/17d.out" 2>&1
-! grep -q "proxmox_restic_reader_from\|@" "$t/calls" && ok "17d the other jobs are not given the address" || bad "17d $(cat "$t/calls")"
+! grep -q "proxmox_restic_reader_from\|rr-vars\|bw-vars" "$t/calls" && ok "17d the other jobs are not given the address" || bad "17d $(cat "$t/calls")"
 
 # 18 restore-reader also takes the worker's public key from the handoff (proxmox_restic_reader_key, in the vars file only); a bad key line
 #    stops it before the playbook; no key file leaves the inventory's own list in use
@@ -383,5 +456,192 @@ echo stale > "$t/hostkey/reader-applied"; h20=$(job check proxy 2>&1 | sed -n 's
 job apply proxy cmsg_0123456789abc "$h20" > "$t/20d.out" 2>&1
 [ "$(cat "$t/hostkey/reader-applied")" = stale ] && ok "20d another job's apply leaves the marker alone" || bad "20d the marker changed"
 rm -f "$t/handoff/dev-worker-address"
+
+# 21 box-writer takes the box's public backup key and address from the handoff (proxmox_restic_box_key and proxmox_restic_box_from, in the vars file
+#    only); no key or no address, or a bad key line, stops it before the playbook; the other jobs are not given them
+k21=$(ssh-keygen -q -t ed25519 -N '' -f "$t/k21" && cut -d' ' -f1,2 "$t/k21.pub")
+rm -f "$t/handoff/box-backup.pub" "$t/handoff/box-backup-address"; : > "$t/calls"
+job check box-writer > "$t/21a.out" 2>&1; rc=$?
+[ $rc = 1 ] && [ ! -s "$t/calls" ] && grep -q "no box backup key or address" "$t/21a.out" && ok "21a box-writer with no key and no address stops before the playbook" || bad "21a rc=$rc $(cat "$t/21a.out")"
+printf '%s\n' "$k21" > "$t/handoff/box-backup.pub"; : > "$t/calls"
+job check box-writer > "$t/21a.out" 2>&1; rc=$?
+[ $rc = 1 ] && [ ! -s "$t/calls" ] && ok "21a a key with no address stops it too" || bad "21a key only: rc=$rc"
+printf '10.1.30.31\n' > "$t/handoff/box-backup-address"; : > "$t/calls"; rm -f "$t/vars-paths" "$t/vars-seen.json"
+job check box-writer > "$t/21b.out" 2>&1; rc=$?
+if [ $rc = 0 ] && grep -q "playbooks/proxmox-restic-box.yml" "$t/calls" && python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); assert v=={"proxmox_restic_box_key":sys.argv[2],"proxmox_restic_box_from":"10.1.30.31"}, v' "$t/vars-seen.json" "$k21" \
+   && ! grep -qF "$k21" "$t/calls" "$t/21b.out" && ! grep -q "10.1.30.31" "$t/calls" "$t/21b.out" && [ ! -e "$(head -1 "$t/vars-paths")" ]; then
+  ok "21b the key and the address reach the playbook in a vars file, not on the command line or in the output, and the file is gone after"
+else bad "21b rc=$rc [$(cat "$t/calls")] $(cat "$t/21b.out")"; fi
+for v in 'ssh-rsa AAAAB3' 'ssh-ed25519 AAAA' "$k21 comment" ''; do
+  printf '%s\n' "$v" > "$t/handoff/box-backup.pub"; : > "$t/calls"
+  job check box-writer > "$t/21c.out" 2>&1; rc=$?
+  if [ $rc = 1 ] && [ ! -s "$t/calls" ] && ! grep -qF "$k21" "$t/21c.out"; then :; else bad "21c shape '$v' rc=$rc [$(cat "$t/calls")]"; fi
+done
+ok "21c four bad key shapes stop it before the playbook"
+printf '%s\n' "$k21" > "$t/handoff/box-backup.pub"; printf '10.1.20.5\n' > "$t/handoff/box-backup-address"; : > "$t/calls"
+job check box-writer > "$t/21c.out" 2>&1; rc=$?
+[ $rc = 1 ] && [ ! -s "$t/calls" ] && ! grep -q "10.1.20.5" "$t/21c.out" && ok "21c an address outside the dev range stops it before the playbook, naming no value" || bad "21c address rc=$rc"
+printf '%s\n' "$k21" > "$t/handoff/box-backup.pub"; printf '10.1.30.31\n' > "$t/handoff/box-backup-address"; : > "$t/calls"
+job check proxy > "$t/21d.out" 2>&1
+! grep -q "proxmox_restic_box_key\|rr-vars\|bw-vars" "$t/calls" && ok "21d the other jobs are not given the key" || bad "21d $(cat "$t/calls")"
+rm -f "$t/handoff/box-backup.pub" "$t/handoff/box-backup-address"
+
+# 19 ct259-destroy runs its own playbook on a check, and an apply without a pass is refused with nothing run
+python3 - > "$t/out-check.json" <<'PY'
+import json
+t = lambda n, **r: {"task": {"name": n}, "hosts": {"proxmox_host": r}}
+print(json.dumps({"plays": [{"play": {"name": "p"}, "tasks": [t("ct259 | A check run shows the delete as a change", changed=True)]}], "stats": {}}))
+PY
+: > "$t/calls"
+job check ct259-destroy > "$t/18a.out" 2>&1; rc18a=$?
+c18=$(cat "$t/calls"); : > "$t/calls"
+job apply-recorded ct259-destroy 0123456789ab > "$t/18b.out" 2>&1; rc18b=$?
+if [ $rc18a = 0 ] && [[ $c18 == *playbooks/proxmox-ct259-destroy.yml* && $c18 == *--check* ]] && [ $rc18b != 0 ] &&
+   ! grep -qv -e '--check' "$t/calls"; then
+  ok "19 ct259-destroy: the check runs its playbook; apply-recorded with no pass or go only re-checks"
+else bad "19 rc=$rc18a/$rc18b [$c18] [$(cat "$t/calls")] $(cat "$t/18b.out")"; fi
+
+# 22 the firewall job lets the box's backup address reach ssh: the one address from the handoff goes in a vars file (proxmox_firewall_box_ssh_source),
+#    never on a command line or in the output; with no address the job runs as before (the VLAN file only); a bad address stops it before the playbook;
+#    the other jobs are not given the variable
+rm -f "$t/handoff/box-backup-address"; : > "$t/calls"; rm -f "$t/vars-paths" "$t/vars-seen.json"
+job check firewall > "$t/22a.out" 2>&1; rc=$?
+if [ $rc = 0 ] && [[ $(cat "$t/calls") == *playbooks/proxmox-firewall.yml* && $(cat "$t/calls") != *box_ssh_source* ]] && [ "$(wc -l < "$t/vars-paths")" = 1 ]; then
+  ok "22a firewall with no box address: only the VLAN file, no rule variable"
+else bad "22a rc=$rc [$(cat "$t/calls")] $(cat "$t/22a.out")"; fi
+printf '10.1.30.31\n' > "$t/handoff/box-backup-address"; : > "$t/calls"; rm -f "$t/vars-paths" "$t/vars-seen.json"
+job check firewall > "$t/22b.out" 2>&1; rc=$?
+if [ $rc = 0 ] && python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); assert v=={"proxmox_firewall_box_ssh_source":"10.1.30.31"}, v' "$t/vars-seen.json" \
+   && grep -q "vlans.yml" "$t/calls" && ! grep -q "10.1.30.31" "$t/calls" "$t/22b.out" && [ ! -e "$(tail -1 "$t/vars-paths")" ]; then
+  ok "22b firewall: the box address reaches the playbook in a vars file beside the VLAN file, not on the command line or in the output, and the file is gone after"
+else bad "22b rc=$rc [$(cat "$t/calls")] $(cat "$t/22b.out")"; fi
+for v in 10.1.20.5 10.1.30.0 10.1.30.224 '10.1.30.31/32' 'abc'; do
+  printf '%s\n' "$v" > "$t/handoff/box-backup-address"; : > "$t/calls"
+  job check firewall > "$t/22c.out" 2>&1; rc=$?
+  if [ $rc = 1 ] && [ ! -s "$t/calls" ] && ! grep -qF "$v" "$t/22c.out"; then :; else bad "22c address '$v' rc=$rc [$(cat "$t/calls")]"; fi
+done
+ok "22c five bad address shapes stop the firewall job before the playbook, naming no value"
+printf '10.1.30.31\n' > "$t/handoff/box-backup-address"; : > "$t/calls"
+job check proxy > "$t/22d.out" 2>&1
+! grep -q "box_ssh_source\|fw-vars\|rr-vars\|bw-vars" "$t/calls" && ok "22d the other jobs are not given the variable" || bad "22d $(cat "$t/calls")"
+rm -f "$t/handoff/box-backup-address"
+
+# 23 the firewall job also lets dev's worker reach ssh for its read-only restore: the worker's address from the same handoff as restore-reader's
+#    goes in the same vars file (proxmox_firewall_reader_ssh_source), beside the box's address when there is one; never on a command line or in
+#    the output; a bad shape stops the job before the playbook
+printf '10.1.30.12\n' > "$t/handoff/dev-worker-address"; : > "$t/calls"; rm -f "$t/vars-paths" "$t/vars-seen.json"
+job check firewall > "$t/23a.out" 2>&1; rc=$?
+if [ $rc = 0 ] && python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); assert v=={"proxmox_firewall_reader_ssh_source":"10.1.30.12"}, v' "$t/vars-seen.json" \
+   && ! grep -q "10.1.30.12" "$t/calls" "$t/23a.out" && [ ! -e "$(tail -1 "$t/vars-paths")" ]; then
+  ok "23a firewall with only a dev worker address: the reader rule variable alone, in a vars file, gone after"
+else bad "23a rc=$rc [$(cat "$t/calls")] $(cat "$t/23a.out")"; fi
+printf '10.1.30.31\n' > "$t/handoff/box-backup-address"; : > "$t/calls"; rm -f "$t/vars-paths" "$t/vars-seen.json"
+job check firewall > "$t/23b.out" 2>&1; rc=$?
+if [ $rc = 0 ] && python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); assert v=={"proxmox_firewall_box_ssh_source":"10.1.30.31","proxmox_firewall_reader_ssh_source":"10.1.30.12"}, v' "$t/vars-seen.json" \
+   && ! grep -q "10.1.30.12\|10.1.30.31" "$t/calls" "$t/23b.out"; then
+  ok "23b firewall with both addresses: both variables in the one vars file"
+else bad "23b rc=$rc [$(cat "$t/calls")] $(cat "$t/23b.out")"; fi
+rm -f "$t/handoff/box-backup-address"
+for v in 10.1.20.5 '10.1.30.12/32' 'abc'; do
+  printf '%s\n' "$v" > "$t/handoff/dev-worker-address"; : > "$t/calls"
+  job check firewall > "$t/23c.out" 2>&1; rc=$?
+  if [ $rc != 0 ] && [ ! -s "$t/calls" ] && ! grep -qF "$v" "$t/23c.out"; then :; else bad "23c address '$v' rc=$rc [$(cat "$t/calls")]"; fi
+done
+ok "23c three bad dev worker address shapes stop the firewall job before the playbook, naming no value"
+rm -f "$t/handoff/dev-worker-address"
+
+# 24 the opnsense-sso apply sets its own way back: guard arm first, the job's apply, then guard confirm; a failed apply rolls the VM back
+#    and does not confirm; a guard that cannot arm stops everything before the job runs. The secret is handed over by the keys user's
+#    wrapper (a stand-in sudo and wrapper here) and never printed.
+cat > "$t/bin/ansible-playbook" <<'STUB'
+#!/bin/sh
+echo "$*" >> "$T/calls"
+case " $* " in
+  *" opnsense_guard_action=arm "*) [ -e "$T/failarm" ] && exit 1 ;;
+  *" playbooks/opnsense-sso.yml "*) case " $* " in *" --check "*) ;; *) [ -e "$T/failsso" ] && exit 1 ;; esac ;;
+esac
+case " $* " in *" --check "*) cat "$T/out-check.json" ;; *) cat "$T/out-apply.json" ;; esac
+exit 0
+STUB
+sed -i "s|\$T|$t|g" "$t/bin/ansible-playbook"
+printf '#!/bin/sh\nshift 3; exec "$@"\n' > "$t/bin/sudo"; chmod +x "$t/bin/sudo"
+s24=$(openssl rand -hex 32)
+printf '#!/bin/sh\necho "OPNSENSE_CLIENT_SECRET=%s"\n' "$s24" > "$t/libexec/opnsense-sso-secret.sh"; chmod +x "$t/libexec/opnsense-sso-secret.sh"
+json "new" "/tmp/a" "write config" "move" none > "$t/out-check.json"; cp "$t/out-check.json" "$t/out-apply.json"
+c24=$(git -C "$t/main.git" rev-parse main)
+h24=$(PATH="$t/bin:$PATH" job check opnsense-sso 2>&1 | sed -n 's/^proxmox-host: check \([0-9a-f]\{12\}\):.*/\1/p')
+job pass opnsense-sso "$c24" "$h24" cmsg_cccccccccccc "$tm" reviewer >/dev/null 2>&1
+job go opnsense-sso "$c24" cmsg_dddddddddddd "$tm" orchestrator >/dev/null 2>&1
+: > "$t/calls"; PATH="$t/bin:$PATH" job apply-recorded opnsense-sso "$h24" > "$t/24a.out" 2>&1; rc=$?
+order=$(grep -o 'opnsense_guard_action=[a-z]*\|playbooks/opnsense-sso.yml' "$t/calls" | tr '\n' ' ')
+if [ $rc = 0 ] && [[ $order == "playbooks/opnsense-sso.yml opnsense_guard_action=arm playbooks/opnsense-sso.yml opnsense_guard_action=confirm " ]] && ! grep -q "$s24" "$t/24a.out" "$t/calls"; then
+  ok "24a opnsense-sso apply: re-check, guard arm, the job, guard confirm; the secret is not printed"
+else bad "24a rc=$rc order=[$order] $(cat "$t/24a.out") [$(cat "$t/calls")]"; fi
+job go opnsense-sso "$c24" cmsg_eeeeeeeeeeee "$tm" orchestrator >/dev/null 2>&1; touch "$t/failsso"; : > "$t/calls"
+PATH="$t/bin:$PATH" job apply-recorded opnsense-sso "$h24" > "$t/24b.out" 2>&1; rc=$?
+if [ $rc != 0 ] && grep -q "opnsense_guard_action=arm" "$t/calls" && grep -q "opnsense_guard_action=rollback" "$t/calls" && ! grep -q "opnsense_guard_action=confirm" "$t/calls" && grep -q "rolled back" "$t/24b.out"; then
+  ok "24b a failed apply rolls the firewall VM back and does not confirm"
+else bad "24b rc=$rc [$(cat "$t/calls")] $(cat "$t/24b.out")"; fi
+rm -f "$t/failsso"; touch "$t/failarm"; job go opnsense-sso "$c24" cmsg_ffffffffffff "$tm" orchestrator >/dev/null 2>&1; : > "$t/calls"
+PATH="$t/bin:$PATH" job apply-recorded opnsense-sso "$h24" > "$t/24c.out" 2>&1; rc=$?
+if [ $rc != 0 ] && ! grep -v -e '--check' "$t/calls" | grep -q "playbooks/opnsense-sso.yml" && grep -q "could not be set" "$t/24c.out"; then
+  ok "24c a guard that cannot arm stops the apply before the job runs"
+else bad "24c rc=$rc [$(cat "$t/calls")] $(cat "$t/24c.out")"; fi
+rm -f "$t/failarm"
+
+# The sudo stand-in of the top of this file again: case 24 above replaced it with a pass-through for its own wrapper.
+cat > "$t/bin/sudo" <<EOF
+#!/bin/sh
+echo "\$*" >> "$t/sudo-calls"
+case "\$*" in "-n -u invops "*" view proxmox") cat "$t/view.yml"; exit \$(cat "$t/view-rc" 2>/dev/null || echo 0) ;; esac
+exit 99
+EOF
+chmod +x "$t/bin/sudo"
+# 25 the proxy, firewall, connector and sso jobs take the settable host values from `view proxmox`, as a 0600 vars file that is gone after the run
+iv_file() { sed -n 's/.* -e @\([^ ]*iv-vars[^ ]*\).*/\1/p' "$t/calls" | head -1; }
+json "new" "/tmp/a" "write config" "move" none > "$t/out-check.json"
+: > "$t/calls"; : > "$t/sudo-calls"
+job check firewall > "$t/25a.out" 2>&1; rc25x=$?
+ivf=$(iv_file)
+if [ $rc25x = 0 ] && [ -n "$ivf" ] && [ ! -e "$ivf" ] && grep -q -- "-u invops $t/libexec/inventory.sh view proxmox" "$t/sudo-calls"; then
+  ok "25 firewall: asks the inventory wrapper for view proxmox as invops, passes a vars file, deletes it after"
+else bad "25 rc=$rc25x file=[$ivf] sudo=[$(cat "$t/sudo-calls")] $(cat "$t/25a.out")"; fi
+# the file's content and mode, caught while the playbook runs
+cat > "$t/bin/ansible-playbook" <<EOF
+#!/bin/sh
+echo "\$*" >> "$t/calls"
+for a in "\$@"; do case \$a in @*iv-vars*) f=\${a#@}; stat -c %a "\$f" > "$t/iv-mode"; cp "\$f" "$t/iv-copy" ;; esac; done
+case " \$* " in *" --check "*) cat "$t/out-check.json" ;; *) cat "$t/out-apply.json" ;; esac
+exit \$(cat "$t/rc" 2>/dev/null || echo 0)
+EOF
+job check proxy > "$t/25b.out" 2>&1
+if python3 - "$t/iv-copy" "$(cat "$t/iv-mode" 2>/dev/null)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert sys.argv[2] == "600", sys.argv[2]
+assert d == {"proxmox_cert_names": ["test-one.example"], "proxmox_firewall_enable": True, "proxmox_firewall_home_lan_cidr": "192.0.2.0/24"}, d
+PY
+then ok "25 the vars file is 0600 and holds the listed names only (no unlisted name, no all.vars)"
+else bad "25 vars file wrong: $(cat "$t/iv-copy" 2>/dev/null) mode=$(cat "$t/iv-mode" 2>/dev/null)"; fi
+# no view, no job; the read-only jobs never ask
+: > "$t/calls"; echo 1 > "$t/view-rc"
+job check proxy > "$t/25c.out" 2>&1; rc25xc=$?
+rm -f "$t/view-rc"
+if [ $rc25xc = 1 ] && [ ! -s "$t/calls" ] && grep -q "view proxmox gave no usable values" "$t/25c.out"; then
+  ok "25 a failing view stops the job before the playbook, with no silent fallback"
+else bad "25 rc=$rc25xc calls=[$(cat "$t/calls")] $(cat "$t/25c.out")"; fi
+: > "$t/sudo-calls"
+job check memory > "$t/25d.out" 2>&1
+[ ! -s "$t/sudo-calls" ] && ok "25 the memory job never asks for the view" || bad "25 memory asked: $(cat "$t/sudo-calls")"
+
+# 26 one run that makes two vars files (the firewall job: the box address, fw, and the inventory view, iv) leaves neither behind
+printf '10.1.30.31\n' > "$t/handoff/box-backup-address"; : > "$t/calls"
+job check firewall > "$t/26.out" 2>&1; rc25=$?
+made=$(grep -o 'state/[a-z]*-vars\.[A-Za-z0-9]*' "$t/calls" | sed 's|state/\([a-z]*\)-vars.*|\1|' | sort | tr '\n' ' ')
+left=$(find "$t/work/state" -name '*-vars.*' | wc -l)
+if [ $rc25 = 0 ] && [ "$made" = "fw iv " ] && [ "$left" = 0 ]; then
+  ok "26 the firewall run made an fw and an iv vars file and left no vars file behind"
+else bad "26 rc=$rc25 made=[$made] left=$left $(cat "$t/26.out")"; fi
+rm -f "$t/handoff/box-backup-address"
 
 exit "$fail"

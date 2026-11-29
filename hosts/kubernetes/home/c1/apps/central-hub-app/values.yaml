@@ -5,13 +5,46 @@ name: central-hub-app
 # (Activation gate items 3 and 6: no token, no image automation; a new commit is a reviewed pull request).
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "85d1503ed42005d3eceb2fb7021a84d255f6739f"
+  commit: "a4e74c4325314623cf5dc3e15c197bf5d34c76d4"
 
 # One stock image builds and runs the app: it has git and npm. Node 22.21.1 on Debian bookworm, tag last
 # pushed 2026-01-13 (Docker Hub tag API), multi-arch index digest. D-0054: Docker Hub by digest, no account.
 image: docker.io/library/node:22.21.1-bookworm@sha256:b84d52cd45bfe261096ccbf886955d431b8b9ed01b72eaef588e8886bda09e78
 uid: 1000
 port: 3000
+
+# Sign-in through Keycloak (spec 0007 of the app). The issuer, the public origins and the client secret are not here:
+# the identity role (k8s_identity) makes Secrets central-hub-app-oidc and central-hub-app-sso in this namespace and the
+# pod reads them as files, so this public chart names no host. Until they exist the pod is up but answers 503.
+# The token and key requests go to Keycloak inside the cluster; the browser uses the public address.
+#
+# Sign-in is ON since the realm has client central-hub-app (the clients apply of 2026-11-23); it was OFF until the realm had client central-hub-app and the two Secrets exist in this namespace. With it on and no
+# Secrets, every page and the data API answer 503 while Argo CD still shows Healthy (the probe stays up on purpose, so a
+# rebuild's apps stage can finish before its identity stage), which put the live front door dark on 2026-11-21. So the
+# chart refuses mode oidc unless secretsConfirmed is true too, and CI renders both cases (.github/hosts-check/run.sh,
+# "central-hub-app: sign-in guard"). Set secretsConfirmed only after reading, from the box, that the client is in the
+# realm and the app's health says signIn: on or its Secrets are listed (runbook sign-in-to-the-central-hub-app-with-keycloak.md,
+# "Turn it on").
+auth:
+  mode: oidc
+  secretsConfirmed: true
+  internalURL: http://sso-service.identity.svc:8080/realms/lab
+  allowedGroups: lab-admins,lab-viewers
+  identityNamespace: identity
+  identityPort: 8080
+
+# What the app shows beyond its own catalog: the agents' notebook and a Proxmox snapshot. Both are private, so the chart renders
+# them only with auth.mode oidc (nothing private is served while sign-in is off; the app refuses too, spec 0010 rule 9).
+# The agent box puts a one-hour read-only notebook token and the snapshot in the store at c1/hub-feed every 30 minutes
+# (ci-runner.sh hub-feed, hub-feed.timer); an init container clones the notebook with the token and a sidecar pulls it again
+# every syncSeconds. The app container never gets the token: it mounts only proxmox.json.
+feed:
+  enabled: true
+  store: openbao
+  key: c1/hub-feed
+  notebookRepo: https://github.com/jonhill90/agent-notebook.git
+  syncSeconds: 300
+  notebookSize: 1Gi
 
 resources:
   build:
