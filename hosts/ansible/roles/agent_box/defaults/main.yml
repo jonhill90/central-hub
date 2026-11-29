@@ -121,6 +121,10 @@ agent_box_wrappers:
   # holds no key and writes nothing to the firewall; the daily timer (opnsense-cert-check.timer) runs `check` as the keys user.
   - name: opnsense-cert-check
     args: [check, status]
+  # The stateless reviewer (files/review-runner.sh): one fresh Claude Code process per PR head records the reviewer's pass when it clears the
+  # head. Sessions may only read a verdict and the log; the timer runs `sweep` as the keys user (agent_box_review_runner, off by default).
+  - name: review-runner
+    args: ["show *", log]
   # The pass ledger the merge sweep reads (D-0042 rule 2) and its stop switch (rule 8). The wrapper checks every argument.
   - name: pass-record
     args: ["add *", "show *", "digest-pass *", "halt *", "resume *"]
@@ -632,3 +636,11 @@ agent_box_rebuild_auto_interval: 24h
 agent_box_merge_sweep: false
 # 2 minutes, so a green plain PR waits at most about 2 minutes for its merge (D-0065 rule 5); it was 5.
 agent_box_merge_sweep_interval: 2min
+
+# The stateless reviewer (review-runner.sh): a timer that runs `review-runner.sh sweep` as the keys user, and a sudo line that lets the keys
+# user run review-claude.sh as the session user, whose Claude Code sign-in the review uses. Off until the inventory turns it on, because it
+# makes the box record the reviewer's pass without a reviewer thread (an access-rights change, D-0042 rule 6) and spends the owner's sign-in.
+agent_box_review_runner: false
+agent_box_review_runner_interval: 2min
+agent_box_review_runner_parallel: 4
+agent_box_review_runner_model: sonnet

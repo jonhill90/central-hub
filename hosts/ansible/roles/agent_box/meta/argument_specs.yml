@@ -422,5 +422,15 @@ argument_specs:
         description: >-
           Install the merge sweep (D-0042 rule 2): a timer that runs pr-merge.sh sweep as the keys user. It merges only a head
           with four recorded passes (pass-record) and checks the halt flag first. Private, through the inventory; installing it is a box-limit change.
+      agent_box_review_runner:
+        type: bool
+        default: false
+        description: >-
+          Install the stateless reviewer: a timer that runs review-runner.sh sweep as the keys user, and a sudo line for the keys user to run
+          review-claude.sh as the session user. It records the reviewer's pass for a head its own fresh Claude Code process clears. Private,
+          through the inventory; turning it on is an access-rights change (D-0042 rule 6) and a box-limit change.
+      agent_box_review_runner_interval: {type: str, default: 2min, description: "systemd OnUnitActiveSec between review sweeps."}
+      agent_box_review_runner_parallel: {type: int, default: 4, description: "How many reviewer processes run at once."}
+      agent_box_review_runner_model: {type: str, default: sonnet, description: "The Claude Code model name the reviewer uses."}
       agent_box_merge_sweep_interval: {type: str, default: 5min, description: "systemd OnUnitActiveSec between sweeps."}
       agent_box_tailnet_cleanup_daily: {type: str, default: "*-*-* 15:30:00 UTC", description: "systemd OnCalendar for the daily tailnet cleanup run."}

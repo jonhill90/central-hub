@@ -170,6 +170,7 @@ check_ansible() {
   suite bash "$here/tests/test_runner_hook.sh"
   suite bash "$here/tests/test_pr_merge_verdict.sh"
   suite bash "$here/tests/test_pass_record.sh"
+  suite bash "$here/tests/test_review_runner.sh"
   suite bash "$here/tests/test_pr_merge_sweep.sh"
   suite bash "$here/tests/test_lead_time.sh"
   suite bash "$here/tests/test_repo_create.sh"
