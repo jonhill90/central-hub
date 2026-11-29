@@ -5,7 +5,7 @@ argument_specs:
       Keycloak through its operator, with PostgreSQL and realm lab as code (groups, users, and the
       clients of Grafana, Argo CD and Jellyfin), served through the shared Gateway (BUILD-PATH S15, TASK-0019)
     options:
-      k8s_identity_version: {type: str, default: 26.8.1, description: "Keycloak and operator version (STD-0003); vars/main.yml pins the files for it."}
+      k8s_identity_version: {type: str, default: 26.8.2, description: "Keycloak and operator version (STD-0003); vars/main.yml pins the files for it."}
       k8s_identity_namespace: {type: str, default: identity, description: "Namespace for the operator, Keycloak and its database."}
       k8s_identity_name: {type: str, default: sso, description: "The Keycloak object's name and the first label of its hostname."}
       k8s_identity_zone: {type: str, required: true, description: "The DNS zone. Private; the inventory template sets it to k8s_gateway_zone."}
@@ -21,6 +21,12 @@ argument_specs:
       k8s_identity_values_file:
         type: str
         description: "KEY=value file on the controller, outside the repo, with every password and client secret. Default: ~/.config/central-hub/identity.env."
+      k8s_identity_secrets_store:
+        type: str
+        choices: ["", c1, openbao]
+        description: >-
+          Where realm lab's Secret and the apps' client secrets come from. "" or c1: made by this role from the
+          values file. openbao: an ExternalSecret each, from c1/identity on store openbao. Default: k8s_gitops_source_app_secrets_store.
       k8s_identity_short_names: {type: bool, default: true, description: "Keycloak at sso.<zone>, and each client also accepts <app>.<zone> (STD-0001 rule 5)."}
       k8s_identity_theme_dir: {type: str, default: "", description: "Keycloak theme folder on the controller for the sign-in look. Private."}
       k8s_identity_realm_replace: {type: bool, default: true, description: "Delete and import realm lab again when its code or a value changes."}
@@ -30,6 +36,42 @@ argument_specs:
         type: str
         default: kube-prometheus-stack-grafana
         description: "Grafana's Deployment, restarted when its client secret changes."
+      k8s_identity_central_hub_app_name: {type: str, default: central-hub-app, description: "The Central Hub app's client id."}
+      k8s_identity_central_hub_app_host_label:
+        type: str
+        default: hub
+        description: "First label of the Central Hub app's hostnames (hub.<zone>, hub.apps.c1.prod.<zone>); the gateway route key."
+      k8s_identity_central_hub_app_namespace:
+        type: str
+        default: central-hub-app
+        description: "The Central Hub app's namespace; gets Secrets central-hub-app-sso and central-hub-app-oidc."
+      k8s_identity_hill90_app_name: {type: str, default: hill90-app, description: "The hill90-app client id."}
+      k8s_identity_hill90_app_host_label:
+        type: str
+        default: hill90
+        description: "First label of hill90-app's hostname (hill90.apps.c1.prod.<zone>); the gateway route key."
+      k8s_identity_hill90_app_namespace:
+        type: str
+        default: hill90-app
+        description: "hill90-app's namespace; gets Secrets hill90-app-sso and hill90-app-oidc."
+      k8s_identity_mealie_name: {type: str, default: mealie, description: "Mealie's client id."}
+      k8s_identity_mealie_host_label:
+        type: str
+        default: mealie
+        description: "First label of Mealie's hostnames (mealie.<zone>, mealie.apps.c1.prod.<zone>)."
+      k8s_identity_mealie_namespace: {type: str, default: mealie, description: "Mealie's namespace; gets Secret mealie-sso."}
+      k8s_identity_headlamp_name: {type: str, default: headlamp, description: "Headlamp's client id."}
+      k8s_identity_headlamp_host_label:
+        type: str
+        default: headlamp
+        description: "First label of Headlamp's hostnames (headlamp.<zone>, headlamp.apps.c1.prod.<zone>)."
+      k8s_identity_headlamp_namespace: {type: str, default: headlamp, description: "Headlamp's namespace; gets Secret headlamp-sso."}
+      k8s_identity_homeassistant_name:
+        type: str
+        default: homeassistant
+        description: >-
+          Home Assistant's client id and the first label of its hostnames (homeassistant.<zone>,
+          homeassistant.apps.c1.prod.<zone>). A public client with PKCE, so it has no secret.
       k8s_identity_argocd_name: {type: str, default: argocd, description: "First label of Argo CD's hostname (k8s_gitops_ui_name)."}
       k8s_identity_argocd_namespace: {type: str, default: argocd, description: "Argo CD's namespace; gets Secret argocd-sso."}
       k8s_identity_jellyfin_name: {type: str, default: jellyfin, description: "First label of Jellyfin's hostname (k8s_jellyfin_name)."}
@@ -50,6 +92,13 @@ argument_specs:
         default: []
         description: >-
           Client IDs of realm.yaml.j2 that the clients tag adds to the live realm without replacing it.
+      k8s_identity_ensure_users:
+        type: list
+        elements: str
+        default: []
+        description: >-
+          User names of realm.yaml.j2 that the users tag adds to the live realm without replacing it. A user
+          that is already there is left as it is.
       k8s_identity_otp_group: {type: str, default: lab-admins, description: "Members get a TOTP seed and are asked for a code at every sign-in."}
       k8s_identity_otp_digits: {type: int, default: 6, description: "Digits in a TOTP code."}
       k8s_identity_otp_period: {type: int, default: 30, description: "Seconds a TOTP code lasts."}
@@ -58,16 +107,45 @@ argument_specs:
         elements: str
         default: []
         description: "Proxmox VE's web UI names (proxmox_cert_names), for client proxmox (role proxmox_sso). Empty: no client. Private."
+      k8s_identity_openbao_client:
+        type: bool
+        default: true
+        description: >-
+          Whether the realm has client openbao for the secrets store's web page when k8s_identity_openbao_hosts is
+          left at its default (openbao.<zone>, with short names on).
       k8s_identity_openbao_hosts:
         type: list
         elements: str
+        default: ["openbao.<zone>"]
+        description: >-
+          The secrets store's web page names, for client openbao (the owner's sign-in, agent pick 233). Default
+          openbao.<zone> with short names and k8s_identity_openbao_client on; empty: no client.
+      k8s_identity_opnsense_client:
+        type: bool
+        default: true
+        description: "Whether the realm has client opnsense when k8s_identity_opnsense_hosts is left at its default."
+      k8s_identity_opnsense_hosts:
+        type: list
+        elements: str
         default: []
-        description: "The secrets store's web page names, for client openbao (the owner's sign-in, agent pick 233). Empty: no client. Private."
+        description: >-
+          The OPNsense web GUI names, for client opnsense (D-0037 rule 5). Default: opnsense_cert_names on the opnsense group's
+          first host, else opnsense.<zone>; empty: no client.
+      k8s_identity_opnsense_app_code:
+        type: str
+        default: keycloak
+        description: "The plugin's application code; the last part of its callback paths."
       k8s_identity_oidc_handoff_file:
         type: str
         default: ""
         description: "Dev, tag signin: where to write the issuer, the Gateway's address and its CA root for the secrets store's sign-in. Empty: nothing."
       k8s_identity_postgres_image: {type: str, default: docker.io/library/postgres:18.6, description: "PostgreSQL image (STD-0003)."}
+      k8s_identity_db_storage:
+        type: str
+        default: static
+        choices: [static, local-path]
+        description: "static: hand-made local volume on one worker. local-path: a claim on the data disk's StorageClass (TASK-0225)."
+      k8s_identity_db_storage_class: {type: str, default: local-path, description: "StorageClass used when k8s_identity_db_storage is local-path."}
       k8s_identity_db_host: {type: str, description: "Inventory host whose disk holds the database folder. Default: the first host of group k8s_workers."}
       k8s_identity_db_path: {type: str, default: /var/lib/central-hub/identity-postgres, description: Folder on that host for the database.}
       k8s_identity_db_size: {type: str, default: 2Gi, description: Size of the static volume.}

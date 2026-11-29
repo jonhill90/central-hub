@@ -8,6 +8,8 @@
       proofadmin.hash and client.secret.
   opnsense-test-seed.py realm  <settings.json> <proof dir> <out file>
       the throwaway Keycloak realm, with ${...} placeholders where the client secret and passwords go.
+  opnsense-test-seed.py realm-at <GUI origin> <out file>
+      the same realm for a GUI at another origin, https://<IPv4 address>: `lab-test signin`'s, the copy's VM 100.
   opnsense-test-seed.py dev-hosts <settings.json> <vlans.yml>
       dev's host addresses, one per line, for `opnsense-test log` to ping once; nothing if the file is missing.
   opnsense-test-seed.py last-start <tasks.json>
@@ -116,6 +118,8 @@ def config(settings, vlans, pubkey, proof, out):
     # os-openid-connect server's settings (CODE-READ-v3): PAR disabled, shared signals off, logout
     # notifications off, admission `approval`, root not allowed, no account made on first login.
     # The plugin itself is not in here: `opnsense-test configure` installs it with pkg add.
+    # The server sits under <system>, where OPNsense reads it: AuthenticationFactory::listServers walks
+    # system's children (core stable/26.1). At the root, get() found no server and the login answered 404.
     xml = f"""<?xml version="1.0"?>
 <opnsense>
   <theme>opnsense</theme>
@@ -165,6 +169,23 @@ def config(settings, vlans, pubkey, proof, out):
       <permitrootlogin>1</permitrootlogin>
       <interfaces>lan</interfaces>
     </ssh>
+    <authserver>
+      <refid>{v['srv_ref']}</refid>
+      <type>openidconnect</type>
+      <name>{SERVER}</name>
+      <openidconnect_enabled>1</openidconnect_enabled>
+      <openidconnect_app_code>{APP_CODE}</openidconnect_app_code>
+      <openidconnect_provider_profile>keycloak</openidconnect_provider_profile>
+      <openidconnect_provider_url>{v['issuer']}</openidconnect_provider_url>
+      <openidconnect_client_id>{CLIENT}</openidconnect_client_id>
+      <openidconnect_client_secret>{v['secret']}</openidconnect_client_secret>
+      <openidconnect_par_mode>disabled</openidconnect_par_mode>
+      <openidconnect_ssf_enabled>0</openidconnect_ssf_enabled>
+      <openidconnect_logout_notifications>off</openidconnect_logout_notifications>
+      <openidconnect_bootstrap_mode>approval</openidconnect_bootstrap_mode>
+      <openidconnect_create_users>0</openidconnect_create_users>
+      <openidconnect_allow_root>0</openidconnect_allow_root>
+    </authserver>
   </system>
   <interfaces>
     <lan>
@@ -210,23 +231,6 @@ def config(settings, vlans, pubkey, proof, out):
     <descr>opnsense-test proof CA</descr>
     <crt>{v['ca']}</crt>
   </ca>
-  <authserver>
-    <refid>{v['srv_ref']}</refid>
-    <type>openidconnect</type>
-    <name>{SERVER}</name>
-    <openidconnect_enabled>1</openidconnect_enabled>
-    <openidconnect_app_code>{APP_CODE}</openidconnect_app_code>
-    <openidconnect_provider_profile>keycloak</openidconnect_provider_profile>
-    <openidconnect_provider_url>{v['issuer']}</openidconnect_provider_url>
-    <openidconnect_client_id>{CLIENT}</openidconnect_client_id>
-    <openidconnect_client_secret>{v['secret']}</openidconnect_client_secret>
-    <openidconnect_par_mode>disabled</openidconnect_par_mode>
-    <openidconnect_ssf_enabled>0</openidconnect_ssf_enabled>
-    <openidconnect_logout_notifications>off</openidconnect_logout_notifications>
-    <openidconnect_bootstrap_mode>approval</openidconnect_bootstrap_mode>
-    <openidconnect_create_users>0</openidconnect_create_users>
-    <openidconnect_allow_root>0</openidconnect_allow_root>
-  </authserver>
 </opnsense>
 """
     with open(out, "w") as f:
@@ -235,7 +239,18 @@ def config(settings, vlans, pubkey, proof, out):
 
 def realm(settings, proof, out):
     s = json.load(open(settings))
-    origin = f"https://{s['address']}"
+    realm_json(f"https://{s['address']}", out)
+
+
+def realm_at(origin, out):
+    m = re.fullmatch(r"https://([0-9.]+)", origin)
+    if not m:
+        sys.exit("opnsense-test: the GUI origin is not https://<IPv4 address>")
+    ipaddress.IPv4Address(m.group(1))
+    realm_json(origin, out)
+
+
+def realm_json(origin, out):
     # The client secret and passwords stay out of this file: Keycloak fills each ${...} placeholder from its own
     # environment at import (keycloak.org/server/importExport, "Using Environment Variables within the Realm
     # Configuration Files"), and the wrapper hands them to the container by name, from the proof folder.
@@ -332,7 +347,7 @@ def status(settings, folder):
 
 if __name__ == "__main__":
     cmd, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("", [])
-    fn = {"seed": (seed, 4), "config": (config, 5), "realm": (realm, 3), "dev-hosts": (dev_hosts, 2),
+    fn = {"seed": (seed, 4), "config": (config, 5), "realm": (realm, 3), "realm-at": (realm_at, 2), "dev-hosts": (dev_hosts, 2),
           "last-start": (last_start, 1), "status": (status, 2)}.get(cmd)
     if fn is None or len(args) != fn[1]:
         sys.exit(__doc__)

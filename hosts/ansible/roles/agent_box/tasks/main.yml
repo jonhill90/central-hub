@@ -114,13 +114,45 @@
   when: agent_box_runner_user | length > 0
   tags: [users]
 
-- name: Keys user, a system user that can't log in
+- name: The group that carries dev's worker address from the keys user to the host and firewall jobs
+  ansible.builtin.group:
+    name: "{{ agent_box_devaddr_group }}"
+    system: true
+  tags: [users]
+
+- name: Keys user, a system user that can't log in, in the handoff group only
   ansible.builtin.user:
-    name: "{{ agent_box_keys_user }}"
+    name: "{{ item }}"
     system: true
     shell: /sbin/nologin
     home: "{{ agent_box_work_dir }}"
     create_home: false
+    groups: "{{ agent_box_devaddr_group }}"
+    append: true
+  # One item, so that a check run names the user in the result (box-apply reads it from the loop label).
+  loop: ["{{ agent_box_keys_user }}"]
+  loop_control:
+    label: "{{ item }}"
+  register: box_keys_user_res
+  # In a check run the group task above reports changed but does not create the group, so this task would fail
+  # with "Group ... does not exist" for a group the real run creates first. That one message, in a check run
+  # only, counts as a change; any other failure still fails.
+  failed_when: >-
+    box_keys_user_res.failed | default(false)
+    and not (ansible_check_mode and ('Group ' ~ agent_box_devaddr_group ~ ' does not exist') in (box_keys_user_res.msg | default('')))
+  changed_when: >-
+    box_keys_user_res.changed | default(false)
+    or (box_keys_user_res.failed | default(false) and ansible_check_mode
+    and ('Group ' ~ agent_box_devaddr_group ~ ' does not exist') in (box_keys_user_res.msg | default('')))
+  tags: [users]
+
+- name: The handoff folder, written by the keys user and read by the group (its one file holds one private address)
+  ansible.builtin.file:
+    path: "{{ agent_box_handoff_dir }}"
+    state: directory
+    owner: "{{ agent_box_keys_user }}"
+    group: "{{ agent_box_devaddr_group }}"
+    mode: "0750"
   tags: [users]
 
 - name: Key folder and the keys user's work folders
@@ -146,6 +178,20 @@
     apply:
       tags: [users, proxmox_host]
   tags: [users, proxmox_host]
+
+- name: The guard jobs' user and folders (D-0063)
+  ansible.builtin.include_tasks:
+    file: guard_job.yml
+    apply:
+      tags: [users, guard_job]
+  tags: [users, guard_job]
+
+- name: The private inventory's user and folders (spec 2026-11-private-values-on-the-box)
+  ansible.builtin.include_tasks:
+    file: inventory_job.yml
+    apply:
+      tags: [users, inventory_job]
+  tags: [users, inventory_job]
 
 # The role never writes a key into the key folder. It only makes sure every file already in it belongs to
 # the keys user and is readable by it alone.
@@ -252,6 +298,17 @@
     mode: "0755"
   register: agent_box_downloads_dir
   tags: [wrappers]
+
+# After the wrapper folder above exists: on a fresh box the copy has nowhere to go before it (tests/test_inventory_wiring.sh
+# checks that no task before the folder writes under it). It was before it, in the users section, since #791.
+- name: The handoff script, root-owned (write and remove as the keys user, read as the host and firewall jobs)
+  ansible.builtin.copy:
+    src: dev-worker-address.sh
+    dest: "{{ agent_box_libexec_dir }}/dev-worker-address.sh"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [users, wrappers]
 
 # In check mode on a fresh box the folders above only report "would create", so the steps that
 # write into them are skipped there rather than failing. A check never writes to the box.
@@ -363,6 +420,15 @@
     state: present
   tags: [wrappers]
 
+# An RDP client with no window: `desktop rdp-check` on a test build uses xfreerdp's +auth-only to prove a real
+# network-level login to the desktop VM. AlmaLinux AppStream's freerdp (3.x); it pulls the X11 and Wayland
+# client libraries but no server. A change to this list is a change to the box's limits.
+- name: An RDP client for the desktop's login check
+  ansible.builtin.package:
+    name: [freerdp]
+    state: present
+  tags: [wrappers]
+
 - name: Playwright's hash-pinned requirements, root-owned
   ansible.builtin.copy:
     src: playwright-requirements.txt
@@ -387,6 +453,26 @@
     creates: "{{ agent_box_libexec_dir }}/playwright-browsers"
   environment:
     PLAYWRIGHT_BROWSERS_PATH: "{{ agent_box_libexec_dir }}/playwright-browsers"
+  when: not ansible_check_mode
+  tags: [wrappers]
+
+# pip and Playwright made both folders with the install's umask, so they came out drwx------ (measured on the box on
+# 2026-11-19: `web-shot` ended "playwright-venv/bin/python: Permission denied" for a session user). A session runs web-shot as
+# itself, so both folders must be readable and enterable by others. They stay root-owned and nobody but root can write them.
+- name: Playwright's environment and browsers, root-owned and readable by sessions
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "u=rwX,go=rX"
+    recurse: true
+    follow: false
+  loop:
+    - "{{ agent_box_libexec_dir }}/playwright-venv"
+    - "{{ agent_box_libexec_dir }}/playwright-browsers"
+  loop_control:
+    label: "{{ item }}"   # the folder, as for the wrappers
   when: not ansible_check_mode
   tags: [wrappers]
 
@@ -416,6 +502,95 @@
     owner: root
     group: root
     mode: "0755"
+  tags: [wrappers]
+
+# agent-browser: a long-running headless Chromium that keeps its sign-ins in the session user's own profile, for agents'
+# own accounts only (never the owner's). It reuses the Playwright pin and Chromium above, adds no package, binds DevTools to
+# 127.0.0.1 and stops by itself after N minutes (docs/runbooks/set-up-the-agent-box.md, "A browser that keeps its
+# sign-ins"). A loop of one, for the same reason as web-shot's script.
+- name: The agent-browser script, root-owned
+  ansible.builtin.copy:
+    src: agent-browser.py
+    dest: "{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: ["{{ agent_box_libexec_dir }}/agent-browser.py"]
+  loop_control:
+    label: "{{ item }}"   # the destination, as for the wrappers
+  tags: [wrappers]
+
+- name: agent-browser on the path
+  ansible.builtin.copy:
+    dest: "{{ agent_box_front_dir }}/agent-browser"
+    content: |
+      #!/bin/sh
+      # Made by the agent_box role. agent-browser start [--minutes N] | status | open <url> | shot <out.png> | stop
+      export PLAYWRIGHT_BROWSERS_PATH={{ agent_box_libexec_dir }}/playwright-browsers
+      export AGENT_BROWSER_CDP_PORT={{ agent_box_browser_cdp_port }}
+      exec {{ agent_box_libexec_dir }}/playwright-venv/bin/python -I {{ agent_box_libexec_dir }}/agent-browser.py "$@"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [wrappers]
+
+# DevTools has no sign-in, so whoever can connect to the port drives the browser, its agent sign-ins and file://
+# pages. A packet filter lets only agent_box_user's own sockets connect to it on lo (templates/agent-browser.nft.j2);
+# every other user's, the runner's and root's included, is reset. Loaded by its own root unit at boot.
+- name: agent-browser | The installed packages
+  ansible.builtin.package_facts:
+    manager: rpm
+  tags: [wrappers]
+
+- name: agent-browser | nftables is installed, at the pinned version, only if it was missing
+  ansible.builtin.dnf:
+    name: "nftables-{{ agent_box_nftables_version }}"
+    state: present
+  when: "'nftables' not in ansible_facts.packages"
+  tags: [wrappers]
+
+- name: agent-browser | Folder for the filter
+  ansible.builtin.file:
+    path: /etc/nftables
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [wrappers]
+
+- name: agent-browser | The filter keeps the DevTools port to the session user
+  ansible.builtin.template:
+    src: agent-browser.nft.j2
+    dest: "{{ item }}"
+    owner: root
+    group: root
+    mode: "0600"
+    validate: "{{ agent_box_nft_bin }} -c -f %s"
+  loop: [/etc/nftables/agent-browser.nft]
+  loop_control:
+    label: "{{ item }}"   # the destination, as for the wrappers
+  notify: Reload the agent-browser filter
+  tags: [wrappers]
+
+- name: agent-browser | The unit that loads the filter at boot
+  ansible.builtin.template:
+    src: agent-browser-nft.service.j2
+    dest: "{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [/etc/systemd/system/agent-browser-nft.service]
+  loop_control:
+    label: "{{ item }}"   # the destination, as for the wrappers
+  notify: Reload the agent-browser filter
+  tags: [wrappers]
+
+- name: agent-browser | The filter's unit is enabled
+  ansible.builtin.systemd_service:
+    name: agent-browser-nft.service
+    enabled: true
+    daemon_reload: true
+  when: not ansible_check_mode
   tags: [wrappers]
 
 # lab-proof: a read-only check, run by sessions as themselves (no key), that each c1 app name resolves through the
@@ -449,9 +624,12 @@
     owner: root
     group: root
     mode: "0644"
+  register: agent_box_blender_tarball
   when: not (ansible_check_mode and agent_box_downloads_dir is changed)
   tags: [wrappers]
 
+# A check run plans the download but does not make it, so the unpack and the link wait for a real run when the
+# tarball is not there yet (box-apply's check run failed on the missing file on 2026-11-18).
 - name: Unpack Blender, root-owned
   ansible.builtin.unarchive:
     src: "{{ agent_box_libexec_dir }}/downloads/blender-5.2.3-linux-x64.tar.xz"
@@ -460,7 +638,7 @@
     creates: "{{ agent_box_libexec_dir }}/blender-5.2.3-linux-x64/blender"
     owner: root
     group: root
-  when: not (ansible_check_mode and agent_box_downloads_dir is changed)
+  when: not (ansible_check_mode and (agent_box_downloads_dir is changed or agent_box_blender_tarball is changed))
   tags: [wrappers]
 
 - name: Put blender on the path
@@ -469,7 +647,7 @@
     dest: "{{ agent_box_front_dir }}/blender"
     state: link
     force: true
-  when: not (ansible_check_mode and agent_box_downloads_dir is changed)
+  when: not (ansible_check_mode and (agent_box_downloads_dir is changed or agent_box_blender_tarball is changed))
   tags: [wrappers]
 
 # Blender Lab's MCP repository, for the Blender Python API reference and manual excerpts it bundles (about 4,500 RST
@@ -480,6 +658,16 @@
     repo: https://projects.blender.org/lab/blender_mcp.git
     dest: "{{ agent_box_libexec_dir }}/blender-mcp"
     version: dbbf836ad4b1025f14a2b3b504c43903f39e0b04
+    umask: "0022"
+  when: not ansible_check_mode
+  tags: [wrappers]
+
+- name: Blender Lab's MCP docs readable by the sessions (root's umask left the clone at 0700)
+  ansible.builtin.file:
+    path: "{{ agent_box_libexec_dir }}/blender-mcp"
+    state: directory
+    recurse: true
+    mode: "u=rwX,go=rX"
   when: not ansible_check_mode
   tags: [wrappers]
 
@@ -506,6 +694,16 @@
     label: "{{ agent_box_libexec_dir }}/{{ item.name }}.sh"   # the destination, so a check run names a file that is not there yet
   tags: [wrappers]
 
+# After the wrapper folder above exists: on a fresh box the copy has nowhere to go before it (tests/test_inventory_wiring.sh).
+- name: The reviewed list of values a session may set through the inventory wrapper (names and types, no value), root-owned
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../inventories/home/editable-values.yml"
+    dest: "{{ agent_box_libexec_dir }}/editable-values.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [wrappers]
+
 - name: Front scripts that sessions run
   ansible.builtin.template:
     src: front.sh.j2
@@ -526,6 +724,138 @@
     group: "{{ agent_box_keys_user }}"
     mode: "0600"
   when: agent_box_ci_runner | length > 0
+  tags: [wrappers]
+
+- name: The checkpoint-note wrapper's one pull request (no wrapper but checkpoint-note names the file)
+  ansible.builtin.copy:
+    dest: "{{ agent_box_work_dir }}/checkpoint-note.json"
+    content: "{{ agent_box_checkpoint_note | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  when: agent_box_checkpoint_note | length > 0
+  tags: [wrappers]
+
+- name: The checkpoint scan's checks, root's (checkpoint-scan.sh runs it)
+  ansible.builtin.copy:
+    src: checkpoint-scan.py
+    dest: "{{ agent_box_libexec_dir }}/checkpoint-scan.py"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [wrappers]
+
+- name: Hourly checkpoint scan service and timer
+  ansible.builtin.template:
+    src: "checkpoint-scan.{{ item }}.j2"
+    dest: "/etc/systemd/system/checkpoint-scan.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  loop_control:
+    label: "/etc/systemd/system/checkpoint-scan.{{ item }}"
+  register: agent_box_checkpoint_scan_units
+  when: agent_box_checkpoint_scan | bool
+  tags: [wrappers]
+
+- name: Hourly checkpoint scan timer on
+  ansible.builtin.systemd_service:
+    name: checkpoint-scan.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ agent_box_checkpoint_scan_units is changed }}"
+  when: agent_box_checkpoint_scan | bool and not (ansible_check_mode and agent_box_checkpoint_scan_units is changed)
+  tags: [wrappers]
+
+- name: Is there a checkpoint scan timer to turn off
+  ansible.builtin.stat:
+    path: /etc/systemd/system/checkpoint-scan.timer
+  register: agent_box_checkpoint_scan_timer
+  when: not (agent_box_checkpoint_scan | bool)
+  tags: [wrappers]
+
+- name: Hourly checkpoint scan timer off, while agent_box_checkpoint_scan is false
+  ansible.builtin.systemd_service:
+    name: checkpoint-scan.timer
+    enabled: false
+    state: stopped
+  when: not (agent_box_checkpoint_scan | bool) and agent_box_checkpoint_scan_timer.stat.exists | default(false)
+  tags: [wrappers]
+
+- name: The pickup scan's and the pickup wrapper's one list of projects (no wrapper but pickup-note names the file)
+  ansible.builtin.copy:
+    dest: "{{ agent_box_work_dir }}/pickup.json"
+    content: "{{ {'projects': agent_box_pickup_projects, 'watch': agent_box_pickup_watch} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  when: agent_box_pickup_projects | length > 0
+  tags: [wrappers]
+
+- name: The pickup scan's checks, root's (pickup-scan.sh runs it)
+  ansible.builtin.copy:
+    src: pickup-scan.py
+    dest: "{{ agent_box_libexec_dir }}/pickup-scan.py"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [wrappers]
+
+- name: The hub dispatcher's wake, root's (pickup-scan.py calls it; files/hub-fire.py)
+  ansible.builtin.copy:
+    src: hub-fire.py
+    dest: "{{ agent_box_libexec_dir }}/hub-fire.py"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [wrappers]
+
+- name: The hub dispatcher's settings (mode and each project's trigger id; no token)
+  ansible.builtin.copy:
+    dest: "{{ agent_box_work_dir }}/hub-fire.json"
+    content: "{{ {'mode': agent_box_hub_fire_mode, 'projects': agent_box_hub_fire_projects} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [wrappers]
+
+- name: Pickup scan service and timer
+  ansible.builtin.template:
+    src: "pickup-scan.{{ item }}.j2"
+    dest: "/etc/systemd/system/pickup-scan.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  loop_control:
+    label: "/etc/systemd/system/pickup-scan.{{ item }}"
+  register: agent_box_pickup_scan_units
+  when: agent_box_pickup_scan | bool
+  tags: [wrappers]
+
+- name: Pickup scan timer on
+  ansible.builtin.systemd_service:
+    name: pickup-scan.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ agent_box_pickup_scan_units is changed }}"
+  when: agent_box_pickup_scan | bool and not (ansible_check_mode and agent_box_pickup_scan_units is changed)
+  tags: [wrappers]
+
+- name: Is there a pickup scan timer to turn off
+  ansible.builtin.stat:
+    path: /etc/systemd/system/pickup-scan.timer
+  register: agent_box_pickup_scan_timer
+  when: not (agent_box_pickup_scan | bool)
+  tags: [wrappers]
+
+- name: Pickup scan timer off, while agent_box_pickup_scan is false
+  ansible.builtin.systemd_service:
+    name: pickup-scan.timer
+    enabled: false
+    state: stopped
+  when: not (agent_box_pickup_scan | bool) and agent_box_pickup_scan_timer.stat.exists | default(false)
   tags: [wrappers]
 
 - name: The rebuild wrapper's short-node pick, from the inventory (no keys)
@@ -593,6 +923,9 @@
     - secrets-store-restore.sh     # the guarded restores, same store and rebuilt
     - secrets-store-snapshots.sh   # rotation, and setting an earlier store's snapshots aside
     - secrets-store-kv.sh          # SOPS copies: put, compare, reseed (D-0058 rule 8)
+    - secrets-store-owner.sh       # the owner's OIDC sign-in to the store's page: set up and proved from the box
+    - owner-login-check.py         # its end-to-end proof with the test user
+    - secrets-store-ssh.sh         # SSH certificate sign-in for the lab's Linux boxes (D-0064)
   loop_control:
     label: "{{ agent_box_libexec_dir }}/{{ item }}"
   when: agent_box_secrets_store | length > 0 or agent_box_secrets_store_prod | length > 0
@@ -698,6 +1031,14 @@
   when: agent_box_opnsense_test | length > 0
   tags: [wrappers]
 
+- name: The lab-test wrapper's assistant, helper and settings
+  ansible.builtin.include_tasks:
+    file: lab_test.yml
+    apply:
+      tags: [wrappers]
+  when: agent_box_lab_test_enabled | bool
+  tags: [wrappers]
+
 - name: Weekly CI runner service and timer (pick 208)
   ansible.builtin.template:
     src: "ci-runner-weekly.{{ item }}.j2"
@@ -719,6 +1060,29 @@
     state: started
     daemon_reload: "{{ agent_box_ci_runner_units is changed }}"
   when: agent_box_ci_runner | length > 0 and not (ansible_check_mode and agent_box_ci_runner_units is changed)
+  tags: [wrappers]
+
+- name: Central Hub app feed service and timer
+  ansible.builtin.template:
+    src: "hub-feed.{{ item }}.j2"
+    dest: "/etc/systemd/system/hub-feed.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  loop_control:
+    label: "/etc/systemd/system/hub-feed.{{ item }}"
+  register: agent_box_hub_feed_units
+  when: agent_box_ci_runner | length > 0
+  tags: [wrappers]
+
+- name: Central Hub app feed timer on
+  ansible.builtin.systemd_service:
+    name: hub-feed.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ agent_box_hub_feed_units is changed }}"
+  when: agent_box_ci_runner | length > 0 and not (ansible_check_mode and agent_box_hub_feed_units is changed)
   tags: [wrappers]
 
 - name: The tailnet cleanup's limits hold (pick 214)
@@ -820,6 +1184,53 @@
     state: started
     daemon_reload: "{{ agent_box_drop_cache_units is changed }}"
   when: not (ansible_check_mode and agent_box_drop_cache_units is changed)
+  tags: [wrappers]
+
+- name: Dev rebuild timer service and timer (rebuild.sh auto)
+  ansible.builtin.template:
+    src: "rebuild-auto.{{ item }}.j2"
+    dest: "/etc/systemd/system/rebuild-auto.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  loop_control:
+    label: "/etc/systemd/system/rebuild-auto.{{ item }}"
+  register: agent_box_rebuild_auto_units
+  when: agent_box_rebuild_auto | bool
+  tags: [wrappers]
+
+- name: Dev rebuild timer on
+  ansible.builtin.systemd_service:
+    name: rebuild-auto.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ agent_box_rebuild_auto_units is changed }}"
+  when: agent_box_rebuild_auto | bool and not (ansible_check_mode and agent_box_rebuild_auto_units is changed)
+  tags: [wrappers]
+
+- name: Is there a dev rebuild timer to turn off
+  ansible.builtin.stat:
+    path: /etc/systemd/system/rebuild-auto.timer
+  register: agent_box_rebuild_auto_timer
+  when: not (agent_box_rebuild_auto | bool)
+  tags: [wrappers]
+
+- name: Dev rebuild timer off, while agent_box_rebuild_auto is false
+  ansible.builtin.systemd_service:
+    name: rebuild-auto.timer
+    enabled: false
+    state: stopped
+  when: not (agent_box_rebuild_auto | bool) and agent_box_rebuild_auto_timer.stat.exists | default(false)
+  tags: [wrappers]
+
+- name: Prod's root-Application variables, shared by rebuild-prod.sh and c1-ansible.sh, root's
+  ansible.builtin.copy:
+    src: prod-root-vars.py
+    dest: "{{ agent_box_libexec_dir }}/prod-root-vars.py"
+    owner: root
+    group: root
+    mode: "0644"
   tags: [wrappers]
 
 - name: The merge sweep's verdict script, root's (D-0042 rule 2)
@@ -980,6 +1391,14 @@
 
 # --- Prod files from the controller ----------------------------------------------------------
 
+- name: Copy the controller's guard files to the guard user's folder (only when agent_box_copy_guard_files is true)
+  ansible.builtin.include_tasks:
+    file: guard_files.yml
+    apply:
+      tags: [guard_files]
+  when: agent_box_copy_guard_files | bool
+  tags: [guard_files]
+
 - name: Copy the controller's private lab files to the box (only when agent_box_copy_prod_files is true)
   ansible.builtin.include_tasks:
     file: prod_files.yml
@@ -987,6 +1406,14 @@
       tags: [prod_files]
   when: agent_box_copy_prod_files | bool
   tags: [prod_files]
+
+# The lab's public root, installed for the prod rebuild from the box's own guard copy (no Mac, no private file).
+- name: Install the lab root certificate for the prod rebuild from the guard copy
+  ansible.builtin.include_tasks:
+    file: prod_lab_root.yml
+    apply:
+      tags: [prod_lab_root]
+  tags: [prod_lab_root]
 
 # --- OPNsense configuration backup (pick 220) -----------------------------------------------------
 
@@ -1045,7 +1472,52 @@
   when: agent_box_opnsense_backup | length > 0 and not (ansible_check_mode and agent_box_opnsense_backup_units is changed)
   tags: [wrappers]
 
+# --- The certificate the firewall serves (ask 320) --------------------------------------------------
+
+- name: The check of the firewall's served certificate, root-owned
+  ansible.builtin.copy:
+    src: opnsense-cert-check.sh
+    dest: "{{ agent_box_libexec_dir }}/opnsense-cert-check.sh"
+    owner: root
+    group: root
+    mode: "0755"
+  when: agent_box_opnsense_backup | length > 0
+  tags: [wrappers]
+
+- name: Daily certificate check service and timer
+  ansible.builtin.template:
+    src: "opnsense-cert-check.{{ item }}.j2"
+    dest: "/etc/systemd/system/opnsense-cert-check.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  loop_control:
+    label: "/etc/systemd/system/opnsense-cert-check.{{ item }}"
+  register: agent_box_opnsense_cert_check_units
+  when: agent_box_opnsense_backup | length > 0
+  tags: [wrappers]
+
+- name: Daily certificate check timer on
+  ansible.builtin.systemd_service:
+    name: opnsense-cert-check.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ agent_box_opnsense_cert_check_units is changed }}"
+  when: agent_box_opnsense_backup | length > 0 and not (ansible_check_mode and agent_box_opnsense_cert_check_units is changed)
+  tags: [wrappers]
+
 # --- Off-box copy of those configurations (pick 222) ----------------------------------------------------
+
+# The off-box send's tools and scripts, with the manifest box-prove and rebuild-prod.sh check them against. Tag wrappers only, so the
+# box's self-apply installs them (the next include carries the controller-only opnsense_offbox tag and is skipped there).
+- name: Install the off-box send's tools and scripts (only when agent_box_opnsense_offbox is set)
+  ansible.builtin.include_tasks:
+    file: offbox_scripts.yml
+    apply:
+      tags: [wrappers]
+  when: agent_box_opnsense_offbox | length > 0
+  tags: [wrappers]
 
 - name: Copy the OPNsense backups off the box (only when agent_box_opnsense_offbox is set)
   ansible.builtin.include_tasks:
@@ -1079,12 +1551,36 @@
 
 # --- The dev secrets store's hourly snapshot off the box (pick 237) -------------------------------------
 
-- name: Send the dev secrets store's snapshots off the box (only when the store's wrapper and the off-box copy are set)
+# The send holds a delete (the daily prune, D-0042 rule 6) and sends the store's snapshots to a place they are not
+# kept yet, so it is off until the inventory says agent_box_secrets_store.offbox: true, even when the store's wrapper
+# and the off-box copy are set. Setting the store's address alone turns no send on.
+- name: Send the dev secrets store's snapshots off the box (only with its wrapper, the off-box copy and offbox set to true)
   ansible.builtin.include_tasks:
     file: secrets_store_offbox.yml
     apply:
       tags: [wrappers, secrets_store_offbox]
-  when: agent_box_secrets_store | length > 0 and agent_box_opnsense_offbox | length > 0
+  when:
+    - agent_box_secrets_store | length > 0
+    - agent_box_opnsense_offbox | length > 0
+    - agent_box_secrets_store.offbox | default(false) is true
+  tags: [wrappers, secrets_store_offbox]
+
+# The off path: while the send is off, a timer left from an earlier run is stopped and disabled.
+- name: Is there a snapshot send timer to turn off
+  ansible.builtin.stat:
+    path: /etc/systemd/system/secrets-store-offbox.timer
+  register: agent_box_store_offbox_timer
+  when: not (agent_box_secrets_store.offbox | default(false) is true and agent_box_opnsense_offbox | length > 0)
+  tags: [wrappers, secrets_store_offbox]
+
+- name: The snapshot send's timer off, while the send is not turned on
+  ansible.builtin.systemd_service:
+    name: secrets-store-offbox.timer
+    enabled: false
+    state: stopped
+  when:
+    - not (agent_box_secrets_store.offbox | default(false) is true and agent_box_opnsense_offbox | length > 0)
+    - agent_box_store_offbox_timer.stat.exists | default(false)
   tags: [wrappers, secrets_store_offbox]
 
 # --- The lifeline NIC (pick 220) ---------------------------------------------------------------------

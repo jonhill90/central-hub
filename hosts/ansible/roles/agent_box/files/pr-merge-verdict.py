@@ -23,6 +23,44 @@ RECORD_STATUS = ("accepted", "rejected", "parked")
 STANDARD_STATUS = ("active",)
 MAX_RECORDS = 20
 
+# Paths that still need the reviewer's pass for the exact head: the kinds the owner keeps (firewall, tailnet, secrets,
+# access rights, the agents' own rules), the workflows, the Mac's command wrappers and the Proxmox host job (root on the
+# host, run on the agents' pass). Any other green PR merges on its checks alone (the owner's order of 2026-11-23,
+# 00:50:45 UTC; the list is an agent pick, D-0065). The agent box role is not listed: box-apply still installs
+# a change to its limits only on the reviewer's digest pass (D-0044), so a merge-time pass on it was the same check twice.
+GUARDED_ANY = (".github/", "AGENTS.md", "CLAUDE.md", "SECURITY.md")
+GUARDED_CENTRAL = ("hosts/wrappers/", "hosts/ansible/playbooks/proxmox-proxy.yml", "hosts/ansible/roles/proxmox_proxy/",
+                   "hosts/ansible/roles/k8s_identity/")
+GUARDED_WORDS = ("opnsense", "tailnet", "tailscale", "firewall", "sops", "secret", "sudoers", "openbao", "realm")
+# An added or removed line that handles a secret or a password guards its file whatever the file's name.
+GUARDED_LINE = re.compile(r"ExternalSecret|secretKeyRef|kind:\s*Secret\b|password", re.I)
+
+
+def guarded_file(full, f):
+    """A changed file from GitHub's PR files list: guarded by its path, or by a changed line that touches a secret.
+    A file GitHub sends no patch for (too large, or binary) counts as guarded when it has changes."""
+    if guarded(full, f["filename"]):
+        return True
+    patch = f.get("patch")
+    if patch is None:
+        return f.get("changes", 1) != 0
+    # The notebook's notes are prose that names these words ("no password is in it"); a note holds no secret to guard, and a
+    # secret written into one is stopped by rule 4 and the notebook's checks. Its other file types keep the line check.
+    if full == "jonhill90/agent-notebook" and f["filename"].endswith(".md"):
+        return False
+    return any(l[:1] in "+-" and not l.startswith(("+++", "---")) and GUARDED_LINE.search(l) for l in patch.splitlines())
+
+
+def guarded(full, name):
+    if name.startswith(GUARDED_ANY) or name.rsplit("/", 1)[-1] in GUARDED_ANY:
+        return True
+    if full == "jonhill90/central-hub-app":
+        return name.startswith("docs/evidence/")   # its screenshot allow-list and images
+    if full != "jonhill90/central-hub":
+        return False
+    low = name.lower()
+    return name.startswith(GUARDED_CENTRAL) or any(w in low for w in GUARDED_WORDS)
+
 
 DROP_TOP = re.compile(r"^[+-](status|date|accepted-evidence):")
 DROP_NESTED = re.compile(r"^[+-]  (approved-by|approved-at|approved-commit|approval-ref|approval-names|check|merged):")
@@ -31,6 +69,35 @@ DROP_NESTED = re.compile(r"^[+-]  (approved-by|approved-at|approved-commit|appro
 def load(d, name):
     with open(os.path.join(d, name)) as f:
         return json.load(f)
+
+
+def superseded(runs, d, head):
+    """Ids of check runs that a newer, passing run of the same Actions job replaced: same workflow, same event, same
+    job name, this head. Editing a PR description runs spec-line again (it reads the description), and the older run's failure
+    stays on the commit, so only the newest run of a job decides. A run with no workflow run behind it (CodeQL, another
+    app) is never dropped, and without a full runs.json (the head's workflow runs) nothing is dropped."""
+    try:
+        wr = load(d, "runs.json")
+        wruns = wr["workflow_runs"]
+        if wr.get("total_count", len(wruns)) != len(wruns): return set()
+        job = {w["check_suite_id"]: (w["workflow_id"], w["event"]) for w in wruns if w.get("head_sha") == head}
+        newest = {}
+        for r in runs:
+            k = job.get((r.get("check_suite") or {}).get("id"))
+            if k is None or not isinstance(r.get("id"), int): continue
+            k = k + (r["name"],)
+            if k not in newest or r["id"] > newest[k]["id"]: newest[k] = r
+        out = set()
+        for r in runs:
+            k = job.get((r.get("check_suite") or {}).get("id"))
+            if k is None or not isinstance(r.get("id"), int): continue
+            n = newest[k + (r["name"],)]
+            # Only a newer run that passed replaces an older one: a skip counts as green only when the workflow
+            # skips on purpose (D-0031 rule 1), so a newer skipped or pending run never hides an older failure.
+            if n["id"] != r["id"] and n.get("status") == "completed" and n.get("conclusion") == "success": out.add(r["id"])
+        return out
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
 
 
 def read_ledger(path, full, head, pr=None):
@@ -125,11 +192,23 @@ def main():
     if pr["head"]["sha"] != head: why.append("head is %s, not the one named" % pr["head"]["sha"][:7])
     if pr.get("mergeable") is not True or pr.get("mergeable_state") not in ("clean", "has_hooks"):
         why.append("GitHub does not report a clean merge (mergeable=%s, state=%s)" % (pr.get("mergeable"), pr.get("mergeable_state")))
+        # Explanation only: it adds to this reason and never turns a clean merge into a refusal. main requires signatures, and GitHub
+        # counts the PR's own commits, so an unverified one blocks the merge; updating the branch does not fix that.
+        try:
+            bad = [c for c in load(d, "commits.json") if not ((c.get("commit") or {}).get("verification") or {}).get("verified")]
+        except (OSError, ValueError, TypeError, AttributeError):
+            bad = []
+        for c in bad[:5]:
+            v = (c.get("commit") or {}).get("verification") or {}
+            why.append("commit %s is not verified (%s): GitHub blocks the merge on it; re-make the head as verified commits, updating the branch will not fix it" % (str(c.get("sha", "?"))[:7], v.get("reason", "unknown")))
     if len(files) >= 3000: why.append("3000 or more changed files; GitHub lists no more, so the rest are not checked")
     runs = checks.get("check_runs", [])
     if checks.get("total_count", len(runs)) != len(runs): why.append("read %d of %d check runs; not checked" % (len(runs), checks["total_count"]))
     if not runs and not status.get("statuses"): why.append("no checks reported on this head")
+    gone = superseded(runs, d, head)
+    if gone: notes.append("NOTE: %d check run(s) replaced by a newer passing run of the same job on this head, not counted: %s" % (len(gone), ", ".join(sorted("%s %s" % (r["name"], r.get("conclusion")) for r in runs if r.get("id") in gone))))
     for r in runs:
+        if r.get("id") in gone: continue
         if r["status"] != "completed": why.append("check %s is %s" % (r["name"], r["status"]))
         elif r["conclusion"] not in ("success", "skipped"): why.append("check %s: %s" % (r["name"], r["conclusion"]))
     if status.get("statuses") and status.get("state") != "success": why.append("commit status is %s" % status.get("state"))
@@ -139,11 +218,13 @@ def main():
     if gh:
         notes.append("NOTE: this PR edits %d files under .github/; green is from the PR's own copy of them (%s)" % (len(gh), ", ".join(gh[:5])))
 
-    # The ledger: the reviewer's pass for this exact head.
+    # The ledger: the reviewer's pass for this exact head, needed only when a guarded path changed or a record's status
+    # changes (decided below, after the record checks).
     roles, lines, err = read_ledger(os.path.join(d, "ledger.jsonl"), full, head, pr_no)
-    if err: why.append(err)
-    missing = [r for r in ROLES if r not in roles]
-    if not err and missing: why.append("ledger lacks " + ", ".join(missing))
+    hit = [f["filename"] for f in files if guarded_file(full, f)]
+    # Only a PR whose head branch is in this repository may merge without a pass: a fork's PR is someone else's code.
+    if ((pr.get("head") or {}).get("repo") or {}).get("full_name") != full:
+        hit.append("(head branch is not in %s)" % full)
 
     central = full == "jonhill90/central-hub"
     # The Proxmox host job runs this playbook and role as root on the host on the agents' pass (pick 241).
@@ -182,6 +263,7 @@ def main():
         st = ntop.get("status", "")
         if st not in want or (old is not None and otop.get("status") == st):
             continue
+        hit.append(n)   # a status change (accepting a record) always needs the reviewer's pass
         if st in ("accepted", "active") and nev.get("approved-by") == "owner":
             # The owner's own card tap: the PR's ledger holds an owner-tap line whose relay ref is the record's approval-ref, and
             # the PR changes nothing but the acceptance fields (no approved-commit and no passes on one are needed).
@@ -232,6 +314,15 @@ def main():
         diff = sorted(f for f in set(a) | set(h) if a.get(f, collections.Counter()) != h.get(f, collections.Counter()))
         if diff:
             why.append("%s: the PR's net change differs from approved-commit %s in %s" % (n, ac[:7], ", ".join(diff[:3])))
+
+    if hit:
+        notes.append("NOTE: guarded paths changed, so the reviewer's pass is needed: %s" % ", ".join(hit[:5]))
+        if err: why.append(err)
+        missing = [r for r in ROLES if r not in roles]
+        if not err and missing: why.append("ledger lacks " + ", ".join(missing))
+    else:
+        notes.append("NOTE: no guarded path changed; green checks and a clean merge are enough")
+        if err and err != "no ledger": why.append(err)
 
     for x in notes: print(x)
     if not why:

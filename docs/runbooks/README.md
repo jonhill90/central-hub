@@ -8,19 +8,25 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 |---|---|---|
 | [Rebuild the home lab from bare metal (top-level order)](rebuild-home-lab-from-scratch.md) | manual | draft |
 | [Rebuild one cluster's Kubernetes layer with one command](rebuild-k8s-layer-with-one-command.md) | automated | tested |
+| [Run Home Assistant on c1 and sign in with Keycloak](run-home-assistant-on-c1.md) | automated | draft |
 | [Set up the lab controller](set-up-lab-controller.md) | manual | draft |
 | [Set up the lab network, the OPNsense firewall and the tailnet connector container from code](set-up-lab-network-and-firewall.md) | automated | draft |
 | [Put the OPNsense image and the Debian 13 template on the Proxmox host](stage-lab-images-on-proxmox.md) | manual | draft |
 | [Install the tailnet client in CT 900](set-up-tailnet-client-in-ct-900.md) | manual | draft |
 | [Grow the jumpbox VM into the agent jumpbox](grow-the-agent-jumpbox.md) | automated | draft |
+| [Edit the lab's private inventory on the agent box](edit-the-private-inventory-on-the-box.md) | automated | draft |
 | [Set up the agent box's users, keys, wrappers and guard rules](set-up-the-agent-box.md) | automated | draft |
 | [Apply the agent box's setup from the box itself](apply-the-agent-box-from-itself.md) | automated | draft |
 | [Set up the notebook's self-hosted CI runner](set-up-the-ci-runner.md) | automated | draft |
+| [Run the notebook's CI runner as a pod on c1](run-the-notebook-runner-on-c1.md) | automated | draft |
 | [Set up the owner's desktop VM](set-up-the-desktop.md) | manual | draft |
 | [Prove OPNsense sign-in through Keycloak on a throwaway dev VM](prove-opnsense-sign-in-on-dev.md) | automated | draft |
+| [Build the lab test copy, a nested Proxmox VE on dev](build-the-lab-test-copy.md) | automated | draft |
 | [Set up the lab's secrets store (OpenBao) on dev and prod](set-up-the-secrets-store.md) | automated | draft |
 | [Serve the Proxmox web UI on port 443](serve-proxmox-on-443.md) | manual | draft |
 | [Sign in to the Proxmox web UI through Keycloak](sign-in-to-proxmox-through-keycloak.md) | automated | draft |
+| [Sign in to the OPNsense web GUI through Keycloak](sign-in-to-opnsense-through-keycloak.md) | manual | draft |
+| [Sign in to the lab's Linux boxes with SSH certificates from OpenBao](sign-in-to-linux-boxes-with-ssh-certificates.md) | automated | draft |
 | [Run the dev lab redeploy from GitHub Actions on the agent box](set-up-the-lab-redeploy-workflow.md) | manual | draft |
 | [Merge a pull request with the box's sweep](merge-a-pr-through-the-merge-job.md) | manual | draft |
 | [Change the tailnet stack through the pipeline job](run-the-tailnet-stack-as-a-pipeline-job.md) | manual | draft |
@@ -30,6 +36,8 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 | [Make the agent box's encrypted bundle of its private files](make-the-box-secrets-bundle.md) | manual | draft |
 | [Test the agents' own GitHub account before the switch](test-the-agents-github-account.md) | manual | draft |
 | [Create the c1 node VMs on Proxmox from code](create-c1-node-vms.md) | automated | draft |
+| [Set up Hermes Agent on the VPS](set-up-hermes-agent-on-the-vps.md) | automated | draft |
+| [Set up OpenClaw on the VPS](set-up-openclaw-on-the-vps.md) | automated | draft |
 | [Set up the VPS apps host](set-up-the-vps-app-host.md) | automated | draft |
 | [Restore the home lab from its backups](restore-home-lab-from-backups.md) | manual | draft |
 | [Seed namespace secret-source on c1 from the controller](seed-secret-source.md) | manual | draft |
@@ -39,8 +47,10 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 | [Install c1's add-ons and apps with Ansible](install-c1-add-ons-with-ansible.md) | automated | draft |
 | [Build a single-node kubeadm cluster by hand (CKA practice)](build-kubeadm-cluster.md) | manual | draft |
 | [Set up a Proxmox VE host by hand](set-up-proxmox-host.md) | manual | draft |
+| [Trust the Proxmox host's CA on the controller](trust-the-proxmox-host-ca-on-the-controller.md) | automated | draft |
 | [Create the lab root CA and c1's intermediate by hand](create-lab-root-ca.md) | manual | draft |
 | [Trust the lab root CA on a Mac](trust-lab-root-ca-on-mac.md) | manual | draft |
+| [Trust the lab root CA on an iPhone](trust-lab-root-ca-on-iphone.md) | manual | draft |
 | [Restore c1's intermediate CA into cert-manager](restore-c1-intermediate-ca.md) | manual | draft |
 | [Give the OPNsense web UI a certificate from the lab CA, by CLI or in the web UI](set-opnsense-gui-certificate.md) | manual | draft |
 | [Move metrics-server on c1 from Ansible to Argo CD](move-metrics-server-to-argo-cd.md) | automated | draft |
@@ -53,6 +63,11 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 | [Move c1's Gateway and app routes from Ansible to Argo CD](move-gateway-to-argo-cd.md) | automated | draft |
 | [Check c1's health from its dashboard and alerts](check-c1-alerts-and-dashboard.md) | manual | draft |
 | [Get c1's alerts on a phone or in a browser](get-c1-alerts-on-your-phone.md) | manual | draft |
+| [Run the Central Hub web app on c1](run-the-central-hub-app-on-c1.md) | manual | draft |
+| [Turn on sign-in to the Central Hub app through the lab's Keycloak](sign-in-to-the-central-hub-app-with-keycloak.md) | automated | draft |
+| [Run hill90-app on c1](run-hill90-app-on-c1.md) | manual | draft |
+| [Deploy Mealie and sign in to it through the lab's Keycloak](use-mealie-recipe-manager.md) | automated | draft |
+| [View c1 in the browser with Headlamp, signed in through the lab's Keycloak](use-headlamp-to-view-c1.md) | automated | draft |
 | [Know when c1 itself is down, from a heartbeat outside the lab](know-when-c1-is-down.md) | manual | draft |
 | [Turn on sign-in to Argo CD through the lab's Keycloak](sign-in-to-argo-cd-with-keycloak.md) | automated | draft |
 | [Back up c1 off the box](back-up-c1-off-box.md) | automated | draft |

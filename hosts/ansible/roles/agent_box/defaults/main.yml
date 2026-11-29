@@ -6,6 +6,16 @@
 
 agent_box_user: claude
 agent_box_keys_user: keys
+# The handoff of dev's worker address (files/dev-worker-address.sh): a group that the keys user writes as and the two jobs
+# (agent_box_host_user, agent_box_guard_user) read through, and the one folder that holds the one file. It widens what the jobs
+# can read by one private address, an access right under D-0061 (D-0042 rule 6).
+agent_box_devaddr_group: devaddr
+agent_box_handoff_dir: /var/lib/agent-box-handoff
+# The Proxmox host's public host key, published by the host job (agent_box_host_user) for the keys user to pin on dev's worker
+# (proxmox-host.sh, dev-worker-address.sh key). Public data; hostops:devaddr 2750 (setgid).
+agent_box_hostkey_dir: /var/lib/agent-box-hostkey
+# Where the firewall job (agent_box_guard_user) says its last apply held the dev worker's rule: a hash of the address, nothing else.
+agent_box_guard_applied_dir: /var/lib/agent-box-guard-applied
 # The user the GitHub Actions runner runs as (docs/runbooks/set-up-the-lab-redeploy-workflow.md). It gets
 # sudo only for the wrappers marked `runner: true`, with their args as listed. Empty does nothing.
 agent_box_runner_user: ""
@@ -21,73 +31,191 @@ agent_box_wrappers:
   - name: dev-vms
     args: [plan, apply, destroy]
   # bump opens a PR moving the runner pin; `weekly` (configure, then bump) is the timer's only, so
-  # sessions can't start it through sudo.
+  # sessions can't start it through sudo. c1-token writes the notebook runner pod's one-hour
+  # registration token to prod's store; hub-feed writes the Central Hub app's notebook token and Proxmox snapshot there.
   - name: ci-runner
-    args: [plan, apply, configure, destroy, bump]
+    args: [plan, apply, configure, destroy, bump, c1-token, hub-feed]
   # The owner's desktop VM (docs/runbooks/set-up-the-desktop.md). Not applied until the owner says so.
   - name: desktop
-    args: [plan, apply, configure, destroy]
+    args: [plan, apply, configure, destroy, configure-test, start, stop, status, rdp-check, diag]
   # The lab's secrets store, OpenBao, inside the dev cluster (docs/runbooks/set-up-the-secrets-store.md, D-0058). The `*`
   # on put lets sudo pass the path and key; the value comes on stdin, and the wrapper checks both arguments itself.
   - name: secrets-store
-    args: [recovery, status, snapshot, restore, restore-rebuilt, "restore-rebuilt *", clear-hold, "put *", compare, reseed]
+    args: [recovery, status, snapshot, restore, restore-rebuilt, "restore-rebuilt *", clear-hold, "put *", put-apps, compare, reseed,
+           "ssh-ca plan", "ssh-ca apply", "ssh-ca check", "ssh-ca public", "ssh-ca sign-host *"]
   # The same wrapper for the store inside prod's c1 (D-0058): prod's keys folder, settings and inventory only.
   - name: secrets-store-prod
-    args: [recovery, status, snapshot, restore, restore-rebuilt, "restore-rebuilt *", clear-hold, "put *", compare, reseed]
+    args: [recovery, status, snapshot, restore, restore-rebuilt, "restore-rebuilt *", clear-hold, "put *", "forget c1/hub-feed", put-apps, compare, reseed,
+           "owner-login owner", "owner-login test", "owner-login check-test", "owner-login remove-test", "owner-login plan",
+           "ssh-ca plan", "ssh-ca apply", "ssh-ca check", "ssh-ca public", "ssh-ca sign-host *"]
   # Turns that store on in prod's c1 with the box's own prod node key (files/openbao-prod.sh). The `*` on seal,
-  # seal-copy and reset-failed-start passes the owner's tap id, which the wrapper checks; key prints only the public half.
+  # seal-copy, refresh, reset-failed-start, drop-box-path and admin-firewall passes the owner's tap id, which the wrapper
+  # checks; key prints only the public half. c1-readonly makes the box's own read-only kubeconfig for c1 again from the
+  # live cluster; adopt copies the cluster-made secrets' live values into SOPS and OpenBao from a fixed table.
+  # secrets-status, jobs-status, prune-status and targets-status are read-only (conditions and log lines of the store
+  # and ExternalSecrets; failed Jobs and their pod logs, scrubbed; the resources Argo CD marks requiresPruning).
   - name: openbao-prod
-    args: [key, check, "seal *", "seal-copy *", gitops, handover, "reset-failed-start *", log]
+    args: [key, check, "seal *", "seal-copy *", l2-policy, gitops, ca, c1-readonly, adopt, handover, "refresh *", "reset-failed-start *",
+           "drop-box-path *", admin-firewall-check, "admin-firewall *", secrets-status, jobs-status, prune-status, targets-status, log]
   # Applies one named Ansible playbook to prod's c1 with the box's own prod node key (files/c1-ansible.sh). check is
-  # read-only; the `*` on apply passes the clearance id, which the wrapper checks. The only name now is identity.
+  # read-only; the `*` on apply passes the clearance id, which the wrapper checks. The names are identity, gateway, gitops,
+  # observability, users, clients, backup-status (read-only: the nodes' backup timers, journal and snapshots) and backup-restore-test
+  # (apply starts the nodes' own restore test, which restores into temporary folders only).
   - name: c1-ansible
     args: [list, "check *", "apply *", log]
+  # The four scripted sign-in checks (Jellyfin, Argo CD, Grafana, Proxmox) against prod with the test user (files/signin-check.sh). It runs as
+  # the keys user, because the test user's password and seed are lines in identity.env. run makes nothing in any app; it reads
+  # signin-check.json, which the controller's prod-files run copies, and prints only the checks' numbered lines.
+  # `shot <n-app.png>` writes one screenshot of the newest browser run to stdout (the shots are readable by the keys user only; the wrapper checks the name).
+  - name: signin-check
+    args: [run, log, "shot *"]
   # Prod's teardown and rebuild under D-0035 (files/rebuild-prod.sh). check is read-only; the `*` on rebuild passes
-  # the owner's tap id, which the wrapper checks; the run needs dev to have passed at the same commit first.
+  # the owner's tap id and the commit the go names, which the wrapper checks (7 to 40 hex digits, on main); the run
+  # needs dev to have passed at that same commit first. The `*` on resume passes the same tap id (the stopped run's go) and the
+  # commit; resume carries on a stopped run from its failed stage and destroys nothing (#875).
   - name: rebuild-prod
-    args: [check, "rebuild *", log]
+    args: [check, "rebuild *", "resume *", log]
+  # The box's own key, address and backend switch for the off-box sends to the Proxmox host's store (files/dev-worker-address.sh): box-key
+  # makes the key once and hands over its public half and the box's address (public data, nothing printed); box-backend-on and -off switch the
+  # two sends between Azure and the host's store; box-prove checks, with the box's own ssh config, that the key reaches /box and nothing else
+  # (prints ok or FAIL lines only). The script's other actions (write, remove, read, key, read-key and the box's two readers)
+  # have no sudo line: the dev rebuild calls the first ones as the keys user, and the host and firewall jobs call the readers.
+  - name: dev-worker-address
+    args: [box-key, box-backend-on, box-backend-off, box-prove]
   # The `*` lets sudo pass the repository, number and head; the wrapper checks each one itself. Sessions get the
   # read-only `check` only: `merge` and `sweep` have no sudo line, the timer's unit runs the sweep as the keys user.
   - name: pr-merge
     args: ["check *"]
+  # Makes one empty public repository under the owner's account as the GitHub App, with a token narrowed to Repository
+  # creation (files/repo-create.sh). The `*` passes the name, which the wrapper checks; it refuses a name that exists.
+  - name: repo-create
+    args: ["create *", log]
+  # Posts one fixed-format comment, as the GitHub App, on the one pull request agent_box_checkpoint_note names, so a session
+  # that watches it wakes on a box finding (files/checkpoint-note.sh). The `*` passes `test` or a count, which the wrapper
+  # checks; the pull request is never an argument.
+  - name: checkpoint-note
+    args: ["post *", log]
+  # The hourly checkpoint as a box script (files/checkpoint-scan.sh and .py): run scans once and posts through
+  # checkpoint-note only on a new finding; show prints the last report. The timer runs `run` as the keys user.
+  - name: checkpoint-scan
+    args: [run, show]
+  # The box pickup scan (files/pickup-scan.sh and .py): reads the notebook's task board and posts through pickup-note only
+  # when a project has a new ready task. Sessions may dry-run (post nothing) and show; `run` is the timer's, as the keys user.
+  - name: pickup-scan
+    args: [dry-run, run, show]
+    session_args: [dry-run, show]
+  # Posts one fixed comment, as the GitHub App, on a project's standing pull request (files/pickup-note.sh), called by the
+  # scan as the keys user. `post *` passes the project and the label, which the wrapper checks; the pull request is never an
+  # argument. The scan also calls `post-stale` (not matched by `post *`, which needs a space; the scan runs as the keys user, no sudo).
+  # A session gets no `post`: only the scan wakes the project.
+  - name: pickup-note
+    args: ["post *", log]
+    session_args: [log]
+  # Reads the certificate the firewall's web UI serves and says how many days it has left (files/opnsense-cert-check.sh). It
+  # holds no key and writes nothing to the firewall; the daily timer (opnsense-cert-check.timer) runs `check` as the keys user.
+  - name: opnsense-cert-check
+    args: [check, status]
   # The pass ledger the merge sweep reads (D-0042 rule 2) and its stop switch (rule 8). The wrapper checks every argument.
   - name: pass-record
-    args: ["add *", "show *", "halt *", "resume *"]
+    args: ["add *", "show *", "digest-pass *", "halt *", "resume *"]
   # The dev rebuild (hosts/rebuild-k8s.sh), dev VMs 250-257 only.
   - name: rebuild
-    args: [up, rebuild, teardown, identity, log, diag]
+    # up and rebuild may name the commit to build (`*`); the wrapper takes only 7 to 40 hex digits on main.
+    args: [up, "up *", rebuild, "rebuild *", teardown, identity, log, diag, fit]
     runner: true   # the dev redeploy workflow (.github/workflows/lab-redeploy-dev.yml)
   # The tailnet stack's pipeline job (D-0041): plan, then apply the saved plan the owner's card named. The
   # workflow lab-tailnet.yml calls it on the runner; the card ID and the plan hash are required arguments.
+  # A session may also apply a saved plan through `apply-recorded`, which the wrapper refuses without a reviewer pass for
+  # the plan's hash and an unused go (D-0063 rule 3; `pass`, `go` and `ledger` write and read that ledger).
   - name: tailnet-stack
-    args: [plan, "apply *", log]
-    session_args: [plan, log]   # a session cannot apply; only the workflow's runner can (D-0041 rules 2 and 3)
+    args: [plan, "apply *", log]   # the workflow only plans and applies; the ledger actions are the sessions'
+    session_args: [plan, "apply-recorded *", "pass *", "go *", ledger, log]   # the card-ID `apply` stays the workflow runner's (D-0041 rules 2 and 3)
     runner: true
   # The Proxmox host's proxy playbook as a pipeline job (D-0041; Library plans/r1-host-job/DESIGN.md v3.1):
   # check, then apply the check whose hash has the agents' pass. It runs as agent_box_host_user, not the keys
   # user, so no other wrapper can read the host key. Sessions may check and read the log; only the workflow's
-  # runner (lab-proxmox-host.yml) may apply.
+  # runner (lab-proxmox-host.yml) may apply. The box's own apply (`apply-recorded`) is open to sessions because the wrapper
+  # decides: it refuses unless the check hash matches, the ledger holds a reviewer pass for it and a go for the job and
+  # commit; `pass`, `go` and `ledger` write and read that ledger (the wrapper's header says what each line proves).
+  # `guard` is the firewall VM's way back (D-0063 rule 4): only the firewall's wrapper, as the guard user, may arm, confirm
+  # or roll back (callers); a session may read its status and clear a left-over snapshot, which is refused while armed.
   - name: proxmox-host
-    args: [check, "check *", "apply *", log]
-    session_args: [check, "check *", log]
+    args: [check, "check *", "apply *", "apply-recorded *", "pass *", "go *", ledger, "ledger *", log]
+    session_args: [check, "check *", "apply-recorded *", "pass *", "go *", ledger, "ledger *", log, "guard status", "guard clear"]
+    callers:
+      - user: guardops   # the same name as agent_box_guard_user
+        args: ["guard arm", "guard confirm", "guard rollback", "guard status"]
     runner: true
     run_as: hostops   # the same name as agent_box_host_user
+  # The agents' lab token (agentlab@pve!lab) for rebuild-prod: lab-token runs as hostops, which holds the host key, makes the
+  # token on the host and pipes it to lab-token-put, which runs as the keys user and writes /etc/agent-keys/proxmox-lab.env
+  # (the API URL line copied from proxmox-dev.env). Only hostops may call lab-token-put; a session has no argument there.
+  - name: lab-token
+    args: [status, "mint *"]
+    run_as: hostops   # the same name as agent_box_host_user
+  # The opnsense client's secret for the host job `opnsense-sso`: the keys user's wrapper prints the one OPNSENSE_CLIENT_SECRET line of
+  # the box's prod identity.env to a pipe, for proxmox-host.sh (hostops) to keep in its own file. Only hostops may call it; a session has no argument.
+  - name: opnsense-sso-secret
+    args: [read]
+    session_args: []
+    callers:
+      - user: hostops   # the same name as agent_box_host_user
+        args: [read]
+  - name: lab-token-put
+    args: [exists, put]
+    session_args: []
+    callers:
+      - user: hostops   # the same name as agent_box_host_user
+        args: [exists, put]
   # The tailnet policy file's pipeline job (D-0041, D-0046 rule 4): the same shape as tailnet-stack, for
   # hosts/terraform/home/tailnet-policy, which until now only the owner's Mac applied.
+  # Since D-0063 it runs as the guard user with the policy's own client, and a session may also apply a saved plan
+  # through `apply-recorded`, which the wrapper refuses without a reviewer pass for the plan's hash and an unused go.
   - name: tailnet-policy
-    args: [plan, "apply *", log]
-    session_args: [plan, log]   # a session cannot apply; only the workflow's runner can
+    args: [plan, "apply *", "apply-recorded *", "pass *", "go *", ledger, log]
+    session_args: [plan, "apply-recorded *", "pass *", "go *", ledger, log]   # the card-ID `apply` stays the runner's
     runner: true
+    run_as: guardops   # the same name as agent_box_guard_user
+  # The firewall's (OPNsense) pipeline job (D-0063): playbooks/opnsense.yml from main, with the prod OPNsense API key,
+  # as its own user agent_box_guard_user, so no keys-user wrapper can read that key. The same check, pass, go and
+  # apply-recorded shape as proxmox-host; sessions may run all of it, because the wrapper refuses an apply without a
+  # reviewer pass for the exact check hash and an unused go for the commit in its own ledger.
+  - name: opnsense-prod
+    args: [check, "apply-recorded *", "pass *", "go *", ledger, log]
+    session_args: [check, "apply-recorded *", "pass *", "go *", ledger, log]
+    run_as: guardops   # the same name as agent_box_guard_user
+  # The lab's private inventory on the box (spec 2026-11-private-values-on-the-box): sessions may set one listed value, read its tag,
+  # list key paths, see which paths the last change touched, read the change log, fill the first copy and compare the two old
+  # copies. `view` is for the jobs' own users only, one exact part each (the callers); a session has no `view`.
+  - name: inventory
+    args: ["set *", "get *", names, diff, log, seal, "import prod", "import guard", import-compare]
+    run_as: invops   # the same name as agent_box_inventory_user
+    callers:
+      - user: keys   # the same name as agent_box_keys_user: c1-ansible, openbao-prod and the rebuild wrappers
+        args: ["view k8s_nodes"]
+      - user: hostops   # the same name as agent_box_host_user
+        args: ["view proxmox"]
+      - user: guardops   # the same name as agent_box_guard_user
+        args: ["view opnsense"]
   # The VPS apps host (D-0046): bootstrap once as root, then apply and secrets as user deploy through the VPS's
-  # own vps-apply. Only the workflow lab-vps-host.yml runs the changing actions; a session may read only.
+  # own vps-apply. A session may run bootstrap and apply too (secrets waits for S5), because a cloud session cannot start the
+  # workflow lab-vps-host.yml (the GitHub App gets a 403); `secrets` and `secrets rotate` stay the workflow's.
   - name: vps-host
     args: [bootstrap, apply, secrets, "secrets rotate", status, log]
-    session_args: [status, log]
+    session_args: [bootstrap, apply, status, log]
     runner: true
   # A throwaway OPNsense on dev, VM 257, for the sign-in proof (docs/runbooks/prove-opnsense-sign-in-on-dev.md).
   # Built and destroyed only while dev is down; it runs a Keycloak container on this box during `prove`.
   - name: opnsense-test
     args: [plan, apply, configure, prove, destroy, log]
+  # The lab test copy, VM 256, a nested Proxmox VE on dev (docs/runbooks/build-the-lab-test-copy.md). Built and
+  # destroyed only while dev is down and VM 257 is gone; check reads the copy over SSH and changes nothing; host
+  # runs the fresh-host steps inside the copy; lab builds its own SDN, VM 100 and CT 900 and puts it on mgmt;
+  # firstboot sets up the copy's VM 100 over its serial console; opnsense runs opnsense.yml against it; wancheck runs
+  # the WAN safety check on the copy's portless WAN bridge; connector sets up CT 900's tailnet client, never joined;
+  # safety turns the copy's host firewall on; prove runs every step, then destroy.
+  - name: lab-test
+    args: [plan, apply, check, host, lab, firstboot, opnsense, wancheck, connector, safety, prove, destroy, log]
   # Lists what the daily timer would remove from the tailnet; `run` is the timer's only (pick 214).
   - name: tailnet-cleanup
     args: [plan]
@@ -171,6 +299,8 @@ agent_box_tls_check_url: ""
 agent_box_opnsense_backup: {}
 # When the daily OPNsense backup starts (systemd OnCalendar).
 agent_box_opnsense_backup_daily: "*-*-* 14:30:00 UTC"
+# The daily check of the certificate the firewall serves (needs agent_box_opnsense_backup, whose host it reads).
+agent_box_opnsense_cert_check_daily: "*-*-* 16:00:00 UTC"
 # The off-box copy of those configurations (pick 222, docs/runbooks/copy-opnsense-backup-off-box.md): restic sends them
 # daily to their own container in the Azure backup account (hosts/terraform/azure/backup), signed in as their own app
 # with a certificate made on the box. Private, through the inventory, from that folder's tofu outputs: account
@@ -221,6 +351,8 @@ agent_box_lifeline_address: ""
 # nftables for the lifeline NIC's packet filter. The role installs it only if the package is missing, at this
 # version (epoch:version-release, the newest in the AlmaLinux 10 BaseOS when it was read, 2026-11-14).
 agent_box_nftables_version: "1:1.1.5-6.el10_2"
+# agent-browser's DevTools port on 127.0.0.1; a filter lets only agent_box_user's sockets connect to it.
+agent_box_browser_cdp_port: 9222
 # The nft binary the filter's unit and the proof use.
 agent_box_nft_bin: /usr/sbin/nft
 # What the box may reach over that NIC, and nothing else (the rest is rejected): a list of
@@ -240,10 +372,47 @@ agent_box_host_user: hostops
 agent_box_host_dir: /etc/agent-keys-host
 agent_box_host_work_dir: /var/lib/agent-box-host
 agent_box_proxmox_host_job: true
+# The guard jobs (D-0063): their own system user holds the firewall's API key, the tailnet policy's OAuth client and a
+# copy of the controller's private inventory, in its own folder, so the keys user's wrappers can't read them. Those
+# files are put there only by a run from the controller under the `guard_files` tag, which self-applies skip
+# (D-0036 rule 7), and only when agent_box_copy_guard_files is true.
+agent_box_guard_user: guardops
+agent_box_guard_dir: /etc/agent-keys-guard
+agent_box_guard_work_dir: /var/lib/agent-box-guard
+agent_box_copy_guard_files: false
+# The private inventory's working copy (files/inventory.sh, docs/specs/2026-11-private-values-on-the-box.md): its own system user
+# holds it in its own folder, so no other wrapper's user can read it; each job gets only its part, through `view`.
+agent_box_inventory_user: invops
+agent_box_inventory_dir: /etc/agent-keys-inventory
+agent_box_inventory_work_dir: /var/lib/agent-box-inventory
+# Where the wrapper leaves its sealed copy (SOPS, to the bundle's recipients) for the keys user's daily bundle: invops writes, group keys reads.
+agent_box_inventory_sealed_dir: /etc/agent-keys-inventory-sealed
+# What the guard_files tasks copy, {from: clone|config, path: on the controller, dest: under agent_box_guard_dir}.
+# opnsense-api.txt holds the key on line 1 and the secret on line 2; lab-ca/root.crt is the public lab root the
+# OPNsense API's certificate chains to (pick 30).
+agent_box_guard_files:
+  - {from: clone, path: hosts/ansible/inventories/home/hosts.yml, dest: inventory/hosts.yml}
+  - {from: config, path: opnsense-api.txt, dest: opnsense-api.txt}
+  - {from: config, path: lab-ca/root.crt, dest: lab-root.crt}
+  - {from: config, path: tailnet-policy.env, dest: tailnet-policy.env}
+  - {from: clone, path: hosts/terraform/home/tailnet-policy/home.tfvars, dest: tailnet-policy.tfvars}
 # Private, through the controller's inventory: {address: the host's lifeline-side IPv4 (the same as its
 # agent_box_lifeline_allow entry), hostkey: the host's "ssh-ed25519 AAAA..." public host key}. The certificate's
 # names come from proxmox_cert_names. Empty: the inventory is not written and the job refuses to run.
 agent_box_proxmox_host: {}
+# Private, through the controller's inventory, for the host job's `sso` job (role proxmox_sso): {issuer: Keycloak's
+# https://sso.<zone>/realms/lab, address: c1's Gateway IPv4 for the host's /etc/hosts line, optional}. Set, a run from the
+# controller also writes {{ agent_box_host_dir }}/proxmox-sso.env, the one PROXMOX_CLIENT_SECRET line of the controller's
+# identity.env, owner agent_box_host_user, mode 0600. Empty: no such file, and the sso job refuses to run.
+agent_box_proxmox_host_sso: {}
+# For the host job's `opnsense-sso` job (role opnsense_sso): optional override {issuer: Keycloak's https://sso.<zone>/realms/lab}.
+# Empty: the issuer is derived from the zone the controller's inventory holds (tasks/proxmox_host_inventory.yml), so no inventory
+# value is needed. The client's secret comes from the box's own prod identity.env at run time (wrapper opnsense-sso-secret).
+agent_box_proxmox_host_opnsense_sso: {}
+# Private, through the controller's inventory, for the host job's `restore-reader` job (role proxmox_restic_sftp): a list of
+# {key: "ssh-ed25519 AAAA... comment", from: the dev worker's IPv4}. Written into the job's inventory as proxmox_restic_reader_keys.
+# Empty: the job refuses to run.
+agent_box_proxmox_host_restic_reader: []
 # Any other top-level settings, merged over the rest (for example autoUpdatesChannel).
 agent_box_managed_settings_extra: {}
 # When the weekly `ci-runner weekly` run starts (systemd OnCalendar): it reinstalls the merged pin on
@@ -265,6 +434,40 @@ agent_box_ci_runner: {}
 # proxmox_node_name, vnet, template_vm_id, rdp_source (the tailnet connector's address, where RDP arrives from) and optionally
 # admin_user (default admin). Empty leaves the wrapper unset up.
 agent_box_desktop: {}
+# The one pull request the checkpoint-note wrapper comments on, written to <work_dir>/checkpoint-note.json:
+# repo (one the App is installed on) and number. A session subscribed to it wakes on each comment. Empty leaves the
+# file out, and the wrapper refuses.
+agent_box_checkpoint_note: {repo: agent-notebook, number: 729}
+# The hourly checkpoint scan (files/checkpoint-scan.py): a systemd timer that runs `checkpoint-scan.sh run` as the keys
+# user. It reads only, with a token narrowed to Contents and Pull requests read; false leaves the timer off.
+agent_box_checkpoint_scan: true
+agent_box_checkpoint_scan_on_calendar: "*-*-* *:07:00 UTC"
+# The box pickup scan (files/pickup-scan.py): a systemd timer that runs `pickup-scan.sh <mode>` as the keys user every 10
+# minutes. It reads only, with a token narrowed to the notebook with Contents and Pull requests read; false leaves the timer off.
+# The mode is dry-run (print what it would post, post nothing) or run (post). Dry-run is the default until the owner's
+# pick turns posting on, which takes a standing pull request number under the project below. Turned on for agent-notebook on
+# 2026-11-19 (standing draft #753), agent-notebook being the first project (Jon, 05:02:30 UTC).
+agent_box_pickup_scan: true
+agent_box_pickup_mode: run
+agent_box_pickup_scan_on_calendar: "*-*-* *:00/2:00 UTC"
+# The projects the scan lists, written to <work_dir>/pickup.json: each project's name, as in the task notes' `project` and
+# `pickup` fields, with the repository and the number of its standing draft pull request that pickup-note comments on. A
+# project with no number can be scanned but not posted for. Listed: agent-notebook, hub (standing draft #1057)
+# and central-hub (standing draft #1077), 2026-11-28.
+# Read-only watch step of the scan: findings for a green clean PR left open, red checks, and a claim with no PR on its task note.
+# On: read-only, it posts nothing but findings through checkpoint-note (turned on by the coordinator's call, 2026-11-28).
+agent_box_pickup_watch: true
+agent_box_pickup_projects:
+  agent-notebook: {repo: agent-notebook, number: 753, cap: 3}
+  hub: {repo: agent-notebook, number: 1057}
+  central-hub: {repo: agent-notebook, number: 1077}
+# The hub dispatcher's wake (files/hub-fire.py), called by the pickup scan for each project's first ready task: it starts the
+# project's worker task through that task's API trigger, once per ring, with at most 3 tries 30, 60 and 120 minutes apart,
+# and its rows in <work_dir>/state/hub-wakes.sqlite survive restarts. off (the default) does nothing; dry-run prints what it
+# would fire; on fires, and needs each project's trigger id below and its token in /etc/agent-keys/hub-fire/<project>.token,
+# which only the owner's card makes. No project is listed until that card.
+agent_box_hub_fire_mode: "off"
+agent_box_hub_fire_projects: {}
 # The owner's pick for a dev run on a node short of memory (docs/runbooks/rebuild-k8s-layer-with-one-command.md): ephemeral-dev
 # (the run stops the CI runner, tears dev down at its end, then the runner starts) or keep-dev (the runner stops and dev stays up; the
 # notebook's queued jobs fail or are cancelled after 24 hours queued, so if dev stays up for more than a day its daily access-expiry
@@ -280,8 +483,10 @@ agent_box_openbao_in_cluster: false
 # inventory's k8s_gitops_source_openbao_store_host, D-0058 rule 10), and optionally snapshot_box (default false; true only
 # by the owner's install tap of pick 240) and sops_copies (default false; true only by the owner's access-right tap,
 # D-0058 rule 9: put, compare and reseed keep SOPS copies, and the weekly compare runs), and box_cidr (the box's own address
-# as a /32, which the dev rebuild passes to stage openbao-handover; empty until the box's path to the store is set).
-# Empty leaves the wrapper unset up.
+# as a /32, which the dev rebuild passes to stage openbao-handover; empty until the box's path to the store is set), and
+# admin_address (the store's admin address, one address of dev's load-balancer pool, which needs box_cidr; the dev rebuild
+# passes it on and every call goes there, D-0062), and offbox (default false; true only by the owner's tap, since the
+# hourly send below holds a delete, its daily prune, D-0042 rule 6). Empty leaves the wrapper unset up.
 agent_box_secrets_store: {}
 # The same settings for the store inside prod's c1, written to <work_dir>/secrets-store-prod.json for the secrets-store-prod
 # wrapper. address must equal the prod inventory's k8s_gitops_source_openbao_store_host (the box's copy,
@@ -291,13 +496,16 @@ agent_box_secrets_store: {}
 agent_box_secrets_store_prod: {}
 # The openbao-prod wrapper's settings, private, written to <work_dir>/openbao-prod.json: seal_node (the prod k8s_nodes host
 # that holds the seal key, by its Kubernetes node name), store_host (the store's name as the box reaches it) and box_cidr
-# (the box's address as a /32, empty until the box's path to the store is set). Empty leaves the file out.
+# (the box's address as a /32, empty until the box's path to the store is set), and admin_address (the store's admin
+# address, one address of prod's load-balancer pool, which needs box_cidr; secrets-store-prod then calls it, D-0062; set
+# it only once the firewall lets the box reach it, D-0036 rule 8). Empty leaves the file out.
 agent_box_openbao_prod: {}
 # When the weekly compare of the store with its SOPS copy runs (systemd OnCalendar), once sops_copies is true.
 agent_box_secrets_store_compare_on_calendar: "Mon *-*-* 05:00:00"
-# The dev store's hourly snapshot off the box (pick 237, docs/runbooks/set-up-the-secrets-store.md), set up when both
-# agent_box_secrets_store and agent_box_opnsense_offbox are set. Its own restic repository in pick 222's container,
-# with pick 222's password; keeps 48 hourly, 14 daily and 6 monthly; prunes once a day, on the first run from 03:00 UTC.
+# The dev store's hourly snapshot off the box (pick 237, docs/runbooks/set-up-the-secrets-store.md), set up only when
+# agent_box_secrets_store and agent_box_opnsense_offbox are both set and agent_box_secrets_store.offbox is true. Its own
+# restic repository in pick 222's container, with pick 222's password; keeps 48 hourly, 14 daily and 6 monthly;
+# prunes once a day, on the first run from 03:00 UTC.
 agent_box_secrets_store_offbox:
   repository: azure:opnsense-backup:/openbao-dev
   keep_hourly: 48
@@ -315,14 +523,42 @@ agent_box_vps_host: {}
 agent_box_opnsense_test: {}
 # The first subordinate UID and GID of the keys user, for the proof's rootless Keycloak container (65536 of each).
 agent_box_opnsense_test_subid_start: 300000
+# Settings for the lab-test wrapper, written to <work_dir>/lab-test.json: name (STD-0001), domain (the copy's search
+# domain), address (its dev address), cores (2 or more), memory_mb (7168 or more), disk_gb (32 or more) and, only if
+# the inventory sets it, proxmox_node_name. The VM ID is fixed at 256 (docs/specs/2026-11-lab-test-copy.md). The copy
+# is a throwaway on dev's VLAN, so these defaults are made up: a name in the STD-0001 form that no real host has, a
+# .invalid domain (RFC 6761: it never resolves) and one address in dev's 10.1.30.0/24 below the load-balancer pool
+# (docs/standards/0002-ip-address-plan.md). Without a proxmox_node_name the wrapper reads the node at run time from the
+# Proxmox API (GET /nodes) with the agents' token, so no node name is written into the repository.
+agent_box_lab_test_default:
+  name: ddehvlabtest01
+  domain: lab-test.invalid
+  address: 10.1.30.199
+  cores: 2
+  memory_mb: 7168
+  disk_gb: 32
+# The inventory's own settings, merged over the default key by key. Empty uses the default as it is.
+agent_box_lab_test: {}
+# false skips the wrapper's assistant, helper and settings file.
+agent_box_lab_test_enabled: true
+# proxmox-auto-install-assistant for the lab-test wrapper, matching the Proxmox VE 9.2 ISO it prepares; the sha256 is
+# the package's line in pve-no-subscription's trixie Packages index (read 2026-11-18). Its download is plain http,
+# so the pin is the only integrity check.
+agent_box_pve_assistant_version: 9.2.8
+agent_box_pve_assistant_base: http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64
+agent_box_pve_assistant_sha256: 94b562ac026bf9a989e0a5834538ad24e38606f8858367af0e665af0bcbdc2e2
 # The controller's private files the prod_files tasks copy to <keys_dir>/prod (D-0035; paths from
 # docs/runbooks/rebuild-home-lab-from-scratch.md). from: clone (the controller's checkout of this
 # repo) or config (~/.config/central-hub). A missing file is skipped and named. Not listed on purpose:
-# the Proxmox apply token, the Cloudflare bootstrap token, the nodes' SSH keys and the lab CA.
+# the Proxmox apply token, the Cloudflare bootstrap token, the nodes' SSH keys, and the lab root CA's key and
+# passphrase (lab-ca/root.key, lab-ca/lab-ca.env), needed only to sign the next intermediate.
+# The lab CA files listed are the three rebuild-prod.sh points the prod inventory at (k8s_certs_lab_ca_cert_file,
+# k8s_certs_lab_ca_key_file, k8s_gitops_sso_root_ca_file): c1's intermediate chain, its key and the public root.
 agent_box_prod_files:
   - {from: clone, path: hosts/.env, dest: hosts.env}
   - {from: clone, path: hosts/ansible/inventories/home/hosts.yml, dest: inventory-hosts.yml}
   - {from: config, path: identity.env, dest: identity.env}
+  - {from: config, path: signin-check.json, dest: signin-check.json}
   - {from: clone, path: hosts/terraform/home/certificates/home.tfvars, dest: tfvars/certificates.tfvars}
   - {from: clone, path: hosts/terraform/home/dns-token/home.tfvars, dest: tfvars/dns-token.tfvars}
   - {from: clone, path: hosts/terraform/home/dns/home.tfvars, dest: tfvars/dns.tfvars}
@@ -337,10 +573,17 @@ agent_box_prod_files:
   - {from: config, path: c1-secrets-encryption.key, dest: c1-secrets-encryption.key}
   - {from: config, path: cloudflare-dns.token, dest: cloudflare-dns01-token.txt}
   - {from: config, path: pve-root-ca.pem, dest: pve-root-ca.pem}
+  - {from: config, path: lab-ca/root.crt, dest: lab-ca/root.crt}
+  - {from: config, path: lab-ca/c1-intermediate-chain.crt, dest: lab-ca/c1-intermediate-chain.crt}
+  - {from: config, path: lab-ca/c1-intermediate.key, dest: lab-ca/c1-intermediate.key}
 # Switch for the prod_files tasks, which copy the controller's private lab files to the box. Off: a
 # run that copies them is a decision (docs/runbooks/set-up-the-agent-box.md, "Copy the controller's
 # private files to the box"), so it is turned on for one run and off again.
 agent_box_copy_prod_files: false
+# Where the sign-in theme folder is on the controller (the same value as k8s_identity_theme_dir in its inventory), for the
+# prod_files tasks, which copy it to <keys_dir>/prod/identity-theme/<its name>. Private: set it in the inventory. Empty: not
+# copied, and c1-ansible refuses to run identity when the inventory names a theme folder the box does not hold.
+agent_box_prod_theme_src: ""
 # Where the controller's private clone of this repo is (the one that holds the git-ignored hosts/.env,
 # the filled-in inventory and the home.tfvars files), as an absolute path on the controller. Private:
 # set it in the inventory. Empty means the checkout the playbook runs from, which has none of them when
@@ -353,7 +596,7 @@ agent_box_prod_files_clone: ""
 agent_box_self_apply: false
 # Tags a self-apply skips: tasks that read the controller's files (ca, prod_files, and the off-box copy's
 # certificate upload), the lifeline's firewall (D-0036 rule 8) and the proofs. A limit itself (defaults key).
-agent_box_self_apply_skip_tags: [ca, prod_files, opnsense_offbox, lifeline, verify, proxmox_host_inventory]
+agent_box_self_apply_skip_tags: [ca, prod_files, opnsense_offbox, lifeline, verify, proxmox_host_inventory, guard_files]
 # The commit a controller's pinned copy was made from, when that copy is not a git checkout (-e only).
 agent_box_self_apply_commit: ""
 # Set by box-apply on its own runs (-e); the box-apply tasks then write nothing.
@@ -366,7 +609,16 @@ agent_box_limit_apply: false
 agent_box_self_apply_timer: true
 agent_box_self_apply_interval: 10min
 
+# The dev rebuild's timer run (files/rebuild.sh auto, TASK-0291 row 2b): once a day, the scheduled proof that the lab
+# rebuilds from code (AGENTS.md rule 7, D-0065 rule 4; it was every 2 hours, which rebuilt dev after most merges). It builds main's newest commit on
+# dev, but only when no rebuild run is going, the newest full run did not already build that commit, a file under hosts/
+# changed since the newest full pass, and the memory preflight fits without stopping the owner's desktop VM. Each run
+# that starts stops VM 300 for its length under ephemeral-dev, as a hand run does.
+agent_box_rebuild_auto: true
+agent_box_rebuild_auto_interval: 24h
+
 # The merge sweep (D-0042 rule 2): a systemd timer that runs `pr-merge.sh sweep` as the keys user. Off until the inventory
 # turns it on, because installing it is a change to the box's limits (D-0042 rule 6).
 agent_box_merge_sweep: false
-agent_box_merge_sweep_interval: 5min
+# 2 minutes, so a green plain PR waits at most about 2 minutes for its merge (D-0065 rule 5); it was 5.
+agent_box_merge_sweep_interval: 2min

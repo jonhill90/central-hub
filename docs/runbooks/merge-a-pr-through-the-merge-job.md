@@ -4,7 +4,7 @@ status: draft
 kind: manual
 trigger: each time a PR's head has CI green, the reviewer's clearance (D-0042)
 runner: the orchestrator session records the passes over ssh; the box's timer merges
-outcome: the PR is squash-merged at the head that was passed, and the PR carries a comment listing the recorded passes and the merge commit
+outcome: the PR is squash-merged at its green head (a guarded PR at the head that was passed), and the PR carries a comment listing any recorded passes and the merge commit
 needs: the box's limit install of the merge machinery (D-0042 rule 4, the agents' pass of its digest, no owner card), the box's runner and App key (set-up-the-agent-box.md)
 private-values: []
 files: [hosts/ansible/roles/agent_box/files/pr-merge.sh, hosts/ansible/roles/agent_box/files/pr-merge-verdict.py, hosts/ansible/roles/agent_box/files/pass-record.sh, hosts/ansible/roles/agent_box/templates/pr-merge-sweep.service.j2, hosts/ansible/roles/agent_box/files/runner-job-started.sh]
@@ -16,12 +16,13 @@ superseded-by:
 
 **Status:** in use. Written 2026-11-14 with the sweep ([D-0056](../decisions/0056-merge-with-a-sweep-on-the-box-in-place-of-the-merge-job.md)). The sweep, `pr-merge check`, the verdict script and `pass-record` reached the box by two controller runs of the agent box playbook on 2026-11-15: the first at 05:40 to 05:44 UTC (owner card row 19a), the second at 08:21 to 08:23 UTC at main e0a9b3e (row 19d), which also put #367's owner path on the box (run times as the orchestrator reported them). The workflow `merge.yml` that D-0042 rule 2 first named was removed, and D-0042 rule 2 and AGENTS.md rule 2 name the sweep. This page keeps its old file name because D-0042 links to it.
 
-A cloud session cannot start a GitHub workflow here (the GitHub integration answers 403, measured 2026-11-14), so the merge does not run by dispatch. A timer on the agent box runs `pr-merge.sh sweep` as the keys user every few minutes. It merges a PR only when that PR's exact head holds the reviewer's recorded pass (the three councils were dropped on 2026-11-18). It is not GitHub's auto-merge, and it never passes `--admin`.
+A cloud session cannot start a GitHub workflow here (the GitHub integration answers 403, measured 2026-11-14), so the merge does not run by dispatch. A timer on the agent box runs `pr-merge.sh sweep` as the keys user every few minutes. It merges every open, non-draft PR whose head is green with a clean merge; a PR that changes a guarded path (AGENTS.md rule 2) also needs the reviewer's recorded pass for its exact head. It is not GitHub's auto-merge, and it never passes `--admin`.
 
 ## Before you start
 
-1. CI is green on the PR's head. The sweep checks it again itself: open, not a draft, base `main`, a clean merge, every check on the head completed and passed or skipped, at least one ran, fewer than 3000 files (the most GitHub lists for a PR; a server not yet updated by the tapped apply still stops at 100).
-2. You have read, in the project's chat, the reviewer's clearance of that exact head. A pass for an older head does not count: the ledger is a file per head.
+1. CI is green on the PR's head. The sweep checks it again itself: open, not a draft, base `main`, a clean merge, every check on the head completed and passed or skipped (a run does not count once a newer run of the same Actions job on that head has passed), at least one ran, fewer than 3000 files (the most GitHub lists for a PR; a server not yet updated by the tapped apply still stops at 100).
+   If the sweep says GitHub does not report a clean merge (`state=blocked`) on a green PR, read the rest of its line: it names each commit of the PR that GitHub does not verify, because `main` requires signed commits and GitHub counts the PR's own commits (measured 2026-11-18: the blocked PRs each held an unverified commit; a PR far behind `main` with all commits verified was `clean`). Updating the branch does not fix that and replaces the head, so the recorded pass no longer matches. Re-make the head as verified commits and record a new pass. Before the box installs the change, the line says only `blocked`; list the commits with `GET /repos/OWNER/REPO/pulls/N/commits` and read each `commit.verification`.
+2. Only for a guarded PR (AGENTS.md rule 2, D-0065): you have read, in the project's chat, the reviewer's clearance of that exact head. A pass for an older head does not count: the ledger is a file per head. A plain PR needs nothing here, and the next two sections do not apply to it.
 
 ## Record the passes
 
@@ -36,13 +37,14 @@ pass-record add <role> jonhill90/<repo> <pr number> <40-character head> <relay m
 - The builder lane records only when the orchestrator's session cannot reach the box, and never for a PR the builder wrote (the wrapper reads the PR body's `Author-Lane:` line, any label such as `OpenBao thread`, and refuses a builder record when the label contains the word `builder` in any case, as in `agent box builder`, or cannot be read).
 - Only `reviewer` is needed for a merge; a `council-a`, `council-b` or `council-c` line still parses and is not needed (`pr-merge-verdict.py`). One identity records every role, so a ledger line is the recorder's word and the relay id it gave, not a separate judgement. The sweep posts every line on the PR when it merges, for the owner to check.
 - `pass-record show jonhill90/<repo> <head>` prints a head's ledger.
+- To stay inside GitHub's hourly limit for the App at a 2-minute interval, a sweep run reads nothing more for a draft, and reads only the check runs of a head whose checks are still queued or running (it logs `waiting on checks`); only the other PRs get the verdict's full set of reads.
 - One sweep run goes through the open PRs oldest number first and merges every green one, one at a time, each judged after the one before it. A merge makes GitHub work out the other PRs' mergeability again and it answers `mergeable=None` until it has, so the sweep asks again up to 3 times, 10 seconds apart; a PR that still answers `None` waits for the next run. (Before this, the list ran newest first and one merge per run was typical, which starved older green PRs.)
 
 expect: `pass-record: <role> recorded for <repo>#<pr> <head7>`.
 
 ## What happens next
 
-The timer's next turn reads the ledger. With the reviewer's pass recorded for the head and every check green, it squash-merges pinned to the head and comments on the PR. Anything else, it skips and tries again next turn. Read `journalctl -t pr-merge -u pr-merge-sweep` on the box for the reasons, or run the read-only check yourself:
+The timer's next turn judges every open PR. With every check green (and, for a guarded path, the reviewer's pass recorded for the head), it squash-merges pinned to the head and comments on the PR. Anything else, it skips and tries again next turn. Read `journalctl -t pr-merge -u pr-merge-sweep` on the box for the reasons, or run the read-only check yourself:
 
 ```text
 pr-merge check jonhill90/<repo> <pr number> <40-character head>

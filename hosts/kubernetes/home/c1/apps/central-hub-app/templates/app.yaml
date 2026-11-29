@@ -1,0 +1,300 @@
+{{- /*
+The Central Hub web app as one pod: an init container fetches the pinned commit by its sha, runs npm ci
+and the build into an emptyDir, and the app container runs the result. No image of our own exists, so every
+restart needs github.com and the npm registry; a registry holding our image is the way off this (spec).
+Restricted pod security, no ServiceAccount token, egress to DNS and public addresses only (as the notebook
+runner), ingress only from the Gateway.
+*/ -}}
+{{- $v := .Values }}
+{{- if not (has $v.auth.mode (list "off" "oidc")) }}
+{{- fail (printf "auth.mode must be exactly \"off\" or \"oidc\", not %v" $v.auth.mode) }}
+{{- end }}
+{{- if and (eq $v.auth.mode "oidc") (not (and (kindIs "bool" $v.auth.secretsConfirmed) $v.auth.secretsConfirmed)) }}
+{{- fail "auth.mode oidc needs auth.secretsConfirmed: true (a real boolean, not a quoted string), set only after the realm client and the Secrets central-hub-app-sso and central-hub-app-oidc exist (runbook sign-in-to-the-central-hub-app-with-keycloak.md, Turn it on)" }}
+{{- end }}
+{{- $feed := and (eq $v.auth.mode "oidc") $v.feed.enabled }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Release.Namespace }}
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ .Release.Namespace }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $v.name }}-build
+  namespace: {{ .Release.Namespace }}
+data:
+  build.sh: |
+{{ .Files.Get "files/build.sh" | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {app.kubernetes.io/name: {{ $v.name }}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: {{ $v.name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: {{ $v.name }}}
+    spec:
+      serviceAccountName: {{ $v.name }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $v.uid }}
+        runAsGroup: {{ $v.uid }}
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: build
+          image: {{ $v.image }}
+          command: [/bin/sh, /build/build.sh]
+          env:
+            - {name: REPO_URL, value: {{ $v.source.repoURL | quote }}}
+            - {name: COMMIT, value: {{ required "source.commit: the full sha to build" $v.source.commit | quote }}}
+            - {name: HOME, value: /work/home}
+            - {name: npm_config_cache, value: /work/npm-cache}
+            - {name: NEXT_TELEMETRY_DISABLED, value: "1"}
+            # V8 collects garbage before the container's memory limit kills the build.
+            - {name: NODE_OPTIONS, value: --max-old-space-size=1024}
+          resources:
+            requests: {cpu: {{ $v.resources.build.requests.cpu }}, memory: {{ $v.resources.build.requests.memory }}}
+            limits: {memory: {{ $v.resources.build.limits.memory }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: build-script, mountPath: /build, readOnly: true}
+            - {name: work, mountPath: /work}
+            - {name: out, mountPath: /out}
+            - {name: tmp, mountPath: /tmp}
+{{- if $feed }}
+        # First clone of the notebook with the read-only token. No token yet is not a failure: the app then says no notebook is
+        # connected, and the sidecar clones as soon as the token appears.
+        - name: notebook-clone
+          image: {{ $v.image }}
+          command: [/bin/sh, -c]
+          args: [{{ include "hub.notebookSync" (dict "once" true "v" $v) | quote }}]
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: notebook, mountPath: /notebook}
+            - {name: feed-token, mountPath: /var/run/hub/feed-token, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+{{- end }}
+      containers:
+{{- if $feed }}
+        - name: notebook-sync
+          image: {{ $v.image }}
+          command: [/bin/sh, -c]
+          args: [{{ include "hub.notebookSync" (dict "once" false "v" $v) | quote }}]
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: notebook, mountPath: /notebook}
+            - {name: feed-token, mountPath: /var/run/hub/feed-token, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+{{- end }}
+        - name: app
+          image: {{ $v.image }}
+          command: [node, server.js]
+          workingDir: /app
+          env:
+            - {name: NODE_ENV, value: production}
+            - {name: PORT, value: {{ $v.port | quote }}}
+            - {name: HOSTNAME, value: 0.0.0.0}
+            - {name: HUB_AUTH, value: {{ $v.auth.mode | quote }}}
+{{- if eq $v.auth.mode "oidc" }}
+            - {name: HUB_OIDC_DIR, value: /var/run/hub/oidc}
+            - {name: HUB_OIDC_INTERNAL_URL, value: {{ $v.auth.internalURL | quote }}}
+            - {name: HUB_OIDC_ALLOWED_GROUPS, value: {{ $v.auth.allowedGroups | quote }}}
+{{- end }}
+{{- if $feed }}
+            - {name: HUB_NOTEBOOK_DIR, value: /notebook/repo}
+            - {name: HUB_FEED_DIR, value: /var/run/hub/feed}
+{{- end }}
+          ports:
+            - {name: http, containerPort: {{ $v.port }}}
+          startupProbe:
+            httpGet: {path: /api/v1/health, port: http}
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet: {path: /api/v1/health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /api/v1/health, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: {{ $v.resources.run.requests.cpu }}, memory: {{ $v.resources.run.requests.memory }}}
+            limits: {memory: {{ $v.resources.run.limits.memory }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: out, mountPath: /app, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+{{- if eq $v.auth.mode "oidc" }}
+            - {name: oidc, mountPath: /var/run/hub/oidc, readOnly: true}
+{{- end }}
+{{- if $feed }}
+            - {name: notebook, mountPath: /notebook, readOnly: true}
+            - {name: feed-app, mountPath: /var/run/hub/feed, readOnly: true}
+{{- end }}
+      volumes:
+        - name: build-script
+          configMap: {name: {{ $v.name }}-build}
+        - name: work
+          emptyDir: {sizeLimit: {{ $v.workSize }}}
+        - name: out
+          emptyDir: {sizeLimit: {{ $v.outSize }}}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+{{- if $feed }}
+        - name: notebook
+          emptyDir: {sizeLimit: {{ $v.feed.notebookSize }}}
+        # optional: the box writes the store entry on its own timer, and the pod must start without it.
+        # The sync containers see only the token; the app container sees only the snapshot.
+        - name: feed-token
+          secret:
+            secretName: {{ $v.name }}-feed-token
+            optional: true
+            items: [{key: notebook-token, path: notebook-token}]
+        - name: feed-app
+          secret:
+            secretName: {{ $v.name }}-feed-app
+            optional: true
+            items: [{key: proxmox-json, path: proxmox.json}]
+{{- end }}
+{{- if eq $v.auth.mode "oidc" }}
+        # optional: a rebuild starts this pod before the identity stage makes the Secrets; the kubelet fills the
+        # folders when they appear and the app reads the files on each request, so nothing restarts.
+        # One folder, three files: client-secret, issuer, public-urls.
+        - name: oidc
+          projected:
+            sources:
+              - secret: {name: {{ $v.name }}-sso, optional: true}
+              - secret: {name: {{ $v.name }}-oidc, optional: true}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector: {app.kubernetes.io/name: {{ $v.name }}}
+  ports:
+    - {name: http, port: {{ $v.port }}, targetPort: http}
+---
+# Takes nothing in except through the Gateway; sends out only DNS and public addresses (GitHub, npm), so
+# the pod has no path to a lab address.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}-egress
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+{{- if eq $v.auth.mode "oidc" }}
+    # Keycloak's Service, for the token and key requests of sign-in (the browser uses the public address).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $v.auth.identityNamespace }}
+      ports:
+        - {protocol: TCP, port: {{ $v.auth.identityPort }}}
+{{- end }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+---
+# Cilium's Gateway API traffic reaches a pod as the reserved "ingress" identity, which a Kubernetes
+# NetworkPolicy namespace rule can't select.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $v.name }}-ingress
+  namespace: {{ .Release.Namespace }}
+spec:
+  endpointSelector: {}
+  ingress:
+    - fromEntities: [ingress]
+{{- if $feed }}
+---
+# The feed the agent box writes into the store every 30 minutes (ci-runner.sh hub-feed), in two Secrets so that a missing part of
+# one never holds back the other: -feed-token is the one-hour read-only notebook token, -feed-app the Proxmox snapshot. Only with
+# sign-in on; a refresh of 1m keeps the app within a minute of the box's timer.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.name }}-feed-token
+  namespace: {{ .Release.Namespace }}
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $v.feed.store }}
+  target:
+    name: {{ $v.name }}-feed-token
+    creationPolicy: Owner
+  data:
+    - secretKey: notebook-token
+      remoteRef: {key: {{ $v.feed.key }}, property: notebook-token}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.name }}-feed-app
+  namespace: {{ .Release.Namespace }}
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $v.feed.store }}
+  target:
+    name: {{ $v.name }}-feed-app
+    creationPolicy: Owner
+  data:
+    - secretKey: proxmox-json
+      remoteRef: {key: {{ $v.feed.key }}, property: proxmox-json}
+{{- end }}

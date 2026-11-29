@@ -8,7 +8,7 @@
 # A reader must never write to the repository, so it never runs the backup timers.
 - name: install | Reader mode and backups are not both on
   ansible.builtin.assert:
-    that: not (k8s_backup_enabled and k8s_backup_reader)
+    that: not ((k8s_backup_enabled | bool) and (k8s_backup_reader | bool))
     fail_msg: >-
       k8s_backup_enabled and k8s_backup_reader are both true. A reader (dev) restores only and must
       never back up into prod's repository. Nothing was changed.
@@ -17,7 +17,7 @@
 
 - name: install | A fixed reader certificate is for a reader only
   ansible.builtin.assert:
-    that: k8s_backup_reader or (k8s_backup_azure_fixed_cert_file | length == 0)
+    that: (k8s_backup_reader | bool) or (k8s_backup_azure_fixed_cert_file | length == 0)
     fail_msg: >-
       k8s_backup_azure_fixed_cert_file is set but k8s_backup_reader is false. The fixed certificate
       is for a read-only dev restore; a cluster that backs up makes its own node certificates.
@@ -33,7 +33,7 @@
       k8s_backup_enabled is true but k8s_backup_env_file is empty. Make the env file on the
       controller first (docs/runbooks/back-up-c1-off-box.md, step 1).
     quiet: true
-  when: k8s_backup_enabled or k8s_backup_reader
+  when: (k8s_backup_enabled | bool) or (k8s_backup_reader | bool)
   tags: [install, timers, drill, restore]
 
 - name: install | The env file on the controller
@@ -43,7 +43,7 @@
   delegate_to: localhost
   become: false
   run_once: true
-  when: k8s_backup_enabled or k8s_backup_reader
+  when: (k8s_backup_enabled | bool) or (k8s_backup_reader | bool)
   tags: [install, timers, drill, restore]
 
 # The file holds the repository password, so only its owner may read it.
@@ -57,12 +57,12 @@
       {{ k8s_backup_env_file }} must exist on the controller, not be empty, and be mode 0600 or
       0400. Nothing was changed.
     quiet: true
-  when: k8s_backup_enabled or k8s_backup_reader
+  when: (k8s_backup_enabled | bool) or (k8s_backup_reader | bool)
   tags: [install, timers, drill, restore]
 
-- name: install | bzip2 for the restic release file, openssl for the Azure certificate
+- name: install | bzip2 for the restic release file, openssl for the Azure certificate, ssh for the Proxmox target
   ansible.builtin.dnf:
-    name: [bzip2, openssl]
+    name: [bzip2, openssl, openssh-clients]
     state: present
   tags: [install]
 
@@ -129,11 +129,11 @@
     dest: "{{ k8s_backup_bin_dir }}/downloads/etcd-v{{ k8s_backup_etcd_version }}.tar.gz"
     checksum: "sha256:{{ k8s_backup_etcd_sha256 }}"
     mode: "0600"
-  when: k8s_backup_is_control_plane
+  when: k8s_backup_is_control_plane or (k8s_backup_reader | bool)
   tags: [install]
 
-# Only the control plane needs them. They go in the role's own folder, not on the PATH, so nothing
-# else runs this etcd.
+# The control plane needs them, and so does a reader node (the restore reads the etcd backup to settle which of two folders
+# for one claim was bound, c1-restore-pv-map.sh). They go in the role's own folder, not on the PATH, so nothing else runs this etcd.
 - name: install | etcd, etcdctl and etcdutl {{ k8s_backup_etcd_version }}
   ansible.builtin.unarchive:
     src: "{{ k8s_backup_bin_dir }}/downloads/etcd-v{{ k8s_backup_etcd_version }}.tar.gz"
@@ -142,7 +142,7 @@
     creates: "{{ k8s_backup_bin_dir }}/etcd-v{{ k8s_backup_etcd_version }}-linux-amd64/etcdutl"
     owner: root
     group: root
-  when: k8s_backup_is_control_plane
+  when: k8s_backup_is_control_plane or (k8s_backup_reader | bool)
   tags: [install]
 
 - name: install | etcd tools point at that version
@@ -152,7 +152,7 @@
     state: link
     force: "{{ not ansible_check_mode }}"
   loop: [etcd, etcdctl, etcdutl]
-  when: k8s_backup_is_control_plane
+  when: k8s_backup_is_control_plane or (k8s_backup_reader | bool)
   tags: [install]
 
 - name: install | Scripts
@@ -170,9 +170,11 @@
     - c1-restore-test-volumes.sh
     - c1-backup-azure-cert.py
     - c1-restore-volumes.sh
+    - c1-restore-pv-map.sh
     - c1-restore-identity.sh
-  # Also with --tags restore or restore_check alone, so a check run gets the script it calls.
-  tags: [install, restore, restore_check]
+  # Also with --tags restore or restore_check alone, so a check run gets the script it calls, and with drill, which runs the
+  # restore script's plan on the live nodes before a prod teardown.
+  tags: [install, restore, restore_check, drill]
 
 # restic uses an account key or SAS when one is set, before any other sign-in, so neither may come
 # from the controller's env file once the nodes have their own identity.
@@ -185,7 +187,7 @@
       nodes sign in with their own certificate. Nothing was changed.
     quiet: true
   no_log: true
-  when: (k8s_backup_enabled or k8s_backup_reader) and k8s_backup_azure_identity
+  when: ((k8s_backup_enabled | bool) or (k8s_backup_reader | bool)) and (k8s_backup_azure_identity | bool)
   tags: [timers]
 
 - name: timers | Azure sign-in for the nodes
@@ -194,7 +196,7 @@
     apply:
       tags: [timers]
   when: >-
-    (k8s_backup_enabled or k8s_backup_reader) and k8s_backup_azure_identity and
+    ((k8s_backup_enabled | bool) or (k8s_backup_reader | bool)) and (k8s_backup_azure_identity | bool) and
     (k8s_backup_azure_fixed_cert_file | length == 0) and (k8s_backup_azure_seed_dir | length == 0)
   tags: [timers]
 
@@ -205,7 +207,7 @@
     file: azure_seeded_cert.yml
     apply:
       tags: [timers]
-  when: k8s_backup_enabled and not k8s_backup_reader and k8s_backup_azure_identity and (k8s_backup_azure_seed_dir | length > 0)
+  when: (k8s_backup_enabled | bool) and not (k8s_backup_reader | bool) and (k8s_backup_azure_identity | bool) and (k8s_backup_azure_seed_dir | length > 0)
   tags: [timers]
 
 # A reader (dev) may sign in with one fixed read-only certificate instead of one made on each node:
@@ -217,27 +219,38 @@
     apply:
       tags: [timers]
   when: >-
-    k8s_backup_reader and k8s_backup_azure_identity and
+    (k8s_backup_reader | bool) and (k8s_backup_azure_identity | bool) and
     ((k8s_backup_azure_fixed_cert_file | length > 0) or (k8s_backup_azure_seed_dir | length > 0))
   tags: [timers]
 
-# The controller's env file, plus the Azure sign-in lines when the identity is on.
+# The Proxmox host as the target: the node's ssh alias for it (agent pick 262). The key itself was made by
+# the playbook's first play (tasks/sftp_key.yml).
+- name: timers | The ssh alias for the Proxmox target
+  ansible.builtin.include_tasks:
+    file: sftp.yml
+    apply:
+      tags: [timers, drill, restore]
+  when: ((k8s_backup_enabled | bool) or (k8s_backup_reader | bool)) and (k8s_backup_sftp | bool)
+  tags: [timers, drill, restore]
+
+# The controller's env file, plus the Azure sign-in lines when the identity is on, or the Proxmox target's
+# repository line, which comes last so it wins.
 - name: timers | The env file on the node
   ansible.builtin.copy:
-    content: "{{ lookup('ansible.builtin.file', k8s_backup_env_file) }}\n{{ k8s_backup_azure_env_lines | default('') }}"
+    content: "{{ lookup('ansible.builtin.file', k8s_backup_env_file) }}\n{{ k8s_backup_azure_env_lines | default('') }}{{ k8s_backup_sftp_env_line }}\n"
     dest: "{{ k8s_backup_node_env_file }}"
     owner: root
     group: root
     mode: "0600"
   no_log: true
-  when: k8s_backup_enabled or k8s_backup_reader
+  when: (k8s_backup_enabled | bool) or (k8s_backup_reader | bool)
   tags: [timers]
 
 - name: timers | No env file on the node when backups are off
   ansible.builtin.file:
     path: "{{ k8s_backup_node_env_file }}"
     state: absent
-  when: not (k8s_backup_enabled or k8s_backup_reader)
+  when: not ((k8s_backup_enabled | bool) or (k8s_backup_reader | bool))
   tags: [timers]
 
 # The repository is made here, once, from one node, before any timer or drill can start a backup.
@@ -262,7 +275,7 @@
   register: k8s_backup_repo_init
   changed_when: k8s_backup_repo_init.stdout == 'made'
   run_once: true
-  when: k8s_backup_enabled and not ansible_check_mode
+  when: (k8s_backup_enabled | bool) and not ansible_check_mode
   tags: [timers, drill]
 
 - name: timers | systemd units
@@ -281,10 +294,28 @@
 - name: timers | Timers on or off
   ansible.builtin.systemd_service:
     name: "{{ item }}"
-    enabled: "{{ k8s_backup_enabled }}"
-    state: "{{ 'started' if k8s_backup_enabled else 'stopped' }}"
+    enabled: "{{ (k8s_backup_enabled | bool) }}"
+    state: "{{ 'started' if (k8s_backup_enabled | bool) else 'stopped' }}"
     daemon_reload: "{{ k8s_backup_units_written is changed }}"
   loop: "{{ k8s_backup_timers }}"
+  tags: [timers]
+
+# k8s_backup_timers names the Azure certificate timer only while the Azure sign-in is on, so turning the sign-in
+# off (the Proxmox target, agent pick 262) left the timer running: its daily renew found no AZURE_* lines in the
+# new env file and failed on every node. The unit files stay, so turning the sign-in back on needs no rebuild.
+- name: timers | The Azure certificate timer, if a past run made it
+  ansible.builtin.stat:
+    path: /etc/systemd/system/c1-backup-azure-cert.timer
+  register: k8s_backup_azure_timer_file
+  when: not (k8s_backup_azure_identity | bool)
+  tags: [timers]
+
+- name: timers | The Azure certificate timer off while the Azure sign-in is off
+  ansible.builtin.systemd_service:
+    name: c1-backup-azure-cert.timer
+    enabled: false
+    state: stopped
+  when: not (k8s_backup_azure_identity | bool) and k8s_backup_azure_timer_file.stat.exists
   tags: [timers]
 
 # apply: a tag on include_tasks is not passed to the tasks it includes, so without it
@@ -294,7 +325,7 @@
     file: drill.yml
     apply:
       tags: [drill]
-  when: k8s_backup_enabled and k8s_backup_drill
+  when: k8s_backup_enabled | bool and k8s_backup_drill | bool
   tags: [drill]
 
 # Reader mode only (dev, playbooks/k8s-restore.yml). restore runs before Argo CD exists in the env,
@@ -304,7 +335,7 @@
     file: restore.yml
     apply:
       tags: [restore]
-  when: k8s_backup_reader
+  when: (k8s_backup_reader | bool)
   tags: [restore]
 
 # Only when asked for (tag restore_check), from the rebuild's checks stage, after the apps synced.
@@ -313,5 +344,5 @@
     file: restore_check.yml
     apply:
       tags: [restore_check]
-  when: k8s_backup_reader
+  when: (k8s_backup_reader | bool)
   tags: [restore_check, never]

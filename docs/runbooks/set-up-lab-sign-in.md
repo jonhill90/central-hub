@@ -4,11 +4,11 @@ status: draft
 kind: automated
 trigger: on request; again after any change to role k8s_identity or the values file
 runner: the owner, or an agent lane with cluster-admin on c1
-outcome: realm lab in Keycloak matches the code; Grafana, Argo CD and Jellyfin each have their client and their client secret in their own namespace; every user signs in with the password in the values file
+outcome: realm lab in Keycloak matches the code; Grafana, Argo CD, Jellyfin and the Central Hub app each have their client and their client secret in their own namespace; every user signs in with the password in the values file
 needs: the filled-in inventory, SSH to the c1 control plane, HTTPS on Gateway apps (playbooks/k8s-gateway.yml, k8s-certs.yml)
-private-values: [k8s_identity_zone, k8s_identity_owner_username, k8s_identity_owner_email, k8s_identity_proxmox_hosts, PASSWORD_USER_NAME, GRAFANA_CLIENT_SECRET, ARGOCD_CLIENT_SECRET, JELLYFIN_CLIENT_SECRET, PROXMOX_CLIENT_SECRET, TOTP_USER_NAME]
+private-values: [k8s_identity_zone, k8s_identity_owner_username, k8s_identity_owner_email, k8s_identity_proxmox_hosts, PASSWORD_USER_NAME, GRAFANA_CLIENT_SECRET, ARGOCD_CLIENT_SECRET, JELLYFIN_CLIENT_SECRET, PROXMOX_CLIENT_SECRET, CENTRAL_HUB_APP_CLIENT_SECRET, TOTP_USER_NAME]
 files: [hosts/ansible/playbooks/k8s-identity.yml, hosts/kubernetes/home/c1/apps/login-probe/, hosts/ansible/roles/k8s_identity/, hosts/ansible/bootstrap/show-totp-qr.sh, ~/.config/central-hub/identity.env]
-last-tested: 2026-11-09, the owner on the Mac, step 4 at https://grafana.<zone>/ after an agent lane ran steps 1-3 on c1 (2026-11-08 at b20c975; again 2026-11-09 for the owner's renamed user and the sign-in theme); step 5 not yet done
+last-tested: 2026-11-09, the owner on the Mac, step 4 at https://grafana.<zone>/ after an agent lane ran steps 1-3 on c1 (2026-11-08 at b20c975; again 2026-11-09 for the owner's renamed user and the sign-in theme); step 5 not yet done, step 6 ran on 2026-11-18 at 06:11 UTC from c1 with no password and 7 of 8 checks passed, only Jellyfin's SSO start failed (Provider does not exist); that was before #511 and #517, and at 2026-11-18 13:13 UTC the orchestrator read through c1-read the probe job login-probe-29916790: RESULT: PASS, 8 of 8 checks, Jellyfin's SSO start included (after #558 and #563); a typed sign-in to Jellyfin through to a session has not been run
 superseded-by:
 ---
 
@@ -22,21 +22,24 @@ flowchart LR
   env --> g["monitoring/grafana-sso"]
   env --> a["argocd/argocd-sso"]
   env --> j["media/jellyfin-sso"]
+  env --> h["central-hub-app/central-hub-app-sso"]
   code["realm.yaml.j2<br/>(groups, users, clients)"] --> imp["KeycloakRealmImport realm-lab"]
   s1 --> imp
   imp --> kc["Keycloak realm lab"]
-  kc --> Grafana & ArgoCD["Argo CD"] & Jellyfin
+  kc --> Grafana & ArgoCD["Argo CD"] & Jellyfin & Hub["Central Hub app"]
 ```
 
 | Client | Type | Redirects to | App reads its secret from |
 |---|---|---|---|
 | `grafana` | confidential, PKCE S256 | `https://grafana.apps.c1.prod.<zone>/login/generic_oauth` | `monitoring/grafana-sso`, key `client-secret` |
 | `argocd` | confidential | `https://argocd.apps.c1.prod.<zone>/auth/callback` | `argocd/argocd-sso`, key `clientSecret` |
+| `central-hub-app` | confidential, PKCE S256 | `https://hub.apps.c1.prod.<zone>/auth/callback` and the short name's | `central-hub-app/central-hub-app-sso`, key `client-secret`; the issuer and origins in `central-hub-app/central-hub-app-oidc` ([runbook](sign-in-to-the-central-hub-app-with-keycloak.md)) |
+| `mealie` | confidential | `https://mealie.apps.c1.prod.<zone>/login` and the short name's | `mealie/mealie-sso`, key `client-secret` ([runbook](use-mealie-recipe-manager.md)) |
 | `argocd-cli` | public, PKCE S256 | `http://localhost:8085/auth/callback` | none (public) |
 | `jellyfin` | confidential | `https://jellyfin.apps.c1.prod.<zone>/sso/OID/redirect/keycloak` and `/sso/OID/r/keycloak` | `media/jellyfin-sso`, key `client-secret` |
 | `proxmox` (only with `k8s_identity_proxmox_hosts`) | confidential | `https://<web UI name>` for each name | the controller's `identity.env`, read by role `proxmox_sso` ([runbook](sign-in-to-proxmox-through-keycloak.md)) |
 
-Issuer for every app: `https://sso.apps.c1.prod.<zone>/realms/lab`. Claims: `groups` (`lab-admins`, `lab-viewers`) and `roles` (`admin`, `viewer`).
+Issuer for every app: `https://sso.<zone>/realms/lab` (short names on, `k8s_identity_short_names: true`, the default; with them off, `https://sso.apps.c1.prod.<zone>/realms/lab`). Claims: `groups` (`lab-admins`, `lab-viewers`) and `roles` (`admin`, `viewer`).
 
 ## Before you start
 
@@ -50,28 +53,40 @@ Issuer for every app: `https://sso.apps.c1.prod.<zone>/realms/lab`. Claims: `gro
 1. See what would change: `ansible-playbook -i inventories/home/ playbooks/k8s-identity.yml --tags secrets,keycloak --check --diff`
    why: the first run writes `~/.config/central-hub/identity.env` (mode 0600) with a random value for each missing key, even in check mode, because nothing after it can be checked without the values; it never changes a line that is there.
    ※ `hosts/AGENT-PICKS.md` pick 154.
-   expect: `identity.env` exists, mode 0600, with `GRAFANA_CLIENT_SECRET`, `ARGOCD_CLIENT_SECRET`, `JELLYFIN_CLIENT_SECRET`, `PROXMOX_CLIENT_SECRET`, one `TOTP_<USER NAME>` per member of `lab-admins` (base32), and one `PASSWORD_<USER NAME>` per user.
+   expect: `identity.env` exists, mode 0600, with `GRAFANA_CLIENT_SECRET`, `ARGOCD_CLIENT_SECRET`, `JELLYFIN_CLIENT_SECRET`, `PROXMOX_CLIENT_SECRET`, `CENTRAL_HUB_APP_CLIENT_SECRET`, one `TOTP_<USER NAME>` per member of `lab-admins` (base32), and one `PASSWORD_<USER NAME>` per user.
 2. Apply: `ansible-playbook -i inventories/home/ playbooks/k8s-identity.yml --tags secrets,keycloak`
    why: the Secrets are made from the values file, then the realm import. When the import differs from the one on c1, the role deletes realm `lab` in Keycloak (`files/delete-realm.sh`, inside the Keycloak pod) and imports it again, because a KeycloakRealmImport never updates a realm that exists. Open sessions end; nothing else is lost, since every part of the realm is code.
    ※ `hosts/AGENT-PICKS.md` picks 153 and 157.
-   expect: `kubectl -n identity get keycloakrealmimport realm-lab` shows condition `Done` True; Grafana's pod restarts if its secret changed.
+   expect: `kubectl -n identity get keycloakrealmimport realm-lab` shows condition `Done` True; Grafana's pod restarts if its secret changed (with the secrets store openbao, once per new version of the `grafana-sso` Secret, noted on its ExternalSecret as `central-hub/restarted-for-version`; before this, only the store-off path restarted it, and a Grafana started before the realm import kept a client secret Keycloak refused, seen on prod 2026-11-22 at the sign-in check's step 5).
 3. Run it again: same command as step 2.
    why: proves the run is idempotent.
    expect: `changed=0`.
-4. Sign in: open `https://grafana.<zone>/` (or `https://grafana.apps.c1.prod.<zone>/` without short names), choose "Lab sign-in", and sign in with your user name and the `PASSWORD_<USER NAME>` line from `identity.env`. A member of `lab-admins` is then asked for a code: first scan their seed into an authenticator app with `bootstrap/show-totp-qr.sh <user name>` on the controller, which shows it as a QR code on the controller's own screen for 120 seconds and then deletes the image; close the image window after scanning.
+4. Sign in: open `https://grafana.<zone>/` (or `https://grafana.apps.c1.prod.<zone>/` without short names), choose "Hub sign-in", and sign in with your user name and the `PASSWORD_<USER NAME>` line from `identity.env`. A member of `lab-admins` is then asked for a code: first scan their seed into an authenticator app with `bootstrap/show-totp-qr.sh <user name>` on the controller, which shows it as a QR code on the controller's own screen for 120 seconds and then deletes the image; close the image window after scanning.
    why: proves the user, the password and Grafana's client end to end.
    expect: Grafana opens with the Admin role for a member of `lab-admins`.
 5. Argo CD and Jellyfin: this role makes their clients and secrets; it doesn't configure the apps. Argo CD's side is role `k8s_gitops`, tag `sso` ([runbook](sign-in-to-argo-cd-with-keycloak.md)). Jellyfin's side is its Argo CD chart: [the SSO section of move-jellyfin-to-argo-cd.md](move-jellyfin-to-argo-cd.md#sign-in-through-keycloak) installs the plugin and writes the provider. Sign in to each the same way.
-   expect: Argo CD shows your groups under "User info"; Jellyfin signs you in through the plugin's "Sign in with keycloak" button.
+   expect: Argo CD shows your groups under "User info"; Jellyfin's login page shows a "Sign in with Keycloak" button (the setup Job writes it into Jellyfin's branding, [move-jellyfin-to-argo-cd.md](move-jellyfin-to-argo-cd.md), step 4 of "Prove it without typing a password"), and it signs you in.
 
-6. Prove it without a password: CronJob `login-probe` in namespace `login-probe` (Argo CD app `login-probe`) runs every 10 minutes inside c1. Its checks ask Keycloak for its sign-in page for the argocd, jellyfin and grafana clients and each client's redirect, check that Argo CD lists the provider Lab sign-in and sends its login to Keycloak, and check that Jellyfin's SSO plugin starts a login at Keycloak. Read the newest Job's log with `c1-read logs -n login-probe job/<newest job>` (list them with `c1-read get jobs -n login-probe`).
+6. Prove it without a password: CronJob `login-probe` in namespace `login-probe` (Argo CD app `login-probe`) runs every 10 minutes inside c1. Its checks ask Keycloak for its sign-in page for the argocd, jellyfin and grafana clients and each client's redirect, check that Argo CD lists the provider Hub sign-in and sends its login to Keycloak, and check that Jellyfin's SSO plugin starts a login at Keycloak. Read the newest Job's log with `c1-read logs -n login-probe job/<newest job>` (list them with `c1-read get jobs -n login-probe`).
    expect: the log ends with `RESULT: PASS`. A failed check prints `FAIL:` with the HTTP code and the redirect path (no host name), the last line is `RESULT: FAIL (n checks)` and the Job fails, which marks the app Degraded until the next run passes.
+
+## Change the button name
+
+The sign-in is called "Hub sign-in" (renamed from "Lab sign-in" on 2026-11-24). The name lives in four places, and each goes live on its own path:
+
+| Where it shows | Set in | Goes live |
+|---|---|---|
+| Grafana's button | `hosts/kubernetes/home/c1/apps/kube-prometheus-stack/values-sso.yaml` (and `k8s_observability` `vars/main.yml` for an Ansible install) | on merge, Argo CD syncs |
+| Home Assistant's button | `hosts/kubernetes/home/c1/apps/home-assistant/values.yaml` `sso.displayName` | on merge, Argo CD syncs |
+| Argo CD's button | `k8s_gitops_sso_name` | `c1-ansible apply gitops <id>`; the login probe and the rebuild's `argocd_signin_listed` check look for the same name |
+| Keycloak's own sign-in page | the realm's `displayName` in `k8s_identity` `templates/realm.yaml.j2` | a new realm only: the import never changes a live realm, so a live realm needs `kcadm.sh update realms/lab -s 'displayName=Hub sign-in'` with the admin sign-in |
 
 ## Change a password or add a user
 
 - Password: edit its line in `identity.env`, then step 2. The realm is imported again with the new value.
 - New user: add it to `k8s_identity_extra_users` in the inventory, then step 2. The role adds a random password line for it.
 - New app on a live realm without ending sessions: add its client to `realm.yaml.j2` (below), then `ansible-playbook -i inventories/home/ playbooks/k8s-identity.yml --tags secrets,clients -e '{"k8s_identity_ensure_clients":["<client id>"]}'`. The run adds or updates only that client in Keycloak; the realm is not replaced. CI proves it in `.github/hosts-check/identity/test_realm.sh`.
+- New user on a live realm without ending sessions: add it to `k8s_identity_extra_users` (an admin gets a TOTP seed line too), then `ansible-playbook -i inventories/home/ playbooks/k8s-identity.yml --tags secrets,users -e '{"k8s_identity_ensure_users":["<user name>"]}'`. The `secrets` tag first adds the user's `PASSWORD_` and `TOTP_` lines to `identity.env`. The run creates only that user in Keycloak (`files/ensure-user.sh`, with its groups, password and, for an admin, its TOTP credential), and a user that is already there is left as it is, so a changed password still needs the realm replace. From the box, once `c1-ansible list` there prints `users`: `c1-ansible check users`, then `c1-ansible apply users <clearance id>` adds the sign-in test user `signin-test` the same way (see [Set up the agent box](set-up-the-agent-box.md), the `users` name); the Mac command above stays for any other user. Creating a user is an access right, which waits on the owner's own go. CI proves the create path in `.github/hosts-check/identity/test_realm.sh` by deleting the admin and adding it back through the script, then checking it signs in with the password and a code; nothing has run on c1.
 - New app: add a client to `realm.yaml.j2`, a `*_CLIENT_SECRET` key to `k8s_identity_client_secret_keys`, and a copy to the app's namespace in `tasks/secrets.yml`; CI's `identity` job checks the import.
 - Rotate everything at a lab rebuild: delete `identity.env`, then step 2.
 - Change the sign-in look: set `k8s_identity_theme_dir` in the inventory to a Keycloak theme folder on the controller (for example the owner's branding repository, cloned next to the lab clone), then step 2. Only its `login/` files below 500 KB are used; they go into ConfigMap `identity/keycloak-theme`, the Keycloak pod restarts with them, and the realm is imported again with `loginTheme` set to the folder's name. The path is private because the theme's name can name the zone. Empty goes back to Keycloak's own look.

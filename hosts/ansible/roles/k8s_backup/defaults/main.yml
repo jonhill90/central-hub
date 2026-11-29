@@ -51,6 +51,29 @@ k8s_backup_azure_cert_renew_days: 30
 k8s_backup_azure_cert_schedule: "*-*-* 01:40:00"
 k8s_backup_az: az
 
+# The Proxmox host as the target (the owner, 2026-11-18 07:44 UTC: back up on the Proxmox host for now;
+# agent pick 262). true: each node makes its own ssh key (never leaving the node), the playbook's host play
+# lets that key in as the host's backup user (role proxmox_restic_sftp; the reader user in reader mode), and
+# the node env file gets RESTIC_REPOSITORY=sftp:<alias>:/<repo>, an ssh alias that a root-only ssh config
+# drop-in points at the host, with the host's key pinned. That line comes after the controller's env file, so
+# it wins over a RESTIC_REPOSITORY there; the env file then needs only RESTIC_PASSWORD. Never true together
+# with k8s_backup_azure_identity. The address is the host's on VNet mgmt (proxmox_host_mgmt_address), which
+# the playbook passes in; it is private.
+k8s_backup_sftp: false
+k8s_backup_sftp_address: ""
+k8s_backup_sftp_host_key: ""   # "ssh-ed25519 AAAA...", the host's own; the playbook reads it from the host
+k8s_backup_sftp_alias: c1-backup-target
+k8s_backup_sftp_repo: c1
+k8s_backup_sftp_user: "{{ 'c1restore' if (k8s_backup_reader | bool) else 'c1backup' }}"
+k8s_backup_sftp_dir: /etc/central-hub/backup-ssh
+# A rebuilt node keeps its sftp key (rebuild-prod.sh, from the agent box): the folder on the controller or the box that holds
+# <node>.key, <node>.pub and <node>.known_hosts carried off each node before a teardown. Empty: a node makes its own key.
+k8s_backup_sftp_seed_dir: ""
+# The Proxmox host's address on VNet mgmt when the inventory has no proxmox group (the agent box's copy drops it): the playbooks
+# use it in place of the group's proxmox_host_mgmt_address, with the host key read from the carried known_hosts.
+k8s_backup_sftp_seed_address: ""
+k8s_backup_sftp_ssh_conf: /etc/ssh/ssh_config.d/40-central-hub-backup.conf
+
 # Where the tools and scripts go on the nodes, apart from the PATH so nothing else picks up this
 # etcd binary.
 k8s_backup_bin_dir: /usr/local/libexec/central-hub-backup
@@ -115,6 +138,12 @@ k8s_backup_restore_source_host: ""
 k8s_backup_restore_path: /var/lib/c1-data/local-path
 # A snapshot ID instead of the newest one.
 k8s_backup_restore_snapshot: latest
+# Claims whose folders a restore of another node's snapshot leaves out: the secrets store. Dev has its own store and seal key,
+# and prod's store data must not be on dev. A restore of the node's own snapshot (prod's rebuild) skips nothing.
+k8s_backup_restore_skip_claims:
+  - openbao/data-openbao-0
+  - openbao/audit-openbao-0
+  - openbao/openbao-snapshots
 # The app-level proof (tag restore_check): this Deployment is Ready with this claim mounted, the
 # claim's volume is the restored folder <path>/<namespace>/<claim>, and the folder belongs to the
 # Deployment's runAsUser.
@@ -129,4 +158,4 @@ k8s_backup_restore_check_identity: true
 k8s_backup_restore_check_identity_namespace: restore-check-identity
 k8s_backup_restore_identity_dump: /var/lib/central-hub-backup/db-dumps/identity_sso-postgres-0.sql
 k8s_backup_restore_check_postgres_image: docker.io/library/postgres:18.6
-k8s_backup_restore_check_keycloak_image: quay.io/keycloak/keycloak:26.8.1
+k8s_backup_restore_check_keycloak_image: quay.io/keycloak/keycloak:26.8.2

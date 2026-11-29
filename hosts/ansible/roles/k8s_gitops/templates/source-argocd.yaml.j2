@@ -21,6 +21,10 @@ spec:
       parameters:
         - name: zone
           value: "{{ k8s_gitops_source_zone }}"
+{% if k8s_gitops_source_target_revision | default('') | length > 0 %}
+        - name: targetRevision
+          value: "{{ k8s_gitops_source_target_revision }}"
+{% endif %}
 {% if k8s_gitops_source_gateway_address | default('') | length > 0 %}
         - name: gatewayAddress
           value: "{{ k8s_gitops_source_gateway_address }}"
@@ -42,14 +46,54 @@ spec:
         - name: openbaoBoxCidr
           value: "{{ k8s_gitops_source_openbao_box_cidr }}"
 {% endif %}
+{% if k8s_gitops_source_openbao_store_host | default('') | length > 0 %}
+        - name: openbaoStoreHost
+          value: "{{ k8s_gitops_source_openbao_store_host }}"
+{% endif %}
+{% if k8s_gitops_source_openbao_admin_address | default('') | length > 0 %}
+        - name: openbaoAdminAddress
+          value: "{{ k8s_gitops_source_openbao_admin_address }}"
+{% endif %}
+{% if k8s_gitops_source_openbao_route | bool %}
+        - name: openbaoRoute
+          value: "true"
+{% endif %}
 {% if k8s_gitops_source_openbao_measure | bool %}
         - name: openbaoMeasure
           value: "true"
 {% endif %}
 {% endif %}
+{% if k8s_gitops_source_notebook_runner | bool %}
+        - name: notebookRunner
+          value: "true"
+{% endif %}
 {% if k8s_gitops_source_share_target | default('') | length > 0 %}
         - name: shareTarget
           value: "{{ k8s_gitops_source_share_target }}"
+{% endif %}
+{% if k8s_gitops_source_app_secrets_store | default('') | length > 0 %}
+        - name: appSecretsStore
+          value: "{{ k8s_gitops_source_app_secrets_store }}"
+{% endif %}
+{% if not (k8s_gitops_source_lab_ca_issuer | bool) %}
+        - name: labCaIssuer
+          value: "false"
+{% endif %}
+{% if not (k8s_gitops_source_login_probe | bool) %}
+        - name: loginProbe
+          value: "false"
+{% endif %}
+{% if k8s_gitops_source_panel_check_suspended | bool %}
+        - name: panelCheckSuspended
+          value: "true"
+{% endif %}
+{% if not (k8s_gitops_source_jellyfin_setup | bool) %}
+        - name: jellyfinSetup
+          value: "false"
+{% endif %}
+{% if not (k8s_gitops_source_hub_feed | bool) %}
+        - name: hubFeed
+          value: "false"
 {% endif %}
 {% if k8s_gitops_source_local_path_stable_folders | bool %}
         - name: localPathStableFolders

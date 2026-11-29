@@ -18,7 +18,7 @@ storage:
   cacheLimit: 8Gi
 
 resources:
-  requests: {cpu: 250m, memory: 512Mi}
+  requests: {cpu: 100m, memory: 512Mi}
   limits: {memory: 2Gi}
 
 # The shared Gateway (role k8s_gateway) and the name under it: <name>.apps.c1.prod.<zone>.
@@ -44,6 +44,11 @@ metrics:
 # First-run setup (templates/setup-*.yaml). The admin password is made once by External Secrets'
 # Password generator and kept in the Secret <name>-admin (keys: username, password); nothing
 # prints it. The setup CronJob runs every 10 minutes and changes nothing once the wizard is done.
+# Where the admin password comes from (plan step 8a): `openbao` reads c1/jellyfin-admin (key password) through store openbao, else the
+# in-cluster generator makes it once. The root chart sets it from appSecretsStore.
+adminSecret:
+  store: c1
+
 setup:
   # How often the setup CronJob runs (see templates/setup-job.yaml for why it is not a hook).
   schedule: "*/10 * * * *"
@@ -68,8 +73,12 @@ setup:
 sso:
   enabled: true
   provider: keycloak
-  # Keycloak's name under the Gateway: <host>.<gateway.hostSuffix>.<zone>, realm lab.
+  # Keycloak's issuer, which the plugin compares with the issuer in Keycloak's discovery document and refuses when they
+  # differ ("Issuer name does not match authority"). Keycloak's hostname is <host>.<zone> with short names on (role
+  # k8s_identity: k8s_identity_short_names, default true; vars/main.yml k8s_identity_host) and
+  # <host>.<gateway.hostSuffix>.<zone> with them off, so this must match that setting.
   issuerHost: sso
+  shortNames: true
   realm: lab
   clientId: jellyfin
   secretName: jellyfin-sso

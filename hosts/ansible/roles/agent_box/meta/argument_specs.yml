@@ -13,6 +13,19 @@ argument_specs:
           VM under this name too, so the VM's name in OpenTofu must match it.
       agent_box_user: {type: str, default: claude, description: The user that runs Claude Code sessions.}
       agent_box_keys_user: {type: str, default: keys, description: The user that owns the lab keys.}
+      agent_box_devaddr_group:
+        type: str
+        default: devaddr
+        description: "The group through which the keys user hands dev's worker address to the host and firewall jobs."
+      agent_box_hostkey_dir:
+        type: path
+        default: /var/lib/agent-box-hostkey
+        description: "The folder where the host job publishes the Proxmox host's public host key (hostops:devaddr, 2750)."
+      agent_box_guard_applied_dir:
+        type: path
+        default: /var/lib/agent-box-guard-applied
+        description: "Where the firewall job says its last apply held the dev worker's rule (guardops:devaddr, 2750)."
+      agent_box_handoff_dir: {type: path, default: /var/lib/agent-box-handoff, description: "The folder of that one handoff file (keys:devaddr, 0750)."}
       agent_box_runner_user:
         type: str
         default: ""
@@ -43,6 +56,16 @@ argument_specs:
             type: str
             required: false
             description: "The user the wrapper's sudo line runs it as, instead of the keys user (the proxmox-host job's own user)."
+          callers:
+            type: list
+            elements: dict
+            required: false
+            description: >-
+              Other users (another wrapper's own user) that may run this wrapper as its run_as user, each with its own
+              arguments only. D-0063 uses it so the firewall's wrapper can arm and confirm the host's guard.
+            options:
+              user: {type: str, required: true, description: The calling user.}
+              args: {type: list, elements: str, required: true, description: The only first arguments sudo allows that user.}
       agent_box_tofu_version: {type: str, description: OpenTofu version for the wrappers.}
       agent_box_tofu_sha256: {type: str, description: SHA-256 of the linux_amd64 zip of that version.}
       agent_box_kubectl_version: {type: str, description: "kubectl version for the c1-read wrapper, the one c1 runs."}
@@ -68,6 +91,10 @@ argument_specs:
           Private. host (OPNsense's name or address) and keep (copies kept, 3 to 60, default 14) for the daily
           configuration backup on the box. Empty does nothing.
       agent_box_opnsense_backup_daily: {type: str, default: "*-*-* 14:30:00 UTC", description: "systemd OnCalendar for the daily OPNsense backup."}
+      agent_box_opnsense_cert_check_daily:
+        type: str
+        default: "*-*-* 16:00:00 UTC"
+        description: "systemd OnCalendar for the daily check of the certificate the firewall serves."
       agent_box_opnsense_offbox:
         type: dict
         default: {}
@@ -105,6 +132,10 @@ argument_specs:
         type: str
         default: "1:1.1.5-6.el10_2"
         description: The nftables package version (epoch:version-release) installed only if the package is missing.
+      agent_box_browser_cdp_port:
+        type: int
+        default: 9222
+        description: agent-browser's DevTools port on 127.0.0.1. A packet filter lets only agent_box_user's sockets connect to it.
       agent_box_nft_bin:
         type: path
         default: /usr/sbin/nft
@@ -147,7 +178,7 @@ argument_specs:
       agent_box_self_apply_skip_tags:
         type: list
         elements: str
-        default: [ca, prod_files, opnsense_offbox, lifeline, verify]
+        default: [ca, prod_files, opnsense_offbox, lifeline, verify, proxmox_host_inventory, guard_files]
         description: The tags a self-apply skips.
       agent_box_self_apply_commit:
         type: str
@@ -172,6 +203,18 @@ argument_specs:
           With agent_box_self_apply, a root systemd timer that runs `box-apply apply` every
           agent_box_self_apply_interval, so merged work reaches the box with no session running it.
       agent_box_self_apply_interval: {type: str, default: 10min, description: "systemd OnUnitActiveSec between box-apply runs."}
+      agent_box_copy_guard_files:
+        type: bool
+        default: false
+        description: >-
+          Copy the controller's guard files (the firewall's API key, the tailnet policy's OAuth client, the private
+          inventory and the lab root) to the guard user's folder in this run (the guard_files tasks, D-0063).
+      agent_box_guard_files:
+        type: list
+        elements: dict
+        description: >-
+          The controller files the guard_files tasks copy to the guard user's folder: from (clone or config), path,
+          dest. Names only are ever printed.
       agent_box_prod_files:
         type: list
         elements: dict
@@ -210,6 +253,61 @@ argument_specs:
           the VM (name, vm_id, address, cores, memory_mb, disk_gb), where it goes (proxmox_node_name, vnet,
           template_vm_id), rdp_source (the tailnet connector's address, where RDP arrives from) and optionally admin_user. No key and no
           password goes in it. Empty skips the file.
+      agent_box_checkpoint_note:
+        type: dict
+        default: {repo: agent-notebook, number: 729}
+        description: >-
+          The one pull request the checkpoint-note wrapper comments on, written to <work_dir>/checkpoint-note.json:
+          repo, one the App is installed on, and number. No other wrapper names the file. The wrapper
+          takes no pull request as an argument. Empty skips the file, and the wrapper refuses.
+      agent_box_checkpoint_scan:
+        type: bool
+        default: true
+        description: >-
+          Install and start checkpoint-scan.timer, which runs `checkpoint-scan.sh run` as the keys user. It reads only and
+          posts through checkpoint-note on a new finding. False stops and disables the timer.
+      agent_box_checkpoint_scan_on_calendar: {type: str, default: "*-*-* *:07:00 UTC", description: "systemd OnCalendar for the checkpoint scan."}
+      agent_box_pickup_scan:
+        type: bool
+        default: true
+        description: >-
+          Install and start pickup-scan.timer, which runs `pickup-scan.sh <agent_box_pickup_mode>` as the keys user every
+          10 minutes. It reads only. False stops and disables the timer.
+      agent_box_pickup_mode:
+        type: str
+        default: dry-run
+        choices: [dry-run, run]
+        description: >-
+          dry-run prints what the scan would post and posts nothing; run posts a fixed comment for each newly ready
+          task on its project's standing pull request.
+      agent_box_pickup_scan_on_calendar: {type: str, default: "*-*-* *:00/2:00 UTC", description: "systemd OnCalendar for the pickup scan."}
+      agent_box_pickup_watch:
+        type: bool
+        default: true
+        description: >-
+          Switch off (false) or on (true) the pickup scan's read-only watch step (findings only: a green clean pull request left open,
+          red checks, a claim with no pull request on its task note).
+      agent_box_pickup_projects:
+        type: dict
+        default: {agent-notebook: {repo: agent-notebook}}
+        description: >-
+          The projects the pickup scan lists, written to <work_dir>/pickup.json: project name to repo (one the App is
+          installed on) and number (the project's standing draft pull request, which pickup-note comments on; left out
+          until that pull request exists), and cap (how many tasks the project may have in flight at once, a whole number from
+          1 to 5; 1 when left out). Empty skips the file, and the scan reports that as a finding.
+      agent_box_hub_fire_mode:
+        type: str
+        default: "off"
+        choices: ["off", dry-run, "on"]
+        description: >-
+          The hub dispatcher's wake (files/hub-fire.py), called by the pickup scan: off does nothing, dry-run prints what
+          it would fire, on starts each listed project's worker task through its API trigger, once per ring.
+      agent_box_hub_fire_projects:
+        type: dict
+        default: {}
+        description: >-
+          Project name to {trigger: trig_..., text: false}, written with the mode to <work_dir>/hub-fire.json. The token
+          is not here: it is /etc/agent-keys/hub-fire/<project>.token, made only after the owner's card.
       agent_box_opnsense_test:
         type: dict
         default: {}
@@ -222,6 +320,25 @@ argument_specs:
         type: int
         default: 300000
         description: The keys user's first subordinate UID and GID (65536 of each), for the proof's rootless Keycloak.
+      agent_box_lab_test_default:
+        type: dict
+        description: >-
+          The lab-test wrapper's made-up settings (name in the STD-0001 form, a .invalid domain, one dev address, cores,
+          memory_mb, disk_gb). The node name is not in it; the wrapper reads the node from the Proxmox API at run time.
+      agent_box_lab_test:
+        type: dict
+        default: {}
+        description: >-
+          The inventory's lab-test settings, merged key by key over agent_box_lab_test_default and written with it to
+          <work_dir>/lab-test.json (0600, the keys user's): name, domain, address, cores, memory_mb, disk_gb and,
+          optionally, proxmox_node_name. No key or password goes in it.
+      agent_box_lab_test_enabled:
+        type: bool
+        default: true
+        description: false skips the wrapper's assistant, helper and settings file.
+      agent_box_pve_assistant_version: {type: str, description: "proxmox-auto-install-assistant version for the lab-test wrapper."}
+      agent_box_pve_assistant_base: {type: str, description: "The package pool folder the assistant's .deb is downloaded from."}
+      agent_box_pve_assistant_sha256: {type: str, description: "SHA-256 of that version's .deb, from pve-no-subscription's Packages index."}
       agent_box_vps_host:
         type: dict
         default: {}
@@ -240,8 +357,13 @@ argument_specs:
           and reseed keep SOPS copies and turns on the weekly compare; it is set only by the owner's access-right tap
           (D-0058 rule 9). Anything but true is false. box_cidr: the box's own address as a /32, which the dev
           rebuild passes to stage openbao-handover (k8s_gitops_source_openbao_box_cidr); empty until the box's path
-          to the store is set. On dev every call goes to dev's Gateway by the dev inventory's
-          k8s_gitops_source_gateway_address. No key goes in it; the wrapper makes the keys in the keys folder.
+          to the store is set. admin_address: the store's admin address, one address of dev's load-balancer pool,
+          which needs box_cidr; the dev rebuild passes it on (k8s_gitops_source_openbao_admin_address) and every
+          call goes there (D-0062). Without it, every dev call goes to dev's Gateway by the dev inventory's
+          k8s_gitops_source_gateway_address. offbox: true installs the dev store's hourly off-box snapshot send
+          (pick 237) when agent_box_opnsense_offbox is set too; it is set only by the owner's tap, since the send's
+          daily prune is a delete (D-0042 rule 6). Anything but true is false, and a left send timer is turned off.
+          No key goes in it; the wrapper makes the keys in the keys folder.
           Empty skips the file.
       agent_box_secrets_store_prod:
         type: dict
@@ -250,15 +372,18 @@ argument_specs:
           The same settings for the store inside prod's c1, written to <work_dir>/secrets-store-prod.json for the
           secrets-store-prod wrapper. address must equal k8s_gitops_source_openbao_store_host in the prod inventory the
           openbao-prod wrapper builds (agent_box_openbao_prod.store_host); snapshot_box and sops_copies as for the dev settings, each set only by its own
-          tap. It makes no recovery shares (D-0038 rule 5: prod gets none). Empty skips the file.
+          tap. It makes no recovery shares (D-0038 rule 5: prod gets none). owner_login: optional overrides (issuer,
+          host, username, test_username, keycloak_name, realm) for `secrets-store-prod owner-login`, whose values come from
+          the prod inventory otherwise (the runbook says which). Empty skips the file.
       agent_box_openbao_prod:
         type: dict
         default: {}
         description: >-
           Private settings for the openbao-prod wrapper, written to <work_dir>/openbao-prod.json (0600, the keys user's):
           seal_node (the prod k8s_nodes host for the seal key, its Kubernetes node name), store_host (the store's name as the
-          box reaches it) and box_cidr (the box's address as a /32; empty until the box's path to the store is set). No key
-          goes in it. Empty skips the file.
+          box reaches it), box_cidr (the box's address as a /32; empty until the box's path to the store is set) and
+          admin_address (the store's admin address, one address of prod's load-balancer pool, which needs box_cidr;
+          secrets-store-prod then calls it, D-0062). No key goes in it. Empty skips the file.
       agent_box_secrets_store_compare_on_calendar:
         type: str
         default: "Mon *-*-* 05:00:00"

@@ -14,15 +14,16 @@ tlsSecret: apps-tls
 # Short aliases <app>.<zone> (STD-0001 rule 5): listeners http-short and https-short for *.<zone>,
 # and each route below also answers on <key>.<zone>. Same as k8s_gateway_short_names.
 shortNames: true
-# The dev-only measurement (MEASURE-1, root value openbaoMeasure): true lets ListenerSets in namespace
-# openbao attach to this Gateway (spec.allowedListeners), for the measurement's passthrough listener.
-openbaoMeasure: false
 
 # One HTTPRoute (https) plus a redirect route (http) per entry: <key>.apps.c1.prod.<zone>, and
 # <key>.<zone> with shortNames on, to the Service. Same shape as role k8s_app_route.
 routes:
   grafana: {namespace: monitoring, service: kube-prometheus-stack-grafana, port: 80}
   ntfy: {namespace: alerts, service: ntfy, port: 80}
+  # The Central Hub app is called hub: hub.<zone> and hub.apps.c1.prod.<zone> (the owner's name for it, 2026-11-21).
+  hub: {namespace: central-hub-app, service: central-hub-app, port: 3000}
+  # hill90-app's UI (the owner's older agent platform, brought to c1 on 2026-11-28): hill90.apps.c1.prod.<zone>.
+  hill90: {namespace: hill90-app, service: hill90-app-ui, port: 3000}
 
 # The name check (templates/name-check.yaml): every half hour, at :15 and :45, a pod in this namespace
 # opens https://<app>.<zone>/ and https://<app>.apps.c1.prod.<zone>/ through this Gateway, checks
@@ -33,5 +34,5 @@ nameCheck:
   enabled: true
   schedule: "15,45 * * * *"
   # The apps on the shared Gateway, by route key, whether this chart or the app's own chart makes the route.
-  apps: [grafana, argocd, sso, jellyfin, ntfy]
+  apps: [grafana, argocd, sso, jellyfin, ntfy, homeassistant]
   image: docker.io/curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777

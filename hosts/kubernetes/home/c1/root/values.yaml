@@ -30,15 +30,63 @@ openbaoBoxCidr: ""
 # k8s_gitops_cluster_labels.env with the switch on. Empty keeps apps/openbao-store's own value (dev).
 openbaoMarkEnv: ""
 # The dev-only measurement of the agent box's source address through the Gateway (ADDENDUM-1 v3 step 1,
-# MEASURE-1). true makes the openbao-measure app's routes, turns on OpenBao's audit of two request
-# headers at its first start, adds the passthrough host to the store's certificate and lets namespace
-# openbao attach a ListenerSet to Gateway apps. Only hosts/rebuild-k8s.sh sets it, on dev with the
+# MEASURE-1). true makes the openbao-measure app's routes and turns on OpenBao's audit of two request
+# headers at its first start. Only hosts/rebuild-k8s.sh sets it, on dev with the
 # in-cluster store (k8s_gitops_source_openbao_measure); c1 keeps false and renders as before.
 openbaoMeasure: false
+# Names for the store's web UI and API on Gateway apps: openbao.<zone> and vault.<zone> (apps/openbao-store,
+# templates/route.yaml). Ansible sets it from k8s_gitops_source_openbao_route; false renders as before.
+openbaoRoute: false
+# The store's name as the agent box reaches it, private, set by Ansible (k8s_gitops_source_openbao_store_host)
+# with the in-cluster store on. Set: the store's certificate carries it (apps/openbao-store, tls.yaml), and the
+# box reaches the store by it on the admin address (openbaoAdminAddress).
+openbaoStoreHost: ""
+# The store's admin address, private, set by Ansible (k8s_gitops_source_openbao_admin_address) with the
+# in-cluster store on: one address of the load-balancer pool, on which OpenBao sees the agent box's own
+# address, so the admin AppRole's /32 binding passes (apps/openbao-store, admin-path.yaml). It needs
+# openbaoSealNode and openbaoBoxCidr. Set it only after role k8s_control_plane's general L2 policy leaves
+# out Services labelled central-hub/l2-policy, or that policy announces it from every node too.
+openbaoAdminAddress: ""
+
+# Whether the cluster has ClusterIssuer lab-ca, the lab CA that signs Keycloak's certificate (role k8s_certs,
+# lab_ca.yml). true, as on c1: jellyfin gets the CA's public root from a Certificate on lab-ca
+# (apps/jellyfin, templates/lab-ca.yaml). Ansible sets it to false only for a cluster without it
+# (k8s_gitops_source_lab_ca_issuer): dev, which runs no `certs` stage and whose own CA, dev-ca, is made only
+# after its `checks` stage, so that Certificate would wait for ever and hold the `apps` stage.
+labCaIssuer: true
+# Whether the cluster runs the sign-in checks (app login-probe). true, as on c1. Ansible sets it to false only
+# for a cluster whose names are not its own (k8s_gitops_source_login_probe): dev, whose lab names resolve to
+# prod's Gateway, so its probe would call prod's names from dev (apps/login-probe/values.yaml, hostSuffix).
+loginProbe: true
+# Whether Jellyfin's setup CronJob (and the admin Secret it signs in with) is made. true, as on c1. Ansible sets it
+# to false only for a cluster that restores prod's volumes before the apps start (k8s_gitops_source_jellyfin_setup):
+# dev, and prod's own rebuild (it restores its backup). The restored Jellyfin config already holds prod's admin user and password, which the setup Job's own
+# Secret, made fresh in that cluster, can't match, so every run signed in with a 401 and failed `checks`.
+jellyfinSetup: true
+# Whether the Central Hub app gets its feed (the notebook sync and the two ExternalSecrets that read kv c1/hub-feed). true, as on c1.
+# Ansible sets it to false only for dev (k8s_gitops_source_hub_feed): only prod's agent-box timer writes c1/hub-feed, so on dev the
+# ExternalSecrets would never become Ready, Argo CD would show central-hub-app Degraded and the `apps` stage's wait would fail.
+hubFeed: true
+# Whether monitoring-extras' panel-check CronJob is suspended. false, as on c1. Ansible sets it to true only for dev
+# (k8s_gitops_source_panel_check_suspended): there a tick inside the run failed the Job and `checks`, because seven panels
+# printed no data. Keycloak's has none before the `identity-keycloak` stage (after `apps`); the five OpenBao ones and
+# Jellyfin's request rate had none for a cause not measured.
+panelCheckSuspended: false
+
+# The agent notebook's CI runner as a pod (app notebook-runner). Ansible sets it to true on prod only
+# (k8s_gitops_source_notebook_runner, from the prod wrappers), so a dev cluster never registers a second
+# runner under the same name. false renders nothing.
+notebookRunner: false
 
 # The shared node the share pod forwards to, <address>:<port>. Private; set by Ansible
 # (k8s_gitops_source_share_target). Empty, as now: the share-pod app renders nothing.
 shareTarget: ""
+# Where the apps' ExternalSecrets read their values (D-0058 rules 5 and 8; plan step 8a). Empty or `c1`,
+# as now: Secret <name> in namespace secret-source, through store `c1`. `openbao`: key `c1/<name>` in
+# OpenBao, through store `openbao`, so it needs openbaoInCluster. Ansible sets it from
+# k8s_gitops_source_app_secrets_store, and only once every value is in OpenBao and in its SOPS copy
+# (docs/runbooks/set-up-the-secrets-store.md, "The apps' secrets"). The apps alerts, monitoring-extras and share-pod.
+appSecretsStore: ""
 
 # Where the children read their values: this repository, anonymous HTTPS, no credential (D-0023).
 repoURL: https://github.com/jonhill90/central-hub
@@ -96,11 +144,15 @@ c1Project:
 #                private, so a URL that holds it can't sit in a values file)
 #   switchParameters  value path -> name of a true/false root value; the parameter "true" is passed
 #                only when that root value is true, so a cluster that leaves it false renders as before
+#   switchOffParameters  value path -> name of a true/false root value; the parameter "false" is passed
+#                only when that root value is false, so a cluster that leaves it true renders as before
 #   valueFiles   the values files in appsPath/<name>/, in order (default: values.yaml)
 #   syncOptions  Argo CD sync options, for example ServerSideApply=true for charts with large CRDs
 #   ignoreDifferences  fields Argo CD leaves alone, for example a password the chart makes at random
 #   rootParameters  value path -> name of a root value; passed as a Helm parameter when that root
 #                value is set (private values such as an address or a node name)
+#   openbaoParameters  value path -> text; passed as a Helm parameter only when appSecretsStore is openbao
+#                (plan step 8a), so a cluster that keeps its apps' secrets in store c1 renders as before
 #   enabledBy    name of a true/false root value: the app's Application is made only when it is true
 #                (dev first, D-0058); without it the app is made on every cluster
 #   clusterResources  cluster-scoped kinds only this app makes, added to the project's whitelist
@@ -137,7 +189,72 @@ apps:
     needsZone: true
     zoneParameters:
       gateway.https: "{gatewayHttps}"
+    # No ClusterIssuer lab-ca (dev): read the lab root from its optional Secret instead, which is not there,
+    # so Jellyfin's SSO setup skips (apps/jellyfin, files/setup.sh).
+    # No setup CronJob on a cluster that restores prod's Jellyfin config (dev, jellyfinSetup false): the config
+    # already has prod's admin password, which the fresh admin Secret there can't match.
+    rootParameters:
+      adminSecret.store: appSecretsStore
+    switchOffParameters:
+      sso.labRoot.certificate: labCaIssuer
+      setup.enabled: jellyfinSetup
     autoSync: true    # on 2026-11-10: its diff on c1 at 03:08 UTC was Argo CD's tracking only
+    prune: false
+  # Mealie, the recipe manager (owner ask 38): one pod with SQLite on a volume, signing in through Keycloak's client
+  # `mealie` (apps/mealie). Like Jellyfin, it reads the lab CA's public root from a Certificate on lab-ca, so a
+  # cluster with no ClusterIssuer lab-ca (dev) skips that Certificate and Mealie starts with its own login only.
+  mealie:
+    namespace: mealie
+    local: true
+    needsZone: true
+    zoneParameters:
+      gateway.https: "{gatewayHttps}"
+    rootParameters:
+      adminSecret.store: appSecretsStore
+    switchOffParameters:
+      sso.labRoot.certificate: labCaIssuer
+    autoSync: true
+    prune: false
+  # Headlamp, a read-only view of c1 (research RB-0235, route 1): oauth2-proxy signs people in through Keycloak's client
+  # `headlamp` (apps/headlamp, docs/runbooks/use-headlamp-to-view-c1.md). Like Mealie, it reads the lab CA's public root from
+  # a Certificate on lab-ca, so a cluster with no ClusterIssuer lab-ca (dev) skips that Certificate.
+  headlamp:
+    namespace: headlamp
+    local: true
+    needsZone: true
+    zoneParameters:
+      gateway.https: "{gatewayHttps}"
+    switchOffParameters:
+      sso.labRoot.certificate: labCaIssuer
+    autoSync: true
+    prune: false
+  # Home Assistant (container install), signed in through Keycloak's realm lab by the hass-oidc-auth component
+  # (docs/runbooks/run-home-assistant-on-c1.md). Its volume is a kept claim, so a sync never deletes the data.
+  home-assistant:
+    namespace: home
+    local: true
+    needsZone: true
+    # No ClusterIssuer lab-ca (dev): skip the small Certificate that delivers the lab root; sign-in then waits for it.
+    switchOffParameters:
+      sso.labRoot.certificate: labCaIssuer
+    autoSync: true
+    prune: false
+  # The Central Hub web app (spec 2026-11-central-hub-app-on-c1): built at pod start from a pinned commit of
+  # its own public repository. Its route is in the gateway app (routes: hub).
+  central-hub-app:
+    namespace: central-hub-app
+    local: true
+    # No feed on a cluster the box's timer does not write for (dev, hubFeed false): its ExternalSecrets would never be Ready.
+    switchOffParameters:
+      feed.enabled: hubFeed
+    autoSync: true
+    prune: false
+  # hill90-app (spec 2026-11-hill90-app-on-c1): the UI, the API and their own Postgres, built at pod start from a pinned
+  # commit of its public repository. Its route is in the gateway app (routes: hill90).
+  hill90-app:
+    namespace: hill90-app
+    local: true
+    autoSync: true
     prune: false
   # Logs (spec step 3): two releases in namespace logging, as k8s_observability installed them.
   loki:
@@ -171,6 +288,13 @@ apps:
       version: 92.3.1   # Prometheus Operator v0.94.1, 2026-10-13; same as k8s_observability today
       digest: sha256:bb8dae4452aefa2e1fcfd23af35c0b3f8aa070e339aa7efec32848efb6886a24
     valueFiles: [values.yaml, values-sso.yaml]
+    # Plan step 8a: with the store openbao Grafana reads its admin account from Secret grafana-admin (ExternalSecret in
+    # monitoring-extras, from c1/grafana-admin, the account `openbao-prod adopt` copied from the running Grafana's Secret)
+    # instead of the chart's own Secret, which the chart renders with a new random password at every render.
+    openbaoParameters:
+      grafana.admin.existingSecret: grafana-admin
+      grafana.admin.userKey: username
+      grafana.admin.passwordKey: password
     zoneParameters:
       # Short aliases (STD-0001 rules 5 and 7), as k8s_observability_short_names.
       grafana.grafana\.ini.server.root_url: "https://grafana.{zone}/"
@@ -232,6 +356,7 @@ apps:
   login-probe:
     namespace: login-probe
     local: true
+    enabledBy: loginProbe
     needsZone: true
     autoSync: true
     prune: false
@@ -243,6 +368,16 @@ apps:
     local: true
     rootParameters:
       target: shareTarget
+      authKey.store: appSecretsStore
+    autoSync: true
+    prune: false
+  # The agent notebook's CI runner (label `notebook`), one locked-down pod in place of VM 300, which stays
+  # as the fallback until the pod has run the notebook's checks green on three PRs
+  # (docs/runbooks/run-the-notebook-runner-on-c1.md). Prod only.
+  notebook-runner:
+    namespace: notebook-runner
+    local: true
+    enabledBy: notebookRunner
     autoSync: true
     prune: false
   # Certificates (spec step 6): cert-manager itself. The issuers and the Gateway's certificate stay
@@ -269,12 +404,12 @@ apps:
     zoneParameters:
       address: "{gatewayAddress}"
       https: "{gatewayHttps}"
-    # Lets namespace openbao attach the measurement's ListenerSet, only with openbaoMeasure.
-    switchParameters:
-      openbaoMeasure: openbaoMeasure
     wave: -1
     autoSync: true
-    prune: false
+    # Prunes: its objects are the Gateway's routes and listeners, so a route that leaves git must leave the cluster. With prune
+    # false, #856 (route key central-hub-app became hub, 2026-11-22 03:17 UTC) left the old HTTPRoute behind and the app OutOfSync,
+    # which failed dev's `apps` stage while a run was going and would fail prod's `checks`. Its cycles have run clean since 2026-11-10.
+    prune: true
   # c1's own alert rules, the Argo CD scrape and the lab dashboard (needs the CRDs from
   # kube-prometheus-stack, so it waits for it).
   monitoring-extras:
@@ -283,6 +418,11 @@ apps:
     # The OpenBao alerts only where the store is in the cluster (D-0058).
     switchParameters:
       openbao.inCluster: openbaoInCluster
+      panelCheck.suspend: panelCheckSuspended
+    rootParameters:
+      ntfy.store: appSecretsStore
+      heartbeat.store: appSecretsStore
+      grafanaAdmin.store: appSecretsStore
     wave: 1
     autoSync: true
     prune: true
@@ -291,6 +431,8 @@ apps:
     namespace: alerts
     local: true
     needsZone: true
+    rootParameters:
+      auth.store: appSecretsStore
     autoSync: true
     prune: true
   # The secrets store inside the cluster (D-0058), only where openbaoInCluster is true (dev first).
@@ -301,16 +443,20 @@ apps:
     namespace: openbao
     local: true
     enabledBy: openbaoInCluster
+    needsZone: true
+    switchParameters:
+      route: openbaoRoute
     rootParameters:
       sealNode: openbaoSealNode
       markEnv: openbaoMarkEnv
-    switchParameters:
-      measure: openbaoMeasure
-    # The passthrough host on the store's certificate, only with measure (templates/tls.yaml).
-    needsZone: true
-    # The seal key's local volume (D-0058 rule 3); no other app makes a PersistentVolume.
+      boxHost: openbaoStoreHost
+      adminAddress: openbaoAdminAddress
+      boxCidr: openbaoBoxCidr
+    # The seal key's local volume (D-0058 rule 3); no other app makes a PersistentVolume. The admin
+    # path's L2 announcement policy (admin-path.yaml), only with openbaoAdminAddress.
     clusterResources:
       - {group: "", kind: PersistentVolume}
+      - {group: cilium.io, kind: CiliumL2AnnouncementPolicy}
     # After cert-manager (-2): its Issuers and Certificates need cert-manager's CRDs.
     wave: -1
     autoSync: true

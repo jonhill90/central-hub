@@ -68,7 +68,7 @@ If a private file is lost, the runbook that makes it makes it again: a new token
 | `hosts/terraform/azure/backup/azure.tfvars` (git-ignored) | the Azure backup target's private names | copied from `azure.tfvars.example` | fill in again |
 | an SSH key pair for the c1 nodes | the key `hosts/terraform/home/k8s` puts on the nodes | `ssh-keygen` on the controller | make a new one before step 4 |
 
-Agent pick: this table is the first list of the private files in one place. Where a file has no fixed name in the code (the Proxmox token file), the name is left open. The agent box's copy of these files (`agent_box_prod_files` in the `agent_box` role, [Set up the agent box](set-up-the-agent-box.md#copy-the-controllers-private-files-to-the-box)) takes `hosts/.env`, the filled-in inventory, `identity.env`, each `home/*` run folder's `home.tfvars` and the DNS records file, `opnsense-api.txt`, `c1-secrets-encryption.key`, the DNS-01 token, `pve-root-ca.pem` and the state files. It leaves out the Proxmox token file, the Cloudflare bootstrap token, the nodes' SSH key pair and the Azure backup's `azure.tfvars`; `lab-ca/` and `c1-backup.env` reach the box through the keys wrapper instead.
+Agent pick: this table is the first list of the private files in one place. Where a file has no fixed name in the code (the Proxmox token file), the name is left open. The agent box's copy of these files (`agent_box_prod_files` in the `agent_box` role, [Set up the agent box](set-up-the-agent-box.md#copy-the-controllers-private-files-to-the-box)) takes `hosts/.env`, the filled-in inventory, `identity.env`, each `home/*` run folder's `home.tfvars` and the DNS records file, `opnsense-api.txt`, `c1-secrets-encryption.key`, the DNS-01 token, `pve-root-ca.pem`, three files of `lab-ca/` (the public `root.crt`, c1's `c1-intermediate-chain.crt` and its `c1-intermediate.key`, the files `rebuild-prod` points the prod inventory at) and the state files. It leaves out the Proxmox token file, the Cloudflare bootstrap token, the nodes' SSH key pair, the Azure backup's `azure.tfvars`, and the lab root's `root.key` and `lab-ca.env`, which only sign the next intermediate. `c1-backup.env` reaches the box through the keys wrapper instead.
 
 ### Open PRs this runbook already counts on
 
@@ -109,7 +109,7 @@ expect: that runbook's step 6 `expect:` line.
 
 Trust the host's CA on the controller.
 why: OpenTofu's Proxmox provider has no CA setting, so the Mac's System keychain must trust the host's CA ([hosts/ansible/README.md, Proxmox CA on the controller](../../hosts/ansible/README.md#proxmox-ca-on-the-controller)).
-runbook: none of its own; the README section above is the procedure (`playbooks/controller-trust.yml --tags trust --ask-become-pass`).
+runbook: [Trust the Proxmox host's CA on the controller](trust-the-proxmox-host-ca-on-the-controller.md) (`playbooks/controller-trust.yml --tags trust --ask-become-pass`); `draft`, not yet run as written.
 expect: a second run reports no change.
 
 ### OPNsense and the lab network
@@ -191,7 +191,7 @@ expect: each `dig` in that step answers with the right address.
 Install the add-ons and apps with Ansible: External Secrets, metrics and logs with Grafana, Keycloak with realm `lab`, Grafana's sign-in through it, and Jellyfin.
 why: this is how they are installed today, and Keycloak sits in the middle because Grafana's sign-in needs both; Argo CD takes the add-ons and apps over in step 15.
 runbook: [Install c1's add-ons and apps with Ansible](install-c1-add-ons-with-ansible.md), then [Seed namespace secret-source](seed-secret-source.md) only if its file has lines (nothing reads store `c1` today). Its Keycloak step becomes `set-up-lab-sign-in.md` (PR #69) once that merges; on `main` today the procedure is [hosts/ansible/README.md, Sign-in on c1](../../hosts/ansible/README.md#sign-in-on-c1).
-expect: Grafana's "Lab sign-in" button signs the owner in, and Jellyfin answers at its name.
+expect: Grafana's "Hub sign-in" button signs the owner in, and Jellyfin answers at its name.
 
 #### Step 13
 

@@ -5,8 +5,9 @@
 #   1. No store: the in-cluster store off, or no dev VM in the rebuild's state (no state file, or no VM in it):
 #      "skipped: no store", exit 0, nothing made.
 #   2. Dev up with the store on, but a store whose sys/health is not 200 (sealed, or no answer) fails, before any snapshot or send.
-#      The health call goes to dev's Gateway (--resolve <store>:443:<the dev inventory's gateway address>), and a dev
-#      inventory with no single IPv4 gateway address fails before any call.
+#      The health call goes to the store's admin address (--resolve <store>:443:<the admin address in the rebuild's copy
+#      of the dev inventory>), and a copy with no single IPv4 admin address fails before any call; a gateway address is
+#      never used.
 #   3. A normal hourly run makes its own repository, sends the snapshot and its .cluster file, reads back, and
 #      forgets without pruning.
 #   4. The first run from the prune hour prunes, once a day; the next run that day does not.
@@ -19,6 +20,7 @@
 #   9. A corrupted read-back fails the run.
 #  10. No password shows in the output.
 #  11. While the wrapper's rebuild hold exists, the run skips with no snapshot; a hold over 24 hours old fails it.
+#  12. The role installs the send only when agent_box_secrets_store.offbox is true, and turns a left timer off otherwise.
 # restic comes from its GitHub release, checked against the SHA-256 the role installs.
 # Usage: .github/hosts-check/tests/test_secrets_store_offbox.sh   (needs curl, python3 with PyYAML, bunzip2)
 set -euo pipefail
@@ -70,9 +72,9 @@ RESTIC_REPOSITORY=$t/repo-opnsense
 RESTIC_PASSWORD_FILE=$t/keys/opnsense-offbox/restic.txt
 EOF
 echo '{"address": "store.invalid"}' > "$t/work/secrets-store.json"
-mkdir -p "$t/libexec/ansible-venv/bin" "$t/keys/rebuild-dev/inventory"
+mkdir -p "$t/libexec/ansible-venv/bin" "$t/work/rebuild-dev/inventory"
 ln -s "$(command -v python3)" "$t/libexec/ansible-venv/bin/python3"
-dev_inv() { printf '%s\n' "all:" "  vars:" "    k8s_gitops_source_gateway_address: ${1:-192.0.2.10}" > "$t/keys/rebuild-dev/inventory/hosts.yml"; }
+dev_inv() { printf '%s\n' "all:" "  vars:" "    k8s_gitops_source_gateway_address: 192.0.2.10" "    k8s_gitops_source_openbao_admin_address: ${1:-192.0.2.40}" > "$t/work/rebuild-dev/inventory/hosts.yml"; }
 dev_inv
 : > "$t/ca.crt"
 own() { # repository, keep hourly
@@ -87,12 +89,12 @@ EOF
 own
 vm_state() { echo '{"resources": [{"mode": "managed", "type": "proxmox_virtual_environment_vm", "name": "node", "instances": [{}]}]}' > "$t/work/state/dev-vms.tfstate"; }
 sed -e "s|^work=.*|work=$t/work|" -e "s|^settings=.*|settings=$t/keys/opnsense-offbox/settings.env|" \
-    -e "s|^libexec=.*|libexec=$t/libexec|" -e "s|^inventory=.*|inventory=$t/keys/rebuild-dev/inventory/hosts.yml|" \
+    -e "s|^libexec=.*|libexec=$t/libexec|" \
     -e "s|^cacert=.*|cacert=$t/ca.crt|" -e "s|^snapshots=.*|snapshots=$t/keys/dev/openbao-snapshots|" \
     -e "s|^wrapper=.*|wrapper=$t/wrapper|" -e "s|^restic=.*|restic=$t/bin/restic|" -e "s|^escrow=.*|escrow=$t/escrow|" \
     -e "s|^now=.*|now=\$(cat $t/now)|" -e "s|PATH=/usr/local/bin|PATH=$t/bin:/usr/local/bin|" \
     "$role/files/secrets-store-offbox.sh" > "$t/send.sh"
-grep -q "^escrow=$t/escrow" "$t/send.sh" && grep -q "^inventory=$t/keys/" "$t/send.sh" && grep -q "^libexec=$t/libexec" "$t/send.sh" && grep -q "^now=\$(cat $t/now)" "$t/send.sh" && grep -q "PATH=$t/bin:" "$t/send.sh" ||
+grep -q "^escrow=$t/escrow" "$t/send.sh" && grep -q "^work=$t/work" "$t/send.sh" && grep -q "^libexec=$t/libexec" "$t/send.sh" && grep -q "^now=\$(cat $t/now)" "$t/send.sh" && grep -q "PATH=$t/bin:" "$t/send.sh" ||
   { echo "FAIL: the test could not point the script at its folders"; exit 1; }
 
 fail=0
@@ -137,9 +139,9 @@ echo 200 > "$t/health"
 : > "$t/curl-args"; dev_inv gw.invalid; send; r2c=$rc o2c=$out a2c=$(cat "$t/curl-args")
 dev_inv
 if [[ $r2 -ne 0 && $o2 == *"answered 503"* && $r2b -ne 0 && $o2b == *"answered nothing"* && ! -e $t/repo-store ]] && ! called &&
-   [[ $a2 == *"--resolve store.invalid:443:192.0.2.10 "*"https://store.invalid/v1/sys/health"* &&
-      $r2c -ne 0 && $o2c == *"no single IPv4 k8s_gitops_source_gateway_address"* && -z $a2c ]]; then
-  ok "2. a store that is sealed or does not answer fails, before any snapshot or send; the call goes to dev's Gateway, and no gateway address fails first"
+   [[ $a2 == *"--resolve store.invalid:443:192.0.2.40 "*"https://store.invalid/v1/sys/health"* && $a2 != *192.0.2.10* &&
+      $r2c -ne 0 && $o2c == *"no single IPv4 k8s_gitops_source_openbao_admin_address"* && -z $a2c ]]; then
+  ok "2. a store that is sealed or does not answer fails, before any snapshot or send; the call goes to the admin address, and no admin address fails first"
 else bad "2. rc=$r2/$r2b/$r2c $o2 / $o2b / $o2c / $a2"; fi
 
 # 3
@@ -230,6 +232,22 @@ if [[ $r11 -eq 0 && $o11 == *"skipped: store rebuild in progress"* && $rc -ne 0 
   ok "11. a rebuild hold skips the run (exit 0) with no snapshot; a hold over 24 hours old fails it"
 else bad "11. rc=$r11/$rc $o11 / $out"; fi
 rm -f "$t/work/state/secrets-store.rebuilding"
+
+# 12: the role includes the send only when agent_box_secrets_store.offbox is true, and turns a left timer off otherwise
+if python3 - "$role/tasks/main.yml" <<'PY'
+import sys, yaml
+tasks = yaml.safe_load(open(sys.argv[1]))
+by = {t.get("name", ""): t for t in tasks}
+inc = by["Send the dev secrets store's snapshots off the box (only with its wrapper, the off-box copy and offbox set to true)"]
+w = inc["when"]
+assert "agent_box_secrets_store.offbox | default(false) is true" in w, w
+assert "agent_box_opnsense_offbox | length > 0" in w and "agent_box_secrets_store | length > 0" in w, w
+off = by["The snapshot send's timer off, while the send is not turned on"]
+assert off["ansible.builtin.systemd_service"]["enabled"] is False and off["ansible.builtin.systemd_service"]["state"] == "stopped"
+assert any(x.startswith("not (agent_box_secrets_store.offbox") for x in off["when"]), off["when"]
+PY
+then ok "12. the snapshot send needs agent_box_secrets_store.offbox: true, and a left timer is turned off"
+else bad "12. the snapshot send is not guarded by agent_box_secrets_store.offbox: true"; fi
 
 # 10
 if [[ $all == *"$(cat "$t/keys/opnsense-offbox/restic.txt")"* ]]; then bad "10. the password shows in the output"

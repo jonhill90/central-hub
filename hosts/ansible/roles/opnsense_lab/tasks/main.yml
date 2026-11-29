@@ -59,6 +59,18 @@
   ansible.builtin.import_tasks: app_access.yml
   tags: [rules, app_access]
 
+- name: Backup target rules
+  ansible.builtin.import_tasks: backup_target.yml
+  tags: [rules, backup_target]
+
+- name: Store admin rule
+  ansible.builtin.import_tasks: store_admin.yml
+  tags: [rules, store_admin]
+
+- name: Proxmox web rule
+  ansible.builtin.import_tasks: proxmox_web.yml
+  tags: [rules, proxmox_web]
+
 - name: DNS override
   ansible.builtin.import_tasks: dns.yml
   tags: [dns]

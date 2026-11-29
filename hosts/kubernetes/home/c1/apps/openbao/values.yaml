@@ -12,7 +12,8 @@ global:
   tlsDisable: false
 
 # The injector's image is HashiCorp's (docker.io hashicorp/vault-k8s), and nothing here uses it.
-# No web UI: neither the chart's UI Service nor `ui` in the config below; the box uses the API.
+# The web UI is served by the listener itself (`ui = true` in the config below), reached through the
+# openbao-store route (templates/route.yaml); the chart's own UI Service is not needed.
 injector:
   enabled: false
 csi:
@@ -77,8 +78,9 @@ server:
           drop: [ALL]
   # Designed so that only ESO and OpenBao's own namespace (the pod itself and the snapshot job)
   # reach port 8200 (and 8201, Raft). That c1 enforces NetworkPolicy is not measured yet (D-0058
-  # rule 6), so until it is, this is the design, not a proven limit. The agent box's path through
-  # the Gateway is added once its source address is measured (ADDENDUM-1 v3).
+  # rule 6), so until it is, this is the design, not a proven limit. The agent box reaches 8200 on
+  # the admin path, by its own NetworkPolicy for the box's /32 (apps/openbao-store, admin-path.yaml;
+  # docs/runbooks/set-up-the-secrets-store.md, "The box's admin path").
   networkPolicy:
     enabled: true
     ingress:
@@ -126,7 +128,7 @@ server:
       setNodeId: true
       # Passed through Helm's tpl: only {{ .Values.centralHub.* }} below is filled in.
       config: |
-        ui            = false
+        ui            = true
         disable_mlock = true
 
         listener "tcp" {
