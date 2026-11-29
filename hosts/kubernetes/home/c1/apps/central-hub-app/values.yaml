@@ -54,7 +54,7 @@ feed:
 # The trigger ids below are names of routines, not credentials.
 loop:
   enabled: true
-  mode: dry-run
+  mode: "on"
   store: openbao
   key: c1/hub-loop
   taskDir: 01-notes/01t-tasks
