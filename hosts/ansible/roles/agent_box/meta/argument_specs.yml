@@ -293,7 +293,8 @@ argument_specs:
         description: >-
           The projects the pickup scan lists, written to <work_dir>/pickup.json: project name to repo (one the App is
           installed on) and number (the project's standing draft pull request, which pickup-note comments on; left out
-          until that pull request exists). Empty skips the file, and the scan reports that as a finding.
+          until that pull request exists), and cap (how many tasks the project may have in flight at once, a whole number from
+          1 to 5; 1 when left out). Empty skips the file, and the scan reports that as a finding.
       agent_box_hub_fire_mode:
         type: str
         default: "off"
