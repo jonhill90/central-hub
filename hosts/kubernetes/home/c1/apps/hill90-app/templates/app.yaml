@@ -34,6 +34,10 @@ data:
 {{ .Files.Get "files/build-knowledge.sh" | indent 4 }}
   run-knowledge.sh: |
 {{ .Files.Get "files/run-knowledge.sh" | indent 4 }}
+  build-ai.sh: |
+{{ .Files.Get "files/build-ai.sh" | indent 4 }}
+  run-ai.sh: |
+{{ .Files.Get "files/run-ai.sh" | indent 4 }}
   run-api.sh: |
 {{ .Files.Get "files/run-api.sh" | indent 4 }}
   run-ui.sh: |
@@ -289,6 +293,28 @@ spec:
             - {name: work, mountPath: /work}
             - {name: kout, mountPath: /kout}
             - {name: tmp, mountPath: /tmp}
+        # Model router (also beside the API): the same method, into /aiout.
+        - name: build-ai
+          image: {{ $v.knowledge.image }}
+          command: [/bin/sh, /scripts/build-ai.sh]
+          env:
+            - {name: COMMIT, value: {{ required "source.commit: the full sha to build" $v.source.commit | quote }}}
+            - {name: HOME, value: /work/home}
+            - {name: PIP_CACHE_DIR, value: /work/pip-cache}
+            - {name: POETRY_CACHE_DIR, value: /work/poetry-cache}
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+          resources:
+            requests: {cpu: {{ $v.resources.build.requests.cpu }}, memory: {{ $v.resources.build.requests.memory }}}
+            limits: {memory: {{ $v.resources.build.limits.memory }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: work, mountPath: /work}
+            - {name: aiout, mountPath: /aiout}
+            - {name: tmp, mountPath: /tmp}
 {{- end }}
       containers:
         - name: app
@@ -309,6 +335,9 @@ spec:
             - {name: KEYCLOAK_CLIENT_ID, value: {{ $v.auth.clientId }}}
             # The knowledge manager runs in this pod (sidecar below); the URL is a value so a separate service can replace it.
             - {name: AKM_SERVICE_URL, value: {{ $v.knowledge.url | quote }}}
+            # The model router runs in this pod too (sidecar below). It has no LiteLLM behind it yet, so no model can answer.
+            - {name: AI_SERVICE_URL, value: {{ $v.modelRouter.url | quote }}}
+            - {name: MODEL_ROUTER_URL, value: {{ $v.modelRouter.url | quote }}}
 {{- else }}
             - {name: API_URL, value: http://{{ $v.name }}-api:3000}
             - {name: AUTH_TRUST_HOST, value: "true"}
@@ -372,6 +401,33 @@ spec:
             - {name: tmp, mountPath: /tmp}
             - {name: state, mountPath: /state, readOnly: true}
             - {name: knowledge-data, mountPath: /data/knowledge}
+        - name: model-router
+          image: {{ $v.knowledge.image }}
+          command: [/bin/sh, /scripts/run-ai.sh]
+          workingDir: /aiout
+          env:
+            - {name: PORT, value: {{ $v.modelRouter.port | quote }}}
+            - {name: HOME, value: /tmp}
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            - {name: OTEL_SDK_DISABLED, value: "true"}
+            - {name: DATABASE_URL, value: postgresql://hill90@{{ $v.name }}-db:5432/hill90_api}
+            - {name: API_SERVICE_URL, value: http://127.0.0.1:3000}
+            - {name: LITELLM_URL, value: {{ $v.modelRouter.litellmUrl | quote }}}
+          ports:
+            - {name: model-router, containerPort: {{ $v.modelRouter.port }}}
+          # No readiness probe on purpose (a sidecar must not take the API out of its Service).
+          resources:
+            requests: {cpu: {{ $v.resources.knowledge.requests.cpu }}, memory: {{ $v.resources.knowledge.requests.memory }}}
+            limits: {memory: {{ $v.resources.knowledge.limits.memory }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: aiout, mountPath: /aiout, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: state, mountPath: /state, readOnly: true}
 {{- end }}
       volumes:
         - name: scripts
@@ -389,6 +445,8 @@ spec:
           emptyDir: {sizeLimit: {{ $v.knowledge.outSize }}}
         - name: knowledge-data
           persistentVolumeClaim: {claimName: {{ $v.name }}-knowledge-data}
+        - name: aiout
+          emptyDir: {sizeLimit: {{ $v.knowledge.outSize }}}
 {{- end }}
         # optional: a rebuild starts the pods before the identity stage makes the Secrets; the kubelet fills the folder
         # when they appear. Files: client-secret, issuer, public-urls.

@@ -85,5 +85,6 @@ The agent that writes the code does not edit the acceptance criteria in the same
 | [Run the Central Hub web app on c1, built at pod start from a pinned commit](2026-11-central-hub-app-on-c1.md) | proposed | 2026-11-20 |
 | [Run hill90-app on c1, built at pod start from a pinned commit](2026-11-hill90-app-on-c1.md) | proposed | 2026-11-28 |
 | [Run hill90-app's knowledge manager on c1, beside its API](2026-11-hill90-knowledge-on-c1.md) | proposed | 2026-11-29 |
+| [Run hill90-app's model router on c1, beside its API](2026-11-hill90-model-router-on-c1.md) | proposed | 2026-11-29 |
 | [Keep the lab's private inventory on the agent box, with one fixed wrapper to read and edit it](2026-11-private-values-on-the-box.md) | proposed | 2026-11-21 |
 | [Tie a guarded apply's pass to the files the job reads, not to main's commit](2026-11-guarded-pass-on-job-inputs.md) | proposed | 2026-11-23 |
