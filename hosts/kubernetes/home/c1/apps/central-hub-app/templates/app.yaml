@@ -325,6 +325,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
 data:
   projects.json: {{ dict "projects" $v.loop.projects | toJson | quote }}
+{{- if $v.loop.tokens }}
 ---
 # One token per project in the store, at {{ $v.loop.key }}, property token-<project>. Nothing is read until someone puts them there.
 apiVersion: external-secrets.io/v1
@@ -344,5 +345,6 @@ spec:
 {{- range $name, $_ := $v.loop.projects }}
     - secretKey: token-{{ $name }}
       remoteRef: {key: {{ $v.loop.key }}, property: token-{{ $name }}}
+{{- end }}
 {{- end }}
 {{- end }}
