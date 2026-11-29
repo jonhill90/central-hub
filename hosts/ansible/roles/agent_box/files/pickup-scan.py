@@ -45,7 +45,14 @@ The hub dispatcher's wake (hub-fire.py) is rung for the next step of each projec
   claim  the project's first ready task, when nothing is doing (the announcement above);
   work   a doing task that is not stale, when no open notebook pull request changes its note and no pull request
          carries the line `Notebook-Work: TASK-NNNN` in its body;
-  close  the same, when a merged pull request carries that line and none open does.
+  close  the same, when a merged pull request carries that line and none open does;
+  repair a work pull request that sits as a green draft or red (see repair_step).
+A doing task whose note has a `done-check:` line (one shell command) is gated before `close` is rung: the scan fetches
+notebook main (its read token stays in this process), and pickup-gate.sh runs the command on a throwaway copy as the
+keyless user pickup-gate with no network and a 120 second limit. PASS rings `close`. FAIL rings `work` again (at most
+GATE_TRIES, counted once per main head, with the finding `gate: TASK-NNNN attempt N of 3 failed: <first output line>`);
+the third failure rings nothing and leaves the claim to the stale reset. A task that was handed back is never retried.
+A task with no `done-check:` closes as before, and `dry-run` never runs the command.
 A doing task with an open pull request on its note, or an open work pull request, is waiting: nothing is rung. The
 work pull requests are found by GitHub's search (the notebook and public repositories the scan's token can read).
 A project with nothing to ring gets `ack`, which answers its open ring; a project whose work search failed gets neither,
@@ -74,6 +81,10 @@ MAX_CAP = 5                                         # the most tasks a project m
 REANNOUNCE_POSTS = 3                                # at most this many posts in all for one announcement, then a finding
 WATCH_PR_AGE = datetime.timedelta(minutes=10)       # a green, clean, open PR or a red head older than this is a finding
 WATCH_CLAIM_AGE = datetime.timedelta(minutes=30)    # a `doing` claim with no open PR on its task file, older than this, is a finding
+GATE_TRIES = 3                                      # a failed done-check rings work again at most this many times per task
+GATE_SECONDS = 120                                  # pickup-gate.sh's limit for one done-check
+GATE_SCRIPT = "/usr/local/libexec/agent-box/pickup-gate.sh"
+GATE_DIR = "gate"                                   # under WORK: the throwaway copies of main
 RESET_HINT = "; reset it to ready by a PR"          # the exit from a stale claim, said in the finding
 PROJECT = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 LABEL = r"TASK-\d{4,}"
@@ -85,6 +96,9 @@ KEYS = "/etc/agent-keys"
 WORK = "/var/lib/agent-box"
 LIBEXEC = "/usr/local/libexec/agent-box"
 API = "https://api.github.com"
+
+
+GATE_IN = {}    # the gate memory of the last run: {"<project> <label>": {head, fails, line}}
 
 
 def now():
@@ -346,6 +360,92 @@ def repair_step(q, label, now, res):
     return "repair" if any(sits(pr, now) for pr in mine) else "wait"
 
 
+def done_check(fm):
+    """The one-line shell command of a task note's `done-check:` front matter line, or ''."""
+    v = str(fm.get("done-check", "")).strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        v = v[1:-1]
+    return v if v and "\n" not in v and len(v) <= 500 else ""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def fetch_main(token, oid, dest):
+    """Notebook main at `oid` unpacked into `dest` (made here). The read token goes only to api.github.com: the archive
+    itself is fetched from the address GitHub redirects to, with no credential."""
+    if not re.fullmatch(r"[0-9a-f]{40}", oid or ""):
+        raise ScanError("no valid main commit to check")
+    req = urllib.request.Request("%s/repos/%s/%s/tarball/%s" % (API, OWNER, NOTEBOOK, oid), headers={
+        "Authorization": "Bearer " + token, "Accept": "application/vnd.github+json", "User-Agent": "central-hub-pickup-scan"})
+    try:
+        urllib.request.build_opener(_NoRedirect).open(req, timeout=60)
+        raise ScanError("GitHub gave no archive address")
+    except urllib.error.HTTPError as e:
+        where = e.headers.get("Location", "") if e.code in (301, 302, 307) else ""
+    except (urllib.error.URLError, OSError) as e:
+        raise ScanError("GitHub did not answer the archive request (%s)" % type(e).__name__)
+    if not where.startswith("https://"):
+        raise ScanError("GitHub gave no archive address")
+    os.makedirs(dest)
+    try:
+        with urllib.request.urlopen(urllib.request.Request(where, headers={"User-Agent": "central-hub-pickup-scan"}), timeout=120) as r:
+            p = subprocess.run(["tar", "-xz", "--no-same-owner", "--strip-components=1", "-C", dest], input=r.read(), capture_output=True)
+    except (urllib.error.URLError, OSError) as e:
+        raise ScanError("the archive did not download (%s)" % type(e).__name__)
+    if p.returncode != 0:
+        raise ScanError("the archive did not unpack")
+
+
+def run_gate(cmd, folder):
+    """(exit code, first output line): pickup-gate.sh runs `cmd` on a copy of `folder`, keyless, offline, time-limited.
+    Exit 99 is the gate itself failing, not the check."""
+    with open(os.path.join(folder, ".done-check"), "w") as f:
+        f.write(cmd + "\n")
+    p = subprocess.run(["sudo", "-n", GATE_SCRIPT, folder], capture_output=True, timeout=GATE_SECONDS + 60)
+    text = p.stdout.decode("utf-8", "replace")
+    line = next((" ".join(x.split())[:120] for x in text.splitlines() if x.strip()), "no output")
+    return p.returncode, "".join(c if c.isprintable() else " " for c in line)
+
+
+def gate_step(gh, project, label, fm, oid, res, memory):
+    """'close' | 'work' | 'wait' for a task whose work merged. Runs the task's done-check once per main head."""
+    cmd = done_check(fm)
+    if not cmd:
+        return "close"
+    k = "%s %s" % (project, label)
+    mem = memory.get(k) if isinstance(memory.get(k), dict) else {}
+    fails = mem.get("fails") if isinstance(mem.get("fails"), int) else 0
+    if mem.get("head") == oid and fails:
+        code = 1                                    # this head failed already: no second run, no second count
+    else:
+        folder = os.path.join(WORK, GATE_DIR, "%s-%s" % (label, oid[:12]))
+        try:
+            fetch_main(gh.token, oid, folder)
+            code, line = run_gate(cmd, folder)
+        except (ScanError, subprocess.TimeoutExpired, OSError) as e:
+            res["findings"].append("gate: %s could not run (%s); closing as before" % (label, type(e).__name__))
+            return "close"
+        finally:
+            subprocess.run(["rm", "-rf", "--one-file-system", folder], capture_output=True)
+        if code == 99:
+            res["findings"].append("gate: %s could not run (the gate failed); closing as before" % label)
+            return "close"
+        if code == 0:
+            res["gate"].pop(k, None)
+            return "close"
+        fails += 1
+        mem = {"head": oid, "fails": fails, "line": line}
+    res["gate"][k] = mem
+    if fails >= GATE_TRIES:
+        res["findings"].append("gate: %s failed %d of %d tries: %s" % (label, fails, GATE_TRIES, mem.get("line", "")))
+        return "wait"
+    res["findings"].append("gate: %s attempt %d of %d failed: %s" % (label, fails, GATE_TRIES, mem.get("line", "")))
+    return "work"
+
+
 def sits(pr, now):
     """True when an open work PR is a green draft or has red checks, and its last commit is WATCH_PR_AGE old or older."""
     nodes = (pr.get("commits") or {}).get("nodes") or []
@@ -385,7 +485,7 @@ def watching():
 
 def scan(t, mode):
     """{main, lists, capped, announce, findings}: the board read once, each project judged."""
-    res = {"main": "", "lists": {}, "capped": {}, "announce": [], "stale": [], "steps": [], "held": [], "findings": []}
+    res = {"main": "", "lists": {}, "capped": {}, "announce": [], "stale": [], "steps": [], "held": [], "findings": [], "gate": dict(GATE_IN)}
     try:
         projects, faults = settings()
     except ScanError as e:
@@ -484,6 +584,8 @@ def judge(gh, res, projects, t, mode):
                     step = work_step(found, label)
                     if step == "wait":
                         step = repair_step(q, label, n, res)
+                    if step == "close" and mode == "run":
+                        step = gate_step(gh, project, label, fm, res["main"], res, GATE_IN)
                     if step in ("work", "close") and watching() and n - m > WATCH_CLAIM_AGE.total_seconds() // 60:
                         res["findings"].append("watch: %s (%s) is doing and no open pull request touches its task note" % (label, project))
                     if step != "wait":
@@ -494,6 +596,8 @@ def judge(gh, res, projects, t, mode):
             res["findings"].append("scan error: %s has no standing pull request in pickup.json, so nothing can be posted" % project)
         if rows and room:
             res["announce"].append((project, rows[0][0]))
+    live = {"%s %s" % (p, l) for p, ls in res["capped"].items() for l in ls}
+    res["gate"] = {k: v for k, v in res["gate"].items() if k in live}    # a task no longer doing loses its gate count
     res["findings"] = sorted(set(res["findings"]))
     res["stale"] = sorted(set(res["stale"]))
     return res
@@ -573,16 +677,19 @@ def run(mode):
         print("pickup-scan: another run is going")
         return 0
     t = now()
-    try:
-        res = scan(t, mode)
-    except Exception as e:  # any other fault is a finding too, named by its type only (its text may hold data)
-        res = {"main": "", "lists": {}, "capped": {}, "announce": [], "stale": [], "steps": [], "held": [],
-               "findings": ["scan crashed: %s" % type(e).__name__]}
     statef = os.path.join(state_dir, "pickup-scan.json")
     try:
         last = json.load(open(statef))
     except (OSError, ValueError):
         last = {}
+    GATE_IN.clear()
+    if isinstance(last.get("gate"), dict):
+        GATE_IN.update(last["gate"])
+    try:
+        res = scan(t, mode)
+    except Exception as e:  # any other fault is a finding too, named by its type only (its text may hold data)
+        res = {"main": "", "lists": {}, "capped": {}, "announce": [], "stale": [], "steps": [], "held": [], "gate": GATE_IN,
+               "findings": ["scan crashed: %s" % type(e).__name__]}
     known = set(last.get("known", []))
     old = last.get("posts") if isinstance(last.get("posts"), dict) else {}
     fails = last.get("post_fails") if isinstance(last.get("post_fails"), int) and last.get("post_fails") >= 0 else 0
@@ -695,7 +802,7 @@ def run(mode):
         known_next = sorted(known)
         posts_next = old
     report = {"time": iso(t), "mode": mode, "main": res["main"], "lists": res["lists"], "capped": res["capped"],
-              "findings": res["findings"], "known": known_next, "posts": posts_next, "wake": wake,
+              "findings": res["findings"], "gate": res.get("gate", {}) if mode == "run" else last.get("gate", {}), "known": known_next, "posts": posts_next, "wake": wake,
               "post_fails": fails if mode == "run" else last.get("post_fails", 0),
               "ntfy_sent": ntfy_sent if mode == "run" else last.get("ntfy_sent", False)}
     tmp = statef + ".part"

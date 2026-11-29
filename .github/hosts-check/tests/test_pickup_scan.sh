@@ -103,6 +103,7 @@ class FakeGH:
     prs = {}        # label: [pull request nodes] the work search returns
     search_fail = False
     repair_fail = False
+    token = "fake-token"
 
     def __init__(self, checks=False):
         FakeGH.calls.append("open+checks" if checks else "open")
@@ -897,6 +898,59 @@ def c19():
     assert mm.ntfy_findings(2) == 127
 
 
+def c21():
+    # the close gate: a done-check on the task note is re-run (stubbed here) before close is rung
+    body = "Notebook-Work: TASK-0011\n"
+    merged = [{"number": 5, "state": "MERGED", "merged": True, "body": body}]
+    ran = []
+    def scan_once(name_oid, extra, mode="run", code=0, line="ok"):
+        rings = []
+        m.hub = lambda args: rings.append(tuple(args))
+        m.fetch_main = lambda token, oid, dest: (ran.append(("fetch", token, oid)), os.makedirs(dest))[1]
+        m.run_gate = lambda cmd, folder: (ran.append(("gate", cmd)), (code, line))[1]
+        FakeGH.prs = {"TASK-0011": merged}
+        FakeGH.answer = data(board(note("TASK-0010"), note("TASK-0011", state="doing", extra=["doing-since: " + ago(hours=1)] + extra)), oid=name_oid)
+        rc, out = run(mode)
+        return [r[4] for r in rings if r[:2] == ("ring", "agent-notebook") and r[2] == "TASK-0011"], out
+    h1, h2, h3 = "a" * 40, "b" * 40, "c" * 40
+    check_line = ['done-check: "test -f x"']
+    # no done-check: closes as before and runs nothing
+    setup("gate0"); ran.clear()
+    steps, out = scan_once(h1, [])
+    assert steps == ["close"] and ran == [], (steps, ran)
+    # a passing check closes
+    setup("gate1"); ran.clear()
+    steps, out = scan_once(h1, check_line)
+    assert steps == ["close"] and ran == [("fetch", "fake-token", h1), ("gate", "test -f x")], (steps, ran)
+    # a failing check rings work, with the finding; the same head is not run or counted twice
+    setup("gate2"); ran.clear()
+    steps, out = scan_once(h1, check_line, code=1, line="no such file")
+    assert steps == ["work"] and "gate: TASK-0011 attempt 1 of 3 failed: no such file" in out, (steps, out)
+    n = len(ran)
+    steps, out = scan_once(h1, check_line, code=1)
+    assert steps == ["work"] and len(ran) == n and "attempt 1 of 3" in out, (steps, ran, out)
+    # a new head counts again; the third failure rings nothing and says so; a retry is never past 3
+    steps, out = scan_once(h2, check_line, code=1, line="still missing")
+    assert steps == ["work"] and "attempt 2 of 3 failed: still missing" in out, (steps, out)
+    steps, out = scan_once(h3, check_line, code=124, line="timed out")
+    assert steps == [] and "gate: TASK-0011 failed 3 of 3 tries: timed out" in out, (steps, out)
+    # a pass after failures clears the count
+    setup("gate3"); ran.clear()
+    scan_once(h1, check_line, code=1)
+    steps, out = scan_once(h2, check_line, code=0)
+    assert steps == ["close"] and "attempt" not in out, (steps, out)
+    # dry-run never runs the command
+    setup("gate4"); ran.clear()
+    steps, out = scan_once(h1, check_line, mode="dry-run", code=1)
+    assert steps == ["close"] and ran == [], (steps, ran)
+    # the gate itself failing (99) or the archive failing closes as before, with a finding
+    setup("gate5"); ran.clear()
+    steps, out = scan_once(h1, check_line, code=99)
+    assert steps == ["close"] and "gate: TASK-0011 could not run (the gate failed); closing as before" in out, (steps, out)
+    # done_check reads one line, strips quotes, refuses a multi-line or empty value
+    assert m.done_check({"done-check": "'make test'"}) == "make test" and m.done_check({}) == "" and m.done_check({"done-check": "x" * 501}) == ""
+
+
 CASES = {"1": ("token for the notebook alone, Contents and Pull requests read only, signed JWT, revoked", c1),
          "2": ("parity with task_board.py next and stale on 300 random task sets (skip list included)", c2),
          "3": ("announces the first ready task; cap 1; a claim over 3 hours, or with no doing-since, is a finding", c3),
@@ -914,6 +968,7 @@ CASES = {"1": ("token for the notebook alone, Contents and Pull requests read on
          "17": ("the watch call's own token also asks Checks and Commit statuses (read), drops statuses if refused, and is closed", c17),
          "18": ("the cap: a project may have up to its pickup.json cap in flight, 1 by default; a ring is per task and the ack keeps the tasks rung", c18),
          "19": ("two failed findings posts in a row send one ntfy line, a third none, a success resets the count; dry-run counts nothing; a failing ntfy-note retries", c19),
+         "21": ("the close gate: a task with a done-check is re-run before close; a pass closes, a failure rings work (once per main head, 3 at most, then nothing); no check closes as before; dry-run runs nothing; a gate fault closes with a finding", c21),
          "11": ("read-only and no model: one DELETE (its own token), two POSTs (token, GraphQL), no model named", c11)}
 for n, (text, fn) in CASES.items():
     check(n, text, fn)
@@ -926,6 +981,27 @@ rc=$?
 cat "$t/h.out"
 grep -E '^ +parity:' "$t/h.err" | sed 's/^ */      /'
 if [[ $rc != 0 ]]; then fail=1; sed -n '1,20p' "$t/h.err"; fi
+
+# 21b. the gate script (pickup-gate.sh): bad folders are refused (99); where root can make a network namespace and a user, a
+# check runs as pickup-gate with no network, cannot read a root-only file, cannot write outside its copy, and is time-limited
+gate=$files/pickup-gate.sh
+if bash -n "$gate" && grep -q 'unshare --net setpriv' "$gate" && grep -q -- '--no-new-privs' "$gate" && grep -q -- '--clear-groups' "$gate" \
+   && grep -q 'pickup-gate' "$role/templates/sudoers.j2" 2>/dev/null || grep -q 'pickup-gate.sh' "$role/templates/sudoers.j2"; then
+  bash "$gate" /tmp >/dev/null 2>&1; r1=$?
+  bash "$gate" >/dev/null 2>&1; r2=$?
+  if [[ $r1 == 99 && $r2 == 99 ]]; then ok "21b. pickup-gate.sh refuses a folder outside the gate folder and a call with no folder (exit 99); it drops privileges and the network before the command"; else bad "21b. pickup-gate.sh refusals gave $r1 and $r2"; fi
+else
+  bad "21b. pickup-gate.sh or its sudoers line is missing the isolation"
+fi
+if [[ $(id -u) == 0 ]] && id -u pickup-gate >/dev/null 2>&1 && unshare --net true 2>/dev/null && [[ -d /var/lib/agent-box ]]; then
+  g=/var/lib/agent-box/gate/test-$$; mkdir -p "$g"; echo hi > "$g/x"
+  mkdir -p "$t/keys"; echo s > "$t/keys/k"; chmod 0700 "$t/keys"; chmod 0400 "$t/keys/k"
+  echo "test -f x; id -un; cat $t/keys/k 2>&1; curl -s -m 3 -o /dev/null https://example.com; echo curl=\$?; touch /usr/zz 2>&1" > "$g/.done-check"
+  o=$(bash "$gate" "$g" 2>&1); rm -rf "$g"
+  if grep -q '^pickup-gate$' <<<"$o" && grep -q 'Permission denied' <<<"$o" && ! grep -q '^s$' <<<"$o" && ! grep -q 'curl=0' <<<"$o"; then ok "21c. a check runs as pickup-gate, cannot read a root-only file, has no network and cannot write outside its copy"; else bad "21c. $o"; fi
+else
+  echo "skip 21c (needs root, the pickup-gate user and network namespaces): not tested here"
+fi
 
 # 9
 w1=$(bash "$files/pickup-scan.sh" sweep 2>&1; echo "rc=$?")
