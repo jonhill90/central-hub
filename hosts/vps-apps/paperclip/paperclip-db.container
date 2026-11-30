@@ -1,0 +1,35 @@
+# Paperclip's own PostgreSQL (D-0066 rules 3, 4 and 6). Config only. Runs as Quadlet unit paperclip-db.service of
+# Linux user `paperclip`, beside paperclip.service. Pinned by digest, never built on the VPS.
+[Unit]
+Description=PostgreSQL for Paperclip, rootless, loopback only
+# `vps-apply secrets` makes this file with POSTGRES_PASSWORD. Until then the unit is skipped.
+ConditionPathExists=%h/.config/vps-apps/secrets.env
+
+[Container]
+# PostgreSQL 16.10 on Debian bookworm: the same digest hill90-app pins and D-0066 rule 4 names.
+Image=docker.io/library/postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
+ContainerName=paperclip-db
+# D-0066 rule 3: 0.5 GiB (102.8 MB measured idle on 2026-11-30).
+Memory=512m
+PodmanArgs=--memory-swap=512m
+PidsLimit=256
+# D-0046 rule 3: the host side is loopback. Only paperclip.container's pasta -T,5432 forwards to it; the other
+# apps' containers forward other ports only. Clients sign in with the password (the image's scram-sha-256 rule).
+PublishPort=127.0.0.1:5432:5432
+# No host port is forwarded into this container.
+Network=pasta
+# A Podman named volume in this user's storage. The image's entrypoint starts as the container's root (this Linux
+# user) and hands the data folder to its own `postgres` user, so no host folder's owner changes under it.
+Volume=paperclip-db:/var/lib/postgresql/data
+EnvironmentFile=%h/.config/vps-apps/secrets.env
+Environment=POSTGRES_USER=paperclip
+Environment=POSTGRES_DB=paperclip
+NoNewPrivileges=true
+
+[Service]
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

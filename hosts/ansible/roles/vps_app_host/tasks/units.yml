@@ -1,9 +1,14 @@
 ---
-# One app's Quadlet unit (D-0046 rules 1 to 3). Run once per app user, with vps_app_host_app set to its name.
-# The unit file is copied from hosts/vps-apps/<app>/<app>.container. The unit is installed and generated, and
-# started here only once the app's secrets file exists (`vps-apply secrets`, S5, and for the provider key, S7):
-# started when it is not running, restarted when its unit file changed. With no secrets file, or one that lacks
-# any of the names the app needs (vps_app_host_required_names), it is left alone.
+# One app's Quadlet units (D-0046 rules 1 to 3, D-0066). Run once per app user, with vps_app_host_app set to its name.
+# Each unit file is copied from hosts/vps-apps/<app>/<unit>.container; the units are vps_app_host_units[<app>], in
+# start order, or the one unit <app>. They are installed and generated, and started here only once the app's secrets
+# file exists (`vps-apply secrets`, S5, and for the provider key, S7): each started when it is not running, restarted
+# when its unit file changed. With no secrets file, or one that lacks any of the names the app needs
+# (vps_app_host_required_names), they are left alone.
+
+- name: This app user's units, in start order
+  ansible.builtin.set_fact:
+    vps_app_host_app_units: "{{ vps_app_host_units[vps_app_host_app] | default([vps_app_host_app]) }}"
 
 - name: Look up this app user
   ansible.builtin.getent:
@@ -24,16 +29,19 @@
     - { path: "/home/{{ vps_app_host_app }}/.config/vps-apps", mode: "0700" }
     - { path: "/home/{{ vps_app_host_app }}/data", mode: "0700" }
 
-- name: The app's Quadlet unit file
+- name: The app's Quadlet unit files
   ansible.builtin.copy:
-    src: "{{ vps_app_host_units_dir }}/{{ vps_app_host_app }}/{{ vps_app_host_app }}.container"
-    dest: "/home/{{ vps_app_host_app }}/.config/containers/systemd/{{ vps_app_host_app }}.container"
+    src: "{{ vps_app_host_units_dir }}/{{ vps_app_host_app }}/{{ vps_app_host_unit }}.container"
+    dest: "/home/{{ vps_app_host_app }}/.config/containers/systemd/{{ vps_app_host_unit }}.container"
     owner: "{{ vps_app_host_app }}"
     group: "{{ vps_app_host_app }}"
     mode: "0644"
+  loop: "{{ vps_app_host_app_units }}"
+  loop_control:
+    loop_var: vps_app_host_unit
   register: vps_app_host_unit_copy
 
-# The user's systemd runs because linger is on. Quadlet turns the file into <app>.service at this reload,
+# The user's systemd runs because linger is on. Quadlet turns each file into <unit>.service at this reload,
 # which is run every time: it is cheap and changes nothing when the file did not change.
 - name: Let the user's systemd read the unit
   ansible.builtin.command:
@@ -51,7 +59,7 @@
     vps_app_host_getent_uid: "{{ ansible_facts.getent_passwd[vps_app_host_app][1] }}"
   changed_when: false
 
-- name: Check Quadlet generated the service, with its own memory cap in it
+- name: Check Quadlet generated each service, with its own memory cap in it
   ansible.builtin.command:
     argv:
       - runuser
@@ -63,7 +71,10 @@
       - systemctl
       - --user
       - cat
-      - "{{ vps_app_host_app }}.service"
+      - "{{ vps_app_host_unit }}.service"
+  loop: "{{ vps_app_host_app_units }}"
+  loop_control:
+    loop_var: vps_app_host_unit
   register: vps_app_host_unit_cat
   changed_when: false
   failed_when: vps_app_host_unit_cat.stdout is not search('--memory[ =][0-9]+[mg]( |$)', multiline=True)
@@ -73,14 +84,16 @@
     path: "/home/{{ vps_app_host_app }}/.config/vps-apps/secrets.env"
   register: vps_app_host_secrets_file
 
-# The names each app's secrets file must set before it starts: the six OmniRoute 3.8.53 reads, and for OpenClaw
-# and Hermes Agent the names `vps-apply secrets` writes once it has minted their OmniRoute key.
+# The names each app's secrets file must set before it starts: the six OmniRoute 3.8.53 reads, for OpenClaw
+# and Hermes Agent the names `vps-apply secrets` writes once it has minted their OmniRoute key, and for Paperclip
+# its database's password and URL and its two signing secrets (D-0066 rule 6).
 - name: The names each app needs in its secrets file
   ansible.builtin.set_fact:
     vps_app_host_required_names:
       omniroute: [JWT_SECRET, API_KEY_SECRET, STORAGE_ENCRYPTION_KEY, INITIAL_PASSWORD, OMNIROUTE_WS_BRIDGE_SECRET, REDIS_URL]
       openclaw: [OPENCLAW_GATEWAY_TOKEN, OMNIROUTE_API_KEY, OPENAI_API_KEY, OPENAI_BASE_URL]
       hermes: [OPENAI_API_KEY, OPENAI_BASE_URL]
+      paperclip: [POSTGRES_PASSWORD, DATABASE_URL, BETTER_AUTH_SECRET, PAPERCLIP_AGENT_JWT_SECRET]
 
 # A secrets file from before OmniRoute's names (S5's VPS_* names) must not start it: `vps-apply secrets` migrates
 # it first. OpenClaw and Hermes Agent start only once their OmniRoute key is in. Only the names are read out, never
@@ -99,7 +112,7 @@
   no_log: true
   when: vps_app_host_secrets_file.stat.exists
 
-- name: Read whether the app's service runs
+- name: Read whether each of the app's services runs
   ansible.builtin.command:
     argv:
       - runuser
@@ -111,14 +124,19 @@
       - systemctl
       - --user
       - is-active
-      - "{{ vps_app_host_app }}.service"
+      - "{{ vps_app_host_unit }}.service"
+  loop: "{{ vps_app_host_app_units }}"
+  loop_control:
+    loop_var: vps_app_host_unit
   register: vps_app_host_unit_active
   changed_when: false
   failed_when: false
   check_mode: false
   when: vps_app_host_secrets_file.stat.exists
 
-- name: Start the app's service, or restart it when its unit file changed
+# In start order, so Paperclip's database runs before Paperclip. A restarted database also restarts the units that
+# require it (systemd's Requires=).
+- name: Start each of the app's services, or restart it when its unit file changed
   ansible.builtin.command:
     argv:
       - runuser
@@ -129,10 +147,14 @@
       - XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[vps_app_host_app][1] }}
       - systemctl
       - --user
-      - "{{ 'restart' if vps_app_host_unit_copy.changed else 'start' }}"
-      - "{{ vps_app_host_app }}.service"
+      - "{{ 'restart' if vps_app_host_unit_copy.results[vps_app_host_unit_i].changed else 'start' }}"
+      - "{{ vps_app_host_unit }}.service"
+  loop: "{{ vps_app_host_app_units }}"
+  loop_control:
+    loop_var: vps_app_host_unit
+    index_var: vps_app_host_unit_i
   changed_when: true
   when:
     - vps_app_host_secrets_file.stat.exists
     - (vps_app_host_names_set.stdout_lines | unique | length) == (vps_app_host_required_names[vps_app_host_app] | length)
-    - vps_app_host_unit_copy.changed or vps_app_host_unit_active.rc != 0
+    - vps_app_host_unit_copy.results[vps_app_host_unit_i].changed or vps_app_host_unit_active.results[vps_app_host_unit_i].rc != 0

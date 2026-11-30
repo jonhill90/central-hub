@@ -9,7 +9,7 @@ vps_app_host_packages: [podman, catatonit, valkey, git-core, ansible-core, sudo]
 
 # One user per app. Normal users, not system users, so useradd gives each its subordinate IDs for rootless
 # Podman (login.defs SUB_UID_COUNT). No password, no login shell.
-vps_app_host_app_users: [omniroute, openclaw, hermes]
+vps_app_host_app_users: [omniroute, openclaw, hermes, paperclip]
 
 # The user the box's wrapper signs in as after the narrowing (S4). Its sudo allows vps-apply only.
 vps_app_host_deploy_user: deploy
@@ -41,3 +41,7 @@ vps_app_host_public_ssh: false
 # The apps' Quadlet unit files (D-0046 rule 11): hosts/vps-apps/<app>/<app>.container. The playbook runs from a
 # checkout of reviewed main, so they are read from there. Each lands in its user's ~/.config/containers/systemd/.
 vps_app_host_units_dir: "{{ playbook_dir }}/../../vps-apps"
+# Each app user's units, in start order: hosts/vps-apps/<app>/<unit>.container. Paperclip runs its own database first
+# (D-0066). A user not named here runs one unit named after it.
+vps_app_host_units:
+  paperclip: [paperclip-db, paperclip]
