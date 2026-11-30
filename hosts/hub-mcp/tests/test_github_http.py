@@ -78,7 +78,7 @@ def gh_stub(monkeypatch):
                 return
             if url.path == "/repos/jonhill90/central-hub-app/commits" and REDIRECT["target"]:
                 self.send_response(302)
-                self.send_header("Location", REDIRECT["target"] + url.path)
+                self.send_header("Location", REDIRECT["target"] + "/repos/jonhill90/central-hub-app/commits")
                 self.end_headers()
                 return
             if url.path in PAGED:
@@ -88,7 +88,7 @@ def gh_stub(monkeypatch):
                 self.send_response(200)
                 if n < len(pages):
                     # Points off-origin on purpose: the client must never fetch this URL.
-                    self.send_header("Link", f'<http://evil.invalid{url.path}?page={n + 1}>; rel="next"')
+                    self.send_header("Link", f'<http://evil.invalid/next?page={n + 1}>; rel="next"')
                 self.end_headers()
                 self.wfile.write(body)
                 return
