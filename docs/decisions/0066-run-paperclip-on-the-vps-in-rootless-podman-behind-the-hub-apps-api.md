@@ -1,7 +1,7 @@
 ---
 id: D-0066
 title: Run Paperclip on c1 as a dispatch-only control plane behind central-hub-app's API, keep the internet-facing agents on the lab-blind VPS, and give c1 one narrow tailnet path to them
-status: proposed
+status: accepted
 date: 2026-11-30
 decision-makers: [owner]
 proposed-by: drafting-agent
@@ -9,6 +9,14 @@ consulted: [reviewing-agent]
 waits-on: [D-0046]
 supersedes: []
 superseded-by:
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-11-30T15:11:00Z
+  approved-commit: fadb808a2ee72dfaee31087ec485e6f7fb241ee6
+  approval-ref: "conversation://69fc0603-373b-4067-a717-b3fedf1da53d (2026-11-30T15:11:00Z)"
+  approval-names: "typed acceptance naming D-0046 and D-0066 on 2026-11-30; the record is D-0066 as it stands on main at fadb808 (last changed in #1042, f6ee351, and unchanged since), apart from these acceptance fields. The message names no PR or head, so the commit is main's head when it was typed"
+  check: "verified directly by the Antigravity orchestrator in conversation://69fc0603-373b-4067-a717-b3fedf1da53d at 2026-11-30T15:11:00Z; this change touches only this record's status, date and accepted-evidence and its index row (D-0001)"
+  merged: not yet
 revisit-when: Paperclip stops publishing release images on GHCR, or a newer release at least two weeks old replaces 2026.1106.0; its measured memory does not fit c1's worker; it adds telemetry or a paid edition; central-hub-app's API changes the control-plane adapter; D-0046 is rejected or changed; or a VPS app needs a path toward c1
 ---
 

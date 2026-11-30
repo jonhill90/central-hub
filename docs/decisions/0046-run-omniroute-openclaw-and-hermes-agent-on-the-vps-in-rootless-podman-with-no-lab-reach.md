@@ -1,14 +1,22 @@
 ---
 id: D-0046
 title: Run OmniRoute, OpenClaw and Hermes Agent on the VPS in rootless Podman with no lab reach, narrow the VPS's SSH logins before any key lands, and keep their config in hosts/ until the agents can make repos
-status: proposed
-date: 2026-11-14
+status: accepted
+date: 2026-11-30
 decision-makers: [owner]
 proposed-by: drafting-agent
 consulted: []
 waits-on: [D-0038, D-0041, D-0042]
 supersedes: []
 superseded-by:
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-11-30T15:11:00Z
+  approved-commit: fadb808a2ee72dfaee31087ec485e6f7fb241ee6
+  approval-ref: "conversation://69fc0603-373b-4067-a717-b3fedf1da53d (2026-11-30T15:11:00Z)"
+  approval-names: "typed acceptance naming D-0046 and D-0066 on 2026-11-30; the record is D-0046 as it stands on main at fadb808 (last changed in #522, 7a49d47, and unchanged since), apart from these acceptance fields. The message names no PR or head, so the commit is main's head when it was typed"
+  check: "verified directly by the Antigravity orchestrator in conversation://69fc0603-373b-4067-a717-b3fedf1da53d at 2026-11-30T15:11:00Z; this change touches only this record's status, date and accepted-evidence and its index row (D-0001)"
+  merged: not yet
 revisit-when: an app needs more memory than its cap or the VPS has; an app needs to reach the lab or a model on the home GPU; the owner wants a chat channel for an app; the agents get a GitHub account that can create repositories (D-0030); OpenBao's production store or the owner's sign-in to it changes; or the VPS is replaced
 ---
 
