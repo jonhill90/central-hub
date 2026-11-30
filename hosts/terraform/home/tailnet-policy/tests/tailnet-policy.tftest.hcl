@@ -79,12 +79,12 @@ run "vps_logins_are_narrowed_and_github_actions_is_gone" {
   }
 
   assert {
-    condition     = strcontains(tailscale_acl.policy.acl, "\"sshTests\"") && strcontains(tailscale_acl.policy.acl, "{\"src\": \"tag:agent\", \"dst\": [\"tag:vps\"], \"accept\": [\"deploy\"], \"deny\": [\"root\", \"omniroute\", \"openclaw\", \"hermes\"]}")
+    condition     = strcontains(tailscale_acl.policy.acl, "\"sshTests\"") && strcontains(tailscale_acl.policy.acl, "{\"src\": \"tag:agent\", \"dst\": [\"tag:vps\"], \"accept\": [\"deploy\"], \"deny\": [\"root\", \"paperclip\", \"omniroute\", \"openclaw\", \"hermes\"]}")
     error_message = "The policy must carry the SSH test that denies root and the app users to agent sessions."
   }
 
   assert {
-    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": \"tag:agent-box\", \"dst\": [\"tag:vps\"], \"accept\": [\"deploy\"], \"deny\": [\"root\", \"omniroute\", \"openclaw\", \"hermes\"]}")
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": \"tag:agent-box\", \"dst\": [\"tag:vps\"], \"accept\": [\"deploy\"], \"deny\": [\"root\", \"paperclip\", \"omniroute\", \"openclaw\", \"hermes\"]}")
     error_message = "The policy must carry the SSH test that denies root and the app users to the agent box (D-0046 rule 4, S4)."
   }
 }
@@ -323,13 +323,13 @@ run "rejects_two_entries_with_one_group" {
   expect_failures = [var.external_tailnets]
 }
 
-# c1's VPS egress proxy (apps/vps-egress, D-0066 rule 2): one way, c1 to two VPS ports.
+# c1's VPS egress proxy (apps/vps-egress, D-0066 rule 2): one way, c1 to three VPS ports (Paperclip, OmniRoute, OpenClaw).
 
 run "vps_egress_off_renders_no_egress_tag" {
   command = plan
 
   assert {
-    condition     = !strcontains(tailscale_acl.policy.acl, "tag:c1-vps-egress") && !strcontains(tailscale_acl.policy.acl, "tcp:20128") && !strcontains(tailscale_acl.policy.acl, "tcp:18789")
+    condition     = !strcontains(tailscale_acl.policy.acl, "tag:c1-vps-egress") && !strcontains(tailscale_acl.policy.acl, "tcp:3100") && !strcontains(tailscale_acl.policy.acl, "tcp:20128") && !strcontains(tailscale_acl.policy.acl, "tcp:18789")
     error_message = "With vps_egress_enabled false (the default), no egress tag, owner, grant or test may render."
   }
 
@@ -339,7 +339,7 @@ run "vps_egress_off_renders_no_egress_tag" {
   }
 }
 
-run "vps_egress_reaches_two_vps_ports_one_way" {
+run "vps_egress_reaches_three_vps_ports_one_way" {
   command = plan
 
   variables {
@@ -352,8 +352,8 @@ run "vps_egress_reaches_two_vps_ports_one_way" {
   }
 
   assert {
-    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": [\"tag:c1-vps-egress\"], \"dst\": [\"tag:vps\"], \"ip\": [\"tcp:20128\", \"tcp:18789\"]}")
-    error_message = "The egress proxy's one grant must be tag:vps on tcp 20128 and 18789."
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": [\"tag:c1-vps-egress\"], \"dst\": [\"tag:vps\"], \"ip\": [\"tcp:3100\", \"tcp:20128\", \"tcp:18789\"]}")
+    error_message = "The egress proxy's one grant must be tag:vps on tcp 3100, 20128 and 18789."
   }
 
   assert {
@@ -367,13 +367,13 @@ run "vps_egress_reaches_two_vps_ports_one_way" {
   }
 
   assert {
-    condition     = !strcontains(tailscale_acl.policy.acl, "tcp:6443") && !strcontains(tailscale_acl.policy.acl, "tcp:6379")
-    error_message = "No grant may open the VPS's Kubernetes API or Valkey ports."
+    condition     = !strcontains(tailscale_acl.policy.acl, "tcp:6443") && !strcontains(tailscale_acl.policy.acl, "tcp:6379") && !strcontains(tailscale_acl.policy.acl, "tcp:5432")
+    error_message = "No grant may open the VPS's Kubernetes API, Valkey or PostgreSQL ports."
   }
 
   assert {
-    condition     = strcontains(tailscale_acl.policy.acl, "\"src\":    \"tag:c1-vps-egress\",\n\t\t\t\"accept\": [\"tag:vps:20128\", \"tag:vps:18789\"],\n\t\t\t\"deny\":   [\n\t\t\t\t\"tag:vps:22\", \"tag:vps:6379\", \"tag:vps:6443\",\n\t\t\t\t\"192.0.2.10:22\", \"192.0.2.10:8006\", \"192.0.2.10:443\",")
-    error_message = "The policy test must accept tag:c1-vps-egress on tag:vps 20128 and 18789 and deny it SSH, Valkey, 6443 and the Proxmox host."
+    condition     = strcontains(tailscale_acl.policy.acl, "\"src\":    \"tag:c1-vps-egress\",\n\t\t\t\"accept\": [\"tag:vps:3100\", \"tag:vps:20128\", \"tag:vps:18789\"],\n\t\t\t\"deny\":   [\n\t\t\t\t\"tag:vps:22\", \"tag:vps:5432\", \"tag:vps:6379\", \"tag:vps:6443\",\n\t\t\t\t\"192.0.2.10:22\", \"192.0.2.10:8006\", \"192.0.2.10:443\",")
+    error_message = "The policy test must accept tag:c1-vps-egress on tag:vps 3100, 20128 and 18789 and deny it SSH, PostgreSQL, Valkey, 6443 and the Proxmox host."
   }
 
   assert {
@@ -382,7 +382,7 @@ run "vps_egress_reaches_two_vps_ports_one_way" {
   }
 
   assert {
-    condition     = strcontains(tailscale_acl.policy.acl, "\"deny\": [\"tag:c1-vps-egress:20128\", \"tag:c1-vps-egress:18789\", \"tag:c1-vps-egress:1056\", \"tag:c1-vps-egress:22\"]")
+    condition     = strcontains(tailscale_acl.policy.acl, "\"deny\": [\"tag:c1-vps-egress:3100\", \"tag:c1-vps-egress:20128\", \"tag:c1-vps-egress:18789\", \"tag:c1-vps-egress:1056\", \"tag:c1-vps-egress:22\"]")
     error_message = "The policy test must deny tag:vps every port on the egress proxy (one way only)."
   }
 
@@ -392,7 +392,7 @@ run "vps_egress_reaches_two_vps_ports_one_way" {
   }
 
   assert {
-    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": \"tag:c1-vps-egress\", \"dst\": [\"tag:vps\"], \"deny\": [\"root\", \"deploy\", \"omniroute\", \"openclaw\", \"hermes\"]}")
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": \"tag:c1-vps-egress\", \"dst\": [\"tag:vps\"], \"deny\": [\"root\", \"deploy\", \"paperclip\", \"omniroute\", \"openclaw\", \"hermes\"]}")
     error_message = "The SSH test must deny tag:c1-vps-egress every login on the VPS: root, deploy and the app users."
   }
 

@@ -59,7 +59,8 @@ spec:
       labels:
         app.kubernetes.io/name: {{ $v.name }}
       annotations:
-        # Where clients aim through the proxy; the tailnet policy allows only these two ports.
+        # Where clients aim through the proxy; the tailnet policy allows only these three ports.
+        central-hub/vps-paperclip: {{ printf "http://%s:%v" $v.vpsTailnetHost $v.ports.paperclip | quote }}
         central-hub/vps-omniroute: {{ printf "http://%s:%v" $v.vpsTailnetHost $v.ports.omniroute | quote }}
         central-hub/vps-openclaw: {{ printf "http://%s:%v" $v.vpsTailnetHost $v.ports.openclaw | quote }}
     spec:
@@ -121,7 +122,7 @@ spec:
   ports:
     - {name: http-proxy, port: {{ $v.proxyPort }}, targetPort: http-proxy, protocol: TCP}
 ---
-# The pod takes in only the allowed clients' own pods (allowedClients: paperclip for now) on the proxy port, and sends out only DNS and public addresses: the lab's
+# The pod takes in only the allowed clients' own pods (allowedClients: central-hub-app for now) on the proxy port, and sends out only DNS and public addresses: the lab's
 # private ranges are excepted, so a hijacked pod has no path to a lab address. What it reaches on the tailnet is the tailnet
 # policy's one grant for tag:c1-vps-egress.
 apiVersion: networking.k8s.io/v1
