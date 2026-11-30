@@ -87,6 +87,8 @@ agent:
 APP_CONFIGS = {"openclaw": ("openclaw.json", json.dumps(OPENCLAW_CONFIG, indent=2) + "\n"),
                "hermes": ("config.yaml", HERMES_CONFIG)}
 APPS = ("omniroute", "openclaw", "hermes")
+# The only words a failed `secrets` run records or prints about the agent apps: fixed labels, never a value.
+APP_FAIL_LABELS = ("openclaw key", "hermes key", "openclaw restart", "hermes restart")
 USAGE = "usage: vps-apply host <40-hex commit> | secrets [rotate] | status"
 
 
@@ -219,10 +221,12 @@ def make_secrets(rotate):
             die("omniroute restart failed")
         print(f"vps-apply: {OMNIROUTE_USER}: restarted")
         restarted = True
-    failed = make_app_secrets(rotate, want["INITIAL_PASSWORD"], restarted)
+    failed = make_app_secrets(rotate, restarted)
+    # Only the fixed labels are recorded or printed, whatever the list holds.
+    labels = ", ".join(label for label in APP_FAIL_LABELS if label in failed)
     if failed:
-        record(action, "", f"{result}; FAIL: {', '.join(failed)}")
-        die(f"{', '.join(failed)} failed")
+        record(action, "", f"{result}; FAIL: {labels or 'app secrets'}")
+        die(f"{labels or 'app secrets'} failed")
     record(action, "", result)
 
 
@@ -234,45 +238,46 @@ def chown_app(path, app):
     os.chown(path, pwd.getpwnam(app).pw_uid, grp.getgrnam(app).gr_gid)
 
 
-def make_app_secrets(rotate, password, omniroute_restarted):
+def make_app_secrets(rotate, omniroute_restarted):
     """OpenClaw's and Hermes Agent's secrets files and first-start config. Each gets its own OmniRoute API key,
-    minted over OmniRoute's loopback API on this host. Returns what failed, by name; prints no value."""
-    plans, need_key = {}, []
+    minted over OmniRoute's loopback API on this host. Returns the fixed labels of what failed; prints no value."""
+    plans, need_mint = {}, []
     for app, names in APP_NAMES.items():
         path = app_home(app) / ".config/vps-apps/secrets.env"
         old = read_env(path)
         have = {} if rotate else old
         plans[app] = (path, old, have)
         if not have.get(names[0]):
-            need_key.append(app)
-    keys, failed = {}, []
-    if need_key:
+            need_mint.append(app)
+    minted, failed = {}, []
+    if need_mint:
         if app_state(OMNIROUTE_USER) != "active" or \
                 (omniroute_restarted and not omniroute_ready(OMNIROUTE_URL, OMNIROUTE_WAIT)):
-            print(f"vps-apply: secrets: skipped {', '.join(need_key)} (omniroute not active yet)")
-            for app in need_key:
+            print(f"vps-apply: secrets: skipped {', '.join(need_mint)} (omniroute not active yet)")
+            for app in need_mint:
                 del plans[app]
         else:
             try:
-                session = omniroute_login(password)
-                for app in need_key:
-                    keys[app] = omniroute_mint_key(session, f"{app}-vps")
+                session = omniroute_login()
+                for app in need_mint:
+                    minted[app] = omniroute_mint_key(session, f"{app}-vps")
             except MintError as e:
-                print(f"vps-apply: secrets: {', '.join(a for a in need_key if a not in keys)}: "
-                      f"FAIL (omniroute key: {e})", file=sys.stderr)
-                failed += [f"{a} key" for a in need_key if a not in keys]
-                for app in need_key:
-                    if app not in keys:
+                print(f"vps-apply: secrets: {', '.join(a for a in need_mint if a not in minted)}: "
+                      f"FAIL (omniroute key: {e.step} {e.status})", file=sys.stderr)
+                failed += [f"{a} key" for a in need_mint if a not in minted]
+                for app in need_mint:
+                    if app not in minted:
                         del plans[app]
     for app, (path, old, have) in plans.items():
         names = APP_NAMES[app]
-        key = keys.get(app) or have[names[0]]
-        want = {"OPENAI_API_KEY": key, "OPENAI_BASE_URL": APP_OMNIROUTE_V1}
+        api = minted.get(app) or have[names[0]]
+        want = {"OPENAI_API_KEY": api, "OPENAI_BASE_URL": APP_OMNIROUTE_V1}
         if app == "openclaw":
-            want["OMNIROUTE_API_KEY"] = key
+            want["OMNIROUTE_API_KEY"] = api
             want["OPENCLAW_GATEWAY_TOKEN"] = have.get("OPENCLAW_GATEWAY_TOKEN") or secrets.token_urlsafe(32)
         want = {k: want[k] for k in sorted(want)}
-        made = sorted(k for k in want if old.get(k) != want[k])
+        # Names from the fixed list only, never read out of a dict that holds values.
+        made = [k for k in sorted(names) if old.get(k) != want[k]]
         home = app_home(app)
         if want != old:
             for d in (home / ".config", path.parent):
@@ -301,7 +306,11 @@ def make_app_secrets(rotate, password, omniroute_restarted):
 
 
 class MintError(Exception):
-    """A failed OmniRoute sign-in or key request. Its text is an HTTP status or an error type, never a value."""
+    """A failed OmniRoute sign-in or key request: a fixed step label and an HTTP status or fixed reason, never a value."""
+
+    def __init__(self, step, status):
+        super().__init__(step, status)
+        self.step, self.status = step, status
 
 
 def omniroute_ready(base, wait):
@@ -318,42 +327,49 @@ def omniroute_ready(base, wait):
         time.sleep(2)
 
 
-def omniroute_post(opener, url, body):
-    """POST JSON with no proxy; return (status, parsed JSON). Nothing read here is ever printed."""
+def omniroute_post(opener, url, step, body):
+    """POST JSON with no proxy; return (status, parsed JSON). `step` is a fixed label for errors; nothing sent or
+    read here is ever put in one."""
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                  headers={"Content-Type": "application/json"})
     try:
         with opener.open(req, timeout=10) as r:
             status, raw = r.status, r.read()
     except urllib.error.HTTPError as e:
+        code = int(e.code)
         e.close()
-        raise MintError(f"{url.rsplit('/', 2)[-2]}/{url.rsplit('/', 1)[-1]} HTTP {e.code}") from None
-    except (OSError, ValueError) as e:
-        raise MintError(type(e).__name__) from None
+        raise MintError(step, f"HTTP {code}") from None
+    except (OSError, ValueError):
+        raise MintError(step, "no answer") from None
     try:
         return status, json.loads(raw)
     except ValueError:
-        raise MintError(f"{url.rsplit('/', 1)[-1]} answer is not JSON") from None
+        raise MintError(step, "answer is not JSON") from None
 
 
-def omniroute_login(password, base=None):
-    """Sign in to OmniRoute's management API with INITIAL_PASSWORD; return an opener that holds the session cookie."""
+def omniroute_login(base=None):
+    """Sign in to OmniRoute's management API with the INITIAL_PASSWORD in OmniRoute's own secrets file; return an
+    opener that holds the session cookie. The password is read here and goes nowhere but the login request."""
     base = base or OMNIROUTE_URL
+    env = read_env(app_home(OMNIROUTE_USER) / ".config/vps-apps" / OMNIROUTE_SECRETS)
+    if not env.get("INITIAL_PASSWORD"):
+        raise MintError("auth/login", "no INITIAL_PASSWORD")
     jar = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar))
-    status, body = omniroute_post(opener, f"{base}/api/auth/login", {"password": password})
+    status, body = omniroute_post(opener, f"{base}/api/auth/login", "auth/login",
+                                  {"password": env["INITIAL_PASSWORD"]})
     if status != 200 or not isinstance(body, dict) or body.get("success") is not True or not len(jar):
-        raise MintError(f"auth/login HTTP {status} with no session")
+        raise MintError("auth/login", f"HTTP {int(status)} with no session")
     opener.omniroute_base = base
     return opener
 
 
 def omniroute_mint_key(session, name):
     """Make one OmniRoute API key named `name`; return it. The key is only ever written to a 0600 file."""
-    status, body = omniroute_post(session, f"{session.omniroute_base}/api/keys", {"name": name})
+    status, body = omniroute_post(session, f"{session.omniroute_base}/api/keys", "api/keys", {"name": name})
     key = body.get("key") if isinstance(body, dict) else None
     if status not in (200, 201) or not isinstance(key, str) or not key or "\n" in key:
-        raise MintError(f"api/keys HTTP {status} with no key")
+        raise MintError("api/keys", f"HTTP {int(status)} with no key")
     return key
 
 
