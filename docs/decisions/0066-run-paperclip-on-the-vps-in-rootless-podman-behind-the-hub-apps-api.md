@@ -1,26 +1,28 @@
 ---
 id: D-0066
-title: Run Paperclip on the VPS in rootless Podman behind central-hub-app's API, under D-0046's rules, once its image is pinned and its memory measured
+title: Run Paperclip on c1 as a dispatch-only control plane behind central-hub-app's API, keep the internet-facing agents on the lab-blind VPS, and give c1 one narrow tailnet path to them
 status: proposed
 date: 2026-11-30
 decision-makers: [owner]
 proposed-by: drafting-agent
-consulted: []
+consulted: [reviewing-agent]
 waits-on: [D-0046]
 supersedes: []
 superseded-by:
-revisit-when: Paperclip publishes a release image whose digest can be pinned under STD-0003, or stops publishing one; its measured memory does not fit what D-0046's caps leave; it adds telemetry or a paid edition; central-hub-app's API changes the control-plane adapter; or D-0046 is rejected or changed
+revisit-when: Paperclip publishes a release image whose digest can be pinned under STD-0003, or stops publishing releases; its measured memory does not fit c1's worker; it adds telemetry or a paid edition; central-hub-app's API changes the control-plane adapter; D-0046 is rejected or changed; or a VPS app needs a path toward c1
 ---
 
-# Run Paperclip on the VPS in rootless Podman behind central-hub-app's API, under D-0046's rules, once its image is pinned and its memory measured
+# Run Paperclip on c1 as a dispatch-only control plane behind central-hub-app's API, keep the internet-facing agents on the lab-blind VPS, and give c1 one narrow tailnet path to them
 
 ## Context and Problem Statement
 
-This record **amends D-0046**, which is still proposed, by adding one app to the VPS. It is a record of its own so that D-0046 stays as written.
+This record **amends D-0046**, which is still proposed, in one place: rule 3, under which every VPS app binds to 127.0.0.1 and the VPS has no path to or from the lab, gets one narrow exception, from c1 toward the VPS only. It is a record of its own so that D-0046 stays as written. It was first drafted on 2026-11-30 as "Paperclip on the VPS"; while still proposed it was revised the same day to the hybrid below, after the drafting, reviewing and orchestrating agents compared the three options and all picked the hybrid.
 
-- **Paperclip** (`paperclipai/paperclip`, MIT, default branch `master`) is a self-hosted control plane that gives agents tasks and runs them. Its server listens on port 3100 and keeps its state in PostgreSQL.
-- The agents want a swappable task control plane behind central-hub-app's API, next to the external done gate and the `acpx` workers. That is an agent pick.
-- D-0046 rule 1 caps OpenClaw, Hermes Agent, OmniRoute and Valkey at about 10.5 of the VPS's 15 GiB with the system, so a new app must fit in what is left.
+- **Paperclip** (`paperclipai/paperclip`, MIT, default branch `master`) is a self-hosted control plane that gives agents tasks and hands them to workers. Its server listens on port 3100 and keeps its state in PostgreSQL.
+- The agents want a swappable task control plane behind central-hub-app's API, next to the external done gate and the `acpx` workers on the builder host. That is an agent pick.
+- **The VPS today** runs Valkey, OmniRoute, OpenClaw and Hermes Agent as rootless Podman Quadlet units, one Linux user each (D-0046). D-0046 rule 3 binds every app to 127.0.0.1 and gives the VPS no grant into the lab. D-0046 rule 1 caps those apps at about 10.5 of the VPS's 15 GiB with the system.
+- **c1** already runs central-hub-app and hill90-app behind Argo CD (D-0023), the Cilium Gateway (D-0021) and the lab's Keycloak.
+- **The tailnet policy** granted `tag:agent` port 6443 on `tag:vps`, left over from before D-0046; the VPS runs no Kubernetes. The same change as this revision drops that grant and adds a policy test that denies it.
 
 What the upstream files say, read on 2026-11-30 from `master` (`Dockerfile`, `doc/DOCKER.md`, `docker/docker-compose.yml`, `docker/docker-compose.quickstart.yml`, `.env.example`), the releases page and the GHCR package page:
 
@@ -30,74 +32,93 @@ What the upstream files say, read on 2026-11-30 from `master` (`Dockerfile`, `do
 - **Image.** The image sets `PORT=3100` and `HOST=0.0.0.0`, exposes 3100, starts through `tini` and `docker-entrypoint.sh`, and has no `USER` line; per `doc/DOCKER.md` the entrypoint changes the `node` user's ids and then drops to it. Its base image `node:24-trixie-slim` has no digest. Both compose files build the image from source.
 - **Published image.** `doc/DOCKER.md` names `ghcr.io/paperclipai/paperclip`. Its package page showed only `canary`, `sha-*`, build-cache and signature tags, each pushed within the last two days, and no tag for a release. The newest release is v2026.1117.0 (published 2026-11-18); the newest at least two weeks old is v2026.1106.0 (2026-11-06). No digest of an image built from a release was found.
 
+What the agents read on c1 on 2026-11-30: for the c1 worker node that runs hill90-app, `kubectl top nodes` showed 7464 MiB (about 7.29 GiB) of memory in use, which it reported as 62% (`kubectl top nodes` divides by the node's capacity, not by what is allocatable), and `kubectl get nodes` showed 12140168 KiB (about 11.58 GiB) allocatable. That leaves about 4.29 GiB of allocatable memory unused (11.58 − 7.29 GiB; 7.29 GiB is about 63% of allocatable), and hill90-app's build init containers use part of that free memory while they run. Paperclip's own footprint has not been measured.
+
 ## Decision Drivers
 
 - A swappable control plane (REQ-0002): nothing outside central-hub-app's API depends on Paperclip.
-- D-0046's limits hold unchanged: no lab reach, loopback only, no key before S4, no subscription login.
+- Internet-facing agents stay lab-blind: the VPS keeps D-0046's limits, and `tag:vps` still reaches nothing in the lab.
+- The control plane must reach both kinds of worker, the VPS agents and the `acpx` builders, and be reachable from the owner's phone and browser without an SSH tunnel.
+- The Activation gate: only c1 reads this repo (D-0027).
 - STD-0003: an image is pinned by the digest of a release at least two weeks old, never a guess.
-- Memory: the cap comes from a measurement, not an estimate.
+- Memory: requests and limits come from a measurement, not an estimate.
 
 ## Considered Options
 
-1. **Paperclip on the VPS under D-0046's rules**, behind central-hub-app's API, after its image pin and a memory measurement.
-2. **Paperclip in the home lab.**
-3. **No control plane**: keep `delegate.sh` and `acpx` as the only way to run work.
+1. **Hybrid: Paperclip and a read-only `hub-mcp` on c1**, behind Argo CD, the Cilium Gateway and Keycloak sign-in, next to central-hub-app and hill90-app; OmniRoute, OpenClaw, Hermes Agent and Valkey stay on the lab-blind VPS in rootless Podman (D-0046).
+2. **Paperclip on the VPS in rootless Podman, loopback only**, under D-0046's rules (this record's first draft).
+3. **Single-node Kubernetes on the VPS** (`k3s` or `kubeadm`) with Argo CD, in place of Podman.
 
 ## Decision Outcome
 
-Proposed: **option 1**. Every rule below is an agent pick.
+Proposed: **option 1**, because it is the only option where the control plane reaches both kinds of worker and the owner reaches it in a browser, while the internet-facing agents keep D-0046's limits. Every rule below is an agent pick.
 
-Diagram: not applicable. Paperclip adds no route; it is one more loopback app under D-0046 rule 3.
+Diagram: not applicable until rule 2's proxy is built; the path is one arrow, c1's egress proxy to `tag:vps` on the app ports, and none back.
 
 ### Rules
 
-1. **Swappable behind central-hub-app's API (REQ-0002).** Clients reach Paperclip only through central-hub-app's API, through one adapter there. `delegate.sh` and `acpx` stay outside Paperclip and keep working without it, as the break-glass way to start, recover or replace it.
-2. **Lab-blind rootless Podman (D-0046 rules 2 and 3).** Paperclip runs as a Quadlet unit of its own Linux user, `paperclip`, in that user's rootless Podman, published only on `127.0.0.1:3100` and reached by SSH tunnel over the tailnet. It gets no grant into the lab and no path to c1, the Proxmox host or the owner's Mac. No secret for it is made until S4 of D-0046 rule 4 is applied (root dropped from `tag:agent-box`), and the `paperclip` user is added to S4's `sshTests` like every other app user.
-3. **Auth, telemetry, database and secrets.**
-   - Authenticated mode only: `PAPERCLIP_DEPLOYMENT_MODE=authenticated` and `PAPERCLIP_DEPLOYMENT_EXPOSURE=private`, set in the unit, never `local_trusted`. `PAPERCLIP_PUBLIC_URL` is the tunnel's local address.
-   - Telemetry: `PAPERCLIP_SENTRY_RUN_FAILURES=off`, set in the unit. Because no general telemetry switch was found, the rehearsal of rule 4 records every outbound connection the server opens with no agent running; any connection that is not an update or package fetch it was asked for is an open item before the VPS run.
-   - Database: a dedicated PostgreSQL container of the `paperclip` user in the same Quadlet pod, with no published port, its data in that user's home, and `DATABASE_URL` pointing at it. Not the quickstart's embedded store, because the upstream doc names it two ways. PostgreSQL gets its own pin and memory cap, counted in rule 4.
-   - Secrets: `BETTER_AUTH_SECRET`, `PAPERCLIP_TOOL_ACTION_SIGNING_SECRET` and the database password are generated on the VPS by `vps-apply`, in mode 600 files of the `paperclip` user, as in D-0046's S5, after S4 and never before.
-   - Models: no subscription login in any adapter (D-0046 rule 8). An agent adapter reaches a model only through OmniRoute's API key; a provider key reaches the VPS only by D-0046's S6 and S7, from OpenBao.
-4. **The memory gate.** Before any unit for the VPS is written, Paperclip and its PostgreSQL run on D-0046 rule 12's throwaway rehearsal VM with a stub provider and no key. Resident memory is read every 10 seconds for 30 minutes, idle, after making one company and one agent, and during one agent run. Each cap is the peak plus 25%, set as `Memory=` and `--memory-swap` like D-0046's units. If both caps together do not fit beside D-0046 rule 1's caps, Paperclip does not run on the VPS and this record is revisited.
-5. **The image pin comes first.** No unit lands in `hosts/vps-apps/paperclip/` until one of these is read and recorded with its date: the digest of an upstream image built from a release at least two weeks old (STD-0003), or a build of such a release tag from source on a reviewed path, never on the VPS, whose digest is pinned. A `canary` or `sha-*` tag is not a release. The component register gets rows for Paperclip, its image and PostgreSQL with that change.
-6. **Exit path.** Export the PostgreSQL database (`pg_dump`, schema and tasks), point central-hub-app's adapter at a thin state API over that PostgreSQL, then stop and remove the `paperclip` Quadlet units, the user and its home.
+1. **Dispatch-only on c1.** Paperclip on c1 never runs an agent in its own process or pod. Every agent adapter that would run work locally stays off; Paperclip only hands work to remote workers: OpenClaw and Hermes Agent on the VPS, and the `acpx` builders on the builder host. Which upstream setting turns local runs off is read from Paperclip's docs and source before the first deploy and recorded in the change that adds the app; this has not been tested.
+2. **One narrow, one-way path from c1 to the VPS (amends D-0046 rule 3).**
+   - A dedicated egress proxy pod on c1, built like the share pod (its own tailnet identity and tag, no lab secret, no Kubernetes credential, raw TCP forwarding), is the only device granted a path to `tag:vps`.
+   - Its grant names only OmniRoute's port 20128, OpenClaw's port 18789 and Hermes Agent's port on `tag:vps`. Hermes Agent publishes no port today, so its port is added to the grant in the change that publishes one.
+   - On the VPS, those apps listen on the VPS's tailnet address for these ports, never on its public address; everything else stays on 127.0.0.1 as D-0046 rule 3 says.
+   - `tag:vps` gets no grant toward c1 or the lab. The tailnet policy's `tests` keep denying `tag:vps` the Proxmox host and every lab VLAN, and gain a test that accepts the proxy's tag on each granted port and denies it port 22 and every other port.
+   - `tag:agent` reaches `tag:vps` on port 22 only; the old port 6443 grant is gone, and a policy test denies `tag:vps:6443` to `tag:agent`.
+3. **Measured memory before scheduling on c1.** The c1 worker had about 4.29 GiB of allocatable memory unused on 2026-11-30, shared with hill90-app's build init containers. Before Paperclip gets requests and limits on c1, Paperclip and its PostgreSQL run on dev with a stub worker: resident memory is read every 10 seconds for 30 minutes, idle, after making one company and one agent, and during one dispatched run. Each limit is the peak plus 25%. If the limits do not fit beside what the worker already runs, Paperclip does not go to prod and this record is revisited.
+4. **Release-pinned image (STD-0003).** The image is v2026.1106.0 (released 2026-11-06) or a later release at least two weeks old, pinned by digest. Upstream GHCR publishes only `canary` and `sha-*` tags today, so until it publishes a release tag the image is built from that release tag deterministically on a reviewed path, and its digest is pinned. A `canary` or `sha-*` tag is not a release. The component register gets rows for Paperclip, its image and PostgreSQL with that change.
+5. **Zero lock-in exit path (STD-0006, REQ-0002).** central-hub-app talks to Paperclip only through its own API contract, central-hub-app's `openapi/hub-api.yaml`, through one adapter there. `delegate.sh` and `acpx` stay outside Paperclip and keep working without it, as the break-glass way to start, recover or replace it.
+6. **Auth, telemetry, database and secrets.**
+   - Authenticated mode only: `PAPERCLIP_DEPLOYMENT_MODE=authenticated`, never `local_trusted`. The Gateway route sends sign-in through the lab's Keycloak; `PAPERCLIP_PUBLIC_URL` is the route's name under the private zone.
+   - Telemetry: `PAPERCLIP_SENTRY_RUN_FAILURES=off`. Because no general telemetry switch was found, the dev run of rule 3 records every outbound connection the server opens; any connection that is not to a worker or an update it was asked for is an open item before prod.
+   - Database: a dedicated PostgreSQL in Paperclip's namespace, with no Gateway route, its own pin and its own memory limit, counted in rule 3.
+   - Secrets: `BETTER_AUTH_SECRET`, `PAPERCLIP_TOOL_ACTION_SIGNING_SECRET` and the database password come from OpenBao through the External Secrets path c1's other apps use (D-0038), never from git.
+   - Models: an adapter reaches a model only through OmniRoute's API key, over rule 2's path; no subscription login (D-0046 rule 8).
+7. **`hub-mcp` stays read-only.** It holds no write token and gets no route beyond c1's Gateway with Keycloak sign-in.
 
 ### Consequences
 
-- Good: a task control plane with the same limits as D-0046's apps, and nothing outside central-hub-app's API tied to it.
-- Good: `delegate.sh` and `acpx` keep working if Paperclip is down or removed.
-- Bad: nothing runs until an image digest can be pinned and the memory is measured; both are open today.
-- Bad: no general telemetry switch was found, so rule 3 relies on watching connections in the rehearsal.
-- Bad: one more app user and one more database on a VPS that D-0046 already fills to about 10.5 of 15 GiB.
-- Neutral: the entrypoint's change of user ids under rootless Podman is not tested; the rehearsal shows whether the `paperclip` user can write its data folder.
+- Good: the control plane reaches the VPS agents and the `acpx` builders, and the owner reaches it in a browser or on the phone through the Gateway and Keycloak, with no SSH tunnel.
+- Good: the internet-facing agents keep D-0046's isolation, one rootless Linux user each, and `tag:vps` still starts nothing toward c1 or the lab.
+- Good: Paperclip ships like c1's other apps, through Argo CD, and only c1 reads this repo.
+- Good: the stale port 6443 grant is gone and a policy test keeps it out.
+- Bad: rule 2 opens a path into the VPS from c1. A compromised c1 pod with the proxy's identity could reach the three app ports; the grant names nothing else.
+- Bad: c1's worker had about 4.29 GiB of allocatable memory unused on 2026-11-30, and nothing runs until Paperclip's memory is measured and its image pinned; both are open today.
+- Bad: no general telemetry switch was found, so rule 6 relies on watching connections on dev.
+- Neutral: the entrypoint's change of user ids under c1's pod security settings is not tested; the dev run shows whether Paperclip can write its data folder.
 
 ### Confirmation
 
-- The rehearsal of rule 4 records peak memory for both containers and the outbound connections of rule 3.
-- On the VPS, `ss -tlnp` shows Paperclip on 127.0.0.1:3100 only and PostgreSQL on no host port.
-- A request to the API with no session is refused, which shows authenticated mode is on.
-- D-0046's policy tests and `sshTests` pass with the `paperclip` user added.
+- The dev run of rule 3 records peak memory for both containers and the outbound connections of rule 6.
+- A request to Paperclip's API with no session is refused, which shows authenticated mode is on.
+- The tailnet policy's `tests` pass on every apply: today they deny `tag:agent` port 6443 on `tag:vps`, and deny `tag:vps` the Proxmox host and every lab VLAN.
+- The egress proxy's tag, its grant and its `tests` are not in `policy.hujson.tftpl` yet. They are added in the follow-up change that builds the egress proxy, with tests that accept the proxy's tag on each granted port and deny it every other port; from then on they must pass on every apply too.
+- On the VPS, `ss -tlnp` shows the granted ports on the tailnet address only, and nothing new on the public address.
+- With Paperclip stopped, `delegate.sh` and `acpx` still start and finish a task.
 
 ### Exit path
 
-- Paperclip → a thin state API over the same PostgreSQL, behind central-hub-app's API (rule 6).
+- Paperclip → a thin state API over the same PostgreSQL, behind central-hub-app's API: export with `pg_dump`, point the adapter at the new API, then remove the Argo CD app and the proxy's grant.
 - PostgreSQL → any PostgreSQL; the dump is plain SQL.
-- Podman → any OCI runtime, as in D-0046.
+- The egress proxy → any TCP forwarder with its own tailnet identity; removing its grant closes rule 2's path.
 
 ## Pros and Cons of the Options
 
-### Option 2: Paperclip in the home lab
+### Option 2: Paperclip on the VPS in rootless Podman, loopback only
 
-- Good: no new memory on the VPS.
-- Bad: the home host's memory is already fully allocated (D-0046 option 2), and an app that runs agents would sit next to the lab.
+- Good: no new path into the VPS; Paperclip would get D-0046's isolation.
+- Bad: D-0046 rule 3 gives the VPS no path to c1 or the builder host, so central-hub-app's adapter on c1 could not reach Paperclip and Paperclip could not hand work to the `acpx` builders.
+- Bad: loopback only means the owner reaches it from a phone or browser only through an SSH tunnel.
+- Bad: one more app user and one more database on a VPS that D-0046 already fills to about 10.5 of 15 GiB.
 
-### Option 3: no control plane
+### Option 3: single-node Kubernetes on the VPS
 
-- Good: nothing new to run or secure.
-- Bad: tasks and their state stay in scripts, with no queue a swap could keep.
+- Good: the same Argo CD workflow as c1.
+- Bad: the control plane's own memory, which the agents estimate at about 2 GiB (not measured), comes out of the VPS's 15 GiB.
+- Bad: it loses the one-rootless-Linux-user-per-app isolation of D-0046.
+- Bad: a second cluster reading this repo breaks the Activation gate, under which only c1 reads it (D-0027).
+- Bad: it changes neither c1-to-VPS reachability nor phone access.
 
 ## More Information
 
 - Sources, read 2026-11-30: <https://github.com/paperclipai/paperclip> (`Dockerfile`, `doc/DOCKER.md`, `docker/docker-compose.yml`, `docker/docker-compose.quickstart.yml`, `.env.example`), <https://github.com/paperclipai/paperclip/releases>, <https://github.com/paperclipai/paperclip/pkgs/container/paperclip>.
-- Related: D-0046 (rules 1 to 4, 8 and 12), STD-0003 (versions at least two weeks old), REQ-0002 in `docs/PRD.md` (every decision names its exit path).
+- Related: D-0046 (rules 1, 3 and 8), D-0021 (the Gateway), D-0023 (Argo CD), D-0027 (only c1 reads this repo), D-0038 (OpenBao), STD-0003 (versions at least two weeks old), STD-0006 (free and open-source components), REQ-0002 in `docs/PRD.md` (every decision names its exit path), the share pod runbook ([reach-the-shared-node-through-the-share-pod.md](../runbooks/reach-the-shared-node-through-the-share-pod.md)).

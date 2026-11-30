@@ -59,8 +59,9 @@
 		// Each member's own devices reach each other
 		{"src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"]},
 
-		// Agent cloud sessions: the VPS on SSH and the Kubernetes API
-		{"src": ["tag:agent"], "dst": ["tag:vps"], "ip": ["tcp:22", "tcp:6443"]},
+		// Agent cloud sessions: the VPS on SSH only. The VPS runs rootless Podman (D-0046), not Kubernetes,
+		// so there is no Kubernetes API port to reach.
+		{"src": ["tag:agent"], "dst": ["tag:vps"], "ip": ["tcp:22"]},
 
 		// Agent cloud sessions: the Proxmox host on SSH only, through the connector
 		{"src": ["tag:agent"], "dst": ["${proxmox_host_address}/32"], "ip": ["tcp:22"]},
@@ -98,6 +99,12 @@
 			"src":    "tag:agent",
 			"accept": ["${proxmox_host_address}:22"],
 			"deny":   ["${proxmox_host_address}:8006", "${proxmox_host_address}:443", "${proxmox_host_address}:3389"],
+		},
+		{
+			// The VPS on SSH only: the old Kubernetes API grant (port 6443) can't come back unnoticed.
+			"src":    "tag:agent",
+			"accept": ["tag:vps:22"],
+			"deny":   ["tag:vps:6443"],
 		},
 		{
 			"src":    "tag:agent-box",

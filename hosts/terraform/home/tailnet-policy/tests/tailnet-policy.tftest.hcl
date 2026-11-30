@@ -103,6 +103,25 @@ run "the_vps_is_denied_the_host_and_every_lab_vlan" {
   }
 }
 
+run "agents_reach_the_vps_on_ssh_only_and_never_a_kubernetes_api" {
+  command = plan
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": [\"tag:agent\"], \"dst\": [\"tag:vps\"], \"ip\": [\"tcp:22\"]}")
+    error_message = "tag:agent's grant to tag:vps must be tcp:22 only; the VPS runs rootless Podman, not Kubernetes (D-0046)."
+  }
+
+  assert {
+    condition     = !strcontains(tailscale_acl.policy.acl, "tcp:6443")
+    error_message = "No grant may open tcp:6443: the VPS has no Kubernetes API."
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "\"src\":    \"tag:agent\",\n\t\t\t\"accept\": [\"tag:vps:22\"],\n\t\t\t\"deny\":   [\"tag:vps:6443\"],")
+    error_message = "The policy test must accept tag:agent on tag:vps:22 and deny it tag:vps:6443."
+  }
+}
+
 run "agents_are_denied_the_host_web_and_desktop_ports" {
   command = plan
 
