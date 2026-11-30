@@ -1,5 +1,5 @@
-# Paperclip on c1 (D-0066, proposed). Every value here is public. The root makes this app only with paperclipEnabled true
-# (root values.yaml), which stays false until the owner accepts D-0066.
+# Paperclip on c1 (D-0066, accepted). Every value here is public. The root makes this app only with paperclipEnabled true
+# (root values.yaml).
 name: paperclip
 
 # The release image v2026.1106.0 (built 2026-11-06T23:09:51Z from commit d69631b01b9c658f80bf8bed389863dce82643e1), by the digest
@@ -31,11 +31,16 @@ storage:
 # PAPERCLIP_AGENT_JWT_SECRET (D-0066 rule 6). The password goes into DATABASE_URL as it is, so it must be URL-safe (hex).
 # confirmed false: only the namespace, the ServiceAccount and the network policies render, nothing that waits on a Secret, so
 # Argo CD stays Healthy while c1/paperclip is empty. Set it true (a real boolean) only after reading from the box that the key
-# holds all three properties; CI renders both cases (.github/hosts-check/run.sh, "paperclip").
+# holds all three properties; CI renders both cases (.github/hosts-check/run.sh, "paperclip"). true since the key was seeded
+# with all three on 2026-11-30 (SOPS and OpenBao compared equal).
 secrets:
   store: openbao
   key: c1/paperclip
-  confirmed: false
+  confirmed: true
+
+# PAPERCLIP_PUBLIC_URL, the auth base URL and host allowlist (D-0066 rule 6). It names the private zone, so only the root
+# Application sets it (zoneParameters, https://paperclip.<zone>); empty leaves the variable out.
+publicUrl: ""
 
 # Who may open port 3100 besides the Gateway: central-hub-app's adapter (D-0066 rule 5), only the app's own pods (their
 # app.kubernetes.io/name label) in its namespace.
