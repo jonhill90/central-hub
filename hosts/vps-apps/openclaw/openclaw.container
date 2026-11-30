@@ -4,7 +4,7 @@
 # instead, so it gets a memory cap now; its tool sandboxes stay off (rule 9) until the sandbox proof.
 [Unit]
 Description=OpenClaw gateway, rootless, loopback only
-# The owner's provider key (S7) and OpenClaw's own config land here. Until they exist the unit is skipped.
+# `vps-apply secrets` makes this file once OmniRoute runs, with its own OmniRoute key. Until then the unit is skipped.
 ConditionPathExists=%h/.config/vps-apps/secrets.env
 
 [Container]
@@ -17,6 +17,9 @@ PodmanArgs=--memory-swap=3g
 PidsLimit=1024
 # Loopback on the host. 18789 is chosen here and passed to the gateway below, not read from the image.
 PublishPort=127.0.0.1:18789:18789
+# pasta's -T,20128 forwards only the container's loopback port 20128 to the host's 127.0.0.1:20128 (OmniRoute), so
+# OPENAI_BASE_URL's 127.0.0.1 reaches OmniRoute while Valkey's 6379 stays out of reach (D-0046 rule 9).
+Network=pasta:-T,20128
 # The image runs as its user `node` (uid 1000). keep-id maps that to this Linux user, so the data folder is writable.
 UserNS=keep-id:uid=1000,gid=1000
 Volume=%h/data:/home/node/.openclaw:Z

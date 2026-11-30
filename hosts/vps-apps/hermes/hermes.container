@@ -2,7 +2,7 @@
 # `hermes`. Pinned by digest, never built on the VPS. Browser tools stay off (rule 1: 4 GiB assumes it).
 [Unit]
 Description=Hermes Agent, rootless, no published port
-# The owner's provider key (S7) lands here. Until it exists the unit is skipped.
+# `vps-apply secrets` makes this file once OmniRoute runs, with its own OmniRoute key. Until then the unit is skipped.
 ConditionPathExists=%h/.config/vps-apps/secrets.env
 
 [Container]
@@ -14,11 +14,17 @@ Memory=4g
 PodmanArgs=--memory-swap=4g
 PidsLimit=1024
 # The image exposes no port, so nothing is published: nothing can listen on the VPS for this app (rule 3).
+# pasta's -T,20128 forwards only the container's loopback port 20128 to the host's 127.0.0.1:20128 (OmniRoute);
+# Valkey's 6379 and OpenClaw's 18789 stay out of reach.
+Network=pasta:-T,20128
 Volume=%h/data:/opt/data:Z
 EnvironmentFile=%h/.config/vps-apps/secrets.env
 # The image's long-running command, as its Docker page runs it (`docker run ... nousresearch/hermes-agent gateway run`,
-# read 2026-11-28). Not yet tested: the first start is the test. No dashboard: HERMES_DASHBOARD stays unset.
-Exec=gateway run
+# read 2026-11-28). --replace takes over from a gateway PID left in /opt/data by an earlier start
+# (gateway/run_bootstrap.py at v0.23.1). With no chat platform it logs "No messaging platforms enabled" and keeps
+# running for cron (gateway/run_startup.py at v0.23.1), so no API server is switched on and nothing listens.
+# Not yet tested: the first start is the test. No dashboard: HERMES_DASHBOARD stays unset.
+Exec=gateway run --replace
 
 [Service]
 Restart=on-failure
