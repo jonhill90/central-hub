@@ -8,7 +8,8 @@ through sudo with these first arguments only (/etc/sudoers.d/vps-apply):
                               hosts/ansible/playbooks/vps-app-host.yml on this host, locally
   vps-apply secrets           make each host secret that does not exist yet (S5)
   vps-apply secrets rotate    make every host secret again
-  vps-apply status            what is applied and which secrets exist, never a value
+  vps-apply status            what is applied, which secrets exist (never a value), each app's service
+                              state, and OmniRoute's local health and API-key check when it runs
 
 `secrets` refuses unless SUDO_USER is `deploy`. That guards against running it by mistake; it is not a
 boundary, because a root session can set SUDO_USER itself. What keeps secrets from agent sessions is the
@@ -27,6 +28,8 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 WORK = Path("/var/lib/vps-apply")
@@ -40,7 +43,13 @@ VALKEY_SECRET = Path("/etc/valkey/vps-secret.conf")
 VALKEY_PORT = 6379
 OMNIROUTE_USER = "omniroute"
 OMNIROUTE_SECRETS = "secrets.env"   # under ~omniroute/.config/vps-apps/
-OMNIROUTE_NAMES = ("VPS_VALKEY_PASSWORD", "VPS_OMNIROUTE_API_KEY", "VPS_OMNIROUTE_WS_BRIDGE_SECRET")
+# The names OmniRoute 3.8.53 reads. REDIS_URL carries Valkey's password; the others are made here.
+OMNIROUTE_NAMES = ("JWT_SECRET", "API_KEY_SECRET", "STORAGE_ENCRYPTION_KEY", "INITIAL_PASSWORD",
+                   "OMNIROUTE_WS_BRIDGE_SECRET", "REDIS_URL")
+# An older secrets.env's name whose value is kept under the new name (without `rotate`).
+OMNIROUTE_LEGACY = {"OMNIROUTE_WS_BRIDGE_SECRET": "VPS_OMNIROUTE_WS_BRIDGE_SECRET"}
+OMNIROUTE_URL = "http://127.0.0.1:20128"
+APPS = ("omniroute", "openclaw", "hermes")
 USAGE = "usage: vps-apply host <40-hex commit> | secrets [rotate] | status"
 
 
@@ -132,18 +141,21 @@ def make_secrets(rotate):
     # OmniRoute's own secrets and Valkey's password, in a file only its user reads.
     home = Path(pwd.getpwnam(OMNIROUTE_USER).pw_dir)
     path = home / ".config/vps-apps" / OMNIROUTE_SECRETS
-    have = {} if rotate else read_env(path)
+    old = read_env(path)
+    have = {} if rotate else old
     want = {}
     for name in OMNIROUTE_NAMES:
-        if name == "VPS_VALKEY_PASSWORD":
-            want[name] = valkey_pw
-        elif have.get(name):
-            want[name] = have[name]
+        if name == "REDIS_URL":
+            want[name] = f"redis://:{valkey_pw}@127.0.0.1:{VALKEY_PORT}"
+            (kept if old.get(name) == want[name] else made).append(name)
+        elif prev := have.get(name) or have.get(OMNIROUTE_LEGACY.get(name)):
+            want[name] = prev
             kept.append(name)
         else:
             want[name] = secrets.token_urlsafe(32)
             made.append(name)
-    if want != have:
+    # Only these names are written: an older file's VPS_* names are dropped.
+    if want != old:
         (home / ".config").mkdir(mode=0o700, exist_ok=True)
         os.chown(home / ".config", pwd.getpwnam(OMNIROUTE_USER).pw_uid, grp.getgrnam(OMNIROUTE_USER).gr_gid)
         path.parent.mkdir(mode=0o700, exist_ok=True)
@@ -153,8 +165,30 @@ def make_secrets(rotate):
         subprocess.run(["systemctl", "enable", "--quiet", "valkey"], check=True)
         subprocess.run(["systemctl", "restart", "valkey"], check=True)
     result = f"made {len(made)}, kept {len(kept)}"
-    record("secrets rotate" if rotate else "secrets", "", result)
     print(f"vps-apply: secrets: made {', '.join(made) or 'none'}; kept {', '.join(kept) or 'none'}")
+    # A running OmniRoute reads its secrets at start only. One that is not running starts with them later.
+    if want != old and app_state(OMNIROUTE_USER) == "active":
+        r = user_systemctl(OMNIROUTE_USER, "restart", f"{OMNIROUTE_USER}.service")
+        if r is None or r.returncode != 0:
+            record("secrets rotate" if rotate else "secrets", "", f"{result}; FAIL: omniroute restart")
+            die("omniroute restart failed")
+        print(f"vps-apply: {OMNIROUTE_USER}: restarted")
+    record("secrets rotate" if rotate else "secrets", "", result)
+
+
+def user_systemctl(app, *args):
+    """systemctl --user as the app's user. None when the user or runuser is missing; never raises."""
+    try:
+        uid = pwd.getpwnam(app).pw_uid
+        return subprocess.run(["runuser", "-u", app, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+                               "systemctl", "--user", *args], capture_output=True, text=True, timeout=120)
+    except (KeyError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def app_state(app):
+    r = user_systemctl(app, "is-active", f"{app}.service")
+    return (r.stdout.strip() or "unknown") if r is not None else "unknown"
 
 
 def status():
@@ -173,6 +207,11 @@ def status():
     print(f"vps-apply: valkey: {active}")
     if active == "active" and VALKEY_SECRET.is_file():
         print(f"vps-apply: valkey proof: {valkey_proof()}")
+    for app in APPS:
+        state = app_state(app)
+        print(f"vps-apply: {app}: {state}")
+        if app == OMNIROUTE_USER and state == "active":
+            print(f"vps-apply: omniroute proof: {omniroute_proof()}")
 
 
 def valkey_ask(lines):
@@ -199,6 +238,29 @@ def valkey_proof():
     answered = authed[-1:] == ["+PONG"]
     return "pass (no password refused, password answered)" if refused and answered else \
         f"FAIL (no password refused: {refused}, password answered: {answered})"
+
+
+def http_code(url):
+    """The HTTP status of a GET, with no proxy and no credentials. The body is never read out."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(urllib.request.Request(url), timeout=5) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        e.close()
+        return e.code
+
+
+def omniroute_proof(base=None):
+    """Health answers 200, and /v1/models with no API key is refused with 401 (REQUIRE_API_KEY=true)."""
+    base = base or OMNIROUTE_URL
+    try:
+        health = http_code(f"{base}/api/health")
+        bare = http_code(f"{base}/v1/models")
+    except (OSError, ValueError) as e:
+        return f"FAIL: {type(e).__name__}"
+    return f"pass (health {health}, unauth /v1/models {bare})" if health == 200 and bare == 401 else \
+        f"FAIL (health {health}, unauth /v1/models {bare}; want 200 and 401)"
 
 
 def main(argv):

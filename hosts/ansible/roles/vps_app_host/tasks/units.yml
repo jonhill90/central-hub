@@ -1,8 +1,9 @@
 ---
 # One app's Quadlet unit (D-0046 rules 1 to 3). Run once per app user, with vps_app_host_app set to its name.
-# The unit file is copied from hosts/vps-apps/<app>/<app>.container. The unit is installed and generated, never
-# started here: each carries a ConditionPathExists on the host's secrets file, so it starts only after
-# `vps-apply secrets` (S5) and, for the provider key, S7. Start-up is that step's job.
+# The unit file is copied from hosts/vps-apps/<app>/<app>.container. The unit is installed and generated, and
+# started here only once the app's secrets file exists (`vps-apply secrets`, S5, and for the provider key, S7):
+# started when it is not running, restarted when its unit file changed. With no secrets file, or for OmniRoute one
+# that lacks any of the six names it reads, it is left alone.
 
 - name: Look up this app user
   ansible.builtin.getent:
@@ -30,6 +31,7 @@
     owner: "{{ vps_app_host_app }}"
     group: "{{ vps_app_host_app }}"
     mode: "0644"
+  register: vps_app_host_unit_copy
 
 # The user's systemd runs because linger is on. Quadlet turns the file into <app>.service at this reload,
 # which is run every time: it is cheap and changes nothing when the file did not change.
@@ -65,3 +67,70 @@
   register: vps_app_host_unit_cat
   changed_when: false
   failed_when: vps_app_host_unit_cat.stdout is not search('--memory[ =][0-9]+[mg]( |$)', multiline=True)
+
+- name: Look for the app's secrets file
+  ansible.builtin.stat:
+    path: "/home/{{ vps_app_host_app }}/.config/vps-apps/secrets.env"
+  register: vps_app_host_secrets_file
+
+# A secrets file from before OmniRoute's names (S5's VPS_* names) must not start it: `vps-apply secrets` migrates
+# it first. Only the names are read out, never a value, and no_log keeps even those out of the output.
+- name: Read which of OmniRoute's names its secrets file sets
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -oE
+      - "^({{ vps_app_host_omniroute_names | join('|') }})="
+      - "/home/{{ vps_app_host_app }}/.config/vps-apps/secrets.env"
+  vars:
+    vps_app_host_omniroute_names:
+      - JWT_SECRET
+      - API_KEY_SECRET
+      - STORAGE_ENCRYPTION_KEY
+      - INITIAL_PASSWORD
+      - OMNIROUTE_WS_BRIDGE_SECRET
+      - REDIS_URL
+  register: vps_app_host_omniroute_names_set
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+  when: vps_app_host_secrets_file.stat.exists and vps_app_host_app == 'omniroute'
+
+- name: Read whether the app's service runs
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ vps_app_host_app }}"
+      - --
+      - env
+      - XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[vps_app_host_app][1] }}
+      - systemctl
+      - --user
+      - is-active
+      - "{{ vps_app_host_app }}.service"
+  register: vps_app_host_unit_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: vps_app_host_secrets_file.stat.exists
+
+- name: Start the app's service, or restart it when its unit file changed
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ vps_app_host_app }}"
+      - --
+      - env
+      - XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[vps_app_host_app][1] }}
+      - systemctl
+      - --user
+      - "{{ 'restart' if vps_app_host_unit_copy.changed else 'start' }}"
+      - "{{ vps_app_host_app }}.service"
+  changed_when: true
+  when:
+    - vps_app_host_secrets_file.stat.exists
+    - vps_app_host_app != 'omniroute' or (vps_app_host_omniroute_names_set.stdout_lines | unique | length) == 6
+    - vps_app_host_unit_copy.changed or vps_app_host_unit_active.rc != 0
