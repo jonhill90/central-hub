@@ -6,10 +6,11 @@ through sudo with these first arguments only (/etc/sudoers.d/vps-apply):
 
   vps-apply host <commit>     check out <commit> of central-hub, which must be on main, and run
                               hosts/ansible/playbooks/vps-app-host.yml on this host, locally
-  vps-apply secrets           make each host secret that does not exist yet (S5)
+  vps-apply secrets           make each host secret that does not exist yet (S5), and once OmniRoute
+                              runs, one OmniRoute API key each for OpenClaw and Hermes Agent
   vps-apply secrets rotate    make every host secret again
   vps-apply status            what is applied, which secrets exist (never a value), each app's service
-                              state, and OmniRoute's local health and API-key check when it runs
+                              state, and OmniRoute's and OpenClaw's local health checks when they run
 
 `secrets` refuses unless SUDO_USER is `deploy`. That guards against running it by mistake; it is not a
 boundary, because a root session can set SUDO_USER itself. What keeps secrets from agent sessions is the
@@ -19,6 +20,7 @@ What it prints holds no secret: commits, file names, counts and pass or fail. Fu
 """
 import fcntl
 import grp
+import http.cookiejar
 import json
 import os
 import pwd
@@ -49,7 +51,44 @@ OMNIROUTE_NAMES = ("JWT_SECRET", "API_KEY_SECRET", "STORAGE_ENCRYPTION_KEY", "IN
 # An older secrets.env's name whose value is kept under the new name (without `rotate`).
 OMNIROUTE_LEGACY = {"OMNIROUTE_WS_BRIDGE_SECRET": "VPS_OMNIROUTE_WS_BRIDGE_SECRET"}
 OMNIROUTE_URL = "http://127.0.0.1:20128"
+# Seconds to wait for OmniRoute's health after this run restarted it, before minting keys.
+OMNIROUTE_WAIT = 60
+# The address OpenClaw and Hermes use for OmniRoute: inside their containers, pasta's -T,20128 forwards
+# loopback 20128 to the host's, so it is the same URL as on the host.
+APP_OMNIROUTE_V1 = "http://127.0.0.1:20128/v1"
+OPENCLAW_URL = "http://127.0.0.1:18789"
+# Each agent app's secrets file names. The first is its own OmniRoute API key, minted on this host.
+APP_NAMES = {"openclaw": ("OMNIROUTE_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENCLAW_GATEWAY_TOKEN"),
+             "hermes": ("OPENAI_API_KEY", "OPENAI_BASE_URL")}
+# First-start config, written only when the file does not exist. No secret is in either: OpenClaw reads
+# its gateway token from OPENCLAW_GATEWAY_TOKEN when gateway.auth.token is unset and substitutes
+# ${OMNIROUTE_API_KEY} from its environment; Hermes reads the key named by model.key_env. Tools stay off
+# until D-0046 rule 9's sandbox proof.
+OPENCLAW_CONFIG = {
+    "gateway": {"mode": "local", "bind": "lan", "auth": {"mode": "token"},
+                "controlUi": {"allowedOrigins": ["http://localhost:18789", "http://127.0.0.1:18789"]}},
+    "models": {"mode": "merge", "providers": {"omniroute": {
+        "baseUrl": APP_OMNIROUTE_V1, "apiKey": "${OMNIROUTE_API_KEY}", "api": "openai-completions",
+        "models": [{"id": "auto", "name": "OmniRoute Auto"}]}}},
+    "agents": {"defaults": {"sandbox": {"mode": "off"}}},
+    "tools": {"deny": ["*"], "elevated": {"enabled": False}},
+}
+HERMES_CONFIG = f"""\
+# Written once by vps-apply (D-0046); edits here are kept. The key comes from OPENAI_API_KEY in secrets.env.
+model:
+  provider: custom
+  base_url: {APP_OMNIROUTE_V1}
+  default: auto
+  key_env: OPENAI_API_KEY
+agent:
+  # Off until their own sandbox proof (D-0046 rules 1 and 9).
+  disabled_toolsets: [browser, terminal, code_execution, computer_use]
+"""
+APP_CONFIGS = {"openclaw": ("openclaw.json", json.dumps(OPENCLAW_CONFIG, indent=2) + "\n"),
+               "hermes": ("config.yaml", HERMES_CONFIG)}
 APPS = ("omniroute", "openclaw", "hermes")
+# The only words a failed `secrets` run records or prints about the agent apps: fixed labels, never a value.
+APP_FAIL_LABELS = ("openclaw key", "hermes key", "openclaw restart", "hermes restart")
 USAGE = "usage: vps-apply host <40-hex commit> | secrets [rotate] | status"
 
 
@@ -148,6 +187,12 @@ def make_secrets(rotate):
         if name == "REDIS_URL":
             want[name] = f"redis://:{valkey_pw}@127.0.0.1:{VALKEY_PORT}"
             (kept if old.get(name) == want[name] else made).append(name)
+        elif name == "INITIAL_PASSWORD" and old.get(name):
+            # Kept even on `rotate`: OmniRoute hashes INITIAL_PASSWORD into its SQLite store at first boot and
+            # ignores later changes to the env, so a new value here would no longer sign in. Change it in
+            # OmniRoute's dashboard, then here, to change it.
+            want[name] = old[name]
+            kept.append(name)
         elif prev := have.get(name) or have.get(OMNIROUTE_LEGACY.get(name)):
             want[name] = prev
             kept.append(name)
@@ -165,15 +210,167 @@ def make_secrets(rotate):
         subprocess.run(["systemctl", "enable", "--quiet", "valkey"], check=True)
         subprocess.run(["systemctl", "restart", "valkey"], check=True)
     result = f"made {len(made)}, kept {len(kept)}"
+    action = "secrets rotate" if rotate else "secrets"
     print(f"vps-apply: secrets: made {', '.join(made) or 'none'}; kept {', '.join(kept) or 'none'}")
     # A running OmniRoute reads its secrets at start only. One that is not running starts with them later.
+    restarted = False
     if want != old and app_state(OMNIROUTE_USER) == "active":
         r = user_systemctl(OMNIROUTE_USER, "restart", f"{OMNIROUTE_USER}.service")
         if r is None or r.returncode != 0:
-            record("secrets rotate" if rotate else "secrets", "", f"{result}; FAIL: omniroute restart")
+            record(action, "", f"{result}; FAIL: omniroute restart")
             die("omniroute restart failed")
         print(f"vps-apply: {OMNIROUTE_USER}: restarted")
-    record("secrets rotate" if rotate else "secrets", "", result)
+        restarted = True
+    failed = make_app_secrets(rotate, restarted)
+    # Only the fixed labels are recorded or printed, whatever the list holds.
+    labels = ", ".join(label for label in APP_FAIL_LABELS if label in failed)
+    if failed:
+        record(action, "", f"{result}; FAIL: {labels or 'app secrets'}")
+        die(f"{labels or 'app secrets'} failed")
+    record(action, "", result)
+
+
+def app_home(app):
+    return Path(pwd.getpwnam(app).pw_dir)
+
+
+def chown_app(path, app):
+    os.chown(path, pwd.getpwnam(app).pw_uid, grp.getgrnam(app).gr_gid)
+
+
+def make_app_secrets(rotate, omniroute_restarted):
+    """OpenClaw's and Hermes Agent's secrets files and first-start config. Each gets its own OmniRoute API key,
+    minted over OmniRoute's loopback API on this host. Returns the fixed labels of what failed; prints no value."""
+    plans, need_mint = {}, []
+    for app, names in APP_NAMES.items():
+        path = app_home(app) / ".config/vps-apps/secrets.env"
+        old = read_env(path)
+        have = {} if rotate else old
+        plans[app] = (path, old, have)
+        if not have.get(names[0]):
+            need_mint.append(app)
+    minted, failed = {}, []
+    if need_mint:
+        if app_state(OMNIROUTE_USER) != "active" or \
+                (omniroute_restarted and not omniroute_ready(OMNIROUTE_URL, OMNIROUTE_WAIT)):
+            print(f"vps-apply: secrets: skipped {', '.join(need_mint)} (omniroute not active yet)")
+            for app in need_mint:
+                del plans[app]
+        else:
+            try:
+                session = omniroute_login()
+                for app in need_mint:
+                    minted[app] = omniroute_mint_key(session, f"{app}-vps")
+            except MintError as e:
+                print(f"vps-apply: secrets: {', '.join(a for a in need_mint if a not in minted)}: "
+                      f"FAIL (omniroute key: {e.step} {e.status})", file=sys.stderr)
+                failed += [f"{a} key" for a in need_mint if a not in minted]
+                for app in need_mint:
+                    if app not in minted:
+                        del plans[app]
+    for app, (path, old, have) in plans.items():
+        names = APP_NAMES[app]
+        api = minted.get(app) or have[names[0]]
+        want = {"OPENAI_API_KEY": api, "OPENAI_BASE_URL": APP_OMNIROUTE_V1}
+        if app == "openclaw":
+            want["OMNIROUTE_API_KEY"] = api
+            want["OPENCLAW_GATEWAY_TOKEN"] = have.get("OPENCLAW_GATEWAY_TOKEN") or secrets.token_urlsafe(32)
+        want = {k: want[k] for k in sorted(want)}
+        # Names from the fixed list only, never read out of a dict that holds values.
+        made = [k for k in sorted(names) if old.get(k) != want[k]]
+        home = app_home(app)
+        if want != old:
+            for d in (home / ".config", path.parent):
+                d.mkdir(mode=0o700, exist_ok=True)
+                chown_app(d, app)
+            write_secret_file(path, "".join(f"{k}={v}\n" for k, v in want.items()), app, app, 0o600)
+        # First-start config only: an existing file is the owner's or the app's own, never overwritten.
+        conf_name, conf_text = APP_CONFIGS[app]
+        conf = home / "data" / conf_name
+        seeded = not conf.exists()
+        if seeded:
+            conf.parent.mkdir(mode=0o700, exist_ok=True)
+            chown_app(conf.parent, app)
+            write_secret_file(conf, conf_text, app, app, 0o600)
+        print(f"vps-apply: {app} secrets: made {', '.join(made) or 'none'}; "
+              f"{conf_name}: {'written' if seeded else 'kept'}")
+        # Like OmniRoute: a running app reads its secrets file at start only.
+        if want != old and app_state(app) == "active":
+            r = user_systemctl(app, "restart", f"{app}.service")
+            if r is None or r.returncode != 0:
+                print(f"vps-apply: {app}: restart FAIL", file=sys.stderr)
+                failed.append(f"{app} restart")
+            else:
+                print(f"vps-apply: {app}: restarted")
+    return failed
+
+
+class MintError(Exception):
+    """A failed OmniRoute sign-in or key request: a fixed step label and an HTTP status or fixed reason, never a value."""
+
+    def __init__(self, step, status):
+        super().__init__(step, status)
+        self.step, self.status = step, status
+
+
+def omniroute_ready(base, wait):
+    """True once OmniRoute's health answers 200, polling for up to `wait` seconds."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            if http_code(f"{base}/api/health") == 200:
+                return True
+        except (OSError, ValueError):
+            pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(2)
+
+
+def omniroute_post(opener, url, step, body):
+    """POST JSON with no proxy; return (status, parsed JSON). `step` is a fixed label for errors; nothing sent or
+    read here is ever put in one."""
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with opener.open(req, timeout=10) as r:
+            status, raw = r.status, r.read()
+    except urllib.error.HTTPError as e:
+        code = int(e.code)
+        e.close()
+        raise MintError(step, f"HTTP {code}") from None
+    except (OSError, ValueError):
+        raise MintError(step, "no answer") from None
+    try:
+        return status, json.loads(raw)
+    except ValueError:
+        raise MintError(step, "answer is not JSON") from None
+
+
+def omniroute_login(base=None):
+    """Sign in to OmniRoute's management API with the INITIAL_PASSWORD in OmniRoute's own secrets file; return an
+    opener that holds the session cookie. The password is read here and goes nowhere but the login request."""
+    base = base or OMNIROUTE_URL
+    env = read_env(app_home(OMNIROUTE_USER) / ".config/vps-apps" / OMNIROUTE_SECRETS)
+    if not env.get("INITIAL_PASSWORD"):
+        raise MintError("auth/login", "no INITIAL_PASSWORD")
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar))
+    status, body = omniroute_post(opener, f"{base}/api/auth/login", "auth/login",
+                                  {"password": env["INITIAL_PASSWORD"]})
+    if status != 200 or not isinstance(body, dict) or body.get("success") is not True or not len(jar):
+        raise MintError("auth/login", f"HTTP {int(status)} with no session")
+    opener.omniroute_base = base
+    return opener
+
+
+def omniroute_mint_key(session, name):
+    """Make one OmniRoute API key named `name`; return it. The key is only ever written to a 0600 file."""
+    status, body = omniroute_post(session, f"{session.omniroute_base}/api/keys", "api/keys", {"name": name})
+    key = body.get("key") if isinstance(body, dict) else None
+    if status not in (200, 201) or not isinstance(key, str) or not key or "\n" in key:
+        raise MintError("api/keys", f"HTTP {int(status)} with no key")
+    return key
 
 
 def user_systemctl(app, *args):
@@ -203,6 +400,9 @@ def status():
     names = sorted(read_env(home / ".config/vps-apps" / OMNIROUTE_SECRETS))
     print(f"vps-apply: valkey password file: {'present' if VALKEY_SECRET.is_file() else 'absent'}")
     print(f"vps-apply: omniroute secrets: {', '.join(names) or 'none'}")
+    for app in APP_NAMES:
+        names = sorted(read_env(app_home(app) / ".config/vps-apps/secrets.env"))
+        print(f"vps-apply: {app} secrets: {', '.join(names) or 'none'}")
     active = subprocess.run(["systemctl", "is-active", "valkey"], capture_output=True, text=True).stdout.strip()
     print(f"vps-apply: valkey: {active}")
     if active == "active" and VALKEY_SECRET.is_file():
@@ -212,6 +412,8 @@ def status():
         print(f"vps-apply: {app}: {state}")
         if app == OMNIROUTE_USER and state == "active":
             print(f"vps-apply: omniroute proof: {omniroute_proof()}")
+        if app == "openclaw" and state == "active":
+            print(f"vps-apply: openclaw proof: {openclaw_proof()}")
 
 
 def valkey_ask(lines):
@@ -261,6 +463,16 @@ def omniroute_proof(base=None):
         return f"FAIL: {type(e).__name__}"
     return f"pass (health {health}, unauth /v1/models {bare})" if health == 200 and bare == 401 else \
         f"FAIL (health {health}, unauth /v1/models {bare}; want 200 and 401)"
+
+
+def openclaw_proof(base=None):
+    """The gateway's liveness endpoint /healthz answers 200 on the host's loopback publish."""
+    base = base or OPENCLAW_URL
+    try:
+        code = http_code(f"{base}/healthz")
+    except (OSError, ValueError) as e:
+        return f"FAIL: {type(e).__name__}"
+    return "pass (healthz 200)" if code == 200 else f"FAIL (healthz {code}; want 200)"
 
 
 def main(argv):
