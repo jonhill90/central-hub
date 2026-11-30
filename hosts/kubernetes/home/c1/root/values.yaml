@@ -81,11 +81,8 @@ panelCheckSuspended: false
 # runner under the same name. false renders nothing.
 notebookRunner: false
 
-# Paperclip, the agents' task control plane (app paperclip, D-0066). false, as now: no Application, no namespace in the
-# project. Set true only in the PR that follows the owner's acceptance of D-0066, with c1/paperclip in OpenBao.
-paperclipEnabled: false
-
-# The VPS egress proxy (app vps-egress, D-0066 rule 2): c1's apps reach OmniRoute and OpenClaw on the VPS through it, one way.
+# The VPS egress proxy (app vps-egress, D-0066 rule 2): central-hub-app reaches Paperclip, OmniRoute and OpenClaw on the VPS
+# through it, one way.
 # false, as now: no Application, no namespace in the project. Set true only with the tailnet policy's vps_egress_enabled applied
 # and c1/vps-egress-authkey in OpenBao; the chart then waits for its own authKey.confirmed too.
 vpsEgressEnabled: false
@@ -277,14 +274,6 @@ apps:
     local: true
     autoSync: true
     prune: false
-  # Paperclip (D-0066, proposed): the dispatch-only task control plane behind central-hub-app's API, with its own Postgres,
-  # from its release image by digest. Made only with paperclipEnabled true; no Gateway route yet.
-  paperclip:
-    namespace: paperclip
-    local: true
-    enabledBy: paperclipEnabled
-    autoSync: true
-    prune: true
   # The read-only hub MCP server (hosts/hub-mcp): notebook, c1 and GitHub reads over streamable HTTP behind Keycloak, run from a
   # pinned commit of this repository on a stock Python image. Made only with hubMcpEnabled true; its route is in the gateway
   # app (routes: mcp), on with the same switch.
@@ -300,8 +289,8 @@ apps:
     autoSync: true
     prune: true
   # The VPS egress proxy (D-0066 rule 2): a small pod with its own tailnet identity (tag:c1-vps-egress) whose HTTP proxy lets
-  # paperclip (its only client for now) reach the VPS on two ports. It holds no lab secret and no Kubernetes
-  # credential. Made only with vpsEgressEnabled true.
+  # central-hub-app (its only client for now) reach the VPS on three ports: Paperclip, OmniRoute and OpenClaw. It holds no
+  # lab secret and no Kubernetes credential. Made only with vpsEgressEnabled true.
   vps-egress:
     namespace: vps-egress
     local: true

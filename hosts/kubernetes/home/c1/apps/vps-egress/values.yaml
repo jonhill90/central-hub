@@ -1,14 +1,15 @@
-# The VPS egress proxy (D-0066 rule 2): tailscaled in userspace mode with its HTTP proxy, so c1's apps reach OmniRoute and
-# OpenClaw on the VPS over the tailnet. The tailnet policy (hosts/terraform/home/tailnet-policy, vps_egress_enabled) lets
-# tag:c1-vps-egress reach tag:vps on those two ports only and names the tag as no one's destination, so the VPS can't reach
-# back. The pod holds no lab secret and no Kubernetes credential; its one secret is its own tailnet key, good for nothing
-# else. Swapping it for another forwarder changes only this chart.
+# The VPS egress proxy (D-0066 rule 2): tailscaled in userspace mode with its HTTP proxy, so central-hub-app reaches
+# Paperclip, OmniRoute and OpenClaw on the VPS over the tailnet. The tailnet policy (hosts/terraform/home/tailnet-policy,
+# vps_egress_enabled) lets tag:c1-vps-egress reach tag:vps on those three ports only and names the tag as no one's
+# destination, so the VPS can't reach back. The pod holds no lab secret and no Kubernetes credential; its one secret is its
+# own tailnet key, good for nothing else. Swapping it for another forwarder changes only this chart.
 name: vps-egress
 # The VPS's tailnet name. Private (CLAUDE.md rule 4): the root Application sets it (vpsEgressHost). Empty: only the namespace
 # and the ServiceAccount render.
 vpsTailnetHost: ""
-# The two VPS ports the policy allows. Clients aim at http://<vpsTailnetHost>:<port> through the proxy.
+# The three VPS ports the policy allows. Clients aim at http://<vpsTailnetHost>:<port> through the proxy.
 ports:
+  paperclip: 3100
   omniroute: 20128
   openclaw: 18789
 # The HTTP proxy's port inside c1 (tailscaled --outbound-http-proxy-listen). Clients set
@@ -26,10 +27,10 @@ authKey:
   source: vps-egress-authkey
   confirmed: false
 # Who may open the proxy port: only these apps' own pods (namespace -> app.kubernetes.io/name), each matching that app's own
-# egress policy to this port. Paperclip only, for now (apps/paperclip, vpsEgress). central-hub-app or hill90-app is added here
-# in the same PR that adds its matching egress rule and its HTTP proxy wiring.
+# egress policy to this port. central-hub-app only, for now (apps/central-hub-app, vpsEgress.enabled, off until this app is on).
+# Another app is added here in the same PR that adds its matching egress rule and its HTTP proxy wiring.
 allowedClients:
-  - {namespace: paperclip, name: paperclip}
+  - {namespace: central-hub-app, name: central-hub-app}
 resources:
   requests: {cpu: 10m, memory: 48Mi}
   limits: {memory: 192Mi}

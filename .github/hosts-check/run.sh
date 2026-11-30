@@ -285,38 +285,12 @@ PY
   then
     echo "central-hub-app: the app container must mount only the snapshot, never the notebook token" >&2; return 1
   fi
-  # paperclip (D-0066, proposed): off by default twice. The root makes its Application and project namespace only with
-  # paperclipEnabled true, and the chart renders nothing that waits on a Secret until secrets.confirmed is a real true; with
-  # it, the ExternalSecret on c1/paperclip and the workloads render and are schema-checked below.
-  local pc=hosts/kubernetes/home/c1/apps/paperclip
-  helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
-    --set paperclipEnabled=true > "$work/rendered/root-c1-paperclip.yaml"
-  if grep -qE '^  name: paperclip$|namespace: paperclip$' "$work/rendered/root-c1.yaml" ||
-    ! grep -qE '^  name: paperclip$' "$work/rendered/root-c1-paperclip.yaml" ||
-    ! grep -qE '^      namespace: paperclip$' "$work/rendered/root-c1-paperclip.yaml"; then
-    echo "paperclip: the root should make its Application and project namespace only with paperclipEnabled true" >&2; return 1
-  fi
-  if grep -qE '^kind: (Deployment|StatefulSet|ExternalSecret|Service|PersistentVolumeClaim)$' "$work/rendered/app-c1-paperclip.yaml"; then
-    echo "paperclip: with secrets.confirmed false, nothing that waits on a Secret should render" >&2; return 1
-  fi
-  helm template paperclip "$pc" --namespace paperclip --set secrets.confirmed=true > "$work/rendered/app-c1-paperclip-on.yaml"
-  if [ "$(grep -c 'remoteRef: {key: c1/paperclip, property: ' "$work/rendered/app-c1-paperclip-on.yaml")" != 3 ] ||
-    ! grep -q '^kind: Deployment$' "$work/rendered/app-c1-paperclip-on.yaml" ||
-    ! grep -q '^kind: StatefulSet$' "$work/rendered/app-c1-paperclip-on.yaml" ||
-    ! grep -q 'name: PAPERCLIP_DEPLOYMENT_MODE, value: authenticated' "$work/rendered/app-c1-paperclip-on.yaml"; then
-    echo "paperclip: with secrets.confirmed true, expected 3 c1/paperclip keys, the Deployment, the StatefulSet and authenticated mode" >&2; return 1
-  fi
-  if helm template paperclip "$pc" --namespace paperclip --set-string secrets.confirmed=true > /dev/null 2>&1; then
-    echo "paperclip: a quoted secrets.confirmed string should not render" >&2; return 1
-  fi
-  if ! grep -q 'matchLabels: {app.kubernetes.io/name: vps-egress}' "$work/rendered/app-c1-paperclip.yaml" ||
-    ! grep -q -- '- {protocol: TCP, port: 1056}' "$work/rendered/app-c1-paperclip.yaml"; then
-    echo "paperclip: its egress policy should allow the vps-egress proxy's pods on 1056" >&2; return 1
-  fi
   # vps-egress (D-0066 rule 2): off by default twice. The root makes its Application and project namespace only with
   # vpsEgressEnabled true, and the chart renders only its namespace and ServiceAccount until vpsTailnetHost is set and
   # authKey.confirmed is a real true; with both, the ExternalSecret on c1/vps-egress-authkey, the Deployment, the Service and
-  # the NetworkPolicy render and are schema-checked below.
+  # the NetworkPolicy render and are schema-checked below. Its one client is central-hub-app, whose egress policy allows the
+  # proxy's port only with its own vpsEgress.enabled true (off by default, so its policy renders as before); through it the app
+  # reaches Paperclip (3100), OmniRoute (20128) and OpenClaw (18789) on the VPS, one way.
   local ve=hosts/kubernetes/home/c1/apps/vps-egress
   helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
     --set vpsEgressEnabled=true --set vpsEgressHost=vps.example.ts.net > "$work/rendered/root-c1-vps-egress.yaml"
@@ -339,14 +313,28 @@ PY
     ! grep -q 'value: --advertise-tags=tag:c1-vps-egress$' "$von" ||
     ! grep -A1 'name: TS_OUTBOUND_HTTP_PROXY_LISTEN' "$von" | grep -q 'value: ":1056"' ||
     [ "$(grep -c 'kubernetes.io/metadata.name: ' "$von")" != 2 ] || ! grep -q 'kubernetes.io/metadata.name: kube-system$' "$von" ||
-    ! grep -A3 'kubernetes.io/metadata.name: paperclip$' "$von" | grep -q 'app.kubernetes.io/name: paperclip$' ||
+    ! grep -A3 'kubernetes.io/metadata.name: central-hub-app$' "$von" | grep -q 'app.kubernetes.io/name: central-hub-app$' ||
+    ! grep -q 'central-hub/vps-paperclip: "[^"]*:3100"' "$von" ||
+    ! grep -q 'central-hub/vps-omniroute: "[^"]*:20128"' "$von" ||
+    ! grep -q 'central-hub/vps-openclaw: "[^"]*:18789"' "$von" ||
     ! grep -q 'except: \[10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10\]' "$von" ||
     [ "$(grep -o 'tailscale/tailscale:[^ ]*' "$von")" != "$(grep -o 'tailscale/tailscale:[^ ]*' hosts/kubernetes/home/c1/apps/share-pod/values.yaml)" ]; then
-    echo "vps-egress: with a host and authKey.confirmed true, expected the c1/vps-egress-authkey key, the Deployment on tag:c1-vps-egress with its proxy on 1056, the Service, the policy letting in paperclip's own pods only (the one client whose egress allows 1056) and not the lab's ranges, and share-pod's image" >&2; return 1
+    echo "vps-egress: with a host and authKey.confirmed true, expected the c1/vps-egress-authkey key, the Deployment on tag:c1-vps-egress with its proxy on 1056, the Service, the three VPS port annotations (3100, 20128, 18789), the policy letting in central-hub-app's own pods only (the one client whose egress allows 1056) and not the lab's ranges, and share-pod's image" >&2; return 1
   fi
   if helm template vps-egress "$ve" --namespace vps-egress --set vpsTailnetHost=vps.example.ts.net \
     --set-string authKey.confirmed=true > /dev/null 2>&1; then
     echo "vps-egress: a quoted authKey.confirmed string should not render" >&2; return 1
+  fi
+  if grep -q 'app.kubernetes.io/name: vps-egress' "$work/rendered/app-central-hub-app-oidc.yaml"; then
+    echo "central-hub-app: with vpsEgress.enabled false (the default), its egress policy should not name the vps-egress proxy" >&2; return 1
+  fi
+  helm template central-hub-app "$app" --namespace central-hub-app --set vpsEgress.enabled=true > "$work/rendered/app-central-hub-app-vps-egress.yaml"
+  if ! grep -B3 'app.kubernetes.io/name: vps-egress$' "$work/rendered/app-central-hub-app-vps-egress.yaml" | grep -q 'kubernetes.io/metadata.name: vps-egress$' ||
+    ! grep -A2 'app.kubernetes.io/name: vps-egress$' "$work/rendered/app-central-hub-app-vps-egress.yaml" | grep -q -- '- {protocol: TCP, port: 1056}'; then
+    echo "central-hub-app: with vpsEgress.enabled true, its egress policy should allow the vps-egress proxy's own pods on 1056" >&2; return 1
+  fi
+  if helm template central-hub-app "$app" --namespace central-hub-app --set-string vpsEgress.enabled=true > /dev/null 2>&1; then
+    echo "central-hub-app: a quoted vpsEgress.enabled string should not render" >&2; return 1
   fi
   # hub-mcp (hosts/hub-mcp): off by default twice. The root makes its Application, project namespace and gateway route only with
   # hubMcpEnabled true, and the chart renders only the namespace and ServiceAccount until auth.confirmed is a real true; with it,

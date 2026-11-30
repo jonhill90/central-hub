@@ -18,6 +18,6 @@ proxmox_host_address = "192.0.2.10" # home/tailnet's connector_extra_routes addr
 # is its own tailnet apply. Default false.
 # share_pod_enabled = true
 
-# Optional. c1's VPS egress proxy (apps/vps-egress): its tag, owner, one grant to tag:vps on tcp 20128
-# and 18789, and its tests. Turning it on is its own tailnet apply. Default false.
+# Optional. c1's VPS egress proxy (apps/vps-egress): its tag, owner, one grant to tag:vps on tcp 3100,
+# 20128 and 18789, and its tests. Turning it on is its own tailnet apply. Default false.
 # vps_egress_enabled = true
