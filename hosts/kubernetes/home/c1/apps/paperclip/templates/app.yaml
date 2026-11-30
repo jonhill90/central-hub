@@ -1,5 +1,5 @@
 {{- /*
-Paperclip on c1 (D-0066, proposed): the server from its release image by digest and its own Postgres. Restricted pod security,
+Paperclip on c1 (D-0066): the server from its release image by digest and its own Postgres. Restricted pod security,
 no ServiceAccount token, ingress only from the Gateway and central-hub-app's namespace, the database only from the app. Until
 secrets.confirmed is true only the namespace, the ServiceAccount and the policies render, so nothing waits on a missing Secret.
 */ -}}
@@ -231,6 +231,9 @@ spec:
             # Sign-in always (D-0066 rule 6): never local_trusted.
             - {name: PAPERCLIP_DEPLOYMENT_MODE, value: authenticated}
             - {name: PAPERCLIP_DEPLOYMENT_EXPOSURE, value: private}
+{{- with $v.publicUrl }}
+            - {name: PAPERCLIP_PUBLIC_URL, value: {{ . | quote }}}
+{{- end }}
             - {name: PAPERCLIP_SENTRY_RUN_FAILURES, value: "off"}
             - name: POSTGRES_PASSWORD
               valueFrom:
