@@ -1069,7 +1069,7 @@ run = [l for l in txt.splitlines() if l.startswith("run ALL=")]
 print(ws["pickup-scan"]["args"] == ["dry-run", "run", "show"], ws["pickup-note"]["args"] == ["post *", "log"], sess == [
     "sess ALL=(keys) NOPASSWD: /x/pickup-scan.sh dry-run, /x/pickup-scan.sh show",
     "sess ALL=(keys) NOPASSWD: /x/pickup-note.sh log"], run == [],
-    d["agent_box_pickup_mode"] == "run", d["agent_box_pickup_scan"] is True, d["agent_box_pickup_projects"] == {"agent-notebook": {"repo": "agent-notebook", "number": 753, "cap": 3}, "hub": {"repo": "agent-notebook", "number": 1057},
+    d["agent_box_pickup_mode"] == "run", d["agent_box_pickup_scan"] is False, d["agent_box_pickup_projects"] == {"agent-notebook": {"repo": "agent-notebook", "number": 753, "cap": 3}, "hub": {"repo": "agent-notebook", "number": 1057},
     "central-hub": {"repo": "agent-notebook", "number": 1077}},
     d["agent_box_pickup_scan_on_calendar"] == "*-*-* *:00/2:00 UTC")
 PY
