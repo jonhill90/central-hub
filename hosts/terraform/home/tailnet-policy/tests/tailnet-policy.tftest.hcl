@@ -69,8 +69,8 @@ run "vps_logins_are_narrowed_and_github_actions_is_gone" {
   }
 
   assert {
-    condition     = strcontains(tailscale_acl.policy.acl, "{\"action\": \"accept\", \"src\": [\"tag:agent-box\"], \"dst\": [\"tag:vps\"], \"users\": [\"root\", \"deploy\"]}")
-    error_message = "The agent box must sign in to the VPS as root and deploy until S4 (D-0046 rule 4)."
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"action\": \"accept\", \"src\": [\"tag:agent-box\"], \"dst\": [\"tag:vps\"], \"users\": [\"deploy\"]}")
+    error_message = "The agent box must sign in to the VPS as deploy only (D-0046 rule 4, S4)."
   }
 
   assert {
@@ -79,8 +79,13 @@ run "vps_logins_are_narrowed_and_github_actions_is_gone" {
   }
 
   assert {
-    condition     = strcontains(tailscale_acl.policy.acl, "\"sshTests\"") && strcontains(tailscale_acl.policy.acl, "\"deny\": [\"root\", \"omniroute\", \"openclaw\", \"hermes\"]")
+    condition     = strcontains(tailscale_acl.policy.acl, "\"sshTests\"") && strcontains(tailscale_acl.policy.acl, "{\"src\": \"tag:agent\", \"dst\": [\"tag:vps\"], \"accept\": [\"deploy\"], \"deny\": [\"root\", \"omniroute\", \"openclaw\", \"hermes\"]}")
     error_message = "The policy must carry the SSH test that denies root and the app users to agent sessions."
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": \"tag:agent-box\", \"dst\": [\"tag:vps\"], \"accept\": [\"deploy\"], \"deny\": [\"root\", \"omniroute\", \"openclaw\", \"hermes\"]}")
+    error_message = "The policy must carry the SSH test that denies root and the app users to the agent box (D-0046 rule 4, S4)."
   }
 }
 

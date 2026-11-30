@@ -85,8 +85,8 @@
 		{"action": "accept", "src": ["tag:agent"], "dst": ["tag:vps"], "users": ["deploy"]},
 		{"action": "accept", "src": ["tag:agent"], "dst": ["tag:agent-box"], "users": ["claude"]},
 		{"action": "accept", "src": ["autogroup:admin"], "dst": ["tag:agent-box"], "users": ["admin"]},
-		// S1: the box signs in as root once, for the first host apply (S3); S4 removes root here.
-		{"action": "accept", "src": ["tag:agent-box"], "dst": ["tag:vps"], "users": ["root", "deploy"]},
+		// S4: root was for the first host apply (S3) only; the box now signs in as deploy alone.
+		{"action": "accept", "src": ["tag:agent-box"], "dst": ["tag:vps"], "users": ["deploy"]},
 		{"action": "accept", "src": ["autogroup:admin"], "dst": ["tag:vps"], "users": ["root", "deploy", "autogroup:nonroot"]},
 		{"action": "check", "src": ["autogroup:member"], "dst": ["autogroup:self"], "users": ["autogroup:nonroot", "root"]},
 	],
@@ -128,8 +128,10 @@
 %{ endif ~}
 	],
 
-	// The tailnet refuses a policy whose SSH tests fail, so root can't come back for agent sessions unnoticed.
+	// The tailnet refuses a policy whose SSH tests fail, so root or an app user can't come back for agent
+	// sessions or the agent box unnoticed (D-0046 rule 4, S4).
 	"sshTests": [
 		{"src": "tag:agent", "dst": ["tag:vps"], "accept": ["deploy"], "deny": ["root", "omniroute", "openclaw", "hermes"]},
+		{"src": "tag:agent-box", "dst": ["tag:vps"], "accept": ["deploy"], "deny": ["root", "omniroute", "openclaw", "hermes"]},
 	],
 }
