@@ -39,6 +39,10 @@
 		// The share pod on c1 (apps/share-pod): holds no lab secret, reaches only the shared node
 		"tag:share-pod":      ["autogroup:admin"],
 %{ endif ~}
+%{ if vps_egress ~}
+		// The VPS egress proxy on c1 (apps/vps-egress, D-0066): holds no lab secret, reaches only two VPS ports
+		"tag:c1-vps-egress":  ["autogroup:admin"],
+%{ endif ~}
 	},
 
 	// The connector's routes are turned on without a click: the Proxmox host's address and every
@@ -78,6 +82,12 @@
 		// pod gets no grant here, so it reaches nothing of this tailnet; what it reaches in the
 		// other tailnet is that tailnet's own grant for the tag.
 		{"src": ["tag:agent-box"], "dst": ["tag:share-pod"], "ip": ["tcp:2222"]},
+%{ endif ~}
+%{ if vps_egress ~}
+
+		// c1's egress proxy reaches the VPS on OmniRoute (20128) and OpenClaw (18789) only, one way (D-0066 rule 2).
+		// No grant names tag:c1-vps-egress as a destination, so the VPS gets no path back into c1 or the lab (D-0046 rule 3).
+		{"src": ["tag:c1-vps-egress"], "dst": ["tag:vps"], "ip": ["tcp:20128", "tcp:18789"]},
 %{ endif ~}
 	],
 
@@ -133,6 +143,26 @@
 			"deny": ["${proxmox_host_address}:22", "${proxmox_host_address}:8006", "tag:vps:22", "tag:agent-box:22"],
 		},
 %{ endif ~}
+%{ if vps_egress ~}
+		{
+			// The egress proxy reaches the two app ports and nothing else: not SSH, Valkey or a Kubernetes API on the VPS,
+			// and not the Proxmox host or any lab VLAN.
+			"src":    "tag:c1-vps-egress",
+			"accept": ["tag:vps:20128", "tag:vps:18789"],
+			"deny":   [
+				"tag:vps:22", "tag:vps:6379", "tag:vps:6443",
+				"${proxmox_host_address}:22", "${proxmox_host_address}:8006", "${proxmox_host_address}:443",
+%{ for r in lab_ranges ~}
+				"${cidrhost(r, 1)}:22", "${cidrhost(r, 1)}:443", "${cidrhost(r, 1)}:20128",
+%{ endfor ~}
+			],
+		},
+		{
+			// One way only: the VPS can't open the proxy's ports (D-0046 rule 3).
+			"src":  "tag:vps",
+			"deny": ["tag:c1-vps-egress:20128", "tag:c1-vps-egress:18789", "tag:c1-vps-egress:1056", "tag:c1-vps-egress:22"],
+		},
+%{ endif ~}
 	],
 
 	// The tailnet refuses a policy whose SSH tests fail, so root or an app user can't come back for agent
@@ -140,5 +170,8 @@
 	"sshTests": [
 		{"src": "tag:agent", "dst": ["tag:vps"], "accept": ["deploy"], "deny": ["root", "omniroute", "openclaw", "hermes"]},
 		{"src": "tag:agent-box", "dst": ["tag:vps"], "accept": ["deploy"], "deny": ["root", "omniroute", "openclaw", "hermes"]},
+%{ if vps_egress ~}
+		{"src": "tag:c1-vps-egress", "dst": ["tag:vps"], "deny": ["root", "deploy", "omniroute", "openclaw", "hermes"]},
+%{ endif ~}
 	],
 }

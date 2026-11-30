@@ -15,6 +15,8 @@ resource "tailscale_acl" "policy" {
     external_tailnets    = var.external_tailnets
     # The share pod's tag, owner, grant and tests, only with its own switch and a share to reach.
     share_pod = var.share_pod_enabled && length(var.external_tailnets) > 0
+    # The c1 VPS egress proxy's tag, owner, one grant to two VPS ports and its tests, only with its own switch.
+    vps_egress = var.vps_egress_enabled
   })
 
   overwrite_existing_content = false

@@ -1,0 +1,162 @@
+{{- /*
+The VPS egress proxy (D-0066 rule 2). No ServiceAccount token is mounted, so the pod can't call the Kubernetes API; the root
+filesystem is read-only; the tailnet state is in memory, so nothing about the pod survives it. Until vpsTailnetHost is set and
+authKey.confirmed is a real true, only the namespace and the ServiceAccount render, so nothing waits on a missing Secret.
+*/ -}}
+{{- $v := .Values }}
+{{- $ns := .Release.Namespace }}
+{{- if not (kindIs "bool" $v.authKey.confirmed) }}
+{{- fail "authKey.confirmed must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- $on := and $v.vpsTailnetHost $v.authKey.confirmed }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+automountServiceAccountToken: false
+{{- if $on }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.name }}-authkey
+  namespace: {{ $ns }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $v.authKey.store }}
+  target:
+    name: {{ $v.name }}-authkey
+    creationPolicy: Owner
+  data:
+    - secretKey: TS_AUTHKEY
+      # Store openbao reads key c1/<name>: policy eso-c1 reads kv/data/c1/* only (apps/openbao-store/policies/eso-c1.hcl).
+      remoteRef: {key: {{ if eq $v.authKey.store "openbao" }}c1/{{ end }}{{ $v.authKey.source }}, property: value}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $v.name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $v.name }}
+      annotations:
+        # Where clients aim through the proxy; the tailnet policy allows only these two ports.
+        central-hub/vps-omniroute: {{ printf "http://%s:%v" $v.vpsTailnetHost $v.ports.omniroute | quote }}
+        central-hub/vps-openclaw: {{ printf "http://%s:%v" $v.vpsTailnetHost $v.ports.openclaw | quote }}
+    spec:
+      serviceAccountName: {{ $v.name }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $v.uid }}
+        runAsGroup: {{ $v.uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tailscale
+          image: {{ $v.image }}
+          env:
+            - name: TS_USERSPACE
+              value: "true"
+            - name: TS_HOSTNAME
+              value: {{ $v.name }}
+            - name: TS_EXTRA_ARGS
+              value: --advertise-tags=tag:c1-vps-egress
+            - name: TS_STATE_DIR
+              value: /state
+            # tailscaled's own HTTP proxy (--outbound-http-proxy-listen), the userspace way out to tailnet addresses.
+            - name: TS_OUTBOUND_HTTP_PROXY_LISTEN
+              value: {{ printf ":%v" $v.proxyPort | quote }}
+            - name: TS_AUTHKEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $v.name }}-authkey
+                  key: TS_AUTHKEY
+          ports:
+            - {name: http-proxy, containerPort: {{ $v.proxyPort }}, protocol: TCP}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            - {name: state, mountPath: /state}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: state
+          emptyDir: {medium: Memory, sizeLimit: 16Mi}
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 16Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ $v.name }}
+  ports:
+    - {name: http-proxy, port: {{ $v.proxyPort }}, targetPort: http-proxy, protocol: TCP}
+---
+# The pod takes in only the allowed clients' own pods (allowedClients: paperclip for now) on the proxy port, and sends out only DNS and public addresses: the lab's
+# private ranges are excepted, so a hijacked pod has no path to a lab address. What it reaches on the tailnet is the tailnet
+# policy's one grant for tag:c1-vps-egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- range $v.allowedClients }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .name }}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: {{ $v.proxyPort }}}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+{{- end }}
