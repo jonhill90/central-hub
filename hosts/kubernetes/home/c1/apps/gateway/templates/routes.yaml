@@ -3,7 +3,6 @@
 # no certificate), the route serves on the http listeners and there is no redirect.
 {{- $section := ternary "https" "http" (eq (toString .Values.https) "true") }}
 {{- range $name, $r := .Values.routes }}
-{{- if or (not (hasKey $r "enabled")) (eq (toString $r.enabled) "true") }}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -61,6 +60,5 @@ spec:
           requestRedirect:
             scheme: https
             statusCode: 301
-{{- end }}
 {{- end }}
 {{- end }}

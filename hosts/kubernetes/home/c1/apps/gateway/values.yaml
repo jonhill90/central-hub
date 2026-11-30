@@ -24,9 +24,6 @@ routes:
   hub: {namespace: central-hub-app, service: central-hub-app, port: 3000}
   # hill90-app's UI (the owner's older agent platform, brought to c1 on 2026-11-28): hill90.apps.c1.prod.<zone>.
   hill90: {namespace: hill90-app, service: hill90-app-ui, port: 3000}
-  # Paperclip (D-0066): paperclip.<zone> and paperclip.apps.c1.prod.<zone>. The root passes enabled false when paperclipEnabled
-  # is false, since its namespace is then not in the project. A route with no enabled key is always made.
-  paperclip: {namespace: paperclip, service: paperclip, port: 3100, enabled: true}
 
 # The name check (templates/name-check.yaml): every half hour, at :15 and :45, a pod in this namespace
 # opens https://<app>.<zone>/ and https://<app>.apps.c1.prod.<zone>/ through this Gateway, checks

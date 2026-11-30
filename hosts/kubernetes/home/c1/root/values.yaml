@@ -81,9 +81,9 @@ panelCheckSuspended: false
 # runner under the same name. false renders nothing.
 notebookRunner: false
 
-# Paperclip, the agents' task control plane (app paperclip, D-0066, accepted): its Application, its project namespace and its
-# Gateway route (gateway routes.paperclip). true since c1/paperclip was seeded in OpenBao on 2026-11-30. false makes none of them.
-paperclipEnabled: true
+# Paperclip, the agents' task control plane (app paperclip, D-0066). false, as now: no Application, no namespace in the
+# project. Set true only in the PR that follows the owner's acceptance of D-0066, with c1/paperclip in OpenBao.
+paperclipEnabled: false
 
 # The VPS egress proxy (app vps-egress, D-0066 rule 2): c1's apps reach OmniRoute and OpenClaw on the VPS through it, one way.
 # false, as now: no Application, no namespace in the project. Set true only with the tailnet policy's vps_egress_enabled applied
@@ -272,15 +272,12 @@ apps:
     local: true
     autoSync: true
     prune: false
-  # Paperclip (D-0066): the dispatch-only task control plane behind central-hub-app's API, with its own Postgres,
-  # from its release image by digest. Made only with paperclipEnabled true; its route is in the gateway app (routes: paperclip).
+  # Paperclip (D-0066, proposed): the dispatch-only task control plane behind central-hub-app's API, with its own Postgres,
+  # from its release image by digest. Made only with paperclipEnabled true; no Gateway route yet.
   paperclip:
     namespace: paperclip
     local: true
     enabledBy: paperclipEnabled
-    # The auth base URL and host allowlist (D-0066 rule 6): the route's short name under the private zone.
-    zoneParameters:
-      publicUrl: "https://paperclip.{zone}"
     autoSync: true
     prune: true
   # The VPS egress proxy (D-0066 rule 2): a small pod with its own tailnet identity (tag:c1-vps-egress) whose HTTP proxy lets
@@ -442,9 +439,6 @@ apps:
     zoneParameters:
       address: "{gatewayAddress}"
       https: "{gatewayHttps}"
-    # Paperclip's route only where its app is made (paperclipEnabled); its namespace is in the project only then.
-    switchOffParameters:
-      routes.paperclip.enabled: paperclipEnabled
     wave: -1
     autoSync: true
     # Prunes: its objects are the Gateway's routes and listeners, so a route that leaves git must leave the cluster. With prune
