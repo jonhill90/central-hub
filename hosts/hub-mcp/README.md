@@ -1,0 +1,39 @@
+# hub-mcp
+
+A read-only MCP server for agents: it searches and reads the agent notebook, reads c1, and reads pull requests, issues and commits on GitHub. It changes nothing. MIT licence (`pyproject.toml`).
+
+It speaks stdio by default, for a local agent, or streamable HTTP with `--transport streamable-http`. Over HTTP it refuses to start without a Keycloak issuer and audience, and every request but `/healthz` needs a bearer token from that issuer with the audience and one allowed group. The one exception is `--allow-insecure-local`, which works only on a loopback address.
+
+## Tools
+
+| Tool | Reads |
+|---|---|
+| `notebook_search`, `notebook_read` | The notebook's clean folders only (research, handbook, areas, atomic notes, repository link notes). Never tasks, worklogs, incidents, meta or archive. |
+| `c1_read` | c1, through one of three modes in `HUB_MCP_C1_MODE`. `incluster`: the pod's ServiceAccount, `get` only, on the kinds in `c1.py` `INCLUSTER_RESOURCES`, as summaries. `jumpbox`: the agent box's read-only wrapper over SSH. `disabled`: nothing. Never Secrets. |
+| `github_read` | The repositories in `HUB_MCP_GITHUB_REPOS`, through the `gh` CLI or GitHub's REST API. Redirects are not followed. |
+
+## Settings
+
+Nothing private has a default here (CLAUDE.md rule 4). Each value comes from the environment.
+
+| Variable | What it is | Default |
+|---|---|---|
+| `HUB_MCP_NOTEBOOK_DIR` | The notebook checkout | none: the notebook tools refuse |
+| `HUB_MCP_C1_MODE` | `incluster`, `jumpbox` or `disabled` | `jumpbox` |
+| `HUB_MCP_JUMPBOX_HOST`, `HUB_MCP_SSH_KEY`, `HUB_MCP_KNOWN_HOSTS` | The jumpbox, its key and its known hosts file, for mode `jumpbox` | none: `c1_read` refuses |
+| `HUB_MCP_GITHUB_REPOS` | Repositories `github_read` may read, comma-separated `owner/name` | `jonhill90/central-hub,jonhill90/central-hub-app` |
+| `HUB_MCP_GITHUB_MODE` | `gh`, `http` or `auto` | `auto`: `gh` when it is on the path |
+| `HUB_MCP_OIDC_ISSUER`, `HUB_MCP_OIDC_AUDIENCE` | The token issuer (https) and the audience | none: HTTP refuses to start |
+| `HUB_MCP_OIDC_JWKS_URL` | Where the signing keys are: https, or plain http to a cluster Service (`*.svc`) | the issuer's certs endpoint |
+| `HUB_MCP_ALLOWED_GROUPS` | Groups that may call it | `lab-admins,lab-viewers` |
+
+## On c1
+
+The chart is `hosts/kubernetes/home/c1/apps/hub-mcp`. It builds no image: an init container fetches this folder at the commit in `source.commit`, a second installs `requirements.txt` with `pip --require-hashes` on the stock Python image, and the server runs from there. It is off twice: the root value `hubMcpEnabled` makes the Application and the route `mcp.<zone>`, and the chart's `auth.confirmed` renders the workloads. Set `auth.confirmed` only after the realm has a client whose tokens carry audience `hub-mcp`.
+
+## Change it
+
+- Code: edit `src/`, add a test in `tests/`, run `uv run pytest`.
+- A dependency: edit `pyproject.toml`, run `uv lock`, then `uv export --frozen --no-dev --no-emit-project --no-header --format requirements-txt -o requirements.txt`, and add any new package to the `hub-mcp Python packages` row in `docs/standards/components.yaml`.
+- A new kind for `c1_read`: add it to `INCLUSTER_RESOURCES` and to the ClusterRole in the chart. CI fails when the two differ.
+- A new version on c1: set `source.commit` in the chart's values to a commit of main.

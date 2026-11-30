@@ -1,0 +1,357 @@
+{{- /*
+The read-only hub MCP server (hosts/hub-mcp) as one pod: an init container fetches this repository's pinned commit (only the
+server's folder), a second installs the hashed requirements into an emptyDir, and the server runs from there with a read-only
+root filesystem. Streamable HTTP on `path`, every request but /healthz behind a Keycloak bearer token (the server refuses to
+start without its issuer). Restricted pod security; ingress only from the Gateway; egress to DNS, Keycloak's Service, the
+Kubernetes API (c1Mode incluster) and public HTTPS only. Until auth.confirmed is a real true, only the namespace and the
+ServiceAccount render.
+*/ -}}
+{{- $v := .Values }}
+{{- $ns := .Release.Namespace }}
+{{- if not (kindIs "bool" $v.auth.confirmed) }}
+{{- fail "auth.confirmed must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if not (has $v.c1Mode (list "incluster" "disabled")) }}
+{{- fail (printf "c1Mode must be exactly \"incluster\" or \"disabled\", not %v" $v.c1Mode) }}
+{{- end }}
+{{- $on := $v.auth.confirmed }}
+{{- $incluster := and $on (eq $v.c1Mode "incluster") }}
+{{- $feed := and $on $v.feed.enabled }}
+{{- if $on }}
+{{- if not (hasPrefix "https://" (toString $v.auth.issuer)) }}
+{{- fail "auth.confirmed true needs auth.issuer, https://sso.<zone>/realms/lab (the root Application passes it)" }}
+{{- end }}
+{{- if not (regexMatch "^[0-9a-f]{40}$" (toString $v.source.commit)) }}
+{{- fail "auth.confirmed true needs source.commit, the full sha of a main commit that holds source.path" }}
+{{- end }}
+{{- if and $v.feed.enabled (not (hasPrefix "https://" (toString $v.feed.notebookRepo))) }}
+{{- fail "auth.confirmed true with feed.enabled needs feed.notebookRepo, the notebook's https clone URL (set in the PR that turns the server on), or feed.enabled false" }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+automountServiceAccountToken: false
+{{- if $on }}
+{{- if $incluster }}
+---
+# Read-only, and only what c1_read can ask for: the same kinds as hosts/hub-mcp/src/hub_mcp/c1.py INCLUSTER_RESOURCES
+# (clusterrole_rules(); CI compares the two). get for one object, list for a collection; no watch, no write verb, and never
+# Secrets, ConfigMaps, ServiceAccounts or the review APIs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $v.name }}-read
+rules:
+  - apiGroups: [""]
+    resources: [endpoints, events, namespaces, nodes, persistentvolumeclaims, persistentvolumes, pods, services]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [daemonsets, deployments, replicasets, statefulsets]
+    verbs: [get, list]
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, list]
+  - apiGroups: [batch]
+    resources: [cronjobs, jobs]
+    verbs: [get, list]
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets]
+    verbs: [get, list]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gateways, httproutes]
+    verbs: [get, list]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $v.name }}-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $v.name }}-read
+subjects:
+  - kind: ServiceAccount
+    name: {{ $v.name }}
+    namespace: {{ $ns }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $v.name }}-fetch
+  namespace: {{ $ns }}
+data:
+  fetch.sh: |
+{{ .Files.Get "files/fetch.sh" | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+  labels: {app.kubernetes.io/name: {{ $v.name }}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: {{ $v.name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: {{ $v.name }}}
+    spec:
+      serviceAccountName: {{ $v.name }}
+      # The token only with c1Mode incluster, for the ClusterRole above; the server reads it from the standard path.
+      automountServiceAccountToken: {{ $incluster }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $v.uid }}
+        runAsGroup: {{ $v.uid }}
+        # The emptyDirs (/work, /app, /notebook, /tmp) belong to this group, so the uid can always write them.
+        fsGroup: {{ $v.uid }}
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: fetch
+          image: {{ $v.gitImage }}
+          command: [/bin/sh, /fetch/fetch.sh]
+          env:
+            - {name: REPO_URL, value: {{ $v.source.repoURL | quote }}}
+            - {name: COMMIT, value: {{ $v.source.commit | quote }}}
+            - {name: SRC_PATH, value: {{ $v.source.path | quote }}}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: fetch-script, mountPath: /fetch, readOnly: true}
+            - {name: work, mountPath: /work}
+            - {name: app, mountPath: /app}
+            - {name: tmp, mountPath: /tmp}
+        # Every package pinned by version and sha256 (uv export of hosts/hub-mcp/uv.lock), wheels only, no dependency resolution.
+        - name: install
+          image: {{ $v.image }}
+          command: [python, -m, pip, install, --quiet, --no-cache-dir, --disable-pip-version-check, --require-hashes,
+                    --only-binary=:all:, --no-deps, --target, /app/lib, -r, /app/requirements.txt]
+          env:
+            - {name: HOME, value: /tmp}
+          resources:
+            requests: {cpu: {{ $v.resources.install.requests.cpu }}, memory: {{ $v.resources.install.requests.memory }}}
+            limits: {memory: {{ $v.resources.install.limits.memory }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: app, mountPath: /app}
+            - {name: tmp, mountPath: /tmp}
+{{- if $feed }}
+        # First clone of the notebook. No token yet is not a failure: the notebook tools then find no notes, and the sidecar
+        # clones as soon as the token appears.
+        - name: notebook-clone
+          image: {{ $v.gitImage }}
+          command: [/bin/sh, -c]
+          args: [{{ include "hubmcp.notebookSync" (dict "once" true "v" $v) | quote }}]
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: notebook, mountPath: /notebook}
+            - {name: feed-token, mountPath: /var/run/hub/feed-token, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+{{- end }}
+      containers:
+{{- if $feed }}
+        - name: notebook-sync
+          image: {{ $v.gitImage }}
+          command: [/bin/sh, -c]
+          args: [{{ include "hubmcp.notebookSync" (dict "once" false "v" $v) | quote }}]
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: notebook, mountPath: /notebook}
+            - {name: feed-token, mountPath: /var/run/hub/feed-token, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+{{- end }}
+        - name: {{ $v.name }}
+          image: {{ $v.image }}
+          # hub-mcp's own entry point (the console script `hub-mcp` is hub_mcp.server:main, the same as python -m hub_mcp).
+          command: [python, -m, hub_mcp, --transport, streamable-http, --host, 0.0.0.0, --port, {{ $v.port | quote }}, --path, {{ $v.path | quote }}]
+          workingDir: /tmp
+          env:
+            - {name: PYTHONPATH, value: /app/lib:/app/src}
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            - {name: PYTHONUNBUFFERED, value: "1"}
+            - {name: HOME, value: /tmp}
+            - {name: HUB_MCP_OIDC_ISSUER, value: {{ $v.auth.issuer | quote }}}
+            - {name: HUB_MCP_OIDC_JWKS_URL, value: {{ $v.auth.jwksUrl | quote }}}
+            - {name: HUB_MCP_OIDC_AUDIENCE, value: {{ $v.auth.audience | quote }}}
+            - {name: HUB_MCP_ALLOWED_GROUPS, value: {{ $v.auth.allowedGroups | quote }}}
+            - {name: HUB_MCP_C1_MODE, value: {{ $v.c1Mode | quote }}}
+            - {name: HUB_MCP_GITHUB_MODE, value: http}
+            - {name: HUB_MCP_GITHUB_REPOS, value: {{ $v.github.repos | quote }}}
+{{- if $feed }}
+            - {name: HUB_MCP_NOTEBOOK_DIR, value: /notebook/repo}
+{{- end }}
+          ports:
+            - {name: http, containerPort: {{ $v.port }}}
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: {{ $v.resources.run.requests.cpu }}, memory: {{ $v.resources.run.requests.memory }}}
+            limits: {memory: {{ $v.resources.run.limits.memory }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: app, mountPath: /app, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+{{- if $feed }}
+            - {name: notebook, mountPath: /notebook, readOnly: true}
+{{- end }}
+      volumes:
+        - name: fetch-script
+          configMap: {name: {{ $v.name }}-fetch}
+        - name: work
+          emptyDir: {sizeLimit: 256Mi}
+        - name: app
+          emptyDir: {sizeLimit: {{ $v.appSize }}}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+{{- if $feed }}
+        - name: notebook
+          emptyDir: {sizeLimit: {{ $v.feed.notebookSize }}}
+        # optional: the box writes the store entry on its own timer, and the pod must start without it.
+        - name: feed-token
+          secret:
+            secretName: {{ $v.name }}-feed-token
+            optional: true
+            items: [{key: notebook-token, path: notebook-token}]
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: {{ $v.name }}}
+  ports:
+    - {name: http, port: {{ $v.port }}, targetPort: http}
+---
+# Sends out only DNS, Keycloak's Service (the token keys) and public HTTPS (this repository, PyPI, GitHub's API, the notebook),
+# so the pod has no path to a lab address. The Kubernetes API is in the CiliumNetworkPolicy below.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}-egress
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $v.auth.identityNamespace }}
+      ports:
+        - {protocol: TCP, port: {{ $v.auth.identityPort }}}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+      ports:
+        - {protocol: TCP, port: 443}
+---
+# Cilium's Gateway API traffic reaches a pod as the reserved "ingress" identity, which a Kubernetes NetworkPolicy namespace rule
+# can't select; nothing else may open the server's port. The API server is the reserved "kube-apiserver" entity, for the same reason.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+spec:
+  endpointSelector: {}
+  ingress:
+    - fromEntities: [ingress]
+      toPorts:
+        - ports:
+            - {port: {{ $v.port | quote }}, protocol: TCP}
+{{- if $incluster }}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - {port: "443", protocol: TCP}
+            - {port: "6443", protocol: TCP}
+{{- end }}
+{{- if $feed }}
+---
+# The one-hour read-only notebook token the agent box writes to the store every 30 minutes (ci-runner.sh hub-feed), the same entry
+# central-hub-app reads. Only the token property; a refresh of 1m keeps the pod within a minute of the box's timer.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.name }}-feed-token
+  namespace: {{ $ns }}
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $v.feed.store }}
+  target:
+    name: {{ $v.name }}-feed-token
+    creationPolicy: Owner
+  data:
+    - secretKey: notebook-token
+      remoteRef: {key: {{ $v.feed.key }}, property: notebook-token}
+{{- end }}
+{{- end }}

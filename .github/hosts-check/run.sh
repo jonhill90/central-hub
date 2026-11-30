@@ -348,6 +348,68 @@ PY
     --set-string authKey.confirmed=true > /dev/null 2>&1; then
     echo "vps-egress: a quoted authKey.confirmed string should not render" >&2; return 1
   fi
+  # hub-mcp (hosts/hub-mcp): off by default twice. The root makes its Application, project namespace and gateway route only with
+  # hubMcpEnabled true, and the chart renders only the namespace and ServiceAccount until auth.confirmed is a real true; with it,
+  # an https issuer and a full source.commit, the workloads render and are schema-checked below. The ClusterRole must equal the
+  # server's own allowlist (c1.clusterrole_rules()), get and list only, never Secrets or ConfigMaps.
+  local hm=hosts/kubernetes/home/c1/apps/hub-mcp hmsha=0123456789abcdef0123456789abcdef01234567
+  helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
+    --set hubMcpEnabled=true > "$work/rendered/root-c1-hub-mcp.yaml"
+  if grep -qE '^  name: hub-mcp$|namespace: hub-mcp$|routes\.mcp\.enabled' "$work/rendered/root-c1.yaml" ||
+    ! grep -qE '^  name: hub-mcp$' "$work/rendered/root-c1-hub-mcp.yaml" ||
+    ! grep -qE '^      namespace: hub-mcp$' "$work/rendered/root-c1-hub-mcp.yaml" ||
+    ! grep -A1 'name: "auth.issuer"' "$work/rendered/root-c1-hub-mcp.yaml" | grep -q 'value: "https://sso.example.com/realms/lab"' ||
+    ! grep -A1 'name: "routes.mcp.enabled"' "$work/rendered/root-c1-hub-mcp.yaml" | grep -q 'value: "true"'; then
+    echo "hub-mcp: the root should make its Application, project namespace, issuer and route switch only with hubMcpEnabled true" >&2; return 1
+  fi
+  if grep -qE '^  name: mcp$|namespace: hub-mcp$' "$work/rendered/app-c1-gateway.yaml" ||
+    ! helm template gateway hosts/kubernetes/home/c1/apps/gateway --namespace gateway --set zone=example.com --set address=192.0.2.10 \
+      --set routes.mcp.enabled=true | grep -qE '^    - mcp\.apps\.c1\.prod\.example\.com$'; then
+    echo "hub-mcp: the gateway should route mcp.<zone> only with routes.mcp.enabled true" >&2; return 1
+  fi
+  if grep -qE '^kind: (Deployment|ExternalSecret|Service|ClusterRole|ClusterRoleBinding|NetworkPolicy)$' "$work/rendered/app-c1-hub-mcp.yaml"; then
+    echo "hub-mcp: with auth.confirmed false, only the namespace and ServiceAccount should render" >&2; return 1
+  fi
+  local hmon=(--set auth.confirmed=true --set auth.issuer=https://sso.example.com/realms/lab --set "source.commit=$hmsha"
+    --set feed.notebookRepo=https://example.invalid/notebook.git)
+  helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" > "$work/rendered/app-c1-hub-mcp-on.yaml"
+  helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" --set c1Mode=disabled --set feed.enabled=false \
+    > "$work/rendered/app-c1-hub-mcp-on-disabled.yaml"
+  local hon=$work/rendered/app-c1-hub-mcp-on.yaml
+  if [ "$(grep -c 'remoteRef: {key: c1/hub-feed, property: ' "$hon")" != 1 ] ||
+    ! grep -q '^kind: Deployment$' "$hon" || ! grep -q '^kind: Service$' "$hon" || ! grep -q '^kind: ClusterRoleBinding$' "$hon" ||
+    ! grep -q 'name: HUB_MCP_OIDC_ISSUER, value: "https://sso.example.com/realms/lab"' "$hon" ||
+    ! grep -q 'name: HUB_MCP_OIDC_AUDIENCE, value: "hub-mcp"' "$hon" ||
+    ! grep -q 'fsGroup: 1000$' "$hon" || ! grep -q 'example.invalid/notebook.git' "$hon" ||
+    ! grep -q -- '- fromEntities: \[ingress\]' "$hon" || ! grep -q -- '- toEntities: \[kube-apiserver\]' "$hon" ||
+    ! grep -q 'except: \[10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10\]' "$hon" ||
+    [ "$(grep -o 'library/python:[^ ]*' "$hm/values.yaml")" != "$(grep -o 'library/python:[^ ]*' hosts/kubernetes/home/c1/apps/hill90-app/values.yaml)" ]; then
+    echo "hub-mcp: with auth.confirmed true, expected the c1/hub-feed token, the Deployment, Service and binding, the issuer and audience, fsGroup, the notebook URL, ingress from the Gateway only, the API server, no lab ranges, and hill90-app's Python image" >&2; return 1
+  fi
+  if grep -qE '^kind: (ClusterRole|ClusterRoleBinding|ExternalSecret)$|toEntities|notebook-sync' "$work/rendered/app-c1-hub-mcp-on-disabled.yaml" ||
+    ! grep -q 'automountServiceAccountToken: false' "$work/rendered/app-c1-hub-mcp-on-disabled.yaml"; then
+    echo "hub-mcp: with c1Mode disabled and no feed, expected no ClusterRole, token, API egress or notebook sync" >&2; return 1
+  fi
+  python3 -I -B - "$hon" hosts/hub-mcp/src <<'EOF' || { echo "hub-mcp: ClusterRole hub-mcp-read differs from c1.clusterrole_rules()" >&2; return 1; }
+import sys
+import yaml
+sys.path.insert(0, sys.argv[2])
+from hub_mcp import c1
+role = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "ClusterRole")
+rules = role["rules"]
+assert rules == c1.clusterrole_rules(), rules
+assert all(r["verbs"] == ["get", "list"] for r in rules)
+assert not {x for r in rules for x in r["resources"]} & {"secrets", "configmaps", "serviceaccounts", "*"}
+EOF
+  local hmbad
+  for hmbad in "--set-string auth.confirmed=true" "--set auth.confirmed=true --set source.commit=$hmsha" \
+    "--set auth.confirmed=true --set auth.issuer=https://sso.example.com/realms/lab" "${hmon[*]} --set c1Mode=jumpbox" \
+    "${hmon[*]} --set feed.notebookRepo=" "${hmon[*]} --set feed.notebookRepo=http://example.invalid/notebook.git"; do
+    # shellcheck disable=SC2086 # $hmbad is a list of words on purpose
+    if helm template hub-mcp "$hm" --namespace hub-mcp $hmbad > /dev/null 2>&1; then
+      echo "hub-mcp: should not render with $hmbad" >&2; return 1
+    fi
+  done
   # The secret-store app with OpenBao in the cluster turned on (dev first, D-0058), so its `openbao`
   # store and test ExternalSecret are schema-checked too.
   helm template secret-store hosts/kubernetes/home/c1/apps/secret-store --namespace external-secrets \

@@ -89,6 +89,11 @@ paperclipEnabled: false
 # false, as now: no Application, no namespace in the project. Set true only with the tailnet policy's vps_egress_enabled applied
 # and c1/vps-egress-authkey in OpenBao; the chart then waits for its own authKey.confirmed too.
 vpsEgressEnabled: false
+# The read-only hub MCP server (app hub-mcp, source hosts/hub-mcp) and its route mcp.<zone> in the gateway app. false, as now: no
+# Application, no namespace in the project, no route. Set true only in the PR that also names its source.commit; the chart then
+# waits for its own auth.confirmed too.
+hubMcpEnabled: false
+
 # The VPS's tailnet name the proxy's clients aim at. Private; set by Ansible. Empty, as now: the app renders its namespace only.
 vpsEgressHost: ""
 
@@ -280,6 +285,20 @@ apps:
     enabledBy: paperclipEnabled
     autoSync: true
     prune: true
+  # The read-only hub MCP server (hosts/hub-mcp): notebook, c1 and GitHub reads over streamable HTTP behind Keycloak, run from a
+  # pinned commit of this repository on a stock Python image. Made only with hubMcpEnabled true; its route is in the gateway
+  # app (routes: mcp), on with the same switch.
+  hub-mcp:
+    namespace: hub-mcp
+    local: true
+    enabledBy: hubMcpEnabled
+    zoneParameters:
+      auth.issuer: "https://sso.{zone}/realms/lab"
+    # No feed on a cluster the box's timer does not write for (dev, hubFeed false), as central-hub-app.
+    switchOffParameters:
+      feed.enabled: hubFeed
+    autoSync: true
+    prune: true
   # The VPS egress proxy (D-0066 rule 2): a small pod with its own tailnet identity (tag:c1-vps-egress) whose HTTP proxy lets
   # paperclip (its only client for now) reach the VPS on two ports. It holds no lab secret and no Kubernetes
   # credential. Made only with vpsEgressEnabled true.
@@ -439,6 +458,9 @@ apps:
     zoneParameters:
       address: "{gatewayAddress}"
       https: "{gatewayHttps}"
+    # The hub MCP server's route, only where hubMcpEnabled is true.
+    switchParameters:
+      routes.mcp.enabled: hubMcpEnabled
     wave: -1
     autoSync: true
     # Prunes: its objects are the Gateway's routes and listeners, so a route that leaves git must leave the cluster. With prune

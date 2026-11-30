@@ -16,7 +16,8 @@ tlsSecret: apps-tls
 shortNames: true
 
 # One HTTPRoute (https) plus a redirect route (http) per entry: <key>.apps.c1.prod.<zone>, and
-# <key>.<zone> with shortNames on, to the Service. Same shape as role k8s_app_route.
+# <key>.<zone> with shortNames on, to the Service. Same shape as role k8s_app_route. An entry with
+# enabled: false renders nothing.
 routes:
   grafana: {namespace: monitoring, service: kube-prometheus-stack-grafana, port: 80}
   ntfy: {namespace: alerts, service: ntfy, port: 80}
@@ -24,6 +25,8 @@ routes:
   hub: {namespace: central-hub-app, service: central-hub-app, port: 3000}
   # hill90-app's UI (the owner's older agent platform, brought to c1 on 2026-11-28): hill90.apps.c1.prod.<zone>.
   hill90: {namespace: hill90-app, service: hill90-app-ui, port: 3000}
+  # The read-only hub MCP server (apps/hub-mcp): mcp.<zone> and mcp.apps.c1.prod.<zone>. Off until the root's hubMcpEnabled.
+  mcp: {namespace: hub-mcp, service: hub-mcp, port: 8080, enabled: false}
 
 # The name check (templates/name-check.yaml): every half hour, at :15 and :45, a pod in this namespace
 # opens https://<app>.<zone>/ and https://<app>.apps.c1.prod.<zone>/ through this Gateway, checks

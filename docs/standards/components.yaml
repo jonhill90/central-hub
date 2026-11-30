@@ -466,6 +466,16 @@ components:
     verdict: pass
     sources: [image:docker.io/library/python]
     checked: 2026-11-18
+  - name: hub-mcp Python packages
+    kind: software
+    used-for: the read-only hub MCP server (hosts/hub-mcp, app hub-mcp on c1), installed at pod start from hosts/hub-mcp/requirements.txt (uv export of its uv.lock, every wheel by sha256); the MCP SDK (mcp, mcp-types), PyJWT with cryptography for Keycloak token checks, Starlette and uvicorn for HTTP, and their dependencies (pywin32 and httpx2-jsfetch are locked but only for Windows and Emscripten, so never installed on c1)
+    licence: mcp MIT, mcp-types MIT, PyJWT MIT, cryptography Apache-2.0 OR BSD-3-Clause, cffi MIT-0, pycparser BSD-3-Clause, starlette BSD-3-Clause, sse-starlette BSD-3-Clause, uvicorn BSD-3-Clause, h11 MIT, click BSD-3-Clause, anyio MIT, idna BSD-3-Clause, httpx2 BSD-3-Clause, httpcore2 BSD-3-Clause, httpx2-jsfetch BSD-3-Clause, truststore MIT, pydantic MIT, pydantic-core MIT, annotated-types MIT, typing-inspection MIT, typing-extensions PSF-2.0, python-multipart Apache-2.0, jsonschema MIT, jsonschema-specifications MIT, referencing MIT, rpds-py MIT, attrs MIT, opentelemetry-api Apache-2.0, pywin32 PSF (each package's own licence field in PyPI's JSON API at the locked version, read 2026-11-30)
+    licence-source: https://pypi.org/project/mcp/
+    paid-edition: none found; each is a library with no paid edition named in its PyPI metadata or project links, and the MCP SDK is the Model Context Protocol project's own open-source SDK
+    paid-edition-source: https://github.com/modelcontextprotocol/python-sdk
+    verdict: pass
+    sources: [pypi:mcp, pypi:mcp-types, pypi:pyjwt, pypi:cryptography, pypi:cffi, pypi:pycparser, pypi:starlette, pypi:sse-starlette, pypi:uvicorn, pypi:h11, pypi:click, pypi:anyio, pypi:idna, pypi:httpx2, pypi:httpcore2, pypi:httpx2-jsfetch, pypi:truststore, pypi:pydantic, pypi:pydantic-core, pypi:annotated-types, pypi:typing-inspection, pypi:python-multipart, pypi:jsonschema, pypi:jsonschema-specifications, pypi:referencing, pypi:rpds-py, pypi:attrs, pypi:opentelemetry-api, pypi:pywin32, url:files.pythonhosted.org/packages/, url:pypi.org/simple]
+    checked: 2026-11-30
   - name: Node.js
     kind: software
     used-for: builds and runs the Central Hub web app on c1 (the official node image, on a Debian base); on the agent box, AlmaLinux AppStream's nodejs24 and nodejs24-npm run acpx (role agent_box)

@@ -1,0 +1,66 @@
+# The read-only hub MCP server on c1 (source: hosts/hub-mcp). Every value here is public.
+name: hub-mcp
+
+# Where the server's code comes from: this repository, read anonymously over HTTPS, at one commit by its full sha
+# (Activation gate items 3 and 6: no token, no image automation; a new commit is a reviewed pull request). Empty until the
+# pull request that turns the server on names a commit of main that holds `path`; the chart refuses auth.confirmed without it.
+source:
+  repoURL: https://github.com/jonhill90/central-hub.git
+  commit: ""
+  path: hosts/hub-mcp
+
+# Runs the server: the same stock Python image and digest as hill90-app's knowledge manager (no new image on the nodes). An init
+# container installs hosts/hub-mcp/requirements.txt into an emptyDir with pip --require-hashes, wheels only.
+image: docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
+# Fetches the code and syncs the notebook: it has git. The same image and digest as central-hub-app, already on the nodes.
+gitImage: docker.io/library/node:22.21.1-bookworm@sha256:b84d52cd45bfe261096ccbf886955d431b8b9ed01b72eaef588e8886bda09e78
+uid: 1000
+port: 8080
+path: /mcp
+
+# How c1_read reads the cluster. incluster: the pod's own ServiceAccount, bound to ClusterRole hub-mcp-read (get and list on the
+# kinds of hosts/hub-mcp/src/hub_mcp/c1.py INCLUSTER_RESOURCES, never Secrets or ConfigMaps; CI checks the two match).
+# disabled: no ClusterRole, no token in the pod, and c1_read answers that it is off.
+c1Mode: incluster
+
+# The repositories github_read may read, anonymously (no token in the pod). Public ones only.
+github:
+  repos: jonhill90/central-hub,jonhill90/central-hub-app
+
+# Sign-in: every request but /healthz needs a bearer token from Keycloak's realm lab with `hub-mcp` in aud (or as azp) and one of
+# allowedGroups. The issuer names the zone, so it is not here: the root Application passes https://sso.<zone>/realms/lab
+# (zoneParameters). The keys are fetched from Keycloak's Service inside the cluster.
+#
+# confirmed false: only the namespace and the ServiceAccount render, so nothing waits on a missing client or Secret and Argo CD
+# stays Healthy. Set it true (a real boolean) only after reading from the box that the realm has a client whose tokens carry
+# aud hub-mcp and that c1/hub-feed is in the store; CI renders both cases (.github/hosts-check/run.sh, "hub-mcp").
+auth:
+  issuer: ""
+  jwksUrl: http://sso-service.identity.svc:8080/realms/lab/protocol/openid-connect/certs
+  audience: hub-mcp
+  allowedGroups: lab-admins,lab-viewers
+  identityNamespace: identity
+  identityPort: 8080
+  confirmed: false
+
+# The notebook the notebook tools read: the one-hour read-only token the agent box writes to c1/hub-feed (property
+# notebook-token) for central-hub-app, reused here, so no new secret. An init container clones with it and a sidecar pulls again
+# every syncSeconds; the server container never gets the token, only the checkout. Off on a cluster whose box writes no feed (dev).
+# notebookRepo, the notebook's https clone URL, is empty here and set in the PR that turns the server on; with auth.confirmed and
+# feed.enabled the chart refuses to render without it.
+feed:
+  enabled: true
+  store: openbao
+  key: c1/hub-feed
+  notebookRepo: ""
+  syncSeconds: 300
+  notebookSize: 1Gi
+
+resources:
+  install:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
+  run:
+    requests: {cpu: 20m, memory: 96Mi}
+    limits: {memory: 384Mi}
+appSize: 256Mi
