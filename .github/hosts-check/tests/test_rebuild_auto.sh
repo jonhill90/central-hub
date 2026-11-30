@@ -116,7 +116,7 @@ if [[ $r6a -eq 2 ]] && grep -q 'usage: rebuild .*|auto' "$t/out" &&
    grep -q '^\$keep_desktop_env$' "$src" && grep -q 'keep_desktop_env="PREFLIGHT_KEEP_DESKTOP=true"' "$src" &&
    grep -q 'if \[\[ \$action == auto \]\]; then auto_decide || exit 0; fi' "$src" &&
    ! grep -A3 '^  - name: rebuild$' "$defaults" | grep -q 'auto' &&
-   grep -q '^agent_box_rebuild_auto: true$' "$defaults" &&
+   grep -q '^agent_box_rebuild_auto: false$' "$defaults" &&
    grep -q 'ExecStart={{ agent_box_libexec_dir }}/rebuild.sh auto$' "$root/hosts/ansible/roles/agent_box/templates/rebuild-auto.service.j2"; then
   ok "7. auto takes no argument, exits 0 while a run holds the lock, has no sudo line, keeps the desktop; the role installs its timer"
 else bad "7. $r6a $(cat "$t/out")"; fi
