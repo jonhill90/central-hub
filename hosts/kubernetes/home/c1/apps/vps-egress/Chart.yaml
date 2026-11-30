@@ -1,0 +1,6 @@
+apiVersion: v2
+name: vps-egress
+description: A small pod on c1 with its own tailnet identity that lets c1's apps reach two app ports on the VPS through an HTTP proxy, one way, so the VPS gets no path into c1 or the lab
+type: application
+version: 0.1.0
+appVersion: v1.104.4

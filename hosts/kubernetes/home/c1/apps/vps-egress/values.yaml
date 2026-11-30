@@ -1,0 +1,35 @@
+# The VPS egress proxy (D-0066 rule 2): tailscaled in userspace mode with its HTTP proxy, so c1's apps reach OmniRoute and
+# OpenClaw on the VPS over the tailnet. The tailnet policy (hosts/terraform/home/tailnet-policy, vps_egress_enabled) lets
+# tag:c1-vps-egress reach tag:vps on those two ports only and names the tag as no one's destination, so the VPS can't reach
+# back. The pod holds no lab secret and no Kubernetes credential; its one secret is its own tailnet key, good for nothing
+# else. Swapping it for another forwarder changes only this chart.
+name: vps-egress
+# The VPS's tailnet name. Private (CLAUDE.md rule 4): the root Application sets it (vpsEgressHost). Empty: only the namespace
+# and the ServiceAccount render.
+vpsTailnetHost: ""
+# The two VPS ports the policy allows. Clients aim at http://<vpsTailnetHost>:<port> through the proxy.
+ports:
+  omniroute: 20128
+  openclaw: 18789
+# The HTTP proxy's port inside c1 (tailscaled --outbound-http-proxy-listen). Clients set
+# HTTP_PROXY=http://vps-egress.vps-egress.svc:1056 for the VPS's tailnet name only.
+proxyPort: 1056
+# The same tailscale/tailscale v1.104.4 image as apps/share-pod, by the same digest (no new image).
+image: docker.io/tailscale/tailscale:v1.104.4@sha256:ed6480b33c6eb67c9cbd203ed42b9fb57e361986725b6856def71b7a3d9e276c
+uid: 65532
+# The pod's tailnet key: a reusable, ephemeral, pre-approved auth key tagged tag:c1-vps-egress only, at key
+# c1/vps-egress-authkey (property value) in OpenBao, through store openbao. confirmed false: no ExternalSecret and no
+# Deployment render, so Argo CD stays Healthy while the key is empty. Set it true (a real boolean) only after reading from the
+# box that the key holds the auth key; CI renders both cases (.github/hosts-check/run.sh, "vps-egress").
+authKey:
+  store: openbao
+  source: vps-egress-authkey
+  confirmed: false
+# Who may open the proxy port: only these apps' own pods (namespace -> app.kubernetes.io/name), each matching that app's own
+# egress policy to this port. Paperclip only, for now (apps/paperclip, vpsEgress). central-hub-app or hill90-app is added here
+# in the same PR that adds its matching egress rule and its HTTP proxy wiring.
+allowedClients:
+  - {namespace: paperclip, name: paperclip}
+resources:
+  requests: {cpu: 10m, memory: 48Mi}
+  limits: {memory: 192Mi}

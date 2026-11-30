@@ -76,3 +76,15 @@ variable "share_pod_enabled" {
   type        = bool
   default     = false
 }
+
+variable "vps_egress_enabled" {
+  description = <<-EOT
+    Whether the policy holds c1's VPS egress proxy (apps/vps-egress, D-0066 rule 2): tag:c1-vps-egress's
+    tagOwners line, its one grant to tag:vps on tcp 20128 (OmniRoute) and tcp 18789 (OpenClaw), and its
+    policy and SSH tests. No grant names the tag as a destination, so the VPS gets no path back. Off,
+    the policy renders exactly as without this setting. Turning it on is its own tailnet apply
+    (D-0036 rule 8). Default: false.
+  EOT
+  type        = bool
+  default     = false
+}

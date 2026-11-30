@@ -309,6 +309,45 @@ PY
   if helm template paperclip "$pc" --namespace paperclip --set-string secrets.confirmed=true > /dev/null 2>&1; then
     echo "paperclip: a quoted secrets.confirmed string should not render" >&2; return 1
   fi
+  if ! grep -q 'matchLabels: {app.kubernetes.io/name: vps-egress}' "$work/rendered/app-c1-paperclip.yaml" ||
+    ! grep -q -- '- {protocol: TCP, port: 1056}' "$work/rendered/app-c1-paperclip.yaml"; then
+    echo "paperclip: its egress policy should allow the vps-egress proxy's pods on 1056" >&2; return 1
+  fi
+  # vps-egress (D-0066 rule 2): off by default twice. The root makes its Application and project namespace only with
+  # vpsEgressEnabled true, and the chart renders only its namespace and ServiceAccount until vpsTailnetHost is set and
+  # authKey.confirmed is a real true; with both, the ExternalSecret on c1/vps-egress-authkey, the Deployment, the Service and
+  # the NetworkPolicy render and are schema-checked below.
+  local ve=hosts/kubernetes/home/c1/apps/vps-egress
+  helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
+    --set vpsEgressEnabled=true --set vpsEgressHost=vps.example.ts.net > "$work/rendered/root-c1-vps-egress.yaml"
+  if grep -qE '^  name: vps-egress$|namespace: vps-egress$|vpsTailnetHost' "$work/rendered/root-c1.yaml" ||
+    ! grep -qE '^  name: vps-egress$' "$work/rendered/root-c1-vps-egress.yaml" ||
+    ! grep -qE '^      namespace: vps-egress$' "$work/rendered/root-c1-vps-egress.yaml" ||
+    ! grep -A1 'name: "vpsTailnetHost"' "$work/rendered/root-c1-vps-egress.yaml" | grep -q 'value: "vps.example.ts.net"'; then
+    echo "vps-egress: the root should make its Application, project namespace and host parameter only with vpsEgressEnabled true" >&2; return 1
+  fi
+  helm template vps-egress "$ve" --namespace vps-egress --set vpsTailnetHost=vps.example.ts.net > "$work/rendered/app-c1-vps-egress-unconfirmed.yaml"
+  if grep -qE '^kind: (Deployment|ExternalSecret|Service|NetworkPolicy)$' "$work/rendered/app-c1-vps-egress.yaml" \
+    "$work/rendered/app-c1-vps-egress-unconfirmed.yaml"; then
+    echo "vps-egress: without vpsTailnetHost and authKey.confirmed true, only the namespace and ServiceAccount should render" >&2; return 1
+  fi
+  helm template vps-egress "$ve" --namespace vps-egress --set vpsTailnetHost=vps.example.ts.net --set authKey.confirmed=true \
+    > "$work/rendered/app-c1-vps-egress-on.yaml"
+  local von=$work/rendered/app-c1-vps-egress-on.yaml
+  if [ "$(grep -c 'remoteRef: {key: c1/vps-egress-authkey, property: value}' "$von")" != 1 ] ||
+    ! grep -q '^kind: Deployment$' "$von" || ! grep -q '^kind: Service$' "$von" || ! grep -q '^kind: NetworkPolicy$' "$von" ||
+    ! grep -q 'value: --advertise-tags=tag:c1-vps-egress$' "$von" ||
+    ! grep -A1 'name: TS_OUTBOUND_HTTP_PROXY_LISTEN' "$von" | grep -q 'value: ":1056"' ||
+    [ "$(grep -c 'kubernetes.io/metadata.name: ' "$von")" != 2 ] || ! grep -q 'kubernetes.io/metadata.name: kube-system$' "$von" ||
+    ! grep -A3 'kubernetes.io/metadata.name: paperclip$' "$von" | grep -q 'app.kubernetes.io/name: paperclip$' ||
+    ! grep -q 'except: \[10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10\]' "$von" ||
+    [ "$(grep -o 'tailscale/tailscale:[^ ]*' "$von")" != "$(grep -o 'tailscale/tailscale:[^ ]*' hosts/kubernetes/home/c1/apps/share-pod/values.yaml)" ]; then
+    echo "vps-egress: with a host and authKey.confirmed true, expected the c1/vps-egress-authkey key, the Deployment on tag:c1-vps-egress with its proxy on 1056, the Service, the policy letting in paperclip's own pods only (the one client whose egress allows 1056) and not the lab's ranges, and share-pod's image" >&2; return 1
+  fi
+  if helm template vps-egress "$ve" --namespace vps-egress --set vpsTailnetHost=vps.example.ts.net \
+    --set-string authKey.confirmed=true > /dev/null 2>&1; then
+    echo "vps-egress: a quoted authKey.confirmed string should not render" >&2; return 1
+  fi
   # The secret-store app with OpenBao in the cluster turned on (dev first, D-0058), so its `openbao`
   # store and test ExternalSecret are schema-checked too.
   helm template secret-store hosts/kubernetes/home/c1/apps/secret-store --namespace external-secrets \

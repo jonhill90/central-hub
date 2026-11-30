@@ -322,3 +322,82 @@ run "rejects_two_entries_with_one_group" {
 
   expect_failures = [var.external_tailnets]
 }
+
+# c1's VPS egress proxy (apps/vps-egress, D-0066 rule 2): one way, c1 to two VPS ports.
+
+run "vps_egress_off_renders_no_egress_tag" {
+  command = plan
+
+  assert {
+    condition     = !strcontains(tailscale_acl.policy.acl, "tag:c1-vps-egress") && !strcontains(tailscale_acl.policy.acl, "tcp:20128") && !strcontains(tailscale_acl.policy.acl, "tcp:18789")
+    error_message = "With vps_egress_enabled false (the default), no egress tag, owner, grant or test may render."
+  }
+
+  assert {
+    condition     = length(regexall("\"src\": \\[\"tag:agent-box\"\\]", tailscale_acl.policy.acl)) == 2 && length(regexall("\\{\"src\": \"tag:[a-z-]+\", \"dst\": \\[\"tag:vps\"\\]", tailscale_acl.policy.acl)) == 2
+    error_message = "With vps_egress_enabled false, the grants and SSH tests must be as before this setting."
+  }
+}
+
+run "vps_egress_reaches_two_vps_ports_one_way" {
+  command = plan
+
+  variables {
+    vps_egress_enabled = true
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "\"tag:c1-vps-egress\":  [\"autogroup:admin\"]")
+    error_message = "tag:c1-vps-egress must be owned by admins only."
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": [\"tag:c1-vps-egress\"], \"dst\": [\"tag:vps\"], \"ip\": [\"tcp:20128\", \"tcp:18789\"]}")
+    error_message = "The egress proxy's one grant must be tag:vps on tcp 20128 and 18789."
+  }
+
+  assert {
+    condition     = length(regexall("\"src\": \\[\"tag:c1-vps-egress\"\\]", tailscale_acl.policy.acl)) == 1
+    error_message = "tag:c1-vps-egress may have exactly one grant and no SSH rule."
+  }
+
+  assert {
+    condition     = !strcontains(tailscale_acl.policy.acl, "\"dst\": [\"tag:c1-vps-egress\"]") && length(regexall("\"dst\": \\[[^]]*tag:c1-vps-egress", tailscale_acl.policy.acl)) == 0
+    error_message = "No grant or SSH rule may name tag:c1-vps-egress as a destination: the VPS gets no path back."
+  }
+
+  assert {
+    condition     = !strcontains(tailscale_acl.policy.acl, "tcp:6443") && !strcontains(tailscale_acl.policy.acl, "tcp:6379")
+    error_message = "No grant may open the VPS's Kubernetes API or Valkey ports."
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "\"src\":    \"tag:c1-vps-egress\",\n\t\t\t\"accept\": [\"tag:vps:20128\", \"tag:vps:18789\"],\n\t\t\t\"deny\":   [\n\t\t\t\t\"tag:vps:22\", \"tag:vps:6379\", \"tag:vps:6443\",\n\t\t\t\t\"192.0.2.10:22\", \"192.0.2.10:8006\", \"192.0.2.10:443\",")
+    error_message = "The policy test must accept tag:c1-vps-egress on tag:vps 20128 and 18789 and deny it SSH, Valkey, 6443 and the Proxmox host."
+  }
+
+  assert {
+    condition     = alltrue([for v in yamldecode(file(var.vlans_file)).lab_vlans : strcontains(tailscale_acl.policy.acl, "\"${cidrhost(v.cidr, 1)}:22\", \"${cidrhost(v.cidr, 1)}:443\", \"${cidrhost(v.cidr, 1)}:20128\",") if lookup(v, "tailnet", true)])
+    error_message = "The policy test must deny tag:c1-vps-egress the first address of every lab VLAN on the tailnet."
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "\"deny\": [\"tag:c1-vps-egress:20128\", \"tag:c1-vps-egress:18789\", \"tag:c1-vps-egress:1056\", \"tag:c1-vps-egress:22\"]")
+    error_message = "The policy test must deny tag:vps every port on the egress proxy (one way only)."
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "\"src\":  \"tag:vps\",") && strcontains(tailscale_acl.policy.acl, "\"192.0.2.10:22\", \"192.0.2.10:8006\", \"192.0.2.10:443\",\n")
+    error_message = "The policy test that denies tag:vps the Proxmox host and the lab must still render."
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": \"tag:c1-vps-egress\", \"dst\": [\"tag:vps\"], \"deny\": [\"root\", \"deploy\", \"omniroute\", \"openclaw\", \"hermes\"]}")
+    error_message = "The SSH test must deny tag:c1-vps-egress every login on the VPS: root, deploy and the app users."
+  }
+
+  assert {
+    condition     = length(regexall("\"src\": \\[\"tag:agent-box\"\\]", tailscale_acl.policy.acl)) == 2 && !strcontains(tailscale_acl.policy.acl, "tag:share-pod")
+    error_message = "Turning on the egress proxy must not change the agent box's rules or bring in the share pod."
+  }
+}

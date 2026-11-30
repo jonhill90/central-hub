@@ -40,8 +40,8 @@ spec:
       ports:
         - {protocol: TCP, port: 5432}
 ---
-# The app's egress: DNS, its database, and public addresses on 443 only (never a lab address). The path to the VPS agents
-# is the egress proxy of D-0066 rule 2, added with that proxy.
+# The app's egress: DNS, its database, the VPS egress proxy's port (D-0066 rule 2: the only path to the VPS agents), and
+# public addresses on 443 only (never a lab address).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -65,6 +65,13 @@ spec:
             matchLabels: {app.kubernetes.io/name: {{ $v.name }}-db}
       ports:
         - {protocol: TCP, port: 5432}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $v.vpsEgress.namespace }}}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ $v.vpsEgress.name }}}
+      ports:
+        - {protocol: TCP, port: {{ $v.vpsEgress.port }}}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

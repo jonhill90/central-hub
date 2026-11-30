@@ -42,3 +42,10 @@ secrets:
 hub:
   namespace: central-hub-app
   name: central-hub-app
+
+# The VPS egress proxy (apps/vps-egress, D-0066 rule 2): the app's only path to OmniRoute and OpenClaw on the VPS, through its
+# HTTP proxy port. Allowed whether or not the proxy is on; with it off nothing listens there.
+vpsEgress:
+  namespace: vps-egress
+  name: vps-egress
+  port: 1056
