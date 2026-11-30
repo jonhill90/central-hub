@@ -6,13 +6,17 @@
 # OpenClaw and Hermes Agent: skipped while OmniRoute is not running, then one OmniRoute key each, minted from a stand-in
 # OmniRoute's login and /api/keys, kept on a second run, first-start config written once and never overwritten, and
 # OpenClaw's proof passes on /healthz 200 only.
+# Paperclip (D-0066): its four names made, kept on a second run, and on two rotations in a row POSTGRES_PASSWORD and
+# DATABASE_URL kept (PostgreSQL stores its first password) while its two signing secrets are made again; a running
+# Paperclip restarted and waited for, a failed restart or health recorded as FAIL with exit 1; its database proof passes
+# only on a PostgreSQL reply and its own only on health 200 naming authenticated mode.
 # Usage: .github/hosts-check/tests/test_vps_apply.sh   (needs python3)
 set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 python3 -I - hosts/ansible/roles/vps_app_host/files/vps-apply.py "$t" <<'P'
-import contextlib, http.server, importlib.machinery, importlib.util, io, json, os, re, socket, stat, subprocess, sys, threading, types
+import contextlib, http.server, importlib.machinery, importlib.util, io, json, os, re, socket, socketserver, stat, subprocess, sys, threading, types
 from pathlib import Path
 
 src, t = sys.argv[1], Path(sys.argv[2])
@@ -29,12 +33,12 @@ def bad(msg):
     fail = 1
 
 home = t / "home"
-homes = {"omniroute": home, "openclaw": t / "home-openclaw", "hermes": t / "home-hermes"}
+homes = {"omniroute": home, "openclaw": t / "home-openclaw", "hermes": t / "home-hermes", "paperclip": t / "home-paperclip"}
 for h in homes.values():
     h.mkdir()
 m.WORK, m.LOGS, m.SUMMARY = t, t / "logs", t / "logs/summary.jsonl"
 m.VALKEY_SECRET = t / "valkey/vps-secret.conf"
-m.OMNIROUTE_WAIT = 0
+m.OMNIROUTE_WAIT = m.PAPERCLIP_WAIT = 0
 m.pwd = types.SimpleNamespace(getpwnam=lambda name: types.SimpleNamespace(pw_uid=os.getuid(), pw_dir=str(homes.get(name, home))))
 m.grp = types.SimpleNamespace(getgrnam=lambda name: types.SimpleNamespace(gr_gid=os.getgid()))
 calls, state = [], {"omniroute": "inactive"}
@@ -42,7 +46,7 @@ def run(argv, **kw):
     calls.append(argv)
     if "is-active" not in argv:
         return subprocess.CompletedProcess(argv, 0, "", "")
-    out = state.get(argv[2], "inactive") + "\n"
+    out = state.get(argv[-1].removesuffix(".service"), "inactive") + "\n"
     return subprocess.CompletedProcess(argv, 0 if out == "active\n" else 3, out, "")
 m.subprocess = types.SimpleNamespace(run=run, SubprocessError=subprocess.SubprocessError)
 os.environ["SUDO_USER"] = m.DEPLOY_USER
@@ -50,15 +54,19 @@ env_file = home / ".config/vps-apps/secrets.env"
 names = {"JWT_SECRET", "API_KEY_SECRET", "STORAGE_ENCRYPTION_KEY", "INITIAL_PASSWORD", "OMNIROUTE_WS_BRIDGE_SECRET", "REDIS_URL"}
 app_env = {a: homes[a] / ".config/vps-apps/secrets.env" for a in ("openclaw", "hermes")}
 app_conf = {"openclaw": homes["openclaw"] / "data/openclaw.json", "hermes": homes["hermes"] / "data/config.yaml"}
+pc_file = homes["paperclip"] / ".config/vps-apps/secrets.env"
+pc_names = {"POSTGRES_PASSWORD", "DATABASE_URL", "BETTER_AUTH_SECRET", "PAPERCLIP_AGENT_JWT_SECRET"}
 
 # A stand-in OmniRoute: health and /v1/models for the proof, and the management login and key API. Like OmniRoute, it
 # keeps the password it first signed in with (omni["pw"]); /api/keys needs the session cookie from the login.
 codes, omni = {}, {"pw": None, "minted": [], "keys_status": 201}
+# A stand-in Paperclip's health body, as the 2026-11-30 run read it: its mode and exposure.
+bodies = {"/api/health": json.dumps({"status": "ok", "deploymentMode": "authenticated", "deploymentExposure": "private"}).encode()}
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(codes.get(self.path, 404))
         self.end_headers()
-        self.wfile.write(b"body-not-printed")
+        self.wfile.write(bodies.get(self.path, b"body-not-printed"))
     def answer(self, code, body, cookie=None):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -82,7 +90,7 @@ class H(http.server.BaseHTTPRequestHandler):
 srv = http.server.HTTPServer(("127.0.0.1", 0), H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{srv.server_port}"
-m.OMNIROUTE_URL = m.OPENCLAW_URL = base
+m.OMNIROUTE_URL = m.OPENCLAW_URL = m.PAPERCLIP_URL = base
 codes.update({"/api/health": 200, "/v1/models": 401, "/healthz": 200})
 
 def secrets(rotate):
@@ -96,8 +104,12 @@ def secrets(rotate):
 def apps():
     return {a: m.read_env(p) for a, p in app_env.items()}
 
+def secrets_values():
+    return re.search(r"^requirepass (\S+)$", m.VALKEY_SECRET.read_text(), re.M).group(1), m.read_env(env_file)
+
 def no_values(out, pw, env):
-    values = list(env.values()) + [v for e in apps().values() for k, v in e.items() if k != "OPENAI_BASE_URL"]
+    values = list(env.values()) + [v for e in apps().values() for k, v in e.items() if k != "OPENAI_BASE_URL"] + \
+        list(m.read_env(pc_file).values())
     leaked = [v for v in values if v in out] + (["valkey password"] if pw in out else [])
     return not leaked and "session-not-printed" not in out
 
@@ -115,13 +127,23 @@ if "vps-apply: secrets: skipped openclaw, hermes (omniroute not active yet)" in 
     ok("with OmniRoute not running, OpenClaw's and Hermes's secrets are skipped cleanly and secrets still succeeds")
 else: bad(f"skip with OmniRoute inactive: {out!r} {omni}")
 
+pc = m.read_env(pc_file)
+if set(pc) == pc_names and all(re.fullmatch(r"[0-9a-f]{64}", pc[k]) for k in pc_names - {"DATABASE_URL"}) and \
+        pc["DATABASE_URL"] == f"postgres://paperclip:{pc['POSTGRES_PASSWORD']}@127.0.0.1:5432/paperclip" and \
+        stat.S_IMODE(pc_file.stat().st_mode) == 0o600 and \
+        "paperclip secrets: made POSTGRES_PASSWORD, DATABASE_URL, BETTER_AUTH_SECRET, PAPERCLIP_AGENT_JWT_SECRET; kept none" in out and \
+        not any("paperclip.service" in c and "restart" in c for c in calls):
+    ok("secrets makes Paperclip's four names in a 0600 file, DATABASE_URL with its hex database password, and restarts no stopped Paperclip")
+else: bad(f"paperclip first secrets: {sorted(pc)} {out!r}")
+
 first = (pw, env)
 state["omniroute"] = "active"
 omni["pw"] = env["INITIAL_PASSWORD"]
 out, pw, env = secrets(False)
 if (pw, env) == first and "made none" in out and m.SUMMARY.read_text().splitlines()[-1].count("made 0, kept 7") and \
-        not any("restart" in c for c in calls):
-    ok("a second secrets keeps every value, and with no change restarts nothing")
+        not any("restart" in c for c in calls) and m.read_env(pc_file) == pc and \
+        "paperclip secrets: made none; kept POSTGRES_PASSWORD, DATABASE_URL, BETTER_AUTH_SECRET, PAPERCLIP_AGENT_JWT_SECRET" in out:
+    ok("a second secrets keeps every value, Paperclip's too, and with no change restarts nothing")
 else: bad(f"second secrets changed something: {out!r} {calls}")
 a = apps()
 oc, he = a["openclaw"], a["hermes"]
@@ -174,13 +196,26 @@ else: bad(f"no restart of the running OmniRoute: {calls} {out!r}")
 # OmniRoute hashed this password at first boot and never reads INITIAL_PASSWORD again; the stand-in keeps it fixed
 # across both rotations, so a rotate that changed INITIAL_PASSWORD would be refused on its key requests.
 omni["pw"] = env["INITIAL_PASSWORD"]
+first_pc = m.read_env(pc_file)
 for n in (1, 2):
     before = (pw, env)
     before_apps = apps()
     minted = len(omni["minted"])
-    state["openclaw"] = "active"
+    before_pc = m.read_env(pc_file)
+    state.update({"openclaw": "active", "paperclip": "active", "paperclip-db": "active"})
     out, pw, env = secrets(True)
-    state["openclaw"] = "inactive"
+    state.update({"openclaw": "inactive", "paperclip": "inactive", "paperclip-db": "inactive"})
+    pc = m.read_env(pc_file)
+    if pc["POSTGRES_PASSWORD"] == before_pc["POSTGRES_PASSWORD"] == first_pc["POSTGRES_PASSWORD"] and \
+            pc["DATABASE_URL"] == before_pc["DATABASE_URL"] and \
+            all(pc[k] != before_pc[k] for k in ("BETTER_AUTH_SECRET", "PAPERCLIP_AGENT_JWT_SECRET")) and \
+            "paperclip secrets: made BETTER_AUTH_SECRET, PAPERCLIP_AGENT_JWT_SECRET; kept POSTGRES_PASSWORD, DATABASE_URL" in out and \
+            any(c[2] == "paperclip" and c[-2:] == ["restart", "paperclip.service"] for c in calls) and \
+            not any("paperclip-db.service" in c and "restart" in c for c in calls) and \
+            "vps-apply: paperclip: restarted" in out and "paperclip proof: pass (health 200, authenticated mode)" in out and \
+            no_values(out, pw, env) and not any(v in out for v in before_pc.values()):
+        ok(f"rotate {n} keeps Paperclip's database password and URL, makes its two signing secrets again, restarts only paperclip.service and proves its health")
+    else: bad(f"rotate {n} paperclip: {out!r} {calls}")
     rotated = names - {"INITIAL_PASSWORD"}
     if pw != before[0] and all(env[k] != before[1][k] for k in rotated) and env["REDIS_URL"] == f"redis://:{pw}@127.0.0.1:6379" and \
             env["INITIAL_PASSWORD"] == before[1]["INITIAL_PASSWORD"] == omni["pw"] and "kept INITIAL_PASSWORD" in out and \
@@ -213,8 +248,37 @@ if code == 1 and "hermes key failed" in errs.getvalue() and "auth/login HTTP 401
 else: bad(f"login refused: exit {code}, {out.getvalue()!r} {errs.getvalue()!r}")
 app_env["hermes"].write_text(hermes_env)
 
-before = (pw, env)
+def secrets_exit(rotate):
+    out, errs, code = io.StringIO(), io.StringIO(), None
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errs):
+        try:
+            m.make_secrets(rotate=rotate)
+        except SystemExit as e:
+            code = e.code
+    return code, out.getvalue() + errs.getvalue()
+
 real_run = m.subprocess.run
+before_pc = m.read_env(pc_file)
+omni["pw"] = secrets_values()[1]["INITIAL_PASSWORD"]
+state.update({"paperclip": "active", "paperclip-db": "active"})
+m.subprocess.run = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "") if "paperclip.service" in argv and "restart" in argv else real_run(argv, **kw)
+code, text = secrets_exit(True)
+m.subprocess.run = real_run
+if code == 1 and "paperclip restart failed" in text and m.SUMMARY.read_text().splitlines()[-1].count("FAIL: paperclip restart") and \
+        "paperclip proof" not in text and no_values(text, *secrets_values()) and not any(v in text for v in before_pc.values()):
+    ok("a failed restart of a running Paperclip records FAIL and exits 1, printing no value")
+else: bad(f"paperclip failed restart: exit {code}, {text!r}")
+codes["/api/health"] = 503
+code, text = secrets_exit(True)
+codes["/api/health"] = 200
+state.update({"paperclip": "inactive", "paperclip-db": "inactive"})
+if code == 1 and "paperclip health failed" in text and m.SUMMARY.read_text().splitlines()[-1].count("FAIL: paperclip health") and \
+        "paperclip proof: FAIL (health 503" in text and no_values(text, *secrets_values()):
+    ok("a restarted Paperclip whose health does not answer 200 records FAIL and exits 1, printing no value")
+else: bad(f"paperclip health after restart: exit {code}, {text!r}")
+pw, env = secrets_values()
+
+before = (pw, env)
 m.subprocess.run = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "") if "restart" in argv else real_run(argv, **kw)
 out, errs, code = io.StringIO(), io.StringIO(), None
 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errs):
@@ -256,8 +320,37 @@ r = m.openclaw_proof(dead)
 if r.startswith("FAIL: "): ok("openclaw proof fails when nothing listens")
 else: bad(f"openclaw proof with no server: {r}")
 
+r = m.paperclip_proof(base)
+if r == "pass (health 200, authenticated mode)": ok("paperclip proof passes on health 200 naming authenticated mode")
+else: bad(f"paperclip proof on 200: {r}")
+bodies["/api/health"] = json.dumps({"status": "ok", "deploymentMode": "local_trusted"}).encode()
+r = m.paperclip_proof(base)
+if r.startswith("FAIL") and "local_trusted" not in r: ok("paperclip proof fails when health names another mode, without printing it")
+else: bad(f"paperclip proof on local_trusted: {r}")
+bodies["/api/health"] = json.dumps({"status": "ok", "deploymentMode": "authenticated"}).encode()
+r = m.paperclip_proof(dead)
+if r.startswith("FAIL: "): ok("paperclip proof fails when nothing listens")
+else: bad(f"paperclip proof with no server: {r}")
+
+class PG(socketserver.BaseRequestHandler):
+    def handle(self):
+        if self.request.recv(8) == (8).to_bytes(4, "big") + (80877103).to_bytes(4, "big"):
+            self.request.sendall(b"N")
+pg = socketserver.TCPServer(("127.0.0.1", 0), PG)
+threading.Thread(target=pg.serve_forever, daemon=True).start()
+m.PAPERCLIP_DB_PORT = pg.server_address[1]
+r = m.paperclip_db_proof()
+if r.startswith("pass (127.0.0.1:"): ok("paperclip-db proof passes when the port answers PostgreSQL's SSLRequest")
+else: bad(f"paperclip-db proof on a PostgreSQL stand-in: {r}")
+r = m.paperclip_db_proof(srv.server_port)
+if r.startswith("FAIL"): ok("paperclip-db proof fails when the port answers but is not PostgreSQL")
+else: bad(f"paperclip-db proof on HTTP: {r}")
+r = m.paperclip_db_proof(int(dead.rsplit(":", 1)[1]))
+if r.startswith("FAIL: "): ok("paperclip-db proof fails when nothing listens")
+else: bad(f"paperclip-db proof with no server: {r}")
+
 codes.update({"/v1/models": 401, "/healthz": 200})
-state.update({"omniroute": "active", "openclaw": "active", "hermes": "inactive"})
+state.update({"omniroute": "active", "openclaw": "active", "hermes": "inactive", "paperclip-db": "active", "paperclip": "active"})
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
     m.status()
@@ -265,10 +358,15 @@ lines = out.getvalue()
 if all(f"vps-apply: {a}: " in lines for a in m.APPS) and "vps-apply: omniroute: active" in lines and "omniroute proof: pass" in lines and \
         "vps-apply: openclaw secrets: OMNIROUTE_API_KEY, OPENAI_API_KEY, OPENAI_BASE_URL, OPENCLAW_GATEWAY_TOKEN" in lines and \
         "vps-apply: hermes secrets: OPENAI_API_KEY, OPENAI_BASE_URL" in lines and "openclaw proof: pass (healthz 200)" in lines and \
-        no_values(lines, pw, env):
-    ok("status names each app's secrets and service state and runs OmniRoute's and OpenClaw's proofs when they run")
+        "vps-apply: paperclip secrets: BETTER_AUTH_SECRET, DATABASE_URL, PAPERCLIP_AGENT_JWT_SECRET, POSTGRES_PASSWORD" in lines and \
+        "vps-apply: paperclip-db: active" in lines and "paperclip-db proof: pass" in lines and \
+        "vps-apply: paperclip: active" in lines and "paperclip proof: pass (health 200, authenticated mode)" in lines and \
+        lines.index("vps-apply: paperclip-db: ") < lines.index("vps-apply: paperclip: ") and no_values(lines, pw, env):
+    ok("status names each app's secrets and service state and runs OmniRoute's, OpenClaw's and Paperclip's proofs when they run")
 else: bad(f"status: {lines!r}")
 srv.shutdown()
 srv.server_close()
+pg.shutdown()
+pg.server_close()
 sys.exit(fail)
 P

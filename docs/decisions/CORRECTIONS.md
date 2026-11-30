@@ -6,6 +6,12 @@ It has four parts: decision changes, which the owner accepts by name; ID changes
 
 ## Decision changes
 
+### Accepted with the PR that moves Paperclip to the VPS
+
+The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6).
+
+- 2026-11-30 · D-0066 title, Context, Decision Drivers, Considered Options, Decision Outcome, rules 1 to 8, Consequences, Confirmation, Exit path, revisit-when and accepted-evidence; the decisions index · Paperclip runs on the VPS in rootless Podman under its own Linux user `paperclip`, with its own PostgreSQL, both on loopback only and with secrets made on the VPS, in place of c1; c1's one-way path to the VPS is kept and later carries port 3100; the built change (role `vps_app_host`, `vps-apply`, `hosts/vps-apps/paperclip/`, their test, the components register and the VPS host runbook) is in the same PR · the owner's choice of option 2 on 2026-11-30 at 18:20:31 UTC (conversation://69fc0603-373b-4067-a717-b3fedf1da53d), after the c1 deploy of #1045 set c1's worker to `DiskPressure` and was reverted in #1046
+
 ### Accepted with PR #555
 
 PR #555: approved by the reviewer's clearance of head 00c8971 (cmsg_01X43rfNYp4H1dL1V2dkfkwNAv7Msg5og8a35fsUWxzNKZ, recorded 2026-11-18T11:43:19Z); merged as 3ec07e6 at 2026-11-18T11:48:56Z.

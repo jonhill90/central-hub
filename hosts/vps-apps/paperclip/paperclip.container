@@ -1,0 +1,48 @@
+# Paperclip, the agents' task control plane (D-0066). Config only. Runs as Quadlet unit paperclip.service of Linux
+# user `paperclip`, after paperclip-db.service. Pinned by digest, never built on the VPS.
+[Unit]
+Description=Paperclip control plane, rootless, loopback only
+# `vps-apply secrets` makes this file. Until then the unit is skipped.
+ConditionPathExists=%h/.config/vps-apps/secrets.env
+# Requires= starts paperclip-db with this unit; PartOf= propagates stop and restart from paperclip-db.
+Requires=paperclip-db.service
+PartOf=paperclip-db.service
+After=paperclip-db.service
+
+[Container]
+# Release 2026.1106.0, built 2026-11-06T23:09:51Z (GHCR, read 2026-11-30); 24 days old then (STD-0003, D-0066 rule 4).
+Image=ghcr.io/paperclipai/paperclip@sha256:d6584f05cf57a4b26c117eb083725f18c1fe69ddafa7d16c9f8cce83f6fa17da
+ContainerName=paperclip
+# D-0066 rule 3: 1.5 GiB (836.3 MB measured idle on 2026-11-30).
+Memory=1536m
+PodmanArgs=--memory-swap=1536m
+PidsLimit=512
+# D-0046 rule 3: the host side is loopback. The app listens on all interfaces inside its own container (HOST below).
+PublishPort=127.0.0.1:3100:3100
+# pasta's -T,5432 and -T,20128 forward only the container's loopback ports 5432 (paperclip-db) and 20128 (OmniRoute)
+# to the host's 127.0.0.1, so DATABASE_URL's 127.0.0.1 reaches the database with no --network=host. Valkey's 6379 and
+# OpenClaw's 18789 stay out of reach.
+Network=pasta:-T,5432,-T,20128
+# A Podman named volume in this user's storage. The image's entrypoint starts as the container's root (this Linux
+# user), hands /paperclip to its `node` user and drops to it, so no UserNS mapping is set.
+Volume=paperclip-data:/paperclip
+EnvironmentFile=%h/.config/vps-apps/secrets.env
+Environment=PORT=3100
+Environment=HOST=0.0.0.0
+Environment=PAPERCLIP_HOME=/paperclip
+# D-0066 rule 6: authenticated mode only, never local_trusted.
+Environment=PAPERCLIP_DEPLOYMENT_MODE=authenticated
+Environment=PAPERCLIP_DEPLOYMENT_EXPOSURE=private
+# The address the owner opens through an SSH tunnel over the tailnet (D-0046 rule 3).
+Environment=PAPERCLIP_PUBLIC_URL=http://127.0.0.1:3100
+# D-0066 rule 6: the run-failure reports named in the 2026.1106.0 release notes stay off.
+Environment=PAPERCLIP_SENTRY_RUN_FAILURES=off
+NoNewPrivileges=true
+
+[Service]
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

@@ -6,11 +6,11 @@ through sudo with these first arguments only (/etc/sudoers.d/vps-apply):
 
   vps-apply host <commit>     check out <commit> of central-hub, which must be on main, and run
                               hosts/ansible/playbooks/vps-app-host.yml on this host, locally
-  vps-apply secrets           make each host secret that does not exist yet (S5), and once OmniRoute
-                              runs, one OmniRoute API key each for OpenClaw and Hermes Agent
-  vps-apply secrets rotate    make every host secret again
+  vps-apply secrets           make each host secret that does not exist yet (S5), Paperclip's (D-0066),
+                              and once OmniRoute runs, one OmniRoute API key each for OpenClaw and Hermes Agent
+  vps-apply secrets rotate    make every host secret again, but the passwords an app stored at first start
   vps-apply status            what is applied, which secrets exist (never a value), each app's service
-                              state, and OmniRoute's and OpenClaw's local health checks when they run
+                              state, and OmniRoute's, OpenClaw's and Paperclip's local health checks when they run
 
 `secrets` refuses unless SUDO_USER is `deploy`. That guards against running it by mistake; it is not a
 boundary, because a root session can set SUDO_USER itself. What keeps secrets from agent sessions is the
@@ -86,9 +86,20 @@ agent:
 """
 APP_CONFIGS = {"openclaw": ("openclaw.json", json.dumps(OPENCLAW_CONFIG, indent=2) + "\n"),
                "hermes": ("config.yaml", HERMES_CONFIG)}
-APPS = ("omniroute", "openclaw", "hermes")
+PAPERCLIP_USER = "paperclip"
+# Paperclip's secrets file names (D-0066 rule 6). POSTGRES_PASSWORD is its database's; DATABASE_URL carries it.
+PAPERCLIP_NAMES = ("POSTGRES_PASSWORD", "DATABASE_URL", "BETTER_AUTH_SECRET", "PAPERCLIP_AGENT_JWT_SECRET")
+PAPERCLIP_DB_PORT = 5432
+PAPERCLIP_URL = "http://127.0.0.1:3100"
+# Seconds to wait for Paperclip's health after this run restarted it: its first start ran its migrations and answered
+# after 23 s on 2026-11-30 (D-0066).
+PAPERCLIP_WAIT = 120
+APPS = ("omniroute", "openclaw", "hermes", "paperclip")
+# Each app user's units in start order, where it runs more than the one named after it.
+APP_UNITS = {"paperclip": ("paperclip-db", "paperclip")}
 # The only words a failed `secrets` run records or prints about the agent apps: fixed labels, never a value.
-APP_FAIL_LABELS = ("openclaw key", "hermes key", "openclaw restart", "hermes restart")
+APP_FAIL_LABELS = ("openclaw key", "hermes key", "openclaw restart", "hermes restart", "paperclip restart",
+                   "paperclip health")
 USAGE = "usage: vps-apply host <40-hex commit> | secrets [rotate] | status"
 
 
@@ -221,7 +232,7 @@ def make_secrets(rotate):
             die("omniroute restart failed")
         print(f"vps-apply: {OMNIROUTE_USER}: restarted")
         restarted = True
-    failed = make_app_secrets(rotate, restarted)
+    failed = make_app_secrets(rotate, restarted) + make_paperclip_secrets(rotate)
     # Only the fixed labels are recorded or printed, whatever the list holds.
     labels = ", ".join(label for label in APP_FAIL_LABELS if label in failed)
     if failed:
@@ -252,7 +263,7 @@ def make_app_secrets(rotate, omniroute_restarted):
     minted, failed = {}, []
     if need_mint:
         if app_state(OMNIROUTE_USER) != "active" or \
-                (omniroute_restarted and not omniroute_ready(OMNIROUTE_URL, OMNIROUTE_WAIT)):
+                (omniroute_restarted and not health_ready(OMNIROUTE_URL, OMNIROUTE_WAIT)):
             print(f"vps-apply: secrets: skipped {', '.join(need_mint)} (omniroute not active yet)")
             for app in need_mint:
                 del plans[app]
@@ -305,6 +316,53 @@ def make_app_secrets(rotate, omniroute_restarted):
     return failed
 
 
+def make_paperclip_secrets(rotate):
+    """Paperclip's secrets file (D-0066 rule 6), restarted with it when it runs. Returns the fixed labels of what
+    failed; prints names and proofs only, never a value."""
+    try:
+        home = app_home(PAPERCLIP_USER)
+    except KeyError:
+        print(f"vps-apply: secrets: skipped {PAPERCLIP_USER} (no such user yet; run host first)")
+        return []
+    path = home / ".config/vps-apps/secrets.env"
+    old = read_env(path)
+    have = {} if rotate else old
+    # Kept even on `rotate`: PostgreSQL sets its password from POSTGRES_PASSWORD only when its data folder is empty,
+    # at first start, so a new value here would no longer sign in. Change it with ALTER USER, then here, to change it.
+    # Hex, so DATABASE_URL needs no escaping.
+    db_password = old.get("POSTGRES_PASSWORD") or secrets.token_hex(32)
+    want = {"POSTGRES_PASSWORD": db_password,
+            "DATABASE_URL": f"postgres://paperclip:{db_password}@127.0.0.1:{PAPERCLIP_DB_PORT}/paperclip"}
+    for name in ("BETTER_AUTH_SECRET", "PAPERCLIP_AGENT_JWT_SECRET"):
+        want[name] = have.get(name) or secrets.token_hex(32)
+    # Names from the fixed list only, never read out of a dict that holds values.
+    made = [k for k in PAPERCLIP_NAMES if old.get(k) != want[k]]
+    kept = [k for k in PAPERCLIP_NAMES if k not in made]
+    if want != old:
+        for d in (home / ".config", path.parent):
+            d.mkdir(mode=0o700, exist_ok=True)
+            chown_app(d, PAPERCLIP_USER)
+        write_secret_file(path, "".join(f"{k}={v}\n" for k, v in want.items()), PAPERCLIP_USER, PAPERCLIP_USER, 0o600)
+    print(f"vps-apply: paperclip secrets: made {', '.join(made) or 'none'}; kept {', '.join(kept) or 'none'}")
+    failed = []
+    # A running Paperclip reads its secrets at start only. Its database's password never changes here, so the
+    # database is not restarted. A Paperclip that is not running is started by `vps-apply host`.
+    if want != old and app_state(PAPERCLIP_USER) == "active":
+        r = user_systemctl(PAPERCLIP_USER, "restart", f"{PAPERCLIP_USER}.service")
+        if r is None or r.returncode != 0:
+            print(f"vps-apply: {PAPERCLIP_USER}: restart FAIL", file=sys.stderr)
+            return ["paperclip restart"]
+        print(f"vps-apply: {PAPERCLIP_USER}: restarted")
+        if not health_ready(PAPERCLIP_URL, PAPERCLIP_WAIT):
+            print(f"vps-apply: {PAPERCLIP_USER}: health FAIL after restart", file=sys.stderr)
+            failed.append("paperclip health")
+    if app_state(PAPERCLIP_USER, "paperclip-db") == "active":
+        print(f"vps-apply: paperclip-db proof: {paperclip_db_proof()}")
+    if app_state(PAPERCLIP_USER) == "active":
+        print(f"vps-apply: paperclip proof: {paperclip_proof()}")
+    return failed
+
+
 class MintError(Exception):
     """A failed OmniRoute sign-in or key request: a fixed step label and an HTTP status or fixed reason, never a value."""
 
@@ -313,8 +371,8 @@ class MintError(Exception):
         self.step, self.status = step, status
 
 
-def omniroute_ready(base, wait):
-    """True once OmniRoute's health answers 200, polling for up to `wait` seconds."""
+def health_ready(base, wait):
+    """True once an app's /api/health (OmniRoute's or Paperclip's) answers 200, polling for up to `wait` seconds."""
     deadline = time.monotonic() + wait
     while True:
         try:
@@ -383,8 +441,9 @@ def user_systemctl(app, *args):
         return None
 
 
-def app_state(app):
-    r = user_systemctl(app, "is-active", f"{app}.service")
+def app_state(app, unit=None):
+    """The state of one of the app user's units, by default the one named after the app."""
+    r = user_systemctl(app, "is-active", f"{unit or app}.service")
     return (r.stdout.strip() or "unknown") if r is not None else "unknown"
 
 
@@ -400,20 +459,28 @@ def status():
     names = sorted(read_env(home / ".config/vps-apps" / OMNIROUTE_SECRETS))
     print(f"vps-apply: valkey password file: {'present' if VALKEY_SECRET.is_file() else 'absent'}")
     print(f"vps-apply: omniroute secrets: {', '.join(names) or 'none'}")
-    for app in APP_NAMES:
-        names = sorted(read_env(app_home(app) / ".config/vps-apps/secrets.env"))
+    for app in (*APP_NAMES, PAPERCLIP_USER):
+        try:
+            names = sorted(read_env(app_home(app) / ".config/vps-apps/secrets.env"))
+        except KeyError:
+            names = ["no such user"]
         print(f"vps-apply: {app} secrets: {', '.join(names) or 'none'}")
     active = subprocess.run(["systemctl", "is-active", "valkey"], capture_output=True, text=True).stdout.strip()
     print(f"vps-apply: valkey: {active}")
     if active == "active" and VALKEY_SECRET.is_file():
         print(f"vps-apply: valkey proof: {valkey_proof()}")
     for app in APPS:
-        state = app_state(app)
-        print(f"vps-apply: {app}: {state}")
-        if app == OMNIROUTE_USER and state == "active":
-            print(f"vps-apply: omniroute proof: {omniroute_proof()}")
-        if app == "openclaw" and state == "active":
-            print(f"vps-apply: openclaw proof: {openclaw_proof()}")
+        for unit in APP_UNITS.get(app, (app,)):
+            state = app_state(app, unit)
+            print(f"vps-apply: {unit}: {state}")
+            if unit == OMNIROUTE_USER and state == "active":
+                print(f"vps-apply: omniroute proof: {omniroute_proof()}")
+            if unit == "openclaw" and state == "active":
+                print(f"vps-apply: openclaw proof: {openclaw_proof()}")
+            if unit == "paperclip-db" and state == "active":
+                print(f"vps-apply: paperclip-db proof: {paperclip_db_proof()}")
+            if unit == PAPERCLIP_USER and state == "active":
+                print(f"vps-apply: paperclip proof: {paperclip_proof()}")
 
 
 def valkey_ask(lines):
@@ -473,6 +540,55 @@ def openclaw_proof(base=None):
     except (OSError, ValueError) as e:
         return f"FAIL: {type(e).__name__}"
     return "pass (healthz 200)" if code == 200 else f"FAIL (healthz {code}; want 200)"
+
+
+def paperclip_db_proof(port=None):
+    """PostgreSQL answers on the host's loopback port: its reply to an SSLRequest is one byte, S or N. No sign-in,
+    so no password is used; the database's password rule is the image's own."""
+    port = port or PAPERCLIP_DB_PORT
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
+            # SSLRequest: length 8, then the code 80877103 (PostgreSQL protocol, Message Formats).
+            c.sendall((8).to_bytes(4, "big") + (80877103).to_bytes(4, "big"))
+            reply = c.recv(1)
+    except OSError as e:
+        return f"FAIL: {type(e).__name__}"
+    return f"pass (127.0.0.1:{int(port)} answers PostgreSQL)" if reply in (b"S", b"N") else \
+        f"FAIL (127.0.0.1:{int(port)} is not PostgreSQL)"
+
+
+def find_key(doc, key):
+    """The first value of `key` anywhere in a parsed JSON document, or None."""
+    if isinstance(doc, dict):
+        if key in doc:
+            return doc[key]
+        doc = list(doc.values())
+    if isinstance(doc, list):
+        for item in doc:
+            if (found := find_key(item, key)) is not None:
+                return found
+    return None
+
+
+def paperclip_proof(base=None):
+    """/api/health answers 200 and names authenticated mode (D-0066 rule 6). Only the status and whether the mode
+    matched are printed, never the body."""
+    base = base or PAPERCLIP_URL
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(urllib.request.Request(f"{base}/api/health"), timeout=5) as r:
+            code, raw = r.status, r.read(65536)
+    except urllib.error.HTTPError as e:
+        code, raw = int(e.code), b""
+        e.close()
+    except (OSError, ValueError) as e:
+        return f"FAIL: {type(e).__name__}"
+    try:
+        authenticated = find_key(json.loads(raw), "deploymentMode") == "authenticated"
+    except ValueError:
+        authenticated = False
+    return "pass (health 200, authenticated mode)" if code == 200 and authenticated else \
+        f"FAIL (health {int(code)}, authenticated mode: {authenticated}; want 200 and True)"
 
 
 def main(argv):
