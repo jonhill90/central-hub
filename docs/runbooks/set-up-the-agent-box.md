@@ -194,6 +194,14 @@ expect: `Blender 5.2.3 LTS` from `blender -b --version`. Measured with the insta
 - The Vulkan warning at start is expected: Blender falls back to OpenGL through EGL.
 - docs.blender.org answers 403 to the box. The role keeps Blender Lab's MCP repository (projects.blender.org/lab/blender_mcp, pinned to commit dbbf836, 2026-09-29) under the libexec folder for the Python API reference and manual excerpts it bundles, about 4,500 RST files. Search them with `grep -rl <term> /usr/local/libexec/agent-box/blender-mcp/mcp/blmcp/data/`. Its MCP server is not installed, because sessions drive Blender directly with `blender -b --python`.
 
+## Run other agents through acpx
+
+Not yet applied on the box: this section describes what the role's tasks do, not something measured there. The role installs Node.js 24 from AlmaLinux AppStream (`nodejs24`, `nodejs24-npm`) and links `node`, `npm` and `npx` into `/usr/local/bin`, because those packages ship only `node-24`, `npm-24` and `npx-24` (read from the 24.22.1 RPMs on 2026-11-30). It installs acpx 0.22.0 (MIT, the newest release at least two weeks old on 2026-11-30, STD-0003) with `npm-24 install --ignore-scripts --before=2026-11-16` into the root-owned folder `/usr/local/lib/acpx-0.22.0`, and links `acpx` into `/usr/local/bin`. Sessions run it as themselves to hand work to another coding agent over the Agent Client Protocol, for example `acpx claude` or `acpx codex`. A bump of the pin is a change to the box's limits (D-0044).
+
+expect: `acpx --version` prints `0.22.0` and `node --version` prints `v24`; not tested on the box yet. The agent adapters acpx starts come through `npx` at run time, so the first run of each needs the npm registry as an outbound route.
+
+Exit: delete the role's acpx and Node.js tasks, then `/usr/local/lib/acpx-0.22.0`, the `acpx`, `node`, `npm` and `npx` links in `/usr/local/bin`, and `dnf remove nodejs24 nodejs24-npm`.
+
 ## Prove the lab's names from the box
 
 `lab-proof` (a session runs it as itself, no key) reads c1's HTTPRoutes and the Gateway's address through `c1-read`, asks the box's resolver (the tailnet's, which hands lab names to Unbound) for each name with a short Python query, and opens a TLS connection to the Gateway with `openssl s_client`, checking the certificate against the box's trust store, where the lab root sits. It prints one line per route name and name number, with `dns=ok|FAIL` and the TLS verify result, then `PASS` or `FAIL`. It prints no host name, address or zone, so its output can go in a public record. It asks the question the `dns_proof` tag asks of the names c1 serves, but it is not that tag, and OPNsense's own name, which is not a c1 route, is not covered.

@@ -468,7 +468,7 @@ components:
     checked: 2026-11-18
   - name: Node.js
     kind: software
-    used-for: builds and runs the Central Hub web app on c1 (the official node image, on a Debian base)
+    used-for: builds and runs the Central Hub web app on c1 (the official node image, on a Debian base); on the agent box, AlmaLinux AppStream's nodejs24 and nodejs24-npm run acpx (role agent_box)
     licence: MIT (the permission grant at the top of the project's LICENSE file; the file also lists third-party licences for bundled parts)
     licence-source: https://raw.githubusercontent.com/nodejs/node/main/LICENSE
     paid-edition: none found on the project's about page, read 2026-11-20
@@ -568,6 +568,17 @@ components:
     verdict: pass
     sources: [url:projects.blender.org/lab/blender_mcp]
     checked: 2026-11-18
+  - name: acpx
+    kind: software
+    used-for: a command-line client for the Agent Client Protocol that sessions on the agent box use to hand work to other coding agents (`acpx claude`, `acpx codex`), with its npm dependencies tsx, zod, commander, skillflag, @openclaw/fs-safe and @agentclientprotocol/sdk
+    licence: MIT (acpx 0.22.0 and tsx, zod, commander, skillflag and @openclaw/fs-safe, from npm view); Apache-2.0 (@agentclientprotocol/sdk)
+    licence-source: https://github.com/openclaw/acpx/blob/main/LICENSE
+    paid-edition: none found; the project's readme names no paid edition and gives the licence as MIT
+    paid-edition-source: https://github.com/openclaw/acpx
+    verdict: pass
+    sources: []
+    not-detected: "`npm-24 install acpx@0.22.0` (role agent_box, tasks/main.yml) fetches it from the npm registry by package name, which the scanner does not read"
+    checked: 2026-11-30
   - name: lychee
     kind: software
     used-for: the docs link check in CI
