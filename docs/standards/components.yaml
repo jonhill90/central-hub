@@ -665,6 +665,16 @@ components:
     sources:
       - image:ghcr.io/openclaw/openclaw
     checked: 2026-11-18
+  - name: Paperclip
+    kind: software
+    used-for: the agents' dispatch-only task control plane on c1, behind central-hub-app's API (D-0066, proposed); its chart is off until that is accepted
+    licence: MIT
+    licence-source: https://github.com/paperclipai/paperclip/blob/master/LICENSE
+    paid-edition: none found; MIT repository with no paid tier
+    paid-edition-source: https://github.com/paperclipai/paperclip
+    verdict: pass
+    sources: [image:ghcr.io/paperclipai/paperclip]
+    checked: 2026-11-30
   - name: Hermes Agent
     kind: software
     used-for: the Hermes Agent on the VPS apps host, one Quadlet unit under user hermes, no published port (D-0046)

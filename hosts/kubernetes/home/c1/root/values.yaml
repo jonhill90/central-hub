@@ -81,6 +81,10 @@ panelCheckSuspended: false
 # runner under the same name. false renders nothing.
 notebookRunner: false
 
+# Paperclip, the agents' task control plane (app paperclip, D-0066). false, as now: no Application, no namespace in the
+# project. Set true only in the PR that follows the owner's acceptance of D-0066, with c1/paperclip in OpenBao.
+paperclipEnabled: false
+
 # The shared node the share pod forwards to, <address>:<port>. Private; set by Ansible
 # (k8s_gitops_source_share_target). Empty, as now: the share-pod app renders nothing.
 shareTarget: ""
@@ -261,6 +265,14 @@ apps:
     local: true
     autoSync: true
     prune: false
+  # Paperclip (D-0066, proposed): the dispatch-only task control plane behind central-hub-app's API, with its own Postgres,
+  # from its release image by digest. Made only with paperclipEnabled true; no Gateway route yet.
+  paperclip:
+    namespace: paperclip
+    local: true
+    enabledBy: paperclipEnabled
+    autoSync: true
+    prune: true
   # Logs (spec step 3): two releases in namespace logging, as k8s_observability installed them.
   loki:
     namespace: logging

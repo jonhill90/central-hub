@@ -1,0 +1,5 @@
+apiVersion: v2
+name: paperclip
+description: Paperclip, the agents' dispatch-only task control plane, with its own Postgres on c1 (D-0066, proposed), from its release image by digest
+type: application
+version: 0.1.0

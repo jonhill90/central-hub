@@ -285,6 +285,30 @@ PY
   then
     echo "central-hub-app: the app container must mount only the snapshot, never the notebook token" >&2; return 1
   fi
+  # paperclip (D-0066, proposed): off by default twice. The root makes its Application and project namespace only with
+  # paperclipEnabled true, and the chart renders nothing that waits on a Secret until secrets.confirmed is a real true; with
+  # it, the ExternalSecret on c1/paperclip and the workloads render and are schema-checked below.
+  local pc=hosts/kubernetes/home/c1/apps/paperclip
+  helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
+    --set paperclipEnabled=true > "$work/rendered/root-c1-paperclip.yaml"
+  if grep -qE '^  name: paperclip$|namespace: paperclip$' "$work/rendered/root-c1.yaml" ||
+    ! grep -qE '^  name: paperclip$' "$work/rendered/root-c1-paperclip.yaml" ||
+    ! grep -qE '^      namespace: paperclip$' "$work/rendered/root-c1-paperclip.yaml"; then
+    echo "paperclip: the root should make its Application and project namespace only with paperclipEnabled true" >&2; return 1
+  fi
+  if grep -qE '^kind: (Deployment|StatefulSet|ExternalSecret|Service|PersistentVolumeClaim)$' "$work/rendered/app-c1-paperclip.yaml"; then
+    echo "paperclip: with secrets.confirmed false, nothing that waits on a Secret should render" >&2; return 1
+  fi
+  helm template paperclip "$pc" --namespace paperclip --set secrets.confirmed=true > "$work/rendered/app-c1-paperclip-on.yaml"
+  if [ "$(grep -c 'remoteRef: {key: c1/paperclip, property: ' "$work/rendered/app-c1-paperclip-on.yaml")" != 3 ] ||
+    ! grep -q '^kind: Deployment$' "$work/rendered/app-c1-paperclip-on.yaml" ||
+    ! grep -q '^kind: StatefulSet$' "$work/rendered/app-c1-paperclip-on.yaml" ||
+    ! grep -q 'name: PAPERCLIP_DEPLOYMENT_MODE, value: authenticated' "$work/rendered/app-c1-paperclip-on.yaml"; then
+    echo "paperclip: with secrets.confirmed true, expected 3 c1/paperclip keys, the Deployment, the StatefulSet and authenticated mode" >&2; return 1
+  fi
+  if helm template paperclip "$pc" --namespace paperclip --set-string secrets.confirmed=true > /dev/null 2>&1; then
+    echo "paperclip: a quoted secrets.confirmed string should not render" >&2; return 1
+  fi
   # The secret-store app with OpenBao in the cluster turned on (dev first, D-0058), so its `openbao`
   # store and test ExternalSecret are schema-checked too.
   helm template secret-store hosts/kubernetes/home/c1/apps/secret-store --namespace external-secrets \
