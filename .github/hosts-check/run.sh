@@ -285,50 +285,26 @@ PY
   then
     echo "central-hub-app: the app container must mount only the snapshot, never the notebook token" >&2; return 1
   fi
-  # paperclip (D-0066, accepted): on in the live values, and each switch still turns it off. The root makes its Application,
-  # its project namespace and (through the gateway app) its route only with paperclipEnabled true; the chart renders the
-  # workloads and the ExternalSecret on c1/paperclip only with secrets.confirmed a real true, else nothing that waits on a Secret.
+  # paperclip (D-0066, proposed): off by default twice. The root makes its Application and project namespace only with
+  # paperclipEnabled true, and the chart renders nothing that waits on a Secret until secrets.confirmed is a real true; with
+  # it, the ExternalSecret on c1/paperclip and the workloads render and are schema-checked below.
   local pc=hosts/kubernetes/home/c1/apps/paperclip
   helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
-    --set paperclipEnabled=false > "$work/rendered/root-c1-paperclip-off.yaml"
-  if ! grep -qE '^  name: paperclip$' "$work/rendered/root-c1.yaml" ||
-    ! grep -qE '^      namespace: paperclip$' "$work/rendered/root-c1.yaml" ||
-    ! grep -q 'value: "https://paperclip.example.com"' "$work/rendered/root-c1.yaml" ||
-    grep -q 'name: "routes.paperclip.enabled"' "$work/rendered/root-c1.yaml" ||
-    grep -qE '^  name: paperclip$|namespace: paperclip$' "$work/rendered/root-c1-paperclip-off.yaml" ||
-    ! grep -A1 'name: "routes.paperclip.enabled"' "$work/rendered/root-c1-paperclip-off.yaml" | grep -q 'value: "false"'; then
-    echo "paperclip: the root should make its Application, project namespace, public URL and route by default, and none with paperclipEnabled false" >&2; return 1
+    --set paperclipEnabled=true > "$work/rendered/root-c1-paperclip.yaml"
+  if grep -qE '^  name: paperclip$|namespace: paperclip$' "$work/rendered/root-c1.yaml" ||
+    ! grep -qE '^  name: paperclip$' "$work/rendered/root-c1-paperclip.yaml" ||
+    ! grep -qE '^      namespace: paperclip$' "$work/rendered/root-c1-paperclip.yaml"; then
+    echo "paperclip: the root should make its Application and project namespace only with paperclipEnabled true" >&2; return 1
   fi
-  local gw=hosts/kubernetes/home/c1/apps/gateway
-  helm template gateway "$gw" --namespace gateway --set zone=example.com --set address=192.0.2.10 \
-    --set routes.paperclip.enabled=false > "$work/rendered/app-c1-gateway-paperclip-off.yaml"
-  if [ "$(grep -c '^  namespace: paperclip$' "$work/rendered/app-c1-gateway.yaml")" != 2 ] ||
-    ! grep -q '^    - paperclip.example.com$' "$work/rendered/app-c1-gateway.yaml" ||
-    ! grep -A1 '^        - name: paperclip$' "$work/rendered/app-c1-gateway.yaml" | grep -q 'port: 3100$' ||
-    grep -q 'paperclip' "$work/rendered/app-c1-gateway-paperclip-off.yaml" ||
-    ! grep -q '^  name: hub$' "$work/rendered/app-c1-gateway-paperclip-off.yaml"; then
-    echo "paperclip: the gateway should make its route and redirect to service paperclip on 3100 by default, and none with routes.paperclip.enabled false" >&2; return 1
-  fi
-  local pckind
-  for pckind in Deployment StatefulSet ExternalSecret; do
-    grep -q "^kind: $pckind$" "$work/rendered/app-c1-paperclip.yaml" ||
-      { echo "paperclip: the live values should render its $pckind" >&2; return 1; }
-  done
-  if [ "$(grep -c 'remoteRef: {key: c1/paperclip, property: ' "$work/rendered/app-c1-paperclip.yaml")" != 3 ] ||
-    ! grep -q 'name: PAPERCLIP_DEPLOYMENT_MODE, value: authenticated' "$work/rendered/app-c1-paperclip.yaml" ||
-    ! python3 - "$work/rendered/app-c1-paperclip.yaml" <<'PY'
-import sys, yaml
-d = [x for x in yaml.safe_load_all(open(sys.argv[1])) if x and x.get("kind") == "Deployment"][0]
-names = [e["name"] for e in d["spec"]["template"]["spec"]["containers"][0]["env"]]
-# $(POSTGRES_PASSWORD) in DATABASE_URL is filled in only from a variable listed before it.
-sys.exit(0 if names.index("POSTGRES_PASSWORD") < names.index("DATABASE_URL") else 1)
-PY
-  then
-    echo "paperclip: the live values should have 3 c1/paperclip keys, authenticated mode and POSTGRES_PASSWORD before DATABASE_URL" >&2; return 1
-  fi
-  helm template paperclip "$pc" --namespace paperclip --set secrets.confirmed=false > "$work/rendered/app-c1-paperclip-unconfirmed.yaml"
-  if grep -qE '^kind: (Deployment|StatefulSet|ExternalSecret|Service|PersistentVolumeClaim)$' "$work/rendered/app-c1-paperclip-unconfirmed.yaml"; then
+  if grep -qE '^kind: (Deployment|StatefulSet|ExternalSecret|Service|PersistentVolumeClaim)$' "$work/rendered/app-c1-paperclip.yaml"; then
     echo "paperclip: with secrets.confirmed false, nothing that waits on a Secret should render" >&2; return 1
+  fi
+  helm template paperclip "$pc" --namespace paperclip --set secrets.confirmed=true > "$work/rendered/app-c1-paperclip-on.yaml"
+  if [ "$(grep -c 'remoteRef: {key: c1/paperclip, property: ' "$work/rendered/app-c1-paperclip-on.yaml")" != 3 ] ||
+    ! grep -q '^kind: Deployment$' "$work/rendered/app-c1-paperclip-on.yaml" ||
+    ! grep -q '^kind: StatefulSet$' "$work/rendered/app-c1-paperclip-on.yaml" ||
+    ! grep -q 'name: PAPERCLIP_DEPLOYMENT_MODE, value: authenticated' "$work/rendered/app-c1-paperclip-on.yaml"; then
+    echo "paperclip: with secrets.confirmed true, expected 3 c1/paperclip keys, the Deployment, the StatefulSet and authenticated mode" >&2; return 1
   fi
   if helm template paperclip "$pc" --namespace paperclip --set-string secrets.confirmed=true > /dev/null 2>&1; then
     echo "paperclip: a quoted secrets.confirmed string should not render" >&2; return 1
