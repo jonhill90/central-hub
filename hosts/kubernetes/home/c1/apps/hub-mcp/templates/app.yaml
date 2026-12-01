@@ -4,7 +4,8 @@ server's folder), a second installs the hashed requirements into an emptyDir, an
 root filesystem. Streamable HTTP on `path`, every request but /healthz behind a Keycloak bearer token (the server refuses to
 start without its issuer). Restricted pod security; ingress only from the Gateway; egress to DNS, Keycloak's Service, the
 Kubernetes API (c1Mode incluster) and public HTTPS only. Until auth.confirmed is a real true, only the namespace and the
-ServiceAccount render.
+ServiceAccount render. The fact graph (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B) is off by default: a SQLite
+file in the notebook checkout (feed.graphFile), or the read-only facts-db connection (factsDb.enabled), never both.
 */ -}}
 {{- $v := .Values }}
 {{- $ns := .Release.Namespace }}
@@ -14,9 +15,12 @@ ServiceAccount render.
 {{- if not (has $v.c1Mode (list "incluster" "disabled")) }}
 {{- fail (printf "c1Mode must be exactly \"incluster\" or \"disabled\", not %v" $v.c1Mode) }}
 {{- end }}
+{{- include "hubmcp.factsDbChecks" (dict "v" $v "file" $v.feed.graphFile "fileKey" "feed.graphFile") }}
 {{- $on := $v.auth.confirmed }}
 {{- $incluster := and $on (eq $v.c1Mode "incluster") }}
 {{- $feed := and $on $v.feed.enabled }}
+{{- $graphFile := and $feed $v.feed.graphFile }}
+{{- $facts := and $on $v.factsDb.enabled }}
 {{- if $on }}
 {{- if not (hasPrefix "https://" (toString $v.auth.issuer)) }}
 {{- fail "auth.confirmed true needs auth.issuer, https://sso.<zone>/realms/lab (the root Application passes it)" }}
@@ -163,6 +167,24 @@ spec:
           volumeMounts:
             - {name: app, mountPath: /app}
             - {name: tmp, mountPath: /tmp}
+{{- if $facts }}
+        # libpq ignores a password file its group can read, and fsGroup makes every Secret file group-readable, so the file is
+        # copied once, 0600, into a memory emptyDir. No Secret yet (factsDb.confirmed false): no file, and sign-in to the
+        # database fails until the pod restarts after the Secret appears.
+        - name: facts-pgpass
+          image: {{ $v.image }}
+          command: [/bin/sh, -c, "umask 077; if [ -f /var/run/hub/facts-db-secret/pgpass ]; then cat /var/run/hub/facts-db-secret/pgpass > /var/run/hub/facts-db/pgpass; fi"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: facts-db-secret, mountPath: /var/run/hub/facts-db-secret, readOnly: true}
+            - {name: facts-pgpass, mountPath: /var/run/hub/facts-db}
+{{- end }}
 {{- if $feed }}
         # First clone of the notebook. No token yet is not a failure: the notebook tools then find no notes, and the sidecar
         # clones as soon as the token appears.
@@ -220,6 +242,14 @@ spec:
 {{- if $feed }}
             - {name: HUB_MCP_NOTEBOOK_DIR, value: /notebook/repo}
 {{- end }}
+{{- if $graphFile }}
+            - {name: HUB_MCP_GRAPH_DB, value: {{ printf "/notebook/repo/%s" $graphFile | quote }}}
+{{- end }}
+{{- if $facts }}
+            # A libpq connection string with no password: the password is in the file PGPASSFILE names.
+            - {name: HUB_MCP_GRAPH_DSN, value: {{ printf "host=%s port=%d dbname=%s user=%s sslmode=verify-full sslrootcert=/var/run/hub/facts-db-ca/ca.crt" $v.factsDb.host (int $v.factsDb.port) $v.factsDb.database $v.factsDb.user | quote }}}
+            - {name: PGPASSFILE, value: /var/run/hub/facts-db/pgpass}
+{{- end }}
           ports:
             - {name: http, containerPort: {{ $v.port }}}
           startupProbe:
@@ -246,6 +276,10 @@ spec:
 {{- if $feed }}
             - {name: notebook, mountPath: /notebook, readOnly: true}
 {{- end }}
+{{- if $facts }}
+            - {name: facts-pgpass, mountPath: /var/run/hub/facts-db, readOnly: true}
+            - {name: facts-db-ca, mountPath: /var/run/hub/facts-db-ca, readOnly: true}
+{{- end }}
       volumes:
         - name: fetch-script
           configMap: {name: {{ $v.name }}-fetch}
@@ -264,6 +298,21 @@ spec:
             secretName: {{ $v.name }}-feed-token
             optional: true
             items: [{key: notebook-token, path: notebook-token}]
+{{- end }}
+{{- if $facts }}
+        - name: facts-pgpass
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        # optional: the pod starts before the Secrets exist (factsDb.confirmed false, or cert-manager not done yet).
+        - name: facts-db-secret
+          secret:
+            secretName: {{ $v.name }}-facts-db
+            optional: true
+            items: [{key: pgpass, path: pgpass}]
+        - name: facts-db-ca
+          secret:
+            secretName: {{ $v.name }}-facts-db-ca
+            optional: true
+            items: [{key: ca.crt, path: ca.crt}]
 {{- end }}
 ---
 apiVersion: v1
@@ -310,6 +359,18 @@ spec:
             except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
       ports:
         - {protocol: TCP, port: 443}
+{{- if $facts }}
+    # The fact graph's database (apps/facts-db), its own pods on 5432 only.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $v.factsDb.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $v.factsDb.name }}
+      ports:
+        - {protocol: TCP, port: {{ $v.factsDb.port }}}
+{{- end }}
 ---
 # Cilium's Gateway API traffic reaches a pod as the reserved "ingress" identity, which a Kubernetes NetworkPolicy namespace rule
 # can't select; nothing else may open the server's port. The API server is the reserved "kube-apiserver" entity, for the same reason.
@@ -353,5 +414,8 @@ spec:
   data:
     - secretKey: notebook-token
       remoteRef: {key: {{ $v.feed.key }}, property: notebook-token}
+{{- end }}
+{{- if $facts }}
+{{ include "hubmcp.factsDbObjects" (dict "v" $v "ns" $ns) }}
 {{- end }}
 {{- end }}

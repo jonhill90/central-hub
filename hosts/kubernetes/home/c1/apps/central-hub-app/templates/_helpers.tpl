@@ -28,3 +28,86 @@ exit 0
 while true; do sync; sleep {{ .v.feed.syncSeconds }}; done
 {{- end }}
 {{- end -}}
+
+{{- /*
+The fact graph's guards (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B): both switches real booleans, confirmed
+only with enabled, every connection value set when enabled, and never the SQLite file and the database at once (the reader
+refuses both, so the chart does too). The file is a plain path inside the notebook checkout.
+*/ -}}
+{{- define "hub.factsDbChecks" -}}
+{{- $f := .v.factsDb }}
+{{- if not (and (kindIs "bool" $f.enabled) (kindIs "bool" $f.confirmed)) }}
+{{- fail "factsDb.enabled and factsDb.confirmed must be real booleans (true or false), not quoted strings" }}
+{{- end }}
+{{- if and $f.confirmed (not $f.enabled) }}
+{{- fail "factsDb.confirmed true needs factsDb.enabled true" }}
+{{- end }}
+{{- if $f.enabled }}
+{{- if .file }}
+{{- fail (printf "factsDb.enabled true and %s set: the reader refuses a SQLite file and a database at once; set one" .fileKey) }}
+{{- end }}
+{{- range $key := list "namespace" "name" "host" "database" "user" "store" "key" "property" "issuer" }}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_./-]*$" (toString (index $f $key))) }}
+{{- fail (printf "factsDb.enabled true needs factsDb.%s, a plain name (letters, digits, _ . / -)" $key) }}
+{{- end }}
+{{- end }}
+{{- if not (and (kindIs "float64" $f.port) (gt (int $f.port) 0) (lt (int $f.port) 65536)) }}
+{{- fail "factsDb.enabled true needs factsDb.port, a number from 1 to 65535" }}
+{{- end }}
+{{- end }}
+{{- with .file }}
+{{- if or (not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_./-]*$" (toString .))) (contains ".." (toString .)) }}
+{{- fail (printf "%s must be a relative path inside the notebook checkout, with no .." $.fileKey) }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{- /*
+The fact graph's objects in this namespace: a small Certificate on the lab's ClusterIssuer, whose Secret carries the issuing CA
+as ca.crt (the leaf is never used; the same delivery as apps/mealie, templates/lab-ca.yaml), and, with factsDb.confirmed,
+facts_reader's password as a libpq password file (host:port:database:user:password, with \ and : escaped as libpq reads them).
+Only that one property of c1/facts-db: never the loader's or the owner's.
+*/ -}}
+{{- define "hub.factsDbObjects" -}}
+{{- $v := .v }}
+{{- $f := $v.factsDb }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $v.name }}-facts-db-ca
+  namespace: {{ .ns }}
+spec:
+  secretName: {{ $v.name }}-facts-db-ca
+  dnsNames:
+    - {{ $v.name }}.{{ .ns }}.svc
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: {{ $f.issuer }}
+    kind: ClusterIssuer
+{{- if $f.confirmed }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.name }}-facts-db
+  namespace: {{ .ns }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $f.store }}
+  target:
+    name: {{ $v.name }}-facts-db
+    creationPolicy: Owner
+    template:
+      data:
+        pgpass: |
+          {{ $f.host }}:{{ int $f.port }}:{{ $f.database }}:{{ $f.user }}:{{ "{{" }} .password | replace `\` `\\` | replace `:` `\:` {{ "}}" }}
+  data:
+    - secretKey: password
+      remoteRef: {key: {{ $f.key }}, property: {{ $f.property }}}
+{{- end }}
+{{- end -}}

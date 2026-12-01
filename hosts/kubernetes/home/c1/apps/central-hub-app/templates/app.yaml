@@ -3,7 +3,8 @@ The Central Hub web app as one pod: an init container fetches the pinned commit 
 and the build into an emptyDir, and the app container runs the result. No image of our own exists, so every
 restart needs github.com and the npm registry; a registry holding our image is the way off this (spec).
 Restricted pod security, no ServiceAccount token, egress to DNS and public addresses only (as the notebook
-runner), ingress only from the Gateway.
+runner), ingress only from the Gateway. The fact graph (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B) is off by
+default: a SQLite file in the notebook checkout (feed.factsFile), or the read-only facts-db connection (factsDb.enabled), never both.
 */ -}}
 {{- $v := .Values }}
 {{- if not (has $v.auth.mode (list "off" "oidc")) }}
@@ -14,6 +15,9 @@ runner), ingress only from the Gateway.
 {{- end }}
 {{- $feed := and (eq $v.auth.mode "oidc") $v.feed.enabled }}
 {{- $loop := and $feed $v.loop.enabled }}
+{{- include "hub.factsDbChecks" (dict "v" $v "file" $v.feed.factsFile "fileKey" "feed.factsFile") }}
+{{- $factsFile := and $feed $v.feed.factsFile }}
+{{- $facts := and (eq $v.auth.mode "oidc") $v.factsDb.enabled }}
 {{- if not (kindIs "bool" $v.vpsEgress.enabled) }}
 {{- fail "vpsEgress.enabled must be a real boolean (true or false), not a quoted string" }}
 {{- end }}
@@ -142,6 +146,14 @@ spec:
             - {name: HUB_WORK_FILE, value: {{ $v.feed.workFile | quote }}}
             - {name: HUB_FEED_DIR, value: /var/run/hub/feed}
 {{- end }}
+{{- if $factsFile }}
+            - {name: HUB_FACTS_DB, value: {{ printf "/notebook/repo/%s" $factsFile | quote }}}
+{{- end }}
+{{- if $facts }}
+            # A postgresql:// URI with no password: the app reads it from the file PGPASSFILE names (app spec 0015).
+            - {name: HUB_FACTS_DSN, value: {{ printf "postgresql://%s@%s:%d/%s?sslmode=verify-full&sslrootcert=/var/run/hub/facts-db-ca/ca.crt" $v.factsDb.user $v.factsDb.host (int $v.factsDb.port) $v.factsDb.database | quote }}}
+            - {name: PGPASSFILE, value: /var/run/hub/facts-db/pgpass}
+{{- end }}
 {{- if $loop }}
             - {name: HUB_LOOP, value: {{ $v.loop.mode | quote }}}
             - {name: HUB_LOOP_DIR, value: /var/run/hub/loop}
@@ -180,6 +192,10 @@ spec:
 {{- if $loop }}
             - {name: loop, mountPath: /var/run/hub/loop, readOnly: true}
 {{- end }}
+{{- if $facts }}
+            - {name: facts-db, mountPath: /var/run/hub/facts-db, readOnly: true}
+            - {name: facts-db-ca, mountPath: /var/run/hub/facts-db-ca, readOnly: true}
+{{- end }}
       volumes:
         - name: build-script
           configMap: {name: {{ $v.name }}-build}
@@ -212,6 +228,22 @@ spec:
             sources:
               - configMap: {name: {{ $v.name }}-loop}
               - secret: {name: {{ $v.name }}-loop, optional: true}
+{{- end }}
+{{- if $facts }}
+        # optional: the pod starts before the Secrets exist (factsDb.confirmed false, or cert-manager not done yet). The pod has
+        # no fsGroup, so its Secret files are root's and must be world-readable for uid {{ $v.uid }}; the app reads the password
+        # file itself (app spec 0015), not libpq, and this container runs that one uid only.
+        - name: facts-db
+          secret:
+            secretName: {{ $v.name }}-facts-db
+            optional: true
+            defaultMode: 0444
+            items: [{key: pgpass, path: pgpass}]
+        - name: facts-db-ca
+          secret:
+            secretName: {{ $v.name }}-facts-db-ca
+            optional: true
+            items: [{key: ca.crt, path: ca.crt}]
 {{- end }}
 {{- if eq $v.auth.mode "oidc" }}
         # optional: a rebuild starts this pod before the identity stage makes the Secrets; the kubelet fills the
@@ -276,6 +308,18 @@ spec:
               app.kubernetes.io/name: {{ $v.vpsEgress.name }}
       ports:
         - {protocol: TCP, port: {{ $v.vpsEgress.port }}}
+{{- end }}
+{{- if $facts }}
+    # The fact graph's database (apps/facts-db), its own pods on 5432 only.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $v.factsDb.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $v.factsDb.name }}
+      ports:
+        - {protocol: TCP, port: {{ $v.factsDb.port }}}
 {{- end }}
     - to:
         - ipBlock:
@@ -363,4 +407,7 @@ spec:
       remoteRef: {key: {{ $v.loop.key }}, property: token-{{ $name }}}
 {{- end }}
 {{- end }}
+{{- end }}
+{{- if $facts }}
+{{ include "hub.factsDbObjects" (dict "v" $v "ns" .Release.Namespace) }}
 {{- end }}

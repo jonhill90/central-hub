@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+# The fact graph's delivery on c1 (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B): app facts-db and the two client
+# charts, hub-mcp and central-hub-app, rendered with every new flag off and on.
+# Off (the defaults): no facts-db Application or project namespace, nothing but the namespace and ServiceAccount in facts-db
+# (and with confirmed, no load Job, its token or its egress),
+# and in either client no HUB_MCP_GRAPH_DSN, HUB_FACTS_DSN, HUB_MCP_GRAPH_DB, HUB_FACTS_DB or PGPASSFILE, no egress to 5432
+# and no facts-db Certificate or ExternalSecret. On: the exact objects, and invalid combinations refused.
+# Usage: test_facts_db_charts.sh [dir]   writes the "on" renders into dir (run.sh passes its rendered folder, so kubeconform
+# checks them too); a temp folder otherwise.
+set -euo pipefail
+top=$(cd "$(dirname "$0")/../../.." && pwd)
+c1=$top/hosts/kubernetes/home/c1
+out=${1:-$(mktemp -d)}
+mkdir -p "$out"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+root=(--set zone=example.com --set gatewayAddress=192.0.2.10)
+hmon=(--set auth.confirmed=true --set auth.issuer=https://sso.example.com/realms/lab
+  --set source.commit=0123456789abcdef0123456789abcdef01234567 --set feed.notebookRepo=https://example.invalid/notebook.git)
+facts=(--set factsDb.enabled=true --set factsDb.confirmed=true)
+
+helm template root "$c1/root" "${root[@]}" > "$tmp/root-off.yaml"
+helm template root "$c1/root" "${root[@]}" --set factsDbEnabled=true > "$out/root-c1-facts-db.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db > "$tmp/db-off.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true > "$out/app-c1-facts-db-on.yaml"
+load=(--set load.enabled=true --set load.notebookRepo=https://example.invalid/notebook.git --set load.file=graph/facts.sql)
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true "${load[@]}" > "$out/app-c1-facts-db-load.yaml"
+helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp > "$tmp/hm-default.yaml"
+helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" > "$tmp/hm-off.yaml"
+helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${facts[@]}" > "$out/app-c1-hub-mcp-facts-db.yaml"
+helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" --set factsDb.enabled=true > "$tmp/hm-unconfirmed.yaml"
+helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" --set feed.graphFile=graph/facts.sqlite > "$tmp/hm-file.yaml"
+helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app > "$tmp/app-off.yaml"
+helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app "${facts[@]}" \
+  > "$out/app-c1-central-hub-app-facts-db.yaml"
+helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app --set factsDb.enabled=true > "$tmp/app-unconfirmed.yaml"
+helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app --set feed.factsFile=graph/facts.sqlite \
+  > "$tmp/app-file.yaml"
+
+python3 -I - "$tmp" "$out" "$c1" <<'EOF'
+import pathlib
+import sys
+
+import yaml
+
+tmp, out, c1 = (pathlib.Path(p) for p in sys.argv[1:4])
+
+
+def docs(path):
+    return [d for d in yaml.safe_load_all(path.read_text()) if d]
+
+
+def kinds(ds, kind):
+    return [d for d in ds if d["kind"] == kind]
+
+
+def one(ds, kind):
+    found = kinds(ds, kind)
+    assert len(found) == 1, (kind, len(found))
+    return found[0]
+
+
+def env(ds, container):
+    pod = one(ds, "Deployment")["spec"]["template"]["spec"]
+    return {e["name"]: e.get("value") for c in pod["containers"] if c["name"] == container for e in c.get("env", [])}
+
+
+NEW_ENV = {"HUB_MCP_GRAPH_DSN", "HUB_FACTS_DSN", "HUB_MCP_GRAPH_DB", "HUB_FACTS_DB", "PGPASSFILE"}
+
+
+def egress_ports(ds):
+    return [p["port"] for r in one(ds, "NetworkPolicy")["spec"]["egress"] for p in r.get("ports", [])]
+
+
+# Off: the root makes no facts-db Application or project namespace.
+rootoff = docs(tmp / "root-off.yaml")
+assert not [d for d in rootoff if d["kind"] == "Application" and d["metadata"]["name"] == "facts-db"]
+assert "facts-db" not in {x["namespace"] for x in one(rootoff, "AppProject")["spec"]["destinations"]}
+rooton = docs(out / "root-c1-facts-db.yaml")
+app = [d for d in rooton if d["kind"] == "Application" and d["metadata"]["name"] == "facts-db"]
+assert len(app) == 1 and app[0]["spec"]["destination"]["namespace"] == "facts-db", app
+assert app[0]["spec"]["source"]["path"] == "hosts/kubernetes/home/c1/apps/facts-db", app
+assert "facts-db" in {x["namespace"] for x in one(rooton, "AppProject")["spec"]["destinations"]}
+
+# Off: facts-db itself renders its namespace and ServiceAccount only.
+assert sorted(d["kind"] for d in docs(tmp / "db-off.yaml")) == ["Namespace", "ServiceAccount"]
+
+# Off: no client pod gets a graph variable, egress to 5432 or a facts-db object.
+for name, container in (("hm-default", "hub-mcp"), ("hm-off", "hub-mcp"), ("app-off", "app")):
+    ds = docs(tmp / f"{name}.yaml")
+    text = (tmp / f"{name}.yaml").read_text()
+    assert "facts-db" not in text and "5432" not in text, name
+    if kinds(ds, "Deployment"):
+        assert not NEW_ENV & set(env(ds, container)), name
+        assert 5432 not in egress_ports(ds), name
+
+# On: facts-db.
+db = docs(out / "app-c1-facts-db-on.yaml")
+sts = one(db, "StatefulSet")
+pod = sts["spec"]["template"]["spec"]
+hill90 = yaml.safe_load((c1 / "apps/hill90-app/values.yaml").read_text())["postgres"]["image"]
+(pg,) = pod["containers"]
+assert pg["image"] == hill90 and "/postgres:16.10-bookworm@sha256:" in hill90, pg["image"]
+assert pod["securityContext"]["runAsNonRoot"] is True and pod["automountServiceAccountToken"] is False
+assert pg["securityContext"]["allowPrivilegeEscalation"] is False and pg["securityContext"]["capabilities"] == {"drop": ["ALL"]}
+assert pg["resources"] == {"requests": {"cpu": "50m", "memory": "128Mi"}, "limits": {"memory": "512Mi"}}, pg["resources"]
+penv = {e["name"]: e["value"] for e in pg["env"]}
+assert penv["POSTGRES_INITDB_ARGS"] == "--locale=C --encoding=UTF8" and penv["POSTGRES_DB"] == "facts", penv
+assert "POSTGRES_PASSWORD" not in penv and penv["POSTGRES_PASSWORD_FILE"].startswith("/var/run/facts-db/credentials/")
+assert "ssl=on" in pg["args"], pg["args"]
+(claim,) = sts["spec"]["volumeClaimTemplates"]
+assert claim["spec"]["storageClassName"] == "local-path" and claim["spec"]["resources"]["requests"]["storage"] == "1Gi"
+svc = one(db, "Service")["spec"]
+assert svc["type"] == "ClusterIP" and [p["port"] for p in svc["ports"]] == [5432] and "nodePort" not in svc["ports"][0]
+for kind in ("HTTPRoute", "Ingress", "TLSRoute"):
+    assert not kinds(db, kind), kind
+es = one(db, "ExternalSecret")["spec"]
+assert {(x["remoteRef"]["key"], x["remoteRef"]["property"]) for x in es["data"]} == {
+    ("c1/facts-db", "owner-password"), ("c1/facts-db", "loader-password"), ("c1/facts-db", "reader-password")}, es
+cert = one(db, "Certificate")["spec"]
+assert cert["issuerRef"] == {"name": "lab-ca", "kind": "ClusterIssuer"} and "facts-db.facts-db.svc" in cert["dnsNames"], cert
+cm = one(db, "ConfigMap")["data"]
+for line in ("REVOKE CONNECT, TEMPORARY ON DATABASE :\"DBNAME\" FROM PUBLIC;", "REVOKE ALL ON SCHEMA public FROM PUBLIC;",
+             "GRANT CONNECT ON DATABASE :\"DBNAME\" TO facts_loader, facts_reader;",
+             "GRANT USAGE ON SCHEMA public TO facts_loader, facts_reader;",
+             "ALTER ROLE facts_reader SET default_transaction_read_only = on;",
+             "ALTER ROLE facts_reader SET statement_timeout = '5s';",
+             "GRANT SELECT ON public.entities, public.evidence, public.facts TO facts_reader;"):
+    assert line in cm["init.sql"].splitlines(), line
+grants = [x for x in cm["init.sql"].splitlines() if x.startswith("GRANT") and "facts_reader" in x]
+assert len(grants) == 3, grants  # CONNECT, USAGE, SELECT and nothing else
+hba = [x.split() for x in cm["pg_hba.conf"].splitlines() if x.strip()]
+assert hba[0] == ["local", "all", "all", "scram-sha-256"], hba
+assert all(r[:3] == ["hostssl", "facts", "facts_loader,facts_reader"] and r[-1] == "scram-sha-256" for r in hba[1:]), hba
+pol = one(db, "NetworkPolicy")["spec"]
+assert pol["podSelector"] == {} and pol["policyTypes"] == ["Ingress", "Egress"], pol
+(rule,) = pol["ingress"]
+assert rule["ports"] == [{"protocol": "TCP", "port": 5432}], rule
+assert rule["from"] == [
+    {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "hub-mcp"}},
+     "podSelector": {"matchLabels": {"app.kubernetes.io/name": "hub-mcp"}}},
+    {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "central-hub-app"}},
+     "podSelector": {"matchLabels": {"app.kubernetes.io/name": "central-hub-app"}}},
+    {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "facts-db-load"}}},
+], rule["from"]
+(dns,) = pol["egress"]
+assert {p["port"] for p in dns["ports"]} == {53}, dns
+assert not kinds(db, "Job") and "c1/hub-feed" not in (out / "app-c1-facts-db-on.yaml").read_text()
+
+# On, with load.enabled: the Job, its token and its egress, and nothing else changes.
+ld = docs(out / "app-c1-facts-db-load.yaml")
+assert sorted(d["kind"] for d in ld) == sorted([d["kind"] for d in db] + ["ExternalSecret", "Job", "NetworkPolicy"])
+job = one(ld, "Job")
+assert job["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "Sync", job["metadata"]
+jpod = job["spec"]["template"]["spec"]
+assert job["spec"]["template"]["metadata"]["labels"] == {"app.kubernetes.io/name": "facts-db-load"}
+(loader,) = jpod["containers"]
+assert loader["image"] == hill90 and "exec psql -X --single-transaction -v ON_ERROR_STOP=1 " in loader["args"][0], loader
+lenv = {e["name"]: e["value"] for e in loader["env"]}
+assert lenv["LOAD_DSN"] == ("host=facts-db.facts-db.svc port=5432 dbname=facts user=facts_loader sslmode=verify-full"
+                            " sslrootcert=/var/run/facts-db/tls/ca.crt"), lenv
+assert lenv["LOAD_FILE"] == "graph/facts.sql", lenv
+jvols = {v["name"]: v for v in jpod["volumes"]}
+assert jvols["loader"]["secret"]["items"] == [{"key": "loader-password", "path": "loader-password"}], jvols["loader"]
+assert jvols["ca"]["secret"]["items"] == [{"key": "ca.crt", "path": "ca.crt"}], jvols["ca"]
+(tok,) = [d for d in kinds(ld, "ExternalSecret") if d["metadata"]["name"] == "facts-db-feed-token"]
+assert tok["spec"]["data"] == [{"secretKey": "notebook-token", "remoteRef": {"key": "c1/hub-feed", "property": "notebook-token"}}]
+(lpol,) = [d["spec"] for d in kinds(ld, "NetworkPolicy") if d["metadata"]["name"] == "facts-db-load"]
+assert lpol["podSelector"] == {"matchLabels": {"app.kubernetes.io/name": "facts-db-load"}} and lpol["policyTypes"] == ["Egress"]
+assert [p["port"] for r in lpol["egress"] for p in r["ports"]] == [5432, 443], lpol
+assert "ingress" not in lpol
+
+# On: the two clients.
+EGRESS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "facts-db"}},
+                  "podSelector": {"matchLabels": {"app.kubernetes.io/name": "facts-db"}}}],
+          "ports": [{"protocol": "TCP", "port": 5432}]}
+CA = "/var/run/hub/facts-db-ca/ca.crt"
+for name, container, var, dsn in (
+        ("app-c1-hub-mcp-facts-db", "hub-mcp", "HUB_MCP_GRAPH_DSN",
+         f"host=facts-db.facts-db.svc port=5432 dbname=facts user=facts_reader sslmode=verify-full sslrootcert={CA}"),
+        ("app-c1-central-hub-app-facts-db", "app", "HUB_FACTS_DSN",
+         f"postgresql://facts_reader@facts-db.facts-db.svc:5432/facts?sslmode=verify-full&sslrootcert={CA}")):
+    ds = docs(out / f"{name}.yaml")
+    e = env(ds, container)
+    assert e[var] == dsn, (name, e.get(var))
+    assert "password" not in dsn and "options" not in dsn and "statement_timeout" not in dsn
+    assert e["PGPASSFILE"] == "/var/run/hub/facts-db/pgpass", e
+    assert not {"HUB_MCP_GRAPH_DB", "HUB_FACTS_DB"} & set(e), name
+    pol = one(ds, "NetworkPolicy")["spec"]["egress"]
+    assert [r for r in pol if "5432" in str(r)] == [EGRESS], (name, pol)
+    (es,) = [d for d in kinds(ds, "ExternalSecret") if d["metadata"]["name"].endswith("-facts-db")]
+    assert es["spec"]["data"] == [{"secretKey": "password", "remoteRef": {"key": "c1/facts-db", "property": "reader-password"}}]
+    pgpass = es["spec"]["target"]["template"]["data"]["pgpass"]
+    assert pgpass.startswith("facts-db.facts-db.svc:5432:facts:facts_reader:{{ .password"), pgpass
+    cert = one(ds, "Certificate")["spec"]
+    assert cert["issuerRef"] == {"name": "lab-ca", "kind": "ClusterIssuer"}, cert
+    pod = one(ds, "Deployment")["spec"]["template"]["spec"]
+    mounts = {m["mountPath"]: m for c in pod["containers"] if c["name"] == container for m in c["volumeMounts"]}
+    assert mounts["/var/run/hub/facts-db"]["readOnly"] and mounts["/var/run/hub/facts-db-ca"]["readOnly"], mounts
+# hub-mcp: libpq reads a 0600 copy made at start, since fsGroup makes Secret files group-readable.
+pod = one(docs(out / "app-c1-hub-mcp-facts-db.yaml"), "Deployment")["spec"]["template"]["spec"]
+(copy,) = [c for c in pod["initContainers"] if c["name"] == "facts-pgpass"]
+assert "umask 077" in copy["command"][2], copy
+vols = {v["name"]: v for v in pod["volumes"]}
+assert vols["facts-pgpass"]["emptyDir"]["medium"] == "Memory" and vols["facts-db-secret"]["secret"]["optional"] is True
+
+# enabled without confirmed: the variables and egress, but no ExternalSecret on c1/facts-db yet.
+for name in ("hm-unconfirmed", "app-unconfirmed"):
+    ds = docs(tmp / f"{name}.yaml")
+    assert "c1/facts-db" not in (tmp / f"{name}.yaml").read_text() and kinds(ds, "Certificate"), name
+
+# Stage 1: the SQLite file inside the read-only checkout, and no DSN.
+e = env(docs(tmp / "hm-file.yaml"), "hub-mcp")
+assert e["HUB_MCP_GRAPH_DB"] == "/notebook/repo/graph/facts.sqlite" and "HUB_MCP_GRAPH_DSN" not in e, e
+e = env(docs(tmp / "app-file.yaml"), "app")
+assert e["HUB_FACTS_DB"] == "/notebook/repo/graph/facts.sqlite" and "HUB_FACTS_DSN" not in e, e
+EOF
+
+# Refused: quoted switches, confirmed without enabled, a file and the database at once, a missing value, a bad path.
+if helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set-string confirmed=true > /dev/null 2>&1; then
+  echo "facts-db: a quoted confirmed string should not render" >&2; exit 1
+fi
+if helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true --set 'clients=null' > /dev/null 2>&1; then
+  echo "facts-db: confirmed true with no clients should not render" >&2; exit 1
+fi
+for b in "--set-string load.enabled=true" "${load[*]}" "--set confirmed=true ${load[*]} --set load.file=" \
+  "--set confirmed=true ${load[*]} --set load.file=../x.sql" "--set confirmed=true ${load[*]} --set load.notebookRepo=" \
+  "--set confirmed=true ${load[*]} --set load.notebookRepo=http://example.invalid/notebook.git"; do
+  # shellcheck disable=SC2086 # $b is a list of words on purpose
+  if helm template facts-db "$c1/apps/facts-db" --namespace facts-db $b > /dev/null 2>&1; then
+    echo "facts-db: should not render with $b" >&2; exit 1
+  fi
+done
+bad=("--set-string factsDb.enabled=true" "--set factsDb.enabled=true --set-string factsDb.confirmed=true"
+  "--set factsDb.confirmed=true" "--set factsDb.enabled=true --set factsDb.host=" "--set factsDb.enabled=true --set factsDb.key="
+  "--set factsDb.enabled=true --set factsDb.port=0" "--set factsDb.enabled=true --set-string factsDb.port=5432"
+  "--set factsDb.enabled=true --set factsDb.user=a:b")
+for b in "${bad[@]}" "--set factsDb.enabled=true --set feed.graphFile=graph/facts.sqlite" "--set feed.graphFile=../x.sqlite" \
+  "--set feed.graphFile=/etc/x.sqlite"; do
+  # shellcheck disable=SC2086 # $b is a list of words on purpose
+  if helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" $b > /dev/null 2>&1; then
+    echo "hub-mcp: should not render with $b" >&2; exit 1
+  fi
+done
+for b in "${bad[@]}" "--set factsDb.enabled=true --set feed.factsFile=graph/facts.sqlite" "--set feed.factsFile=a/../../x" \
+  "--set feed.factsFile=/etc/x.sqlite"; do
+  # shellcheck disable=SC2086
+  if helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app $b > /dev/null 2>&1; then
+    echo "central-hub-app: should not render with $b" >&2; exit 1
+  fi
+done
+echo "test_facts_db_charts: ok"
