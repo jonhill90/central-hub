@@ -120,7 +120,7 @@ No new component. SQLite reaches the server inside CPython's own `sqlite3` modul
 - **The HTTP contract.** A read-only `GET /api/v1/facts` in `central-hub-app`'s OpenAPI file, with the same filters and answer shape, belongs to that repository and a later change.
 - **Writing the graph.** No tool will add, supersede or delete a fact; the loader stays outside this repository.
 - **Turning anything on.** No change to the c1 chart, its values, its root, or any host; no apply of any kind.
-- **A CI job for `hub-mcp`'s tests.** CI renders the chart today but runs no `pytest` for `hosts/hub-mcp`; adding that job is a separate change.
+- **A CI job for `hub-mcp`'s tests.** Not part of this spec's change. A separate change added it after: job `hub-mcp` in workflow `hosts` runs `pytest` for `hosts/hub-mcp` (`.github/hosts-check/run.sh hub-mcp`).
 
 ## Acceptance criteria
 

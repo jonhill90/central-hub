@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the hosts checks (STD-0005). CI runs the same commands.
-# Usage: .github/hosts-check/run.sh [terraform|ansible|manifests|identity|scripts|backup|proxy|all] [K/N]   (default: all)
+# Usage: .github/hosts-check/run.sh [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|hub-mcp|all] [K/N]   (default: all)
 # K/N (backup, ansible and proxy only) runs one shard of the job: see the shard note below.
 # Needs: python3 with requirements.txt installed; tofu, tflint, kubeconform and helm on PATH, or
 # TOOLS=<dir> holding them (install-tools.sh builds them); for ansible and manifests, the
@@ -784,6 +784,20 @@ check_plugin_pin() {
   bash "$here/opnsense-plugin-pin.sh"
 }
 
+check_hub_mcp() {
+  # hub-mcp's own tests (hosts/hub-mcp/tests), on the packages its lock pins. Needs python3 3.11 or later with
+  # hosts/hub-mcp/requirements.txt and this folder's requirements-hub-mcp.txt installed, not this folder's requirements.txt; job hub-mcp does that.
+  python3 -I -B - hosts/hub-mcp/uv.lock "$here/requirements-hub-mcp.txt" <<'EOF' || { echo "hub-mcp: requirements-hub-mcp.txt differs from hosts/hub-mcp/uv.lock; export it again" >&2; return 1; }
+import re, sys, tomllib
+lock = {p["name"]: p["version"] for p in tomllib.load(open(sys.argv[1], "rb"))["package"] if "version" in p}
+pins = re.findall(r"^([A-Za-z0-9._-]+)==(\S+)", open(sys.argv[2]).read(), re.M)
+bad = [f"{n}=={v} (lock {lock.get(n)})" for n, v in pins if lock.get(n) != v]
+print("\n".join(bad), file=sys.stderr)
+sys.exit(1 if bad or not any(n == "pytest" for n, _ in pins) else 0)
+EOF
+  (cd hosts/hub-mcp && PYTHONPATH=src python3 -B -m pytest -q -p no:cacheprovider)
+}
+
 case "${1:-all}" in
   terraform) check_terraform ;;
   ansible) check_ansible ;;
@@ -793,8 +807,9 @@ case "${1:-all}" in
   backup) check_backup ;;
   proxy) check_proxy ;;
   plugin-pin) check_plugin_pin ;;
+  hub-mcp) check_hub_mcp ;;
   all) check_terraform; check_ansible; check_manifests; check_identity; check_scripts; check_backup; check_proxy ;;
-  *) echo "usage: $0 [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|all] [K/N]" >&2; exit 2 ;;
+  *) echo "usage: $0 [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|hub-mcp|all] [K/N]" >&2; exit 2 ;;
 esac
 if (( shard_n > 1 )); then
   shard_report
