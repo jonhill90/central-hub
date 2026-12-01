@@ -3,7 +3,7 @@ record: D-0007
 batch: RB-0057, with the repository layout batch RB-0036 behind the names
 researched: 2026-10-17 to 2026-10-19
 method: four source strands (standards, papers, labs and frameworks, practitioner canon) and a second round that read the items the first round missed; a known-item recall check; a devil's advocate pass; an independent claim check; a fit check against the project's accepted rules; for RB-0036, a review of the owner's earlier layout research, a scoping review of repository standards and template tools (22 source families), repository mining of 28 repositories' move history, a devil's advocate pass and a live placement test with fresh agents
-checks: recall of 194 of 220 known items (88.2%), after a first round that found 76 of 223 and failed; an independent check of 150 claims, with 140 supported, 7 partly supported, 0 not supported and 3 unreachable; the check's 27 fixes applied; for RB-0036, an independent agent re-checked about 22% of the claims in each strand plus named must-check claims, 94 of 104 passed, 9 were partly right and 1 failed, and every move count it re-ran on fresh clones matched
+checks: recall of 194 of 220 known items (88.2%), after a first round that found 76 of 223 and failed; an independent check of 150 claims, with 140 supported, 7 partly supported, 0 unsupported and 3 unreachable; the check's 27 fixes applied; for RB-0036, an independent agent re-checked about 22% of the claims in each strand plus named must-check claims, 94 of 104 passed, 9 were partly right and 1 failed, and every move count it re-ran on fresh clones matched
 ---
 
 # Evidence for D-0007: a one-page PRD and frozen per-change specs
