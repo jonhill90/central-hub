@@ -1,0 +1,79 @@
+# DNS and Tailscale
+
+How names resolve and how people and agents reach the lab from outside. Two pieces are hosted by outside companies, Cloudflare for the public zone and Tailscale for the coordination server, and each has a named way off.
+
+> **No address, hostname, zone name or tailnet name appears on this page.** They live in the private inventory and the secrets store (CLAUDE.md rule 4). Address ranges and VLAN numbers come from [STD-0002](../standards/0002-ip-address-plan.md).
+
+## The public zone at Cloudflare
+
+The public DNS zone is hosted at Cloudflare, on its free plan (D-0045).
+
+| Item | How it is set | Source |
+|---|---|---|
+| Records | Every record is in OpenTofu state under `hosts/terraform/home/dns/`; nothing is changed in the dashboard. | D-0045 rule 3 |
+| Provider | The Cloudflare OpenTofu provider, Apache-2.0, pinned to one version in each folder's `versions.tf`. | D-0045 rule 1 |
+| Tokens | Two zone-scoped tokens, each limited to reading the one zone and editing its DNS, with an expiry, made and replaced by OpenTofu. cert-manager's token also works only from the home's public address. | D-0045 rule 4 |
+| Paid features | None used. DNS and account-owned API tokens are on every plan. | D-0045 rule 2 |
+| Lab-only names | Never in the public zone. They live in the lab's own DNS on OPNsense. | D-0045 rule 5, D-0040 |
+
+Day-to-day record changes follow [Manage public DNS records](../runbooks/manage-public-dns-records.md).
+
+## Certificates by DNS-01
+
+cert-manager on c1 proves each name to Let's Encrypt by DNS-01, so no lab service has to be reachable from the internet to get a certificate (D-0045).
+
+```mermaid
+flowchart LR
+  T[OpenTofu<br/>dns and certificates folders] -->|zone-scoped tokens| CF[Public zone<br/>at Cloudflare]
+  CM[cert-manager on c1] -->|DNS-01 TXT record| CF
+  LE[Let's Encrypt] -->|reads the TXT record| CF
+  LE -->|certificate| CM
+```
+
+*In words:* OpenTofu writes the zone's records and makes the two tokens. cert-manager writes a challenge record with its token, Let's Encrypt reads it, and issues the certificate. c1's wildcard app certificate is issued this way ([Issue c1's wildcard app certificate](../runbooks/issue-c1-app-certificate.md)). The lab's own certificate authority is a separate chain, with its root kept off every cluster (D-0028).
+
+**Way off.** cert-manager has RFC 2136 and ACME-DNS solvers built in. Certificates move first: run ACME-DNS, point the `_acme-challenge` names at it, and switch the solver. The zone moves second: export the records, load them into another host, and change the name servers at the registrar (D-0045, Exit path).
+
+## The lab's own DNS
+
+OPNsense, the lab's router and firewall, answers the lab's internal names (D-0040). The VLANs it routes between are STD-0002's Home VLANs table: 10 prod, 20 QA and stage, 30 dev, 50 management. Setup is in [Set up lab DNS](../runbooks/set-up-lab-dns.md) and [Give lab apps short names](../runbooks/set-up-short-app-names.md).
+
+## Tailscale, the stopgap way in
+
+People, the owner's devices and the agents reach the lab from outside over Tailscale (D-0043). It is kept as a stopgap: the client and daemon are BSD-3-Clause, but the coordination server is Tailscale's closed service.
+
+| Rule | What it means | Source |
+|---|---|---|
+| Free plan | The lab stays on the free Personal plan and starts to use no paid feature. | D-0043 rules 1 and 2 |
+| Policy in code | The tailnet policy and the connector are in `hosts/terraform/home/tailnet-policy/` and `hosts/terraform/home/tailnet/`, applied by the pipeline, so they can be replayed into another coordination server. | D-0043 rule 3, [Run the tailnet policy as a pipeline job](../runbooks/run-the-tailnet-policy-as-a-pipeline-job.md) |
+| Nothing only Tailscale holds | No secret, address plan or identity lives only in Tailscale. | D-0043 rule 4 |
+| Other ways in | The agent box keeps its lifeline to the Proxmox host, and break-glass access stays available without the tailnet. | D-0043 rule 5, [Set up the box lifeline](../runbooks/set-up-the-box-lifeline.md), [Use break-glass access](../runbooks/use-break-glass-access.md) |
+
+The lab's one tailnet route is the remote-access container on the Proxmox host ([Set up the tailnet client](../runbooks/set-up-tailnet-client-in-ct-900.md)). If the host is down, that route is down too.
+
+**Way off.** Headscale (BSD-3-Clause) on a lab VM, with the same Tailscale clients pointed at it by `--login-server` and the policy file replayed. NetBird is not an exit, because it holds features back from its self-hosted edition (D-0043, Exit path).
+
+## The VPS on the tailnet: one way only
+
+The VPS outside the home is a tailnet device tagged `tag:vps`, and it gets no reach into the lab (D-0046 rule 3). The tailnet policy's tests deny `tag:vps` the Proxmox host and an address in every lab VLAN, so the tailnet refuses any later policy that would give it lab reach.
+
+The one exception runs the other way, from c1 toward the VPS (D-0046 rule 16):
+
+```mermaid
+flowchart LR
+  C1[c1 apps] --> EG[vps-egress pod on c1<br/>own tailnet tag, no lab secret]
+  EG -->|named app ports only| VPS[VPS apps<br/>tag:vps]
+  VPS -.->|denied by policy tests| LAB[Lab VLANs and<br/>Proxmox host]
+```
+
+- A dedicated egress proxy pod on c1, `apps/vps-egress`, with its own tailnet identity and tag, no lab secret and no Kubernetes credential, is the only device granted a path to `tag:vps`.
+- Its grant names only the VPS apps' own ports; the policy tests accept those and deny port 22 and every other port.
+- On the VPS, those apps listen on the tailnet address for those ports only, never on the public address.
+- `tag:agent` reaches `tag:vps` on SSH only.
+
+How the apps on the VPS are laid out is on [Secrets and the VPS](secrets-and-vps.md).
+
+## Sources
+
+- In this repository: D-0028, D-0040, D-0043, D-0045 and D-0046 in [decisions/](../decisions/README.md), [STD-0002](../standards/0002-ip-address-plan.md), [STD-0006](../standards/0006-free-and-open-source-components.md), and the runbooks linked above.
+- Upstream: [cert-manager: DNS01](https://cert-manager.io/docs/configuration/acme/dns01/), [Let's Encrypt: About](https://letsencrypt.org/about/), [Headscale](https://github.com/juanfont/headscale).

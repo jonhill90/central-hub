@@ -93,5 +93,5 @@ The lab's network inputs (the VLAN file, the firewall rules in role `opnsense_la
 
 ## More Information
 
-- Evidence: [`docs/evidence/0040-keep-opnsense-community-edition-as-the-lab-router-and-firewall-for-now.md`](../evidence/0040-keep-opnsense-community-edition-as-the-lab-router-and-firewall-for-now.md).
+- Evidence: research batch RB-0208, the FOSS check of every central-hub piece, which read each project's licence file and each vendor's edition or pricing page.
 - Related: D-0037 (sign-in to Proxmox and OPNsense through Keycloak, proposed).

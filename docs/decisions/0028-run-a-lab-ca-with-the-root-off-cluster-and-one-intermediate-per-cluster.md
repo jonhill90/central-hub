@@ -87,5 +87,5 @@ flowchart TB
 
 ## More Information
 
-- Evidence: [docs/evidence/0028](../evidence/0028-run-a-lab-ca-with-the-root-off-cluster-and-one-intermediate-per-cluster.md).
+- Evidence: research batch RB-0171 (lab PKI that survives rebuilds, a top-up to RB-0078), with the current vendor documentation for cert-manager, Smallstep step-ca, Proxmox VE and the OPNsense acme-client plugin; no independent check yet.
 - Spec: [2026-11-lab-pki](../specs/2026-11-lab-pki.md).

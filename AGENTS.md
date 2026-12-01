@@ -24,7 +24,7 @@ These rules fit the current stage. They are meant to loosen: as understanding an
 
 Before saving anything, ask D-0026's store test: is it about this repository's system, saying why it is so, what it is, or how to run or change it?
 
-- **Yes:** it is documentation. It goes in `docs/` here, in the kind folder D-0012 gives (runbook, decision, spec, standard, evidence, or `explanations/` for how a part works and what building it taught us), by pull request. A runbook people follow belongs here even when an agent wrote it while learning.
+- **Yes:** it is documentation. It goes in `docs/` here, in the kind folder D-0012 gives (runbook, decision, spec, standard, or `reference/` for how a part works, how it is reached and run, and what building it taught us), by pull request. A runbook people follow belongs here even when an agent wrote it while learning.
 - **No, or still working material** (research, measurements, notes, thinking): it goes in the agent notebook, `jonhill90/agent-notebook`, which is private.
 
 This repository holds the public, polished version. A notebook finding about this system gets its page here once it is measured or sourced, by a pull request Jon sees. A page here carries its own sources and never links into the notebook; the notebook may link here and never copies the steps (D-0026).
@@ -41,11 +41,11 @@ When you do work on this system, its doc here is part of the work: a change that
 | What the platform is for | `docs/PRD.md` |
 | Writing a spec for a change | `docs/specs/README.md` |
 | All decisions | `docs/decisions/README.md` |
-| What a decision rests on | `docs/evidence/README.md` |
+| Where each kind of fact lives (the five-layer map) | `docs/reference/README.md` |
 | Standards in force (names, IP address plan) | `docs/standards/README.md` |
 | What a word means here | `docs/glossary.md` |
 | How to do one job, step by step | `docs/runbooks/README.md` |
-| How a part works, with drawings | `docs/explanations/README.md` |
+| How a part works, with drawings | `docs/reference/README.md` |
 | Reporting a vulnerability | `SECURITY.md` |
 
 ## Activation gate

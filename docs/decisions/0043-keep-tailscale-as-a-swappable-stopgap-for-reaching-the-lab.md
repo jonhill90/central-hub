@@ -103,4 +103,4 @@ Run Headscale (BSD-3-Clause) on a lab VM, point the same Tailscale clients at it
 
 ## More Information
 
-- Evidence: [`docs/evidence/0043-keep-tailscale-as-a-swappable-stopgap-for-reaching-the-lab.md`](../evidence/0043-keep-tailscale-as-a-swappable-stopgap-for-reaching-the-lab.md).
+- Evidence: research batch RB-0208, the FOSS check of every central-hub piece, which read each project's licence file and Tailscale's open-source and pricing pages, and on 2026-11-14 Headscale's and NetBird's access-control pages.

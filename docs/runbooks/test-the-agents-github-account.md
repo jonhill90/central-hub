@@ -1,10 +1,10 @@
 ---
 title: Test the agents' own GitHub account before the switch
-status: draft
+status: retired
 kind: manual
-trigger: once, after the owner makes the agents' machine account and before the switch in D-0030 rule 5; again after the account, its connection or the Claude GitHub App changes
+trigger: retired with D-0030 on 2026-11-30 under O1 = B; no longer run. It was meant to run once, after the owner made the agents' machine account and before the switch in D-0030 rule 5
 runner: the owner, for the account, the invitations, the connections and the approval; an agent, in one fresh cloud session, for the checks
-outcome: D-0030 rule 2's five checks have run in one cloud session connected as the agent account, and their output is in the D-0030 evidence file, pass or fail
+outcome: none now; while D-0030 stood, the aim was that rule 2's five checks ran in one cloud session connected as the agent account, with their output recorded by PR, pass or fail
 needs: the agent account, with two-factor sign-in on, invited as a collaborator on the four repositories and with the invitations accepted; the Claude GitHub App installed on those repositories; the owner's own GitHub login on a phone or browser
 private-values: [agent-account-name]
 files: []
@@ -14,7 +14,7 @@ superseded-by:
 
 # Test the agents' own GitHub account before the switch
 
-**Status:** draft, written 2026-11-13 from the documentation of Claude Code's cloud sessions and D-0030. Not run.
+**Status:** retired on 2026-11-30, along with D-0030, under O1 = B. It was written 2026-11-13 from the documentation of Claude Code's cloud sessions and D-0030, and was never run. It is kept as a historical record, not an active procedure; don't run it.
 
 ## Can one session have the agent account while the owner's other sessions keep theirs?
 
@@ -52,7 +52,7 @@ A self-hosted environment can carry its own git credentials ([Configure git](htt
    why: the connector doesn't go through the proxy, so check 1 says nothing about it (evidence finding 11).
    expect: the agent account's name.
 
-6. **Check 3, a push.** On a new branch `test/agent-account-check`, change one line in a scratch file under `docs/evidence/`, commit and push. Then read who pushed: `gh api -X GET repos/jonhill90/central-hub/activity -f ref=refs/heads/test/agent-account-check --jq '.[0].actor.login'`.
+6. **Check 3, a push.** On a new branch `test/agent-account-check`, change one line in a scratch file under `docs/reference/`, commit and push. Then read who pushed: `gh api -X GET repos/jonhill90/central-hub/activity -f ref=refs/heads/test/agent-account-check --jq '.[0].actor.login'`.
    why: `git push` goes through the proxy's git credential, not its API one ([Cloud environments, GitHub proxy](https://code.claude.com/docs/en/cloud-environments.md)), so it is a separate check.
    ※ the connection is from [step 2](#steps).
    expect: the agent account's name.
@@ -66,17 +66,19 @@ A self-hosted environment can carry its own git credentials ([Configure git](htt
    ※ the PR is from [step 7](#steps).
    expect: one line with the owner, `APPROVED`, and the PR's head commit.
 
-9. **Record and clean up.** The agent writes the five outputs, with date and route, into the D-0030 evidence file by PR, and closes the test PR without merging. The owner deletes the test branch (the proxy refuses branch deletions).
-   why: D-0030's confirmation is this output in the evidence file, pass or fail.
-   expect: the evidence PR is open; the test PR is closed.
+9. **Record and clean up.** The agent writes the five outputs, with date and route, into a PR description, and closes the test PR without merging. The owner deletes the test branch (the proxy refuses branch deletions).
+   why: D-0030's confirmation was this output, recorded by PR, pass or fail.
+   expect: the test PR is closed with the five outputs recorded in its description.
 
-10. **Pass or fail.**
+10. **Pass or fail.** These were the criteria while D-0030 stood; they no longer apply.
     - Any check failed: the owner reconnects their own account on both channels (Route A) and the switch doesn't happen. The record is revisited (D-0030 rule 2).
     - All five passed, and the owner has already typed their accept of D-0030: the connection stays. The switch goes on: `main-review` and CODEOWNERS (rule 4), then revoking the old token (rule 5).
     - All five passed, but D-0030 isn't accepted yet: under Route A, reconnect the owner's own account until they accept.
    why: the test proves the route; acceptance is still the owner's typed line.
 
 ## Not covered here
+
+These items were left out while D-0030 stood; with its retirement they are historical, not open work.
 
 - Rule 4's check that code-owner review with 0 required approvals blocks only a code-owned PR. That needs `main-review` and CODEOWNERS, which come after a pass (D-0030, "How this fits D-0031").
 - Gate item 2's verifier (D-0030 rule 6).

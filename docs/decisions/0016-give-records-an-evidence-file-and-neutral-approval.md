@@ -1,6 +1,6 @@
 ---
 id: D-0016
-title: Give each decision record a public evidence file, and record the owner's approval and reasons in neutral words
+title: Cite each decision record's research batch and key sources inline, and record the owner's approval and reasons in neutral words
 status: accepted
 date: 2026-10-23
 decision-makers: [owner]
@@ -17,10 +17,10 @@ accepted-evidence:
   approval-names: "PR #25 and head 0885430"
   check: the drafting agent read the message in the project thread at 2026-10-23T04:25Z; it names PR jonhill90/central-hub#25 and head 0885430 itself. An independent check by a reviewing agent is still to do.
   merged: "PR #25 merged at 2026-10-23T04:26Z as c0c5b17, with this evidence commit on top of the approved commit"
-revisit-when: a knowledge system is chosen that should hold research and approvals; per-agent identities make GitHub approval the proof (Activation gate item 1); an evidence file is found to state something its research did not find; or a record needs more than one supporting file
+revisit-when: a knowledge system is chosen that should hold research and approvals; per-agent identities make GitHub approval the proof (Activation gate item 1); a record's inline evidence is found to state something its research did not find; or a record's sources outgrow its More Information section
 ---
 
-# Give each decision record a public evidence file, and record the owner's approval and reasons in neutral words
+# Cite each decision record's research batch and key sources inline, and record the owner's approval and reasons in neutral words
 
 ## Context and Problem Statement
 
@@ -30,11 +30,13 @@ The records also quoted the owner's chat messages word for word. 13 of 14 record
 
 On 2026-10-23 the owner asked for two changes. The research the records rely on should be included in this repository, with nothing invented. The records should stop quoting the owner, and should state what the owner asked or decided in a neutral, professional tone. An earlier request from 2026-10-12, to remove references to private, machine-local material from the records, points the same way. The same day the owner asked for evidence files to sit in a directory of their own, so that the decisions folder holds only records, and chose `docs/research/` at 04:33 UTC on a decision card that offered four places. On 2026-11-04 the owner chose to rename it `docs/evidence/`, so that "research" names only the knowledge store.
 
+On 2026-11-30 the owner accepted option O4 = C (conversation://69fc0603-373b-4067-a717-b3fedf1da53d): the `evidence/` and `explanations/` folders give way to one living `docs/reference/` folder (D-0012, D-0026), and each record carries its research provenance inline instead of in a second frozen file.
+
 This record decides what a decision record carries about its research, and how it records the owner's approval and reasons.
 
 ## Decision Drivers
 
-- **Readable in public.** A reader of this repository can see the evidence without access to anything private.
+- **Readable in public.** A reader of this repository can see what a decision rests on without access to anything private.
 - **Nothing invented.** Every line of evidence comes from research that already exists.
 - **No private material** (CLAUDE.md rule 4). Research files hold the owner's words, chat ids and other private details.
 - **Neutral tone.** Published guidance asks for records that are factual and plain: Nygard's context is "value-neutral", and Azure Well-Architected asks for records that are "pithy, assertive, on-topic, and factual".
@@ -45,38 +47,35 @@ This record decides what a decision record carries about its research, and how i
 ## Considered Options
 
 1. **One evidence file per record**, built only from the existing research, with public references.
-2. **References only:** a short public reference list in each record's More Information, and no evidence file.
+2. **Inline evidence:** each record names its research batch, its method and checks, and its key public sources in its own More Information, with no second file.
 3. **Copy the research folders** into this repository.
-4. **Keep links to the private research** (today).
+4. **Keep links to the private research.**
 
 ## Decision Outcome
 
-Chosen option: **1**. On 2026-10-23 at 04:11 UTC the owner chose to write this as a decision record, on a decision card that offered options 1 to 3, and accepted this record on 2026-10-23 at 04:25 UTC.
+Chosen option: **2**. On 2026-10-23 at 04:11 UTC the owner chose to write this as a decision record, on a decision card that offered options 1 to 3, and accepted it on 2026-10-23 at 04:25 UTC with option 1. On 2026-11-30 the owner accepted option O4 = C, which moves the record to option 2 and retires `docs/evidence/` (conversation://69fc0603-373b-4067-a717-b3fedf1da53d).
 
 ```mermaid
 flowchart LR
-  R[Research batch<br/>private archive] -->|summarised, each line traced| E[docs/evidence/NNNN-slug.md<br/>public]
-  D[Decision record<br/>short, neutral, no quotes] -->|More Information links| E
-  E -->|references| P[Public sources<br/>with fetch dates]
+  R[Research batch<br/>private archive] -->|batch ID, method, checks| D[Decision record<br/>short, neutral, no quotes]
+  D -->|More Information cites| P[Public sources<br/>with fetch dates]
   A[Owner's approval message<br/>private chat archive] -.->|time, commit, what it named| D
 ```
 
-*In words:* each record links one public evidence file. The evidence file summarises the research batch, and a reviewing agent traces every line to the batch before the owner sees it. The evidence file cites public sources. The record states the owner's request and approval as facts with dates; the owner's own words stay in the private chat archive.
+*In words:* each record names the research batch it rests on, with the method, the checks and the key public sources, in its own More Information section. A reviewing agent traces each of those lines to the batch before the record is accepted. The record states the owner's request and approval as facts with dates; the owner's own words stay in the private chat archive.
 
 ### Rules
 
-1. **Evidence file.** A record that rests on research gets one evidence file, `docs/evidence/NNNN-slug.md`, with the same file name as its record in `docs/decisions/`. `docs/evidence/` holds only these files and a README that lists each one with its record. The record links its evidence file under More Information as `../evidence/NNNN-slug.md`, and the evidence file's front matter names its record by ID. The file is created with the record, or later by a correction under D-0006, and is frozen with its record. It holds:
-   - the question the research answered;
-   - the method and the date;
-   - the findings, each with its label (sourced, measured or inferred) and a reference number;
-   - the checks that were run, with their numbers (for example, a recall check or a claim check);
-   - the limits: what was not read, and why;
-   - references in two lists, "relied on" and "background", each a public locator with its fetch date (the normative and informative split of RFC 7322);
-   - one line naming the research batch and saying its working files are private.
-2. **No research, no file.** A record that rests on no research batch says so in one line under More Information, and names what it rests on instead.
-3. **Nothing invented.** Every finding, number, quote and reference in an evidence file comes from a file that already exists in the batch: a ledger row, the synthesis or a check. One short section, "How the decision used it", is written from the record itself and says so. Before the owner sees it, a reviewing agent checks every line against the batch and lists anything it could not trace. Lines it cannot trace are removed.
-4. **No private material.** An evidence file holds no owner quotes, chat ids, machine paths, hostnames or addresses. Published sources may be quoted.
-5. **The owner's words.** A record and its evidence file never quote the owner. They state the owner's request, answer or reason in neutral third person, with its date, for example: "On 2026-10-22 the owner asked for a map of document kinds for every scenario." The owner's exact words stay in the private chat archive.
+1. **Inline evidence.** A record that rests on research names it under More Information, in an `Evidence` line that gives:
+   - the research batch ID (`RB-NNNN`, D-0015), with any batch behind it;
+   - in one sentence, the method and the checks that were run, with their numbers where the batch has them (for example, a recall check or a claim check);
+   - the key public sources the decision relied on, by name, with a locator and fetch date where the record quotes them.
+
+   The line is written with the record, or later by a correction under D-0006. There is no separate evidence file and no `docs/evidence/` folder. Polished pages on how the system works or is run go in `docs/reference/` (D-0026), not under a record.
+2. **No research, no batch.** A record that rests on no research batch says so in one line under More Information, and names what it rests on instead.
+3. **Nothing invented.** Every batch ID, number, quote and source in a record comes from a file that already exists in the batch: a ledger row, the synthesis or a check. Before the record is accepted, a reviewing agent checks every such line against the batch and lists anything it could not trace. Lines it cannot trace are removed.
+4. **No private material.** A record holds no owner quotes, chat ids other than `approval-ref`, machine paths, hostnames or addresses. Published sources may be quoted.
+5. **The owner's words.** A record never quotes the owner. It states the owner's request, answer or reason in neutral third person, with its date, for example: "On 2026-10-22 the owner asked for a map of document kinds for every scenario." The owner's exact words stay in the private chat archive.
 6. **Approval block.** In D-0001's field contract, `accepted-evidence` is:
 
    ```yaml
@@ -97,55 +96,45 @@ flowchart LR
 
 ### Consequences
 
-- Good: a public reader can see what each decision rests on, and check each finding against a public source.
-- Good: the evidence stays in this repository when the private research repository goes away.
+- Good: a public reader sees what each decision rests on in the record itself, and can check each named source.
+- Good: one file per decision, so nothing drifts between a record and a second file, and no link crosses folders.
 - Good: records read as plain, factual documents, in the tone the published guidance asks for.
-- Bad: a second frozen file per record, which has to be built and checked. The largest research batch cites 859 public addresses, so its evidence file has to choose what the decision relied on.
-- Bad: the "every line traced" promise is checked against private files, so a public reader has to trust the reviewing agent's check. A reader can still check each finding against its public reference.
+- Bad: a record carries less than a full evidence file did: the findings list, the limits and the full reference lists stay in the private batch. The largest research batch cites 859 public addresses, so the record has to choose the few it relied on.
+- Bad: the "every line traced" promise is checked against private files, so a public reader has to trust the reviewing agent's check. A reader can still check each named source.
 - Bad: the approval proof moves from a quote in the record to a pointer into a private archive.
-- Bad: the old quotes stay in git history and in past PR text. This repository is public, and a commit cannot be un-published (CLAUDE.md rule 4). Removing them changes what a reader sees on `main`, not the history.
-- Bad: a record and its evidence file sit in two folders, so each link needs `../evidence/`. The folder's README says what it holds and that the batches are not there.
-- Neutral: there is little precedent for this exact form. PEP 1 allows a support-file folder per PEP (meant for files such as diagrams), each Kubernetes KEP is a folder, and 3 of the 646 entries in Rust's RFC folder are companion folders, one of which holds a "Rationale and alternatives" file. Backstage keeps a record's supporting file in a separate tree, and MADR keeps supporting files flat beside its records.
+- Bad: the old quotes and the removed evidence files stay in git history and in past PR text. This repository is public, and a commit cannot be un-published (CLAUDE.md rule 4). Removing them changes what a reader sees on `main`, not the history.
+- Neutral: MADR keeps supporting material in the record's own More Information section, which is the form this record now uses.
 
 ### Confirmation
 
-- A reviewing agent checks every evidence file line against its batch before the owner sees it, and lists what it could not trace.
+- A reviewing agent checks every inline evidence line against its batch before the record is accepted, and lists what it could not trace.
 - A search of `docs/` finds no owner quotes and no `quote:` field.
-- Every record either links an evidence file or says in one line that it rests on no research.
-- `docs/decisions/` has no subfolders. Every file in `docs/evidence/` besides its README has a record with the same file name, that record links it, and the README lists it.
+- Every record either names its research batch under More Information or says in one line that it rests on no research.
+- `docs/decisions/` has no subfolders, and no Markdown link under `docs/` points into an `evidence/` folder.
 
 ## Pros and Cons of the Options
 
-### 2. References only
-- Good: one file per record, and the record still stands alone.
-- Good: everything in it can be checked by a public reader.
-- Bad: drops the findings, the checks and the limits, so the research itself is not included, which the owner asked for.
+### 1. One evidence file per record
+
+- Good: the findings, the checks and the limits are all public.
+- Bad: a second frozen file per record, which has to be built and checked, and a record and its evidence file sit in two folders, so each link crosses them.
+- Bad: two places to read for one decision, and a second kind of frozen file that the docs checks have to pair with its record.
 
 ### 3. Copy the research folders
+
 - Good: nothing is summarised, so nothing is lost.
 - Bad: about 4.2 MB of Markdown, and every folder quotes the owner. Every file would need a privacy scrub first.
 - Bad: D-0012 rule 6 keeps learning material out of `docs/`, so this would change D-0012.
 
 ### 4. Keep links to the private research
+
 - Good: no work.
 - Bad: public readers cannot follow the links, and the links stop working when the private repository goes away.
 
-### Evidence place: `docs/research/`
-- Good: the files are summaries of research.
-- Bad: "research" is the name of the knowledge store, so one word would name two things.
-
-### Evidence place: `docs/decisions/evidence/`, one folder holding every evidence file
-- Good: no new kind folder, so D-0012 does not change.
-- Bad: the decisions folder still holds a subfolder, which the owner asked to avoid.
-
-### Evidence place: a folder beside each record
-- Good: a record and its evidence sit together.
-- Bad: a folder per record in `docs/decisions/`, which the owner asked to avoid.
-
 ## More Information
 
-- **Evidence:** [../evidence/0016-give-records-an-evidence-file-and-neutral-approval.md](../evidence/0016-give-records-an-evidence-file-and-neutral-approval.md).
-- **Worked example:** [../evidence/0006-allow-corrections-to-accepted-records.md](../evidence/0006-allow-corrections-to-accepted-records.md).
+- **Evidence:** research batch RB-0073, a survey of this repository's decision records and a rapid review of published decision-record guidance and open-source decision processes, with a claim ledger, a known-item recall check (17 of 20) and an independent check whose 14 fixes were applied before the record was written.
+- **Worked example:** D-0006's More Information, which names its batch RB-0029 and its quote check inline.
 - **Layout facts:** read on 2026-10-23 from public repositories: `backstage/backstage` at d723272 (`docs/assets/architecture-decisions/catalog-core-entities.png`, linked from `docs/architecture-decisions/adr005-catalog-core-entities.md`) and `adr/madr` at ba75bb1 (`docs/decisions/0008-example-table.png` and others, flat beside the records).
-- **Exit path:** evidence files are plain Markdown, one file per record in `docs/evidence/`. Delete a file to drop one, or move the folder into a future knowledge system. The approval fields map one to one to the earlier quote form, except the quote itself, which stays in the chat archive.
-- **Related records:** D-0001, D-0006, D-0012.
+- **Exit path:** the evidence lines are plain Markdown inside each record. A later store can take them by copying each More Information section. The approval fields map one to one to the earlier quote form, except the quote itself, which stays in the chat archive.
+- **Related records:** D-0001, D-0006, D-0012, D-0015, D-0026.

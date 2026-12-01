@@ -91,5 +91,5 @@ The machines are in OpenTofu folders and Ansible roles. A move to Incus (Apache-
 
 ## More Information
 
-- Evidence: [`docs/evidence/0047-keep-proxmox-ve-as-the-lab-hypervisor-on-its-free-repositories.md`](../evidence/0047-keep-proxmox-ve-as-the-lab-hypervisor-on-its-free-repositories.md).
+- Evidence: research batch RB-0208, the FOSS check of every central-hub piece, which read Proxmox VE's copyright file, pricing page and package repositories page, and Incus's licence and support page.
 - Related: STD-0006 and its register (`docs/standards/components.yaml`), D-0011, STD-0002.

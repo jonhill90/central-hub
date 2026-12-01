@@ -34,7 +34,7 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 | [Give the agent box a lifeline to Proxmox and keep OPNsense's configuration](set-up-the-box-lifeline.md) | manual | draft |
 | [Copy the OPNsense configuration backups off the agent box](copy-opnsense-backup-off-box.md) | manual | draft |
 | [Make the agent box's encrypted bundle of its private files](make-the-box-secrets-bundle.md) | manual | draft |
-| [Test the agents' own GitHub account before the switch](test-the-agents-github-account.md) | manual | draft |
+| [Test the agents' own GitHub account before the switch](test-the-agents-github-account.md) | manual | retired |
 | [Create the c1 node VMs on Proxmox from code](create-c1-node-vms.md) | automated | draft |
 | [Set up Hermes Agent on the VPS](set-up-hermes-agent-on-the-vps.md) | automated | draft |
 | [Set up OpenClaw on the VPS](set-up-openclaw-on-the-vps.md) | automated | draft |

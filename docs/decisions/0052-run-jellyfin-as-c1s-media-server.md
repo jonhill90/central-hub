@@ -85,5 +85,5 @@ Media files are plain files on a volume. Another media server reads the same fol
 
 ## More Information
 
-- Evidence: [`docs/evidence/0052-run-jellyfin-as-c1s-media-server.md`](../evidence/0052-run-jellyfin-as-c1s-media-server.md).
+- Evidence: research batch RB-0208, the FOSS check of every central-hub piece, which read Jellyfin's licence file and its about page.
 - Related: D-0021 (the Gateway), D-0033 (backups), D-0051 (storage), STD-0003, STD-0006 and its register (`docs/standards/components.yaml`).
