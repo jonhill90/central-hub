@@ -217,3 +217,10 @@ all:
         # k8s_node_kubernetes_version, k8s_control_plane_kubernetes_version): the role defaults
         # are the versions the cluster runs, bumped by PR, and playbooks/k8s-upgrade.yml stops on
         # an override (hosts/AGENT-PICKS.md pick 33).
+    # playbooks/vps-app-host-rehearsal.yml (docs/runbooks/set-up-the-vps-app-host.md, "Rehearse on a dev VM"): the
+    # throwaway VM 260 of hosts/terraform/home/vps-rehearsal, only while it exists. Never the VPS.
+    vps_app_host_rehearsal:
+      hosts:
+        vps_rehearsal:
+          ansible_host: ""   # its dev address, the same as in that folder's home.tfvars; private
+          ansible_user: admin

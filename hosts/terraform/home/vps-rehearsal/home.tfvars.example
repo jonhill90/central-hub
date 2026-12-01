@@ -1,0 +1,10 @@
+# Copy to home.tfvars (git-ignored) and fill in. Made-up values shaped by STD-0001.
+# Off until the owner's go for the rehearsal; set true for it, then false (or tofu destroy) after.
+vps_rehearsal_enabled = false
+proxmox_node_name     = "examplehv01"
+vnet                  = "dev"
+vlans_file            = "../../../ansible/inventories/home/group_vars/all/vlans.yml"
+template_vm_id        = 9000   # the only value allowed
+ssh_public_key        = "ssh-ed25519 AAAA... admin"
+vm                    = { name = "ddevpsdemo01", vm_id = 260, address = "10.1.30.95", cores = 2 }
+# memory_mb = 8192 and disk_gb = 80 are the defaults (D-0046 rule 12).
