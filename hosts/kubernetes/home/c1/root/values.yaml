@@ -90,6 +90,10 @@ vpsEgressEnabled: false
 # Application, no namespace in the project, no route. Set true only in the PR that also names its source.commit; the chart then
 # waits for its own auth.confirmed too.
 hubMcpEnabled: false
+# The agents' fact graph in a PostgreSQL 16 database of its own (app facts-db, spec 2026-12-c1-facts-graph-postgres-and-delivery,
+# Track B Stage 2). false, as now: no Application, no namespace in the project. Set true only after c1's worker disk grows (Phase 4B
+# in the agents' plan) and the owner's typed go for the c1/facts-db key; the chart then waits for its own confirmed too.
+factsDbEnabled: false
 
 # The VPS's tailnet name the proxy's clients aim at. Private; set by Ansible. Empty, as now: the app renders its namespace only.
 vpsEgressHost: ""
@@ -286,6 +290,14 @@ apps:
     # No feed on a cluster the box's timer does not write for (dev, hubFeed false), as central-hub-app.
     switchOffParameters:
       feed.enabled: hubFeed
+    autoSync: true
+    prune: true
+  # The fact graph's PostgreSQL 16 database (apps/facts-db), read by hub-mcp and central-hub-app only. Made only with
+  # factsDbEnabled true.
+  facts-db:
+    namespace: facts-db
+    local: true
+    enabledBy: factsDbEnabled
     autoSync: true
     prune: true
   # The VPS egress proxy (D-0066 rule 2): a small pod with its own tailnet identity (tag:c1-vps-egress) whose HTTP proxy lets

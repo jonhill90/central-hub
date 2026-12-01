@@ -1,0 +1,213 @@
+{{- /*
+The agents' fact graph in PostgreSQL 16 (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B Stage 2): one pod by digest,
+one local-path volume, a ClusterIP Service on 5432 with TLS from the lab's ClusterIssuer, and an init script that makes the
+three tables, facts_loader (their owner) and facts_reader (read-only) on the first start of an empty volume. Restricted pod
+security; ingress on 5432 only from the client charts' own pods (and this namespace's load Job), only over TLS with a
+password (pg_hba); egress to DNS only. Until confirmed is a real true, only the namespace and the ServiceAccount render.
+*/ -}}
+{{- $v := .Values }}
+{{- $ns := .Release.Namespace }}
+{{- if not (kindIs "bool" $v.confirmed) }}
+{{- fail "confirmed must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if $v.confirmed }}
+{{- if not $v.clients }}
+{{- fail "confirmed true needs clients, the namespaces and pod names that may reach port 5432" }}
+{{- end }}
+{{- range $v.clients }}
+{{- if not (and .namespace .name) }}
+{{- fail "each entry of clients needs namespace and name" }}
+{{- end }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+automountServiceAccountToken: false
+{{- if $v.confirmed }}
+---
+# The three passwords from c1/facts-db; only this namespace gets all three. The client charts get facts_reader's alone.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.name }}-credentials
+  namespace: {{ $ns }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $v.credentials.store }}
+  target:
+    name: {{ $v.name }}-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: owner-password
+      remoteRef: {key: {{ $v.credentials.key }}, property: owner-password}
+    - secretKey: loader-password
+      remoteRef: {key: {{ $v.credentials.key }}, property: loader-password}
+    - secretKey: reader-password
+      remoteRef: {key: {{ $v.credentials.key }}, property: reader-password}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $v.name }}-tls
+  namespace: {{ $ns }}
+spec:
+  secretName: {{ $v.name }}-tls
+  dnsNames:
+    - {{ $v.name }}.{{ $ns }}.svc
+    - {{ $v.name }}.{{ $ns }}.svc.cluster.local
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: {{ $v.tls.issuer }}
+    kind: ClusterIssuer
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $v.name }}-init
+  namespace: {{ $ns }}
+data:
+  init.sql: |
+{{ .Files.Get "files/init.sql" | indent 4 }}
+  # Sockets inside the pod for the owner; from the network only the two roles, only over TLS, only to this database.
+  pg_hba.conf: |
+    local   all  all  scram-sha-256
+    hostssl {{ $v.database }}  facts_loader,facts_reader  0.0.0.0/0  scram-sha-256
+    hostssl {{ $v.database }}  facts_loader,facts_reader  ::/0  scram-sha-256
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+  labels: {app.kubernetes.io/name: {{ $v.name }}}
+spec:
+  serviceName: {{ $v.name }}
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: {{ $v.name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: {{ $v.name }}}
+    spec:
+      serviceAccountName: {{ $v.name }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $v.uid }}
+        runAsGroup: {{ $v.uid }}
+        # The volume and the Secrets belong to this group, so the server can read its key (0640, owned by root) and passwords.
+        fsGroup: {{ $v.uid }}
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: postgres
+          image: {{ $v.image }}
+          args: [-c, ssl=on, -c, ssl_cert_file=/var/run/facts-db/tls/tls.crt, -c, ssl_key_file=/var/run/facts-db/tls/tls.key,
+                 -c, hba_file=/var/run/facts-db/init/pg_hba.conf]
+          env:
+            - {name: POSTGRES_DB, value: {{ $v.database | quote }}}
+            - {name: POSTGRES_PASSWORD_FILE, value: /var/run/facts-db/credentials/owner-password}
+            - {name: POSTGRES_INITDB_ARGS, value: {{ $v.initdbArgs | quote }}}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports:
+            - {name: pg, containerPort: {{ $v.port }}}
+          readinessProbe:
+            exec: {command: [pg_isready, -h, /var/run/postgresql, -d, {{ $v.database | quote }}]}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: {{ $v.resources.requests.cpu }}, memory: {{ $v.resources.requests.memory }}}
+            limits: {memory: {{ $v.resources.limits.memory }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: run, mountPath: /var/run/postgresql}
+            - {name: tmp, mountPath: /tmp}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d/init.sql, subPath: init.sql, readOnly: true}
+            - {name: init, mountPath: /var/run/facts-db/init, readOnly: true}
+            - {name: credentials, mountPath: /var/run/facts-db/credentials, readOnly: true}
+            - {name: tls, mountPath: /var/run/facts-db/tls, readOnly: true}
+      volumes:
+        - name: run
+          emptyDir: {sizeLimit: 16Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+        - name: init
+          configMap: {name: {{ $v.name }}-init}
+        - name: credentials
+          secret: {secretName: {{ $v.name }}-credentials, defaultMode: 0440}
+        - name: tls
+          secret: {secretName: {{ $v.name }}-tls, defaultMode: 0440}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ $v.storageClass }}
+        resources:
+          requests: {storage: {{ $v.size }}}
+---
+# In-cluster only: no Gateway route, no LoadBalancer, no NodePort.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: {{ $v.name }}}
+  ports:
+    - {name: pg, port: {{ $v.port }}, targetPort: pg}
+---
+# Port 5432 only from each client's own pods in its own namespace and from this namespace's load Job; nothing from any other
+# namespace, the Gateway or outside the cluster. Out: DNS only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+{{- range $v.clients }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .name }}
+{{- end }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $v.name }}-load
+      ports:
+        - {protocol: TCP, port: {{ $v.port }}}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+{{- end }}

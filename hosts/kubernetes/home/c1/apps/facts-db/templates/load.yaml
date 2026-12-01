@@ -1,0 +1,165 @@
+{{- /*
+The load Job (spec 2026-12-c1-facts-graph-postgres-and-delivery, Stage 2 "Loading"), off by default: on each Argo CD sync, an
+init container clones the notebook with the read-only c1/hub-feed token, and the Job runs psql --single-transaction
+-v ON_ERROR_STOP=1 as facts_loader, over TLS (verify-full), on the plain-SQL export in the checkout. One transaction, so readers
+see the old graph or the new one. Only with confirmed and load.enabled, both real booleans.
+*/ -}}
+{{- $v := .Values }}
+{{- $ns := .Release.Namespace }}
+{{- $l := $v.load }}
+{{- if not (kindIs "bool" $l.enabled) }}
+{{- fail "load.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if $l.enabled }}
+{{- if not $v.confirmed }}
+{{- fail "load.enabled true needs confirmed true: there is no database to load until then" }}
+{{- end }}
+{{- if not (hasPrefix "https://" (toString $l.notebookRepo)) }}
+{{- fail "load.enabled true needs load.notebookRepo, the notebook's https clone URL" }}
+{{- end }}
+{{- if or (not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_./-]*$" (toString $l.file))) (contains ".." (toString $l.file)) }}
+{{- fail "load.enabled true needs load.file, a relative path inside the notebook checkout, with no .." }}
+{{- end }}
+---
+# Only property notebook-token, the token the agent box writes every 30 minutes (ci-runner.sh hub-feed).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.name }}-feed-token
+  namespace: {{ $ns }}
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $l.feedStore }}
+  target:
+    name: {{ $v.name }}-feed-token
+    creationPolicy: Owner
+  data:
+    - secretKey: notebook-token
+      remoteRef: {key: {{ $l.feedKey }}, property: notebook-token}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $v.name }}-load
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: {{ $v.name }}-load}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $v.name }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $v.uid }}
+        runAsGroup: {{ $v.uid }}
+        fsGroup: {{ $v.uid }}
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # The token goes to git in the environment, never in an argument or a log line. No token or no export file: the Job fails.
+        - name: clone
+          image: {{ $l.gitImage }}
+          command: [/bin/sh, -c]
+          args:
+            - |
+              set -eu
+              export HOME=/tmp GIT_TERMINAL_PROMPT=0
+              tok=$(cat /var/run/facts-db/feed-token/notebook-token)
+              export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$tok" | base64 | tr -d '\n')"
+              export GIT_CONFIG_VALUE_0
+              git clone --quiet --depth 1 --branch main "$REPO_URL" /notebook/repo
+              test -f "/notebook/repo/$LOAD_FILE"
+          env:
+            - {name: REPO_URL, value: {{ $l.notebookRepo | quote }}}
+            - {name: LOAD_FILE, value: {{ $l.file | quote }}}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: notebook, mountPath: /notebook}
+            - {name: feed-token, mountPath: /var/run/facts-db/feed-token, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      containers:
+        # Only facts_loader's password, read from its file into psql's environment.
+        - name: load
+          image: {{ $v.image }}
+          command: [/bin/sh, -c]
+          args:
+            - |
+              set -eu
+              PGPASSWORD=$(cat /var/run/facts-db/credentials/loader-password)
+              export PGPASSWORD
+              exec psql -X --single-transaction -v ON_ERROR_STOP=1 -d "$LOAD_DSN" -f "/notebook/repo/$LOAD_FILE"
+          env:
+            - {name: LOAD_DSN, value: {{ printf "host=%s.%s.svc port=%d dbname=%s user=facts_loader sslmode=verify-full sslrootcert=/var/run/facts-db/tls/ca.crt" $v.name $ns (int $v.port) $v.database | quote }}}
+            - {name: LOAD_FILE, value: {{ $l.file | quote }}}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: notebook, mountPath: /notebook, readOnly: true}
+            - {name: loader, mountPath: /var/run/facts-db/credentials, readOnly: true}
+            - {name: ca, mountPath: /var/run/facts-db/tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: notebook
+          emptyDir: {sizeLimit: {{ $l.notebookSize }}}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+        - name: feed-token
+          secret:
+            secretName: {{ $v.name }}-feed-token
+            items: [{key: notebook-token, path: notebook-token}]
+        - name: loader
+          secret:
+            secretName: {{ $v.name }}-credentials
+            defaultMode: 0440
+            items: [{key: loader-password, path: loader-password}]
+        - name: ca
+          secret:
+            secretName: {{ $v.name }}-tls
+            items: [{key: ca.crt, path: ca.crt}]
+---
+# Only the load Job's pods, and only with load.enabled: public HTTPS for the clone (no lab range) and this namespace's database
+# on 5432. The database pod's egress stays DNS only (templates/app.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}-load
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: {{ $v.name }}-load}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ $v.name }}}
+      ports:
+        - {protocol: TCP, port: {{ $v.port }}}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+      ports:
+        - {protocol: TCP, port: 443}
+{{- end }}

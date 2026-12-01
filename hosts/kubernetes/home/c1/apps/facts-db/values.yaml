@@ -1,0 +1,60 @@
+# The agents' fact graph in a PostgreSQL 16 database of its own on c1 (spec 2026-12-c1-facts-graph-postgres-and-delivery,
+# Track B Stage 2). Every value here is public. The root makes this app only with factsDbEnabled true.
+name: facts-db
+
+# false, as now: only the namespace and the ServiceAccount render, so nothing waits on an empty OpenBao key and Argo CD stays
+# Healthy. Set it true (a real boolean) only in the pull request that follows c1's worker disk grow (Phase 4B in the agents'
+# plan) and the owner's typed go for the key below (rule 1 of AGENTS.md); CI renders both cases (.github/hosts-check/run.sh,
+# tests/test_facts_db_charts.sh).
+confirmed: false
+
+# The digest hill90-app already runs on c1 (apps/hill90-app/values.yaml), under the PostgreSQL register row: no new image source.
+image: docker.io/library/postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
+# The image's own postgres user.
+uid: 999
+port: 5432
+database: facts
+# Byte-order text comparison, so the graph's times compare in time order, as in SQLite.
+initdbArgs: --locale=C --encoding=UTF8
+
+# One OpenBao key, three properties: the database owner's password, facts_loader's and facts_reader's. Store openbao reads key
+# c1/<name> (policy eso-c1). No password is in this repository; writing them is the owner's go.
+credentials:
+  store: openbao
+  key: c1/facts-db
+
+# The server's certificate, for its in-cluster name, from the lab's ClusterIssuer; clients check it with sslmode=verify-full.
+tls:
+  issuer: lab-ca
+
+# Who may reach port 5432: each client's own pods in its own namespace, and this namespace's load Job (label
+# app.kubernetes.io/name: <name>-load), nothing else. The two client charts add the matching egress rule with their own
+# factsDb.enabled.
+clients:
+  - {namespace: hub-mcp, name: hub-mcp}
+  - {namespace: central-hub-app, name: central-hub-app}
+
+# One local-path volume on c1's worker. Its size and the limits below are estimates (the spec's Footprint). The worker's node, read
+# again on 2026-12-01 at 21:56 UTC (kubectl describe, read-only): 12140168Ki allocatable memory with 7302Mi (61%) requested, and
+# 2485m of 3 CPUs requested, so these requests fit `[measured live]`.
+storageClass: local-path
+size: 1Gi
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {memory: 512Mi}
+
+# The load Job (the spec's "Loading"): on each Argo CD sync, a Job clones the notebook at notebookRepo with the one-hour read-only
+# token at c1/hub-feed (property notebook-token, the one hub-mcp and central-hub-app read) and runs
+# psql --single-transaction -v ON_ERROR_STOP=1 as facts_loader on `file`, the plain-SQL export (TRUNCATE then INSERT) the agents'
+# loader writes into the notebook, so readers see the old graph or the new one. enabled false, as now: no Job, no token, and the
+# namespace's egress stays DNS only. Set it true (a real boolean, with confirmed) only in a later pull request that also names
+# notebookRepo and file; only the Job's own pods then get egress to public HTTPS (the clone) and to this database on 5432.
+load:
+  enabled: false
+  notebookRepo: ""
+  file: ""
+  feedStore: openbao
+  feedKey: c1/hub-feed
+  # Clones the notebook: the same image and digest as hub-mcp's gitImage and central-hub-app's image, already on the nodes.
+  gitImage: docker.io/library/node:22.21.1-bookworm@sha256:b84d52cd45bfe261096ccbf886955d431b8b9ed01b72eaef588e8886bda09e78
+  notebookSize: 1Gi

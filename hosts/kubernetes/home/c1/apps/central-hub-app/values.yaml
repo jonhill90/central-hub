@@ -47,6 +47,10 @@ feed:
   # The work graph the notebook's agents write into the notebook (app spec 0012), read from the synced checkout at /work.
   workFile: 99-meta/tools/vocabulary/data/work-graph.json
   notebookSize: 1Gi
+  # Stage 1 of the fact graph spec (2026-12-c1-facts-graph-postgres-and-delivery): the graph's SQLite file, a path inside the
+  # checkout. "", as now: no HUB_FACTS_DB. Set, the app reads that file (read-only, app spec 0014) while the feed is on. Never
+  # with factsDb.enabled: the app answers 500 with both stores set (app spec 0015), so the chart refuses it.
+  factsFile: ""
 
 # The pickup loop (app spec 0013): wakes each project's worker through its routine API trigger. Off until enabled.
 # mode: dry-run logs what it would wake and calls nothing; on wakes. The wake token of each project comes from the secrets
@@ -72,6 +76,28 @@ vpsEgress:
   namespace: vps-egress
   name: vps-egress
   port: 1056
+
+# Stage 2 of the same spec: the read-only connection to the fact graph's PostgreSQL 16 database (apps/facts-db), read by the
+# app's own reader (app spec 0015). enabled false, as now: no HUB_FACTS_DSN, no new volume, no egress to 5432, no Certificate
+# or ExternalSecret. enabled true (a real boolean, with sign-in on): HUB_FACTS_DSN as a postgresql:// URI with no password,
+# options or statement_timeout in it (the app refuses all three), sslmode=verify-full against the lab CA's ca.crt (from a small
+# Certificate on the same ClusterIssuer), PGPASSFILE naming a password file with facts_reader's password only, and one egress
+# rule, TCP 5432 to the facts-db pods. confirmed true (only with enabled) adds the ExternalSecret that reads that password from
+# c1/facts-db; set it only after the owner's go for the key, so Argo CD stays Healthy until then. The app's PostgreSQL reader is
+# in its repository from commit 92eff4a5 on; the pull request that turns this on also moves source.commit to such a commit.
+factsDb:
+  enabled: false
+  confirmed: false
+  namespace: facts-db
+  name: facts-db
+  host: facts-db.facts-db.svc
+  port: 5432
+  database: facts
+  user: facts_reader
+  store: openbao
+  key: c1/facts-db
+  property: reader-password
+  issuer: lab-ca
 
 resources:
   build:

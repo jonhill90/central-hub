@@ -55,6 +55,30 @@ feed:
   notebookRepo: ""
   syncSeconds: 300
   notebookSize: 1Gi
+  # Stage 1 of the fact graph spec (2026-12-c1-facts-graph-postgres-and-delivery): the graph's SQLite file, a path inside the
+  # checkout. "", as now: no HUB_MCP_GRAPH_DB. Set, the server reads that file (read-only) while the feed is on. Never with
+  # factsDb.enabled: the server refuses both stores at once, so the chart does too.
+  graphFile: ""
+
+# Stage 2 of the same spec: the read-only connection to the fact graph's PostgreSQL 16 database (apps/facts-db). enabled false,
+# as now: no HUB_MCP_GRAPH_DSN, no new volume, no egress to 5432, no Certificate or ExternalSecret. enabled true (a real boolean,
+# with auth.confirmed): HUB_MCP_GRAPH_DSN as a libpq connection string with no password in it, sslmode=verify-full against the
+# lab CA's ca.crt (from a small Certificate on the same ClusterIssuer), PGPASSFILE naming a password file with facts_reader's
+# password only, and one egress rule, TCP 5432 to the facts-db pods. confirmed true (only with enabled) adds the ExternalSecret
+# that reads that password from c1/facts-db; set it only after the owner's go for the key, so Argo CD stays Healthy until then.
+factsDb:
+  enabled: false
+  confirmed: false
+  namespace: facts-db
+  name: facts-db
+  host: facts-db.facts-db.svc
+  port: 5432
+  database: facts
+  user: facts_reader
+  store: openbao
+  key: c1/facts-db
+  property: reader-password
+  issuer: lab-ca
 
 resources:
   install:
