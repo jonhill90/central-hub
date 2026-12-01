@@ -8,7 +8,7 @@ checks: "an independent check re-opened a sample of 22 of 57 source rows, 9 of 2
 
 # Evidence for D-0011: what goes first under hosts/
 
-This file summarises the research behind D-0011's folder order. It adds nothing that the research did not find. Each finding below traces to the batch's synthesis, its strand files or its independent check. D-0011's naming rules (a root folder is named for its job) rest on batch RB-0036, summarised in [0008-name-the-prd-specs-and-root-folders.md](0008-name-the-prd-specs-and-root-folders.md), finding 2.
+This file summarises the research behind D-0011's folder order. It adds nothing that the research did not find. Each finding below traces to the batch's synthesis, its strand files or its independent check. D-0011's naming rules (a root folder is named for its job) rest on batch RB-0036, summarised in [0007-use-a-one-page-prd-and-frozen-per-change-specs.md](0007-use-a-one-page-prd-and-frozen-per-change-specs.md), finding 12.
 
 ## Question
 

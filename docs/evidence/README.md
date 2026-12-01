@@ -14,16 +14,13 @@ An evidence file is frozen with its record and changes only by a correction unde
 | D-0005 | [0005-measure-central-hub-against-eight-pillars.md](0005-measure-central-hub-against-eight-pillars.md) |
 | D-0006 | [0006-allow-corrections-to-accepted-records.md](0006-allow-corrections-to-accepted-records.md) |
 | D-0007 | [0007-use-a-one-page-prd-and-frozen-per-change-specs.md](0007-use-a-one-page-prd-and-frozen-per-change-specs.md) |
-| D-0008 | [0008-name-the-prd-specs-and-root-folders.md](0008-name-the-prd-specs-and-root-folders.md) |
 | D-0011 | [0011-keep-machine-code-in-hosts.md](0011-keep-machine-code-in-hosts.md) |
 | D-0012 | [0012-sort-docs-by-kind-of-document.md](0012-sort-docs-by-kind-of-document.md) |
-| D-0014 | [0014-number-requirements-req-nnnn.md](0014-number-requirements-req-nnnn.md) |
 | D-0015 | [0015-number-research-batches-rb-nnnn.md](0015-number-research-batches-rb-nnnn.md) |
 | D-0016 | [0016-give-records-an-evidence-file-and-neutral-approval.md](0016-give-records-an-evidence-file-and-neutral-approval.md) |
 | D-0017 | [0017-replace-kube-proxy-and-announce-lb-addresses-with-cilium.md](0017-replace-kube-proxy-and-announce-lb-addresses-with-cilium.md) |
 | D-0018 | [0018-number-research-methods-rm-nnnn.md](0018-number-research-methods-rm-nnnn.md) |
 | D-0019 | [0019-check-docs-on-every-pr.md](0019-check-docs-on-every-pr.md) |
-| D-0020 | [0020-number-backlog-items-bl-nnnn.md](0020-number-backlog-items-bl-nnnn.md) |
 | D-0021 | [0021-use-gateway-api-on-cilium-as-the-way-in-for-web-traffic.md](0021-use-gateway-api-on-cilium-as-the-way-in-for-web-traffic.md) |
 | D-0022 | [0022-reach-clusters-by-ssh-now-and-keep-admin-kubeconfigs-for-break-glass.md](0022-reach-clusters-by-ssh-now-and-keep-admin-kubeconfigs-for-break-glass.md) |
 | D-0023 | [0023-use-argo-cd-as-the-gitops-engine.md](0023-use-argo-cd-as-the-gitops-engine.md) |

@@ -1,9 +1,9 @@
 ---
 record: D-0007
-batch: RB-0057
-researched: 2026-10-18 to 2026-10-19
-method: four source strands (standards, papers, labs and frameworks, practitioner canon) and a second round that read the items the first round missed; a known-item recall check; a devil's advocate pass; an independent claim check; a fit check against the project's accepted rules
-checks: recall of 194 of 220 known items (88.2%), after a first round that found 76 of 223 and failed; an independent check of 150 claims, with 140 supported, 7 partly supported, 0 not supported and 3 unreachable; the check's 27 fixes applied
+batch: RB-0057, with the repository layout batch RB-0036 behind the names
+researched: 2026-10-17 to 2026-10-19
+method: four source strands (standards, papers, labs and frameworks, practitioner canon) and a second round that read the items the first round missed; a known-item recall check; a devil's advocate pass; an independent claim check; a fit check against the project's accepted rules; for RB-0036, a review of the owner's earlier layout research, a scoping review of repository standards and template tools (22 source families), repository mining of 28 repositories' move history, a devil's advocate pass and a live placement test with fresh agents
+checks: recall of 194 of 220 known items (88.2%), after a first round that found 76 of 223 and failed; an independent check of 150 claims, with 140 supported, 7 partly supported, 0 not supported and 3 unreachable; the check's 27 fixes applied; for RB-0036, an independent agent re-checked about 22% of the claims in each strand plus named must-check claims, 94 of 104 passed, 9 were partly right and 1 failed, and every move count it re-ran on fresh clones matched
 ---
 
 # Evidence for D-0007: a one-page PRD and frozen per-change specs
@@ -27,11 +27,20 @@ What document set should Central Hub use in version 1 for "what to build and why
 9. **Status words in the sources.** PEP 1 uses Draft, Active, Accepted, Provisional, Deferred, Rejected, Withdrawn, Final and Superseded [3]. KEPs use provisional, implementable, implemented, deferred, rejected, withdrawn and replaced [4]. The batch left the choice of words open.
 10. **Checks need code.** central-hub had no code files when the batch ran (measured), so nothing could run executable acceptance checks in version 1.
 
+Findings 11 to 16 come from the repository layout batch RB-0036 (2026-10-17), which asked what common layout the owner's repositories should start from, and from the names question kept in RB-0057's folder.
+
+11. **Standards agree only on hygiene files.** Across 22 source families, only LICENSE (5), README (4) and `.github/workflows/` (4) are named by 4 or more. `docs/` reaches 4 only by counting places where it is an allowed location, and no code folder reaches 4 [17, 18, 19, 20].
+12. **Roots named for a tool that was swapped churned most.** onedr0p/home-ops made 1,812 cross-root file moves and onedr0p/cluster-template renamed its template folder 5 times [21, 22]. A stable `kubernetes/` root stopped churning once settled: its cross-root moves fell from 986 in 2023 to 1 in 2026 [21]. (Measured.)
+13. **Empty folders made in advance did not absorb growth.** Day-one placeholder folders in the owner's own repositories were renamed, split or deleted; growth was absorbed by stable names for what each part does (measured).
+14. **One placement rule gave one answer.** In a live test with fresh agents, the rule "by artifact and who runs it" placed all 6 cases the same way, and all 6 runs put the VPS rebuild script in `hosts/` (measured; small sample, not blind-graded).
+15. **The names themselves were not found in a source.** `private-network/`, `hosts/`, `kubernetes/`, `dns/`, `backup/`, `docs/PRD.md` and `docs/specs/` were the drafting agent's proposals built from findings 11 to 14, not names a source chose.
+16. **Counter-evidence on where the PRD sits.** One of the owner's earlier repositories and two of the owner's templates kept the PRD and spec at the root, treating them as inputs to the work rather than documentation of it.
+
 ## How the decision used it
 
 (Written from the record, not from the batch.)
 
-D-0007 chooses a frozen spec per change plus a one-page PRD (option 2) because of findings 1, 2 and 8. Its rule against copying code follows finding 5, and its two-layer limit follows finding 6. It keeps the PRD on the owner's answer to the 2026-10-19 decision card rather than as something the evidence requires (findings 3 and 4), and it defers executable checks because of finding 10. Its status field follows finding 7, and the choice of status words (finding 9) was left to D-0010.
+D-0007 chooses a frozen spec per change plus a one-page PRD (option 2) because of findings 1, 2 and 8. Its rule against copying code follows finding 5, and its two-layer limit follows finding 6. It keeps the PRD on the owner's answer to the 2026-10-19 decision card rather than as something the evidence requires (findings 3 and 4), and it defers executable checks because of finding 10. Its status field follows finding 7, and its five status words (rule 11) reuse the decision record words rather than PEP or KEP words (finding 9). It keeps the root short and puts the PRD under `docs/`, weighing finding 11 against finding 16; names root folders for their job because of finding 12; creates a folder with its first real file because of finding 13; and says openly that the names were proposals, not findings (finding 15).
 
 ## Limits
 
@@ -39,6 +48,7 @@ D-0007 chooses a frozen spec per change plus a one-page PRD (option 2) because o
 - Six joint ISO/IEC/IEEE standards, among them 29148 and 15289, were read only as free previews; BABOK and the INCOSE guide came through secondary sources.
 - Most of the evidence is practice advice. The measured studies are small, use one model, or are run by the author of the tool they test.
 - 16 low- or medium-priority known items were not read.
+- RB-0036 could not use the GitHub API, so external pull request and issue pages were read by a fetching tool; its move counts are exact-match file moves only, so they undercount moves that also edited the file.
 
 ## References
 
@@ -61,10 +71,17 @@ Relied on (the decision depends on these):
 15. Nielsen Norman Group, "Progressive disclosure". <https://www.nngroup.com/articles/progressive-disclosure/>
 16. GitLab handbook, "Product development flow". <https://handbook.gitlab.com/handbook/product-development/how-we-work/product-development-flow/>
 
+17. GitHub Docs, "Creating a default community health file". <https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/creating-a-default-community-health-file>
+18. GitHub Docs, "About READMEs". <https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-readmes>
+19. OpenSSF Scorecard, checks. <https://github.com/ossf/scorecard/blob/main/docs/checks.md>
+20. golang-standards, project layout. <https://github.com/golang-standards/project-layout>
+21. onedr0p/home-ops, history to commit 3e7c113b53ea. <https://github.com/onedr0p/home-ops>
+22. onedr0p/cluster-template, history to commit 2afa02558c9f. <https://github.com/onedr0p/cluster-template>
+
 Background (read, not relied on): the batch listed 294 sources already held in the owner's corpus, and its strands read many more; they are listed in the private working files.
 
-All fetched 2026-10-18 or 2026-10-19.
+All fetched 2026-10-17, 2026-10-18 or 2026-10-19.
 
 ## Working files
 
-The four strands, the second round, the recall check, the devil's advocate, the claim check, the fit check and the ledger are kept in the owner's private research archive as batch RB-0057. They are not needed to read this file.
+The four strands, the second round, the recall check, the devil's advocate, the claim check, the fit check and the ledger are kept in the owner's private research archive as batch RB-0057, and the layout research as batch RB-0036. They are not needed to read this file.
