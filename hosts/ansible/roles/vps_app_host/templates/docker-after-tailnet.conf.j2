@@ -1,0 +1,9 @@
+# Managed by role vps_app_host (docs/specs/2026-12-vps-docker-compose-caddy.md): Docker starts after the tailnet's
+# address exists, so the ports published on it can bind at boot. Not tested on the VPS.
+[Unit]
+After=tailscaled.service
+Wants=tailscaled.service
+
+[Service]
+ExecStartPre=/bin/sh -c 'until tailscale ip -4 >/dev/null 2>&1; do sleep 2; done'
+TimeoutStartSec=300

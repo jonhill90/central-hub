@@ -3,7 +3,10 @@
   ansible.builtin.systemd_service:
     name: valkey
     state: restarted
-  when: vps_app_host_valkey_secret.stat.exists | default(false)
+  # Under Docker the host's service stays stopped: the `valkey` container holds the port.
+  when:
+    - vps_app_host_valkey_secret.stat.exists | default(false)
+    - vps_app_host_runtime == 'podman'
 
 - name: Reload sshd
   ansible.builtin.systemd_service:

@@ -45,3 +45,28 @@ vps_app_host_units_dir: "{{ playbook_dir }}/../../vps-apps"
 # (D-0066). A user not named here runs one unit named after it.
 vps_app_host_units:
   paperclip: [paperclip-db, paperclip]
+
+# The apps' runtime (docs/specs/2026-12-vps-docker-compose-caddy.md, D-0046 option 5): `podman` runs the Quadlet units
+# above; `docker` runs the Docker Compose project in hosts/vps-apps/compose.yaml behind Caddy. Podman until the
+# owner's typed go for the cutover (A1), so merging the Docker code changes nothing on the VPS. The first apply with
+# `docker` is the cutover, and the first with `podman` after it the rollback; vps-backup runs both.
+vps_app_host_runtime: podman
+vps_app_host_backup_path: /usr/local/sbin/vps-backup
+vps_app_host_guard_path: /usr/local/sbin/vps-apps-docker-user
+# Docker's package repository for RHEL, which AlmaLinux 10 uses, and its signing key.
+vps_app_host_docker_repo: https://download.docker.com/linux/rhel/$releasever/$basearch/stable
+vps_app_host_docker_gpg_key: https://download.docker.com/linux/rhel/gpg
+# Pinned (STD-0003), as the spec's Components section names them, checked 2026-12-01.
+vps_app_host_docker_packages:
+  - docker-ce-29.10.0-1.el10
+  - docker-ce-cli-29.10.0-1.el10
+  - containerd.io-2.3.6-1.el10
+  - docker-compose-plugin-5.7.1-1.el10
+vps_app_host_compose_dir: /opt/vps-apps
+# Caddy's own system user, which owns its certificates and ACME account; and the owner's private, root-only file
+# with CF_DNS_API_TOKEN and VPS_DOMAIN. Caddy stays off until that file exists.
+vps_app_host_caddy_user: caddy
+vps_app_host_caddy_dir: /var/lib/vps-apps/caddy
+vps_app_host_caddy_env: /etc/vps-apps/caddy.env
+# Let's Encrypt's production directory on the VPS; the rehearsal VM sets the staging one (the spec, step 4).
+vps_app_host_acme_ca: https://acme-v02.api.letsencrypt.org/directory

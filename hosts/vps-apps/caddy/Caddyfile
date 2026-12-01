@@ -1,0 +1,36 @@
+# Caddy's whole configuration (D-0046, docs/specs/2026-12-vps-docker-compose-caddy.md). Config only: VPS_DOMAIN and
+# CF_DNS_API_TOKEN come from the private, root-only /etc/vps-apps/caddy.env, so neither is in git.
+{
+	# No admin API: a restart applies a change.
+	admin off
+	# Let's Encrypt's staging directory unless the role names another (production on the VPS only).
+	acme_ca {$ACME_CA_SERVER:https://acme-staging-v02.api.letsencrypt.org/directory}
+	# 8443 in the container; Compose publishes it on the tailnet address's 443. No port 80: DNS-01 needs none.
+	https_port 8443
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+	log {
+		output stdout
+		format json
+	}
+}
+
+import apps.caddy
+
+# The health answer for `vps-apply status`, on loopback inside the container only and never published.
+http://127.0.0.1:8082 {
+	bind 127.0.0.1
+	respond "ok" 200
+}
+
+# One wildcard certificate, so the public certificate logs name the domain, never an app.
+*.{$VPS_DOMAIN} {
+	tls {
+		# The token is read at run time, so it never enters the loaded configuration.
+		dns cloudflare {env.CF_DNS_API_TOKEN}
+		resolvers 1.1.1.1 9.9.9.9
+	}
+	import tailnet_apps
+}

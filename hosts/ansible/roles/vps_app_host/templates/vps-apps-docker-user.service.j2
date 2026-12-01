@@ -1,0 +1,14 @@
+# The DOCKER-USER guard of the VPS apps (docs/specs/2026-12-vps-docker-compose-caddy.md). Managed by role
+# vps_app_host. PartOf: a restart of Docker runs it again.
+[Unit]
+Description=DOCKER-USER guard of the VPS apps
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={{ vps_app_host_guard_path }} {{ vps_app_host_tailnet_interface }}
+
+[Install]
+WantedBy=docker.service

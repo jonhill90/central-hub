@@ -1,0 +1,221 @@
+# The VPS apps (D-0046, docs/specs/2026-12-vps-docker-compose-caddy.md): seven containers in one Docker Compose
+# project. Config only: no secret, host name, domain or address. Role vps_app_host copies this file to
+# /opt/vps-apps/compose.yaml and writes /opt/vps-apps/.env with this host's own values (each app user's uid, gid and
+# home folder, the tailnet IPv4 address). Every image is pinned by digest and pulled, except Caddy's, the one image
+# built on the VPS (from caddy/Dockerfile, both stages pinned by digest).
+#
+# Each app's container runs as its own Linux user's uid and gid (D-0046 rule 2), with its data in a folder that user
+# owns, and reads the same secrets file `vps-apply secrets` writes. Three ports are published off loopback, each on
+# the tailnet IPv4 address only: Caddy's 443, and OmniRoute's 20128 and OpenClaw's 18789 for D-0046 rule 16's grant
+# from c1. The other host ports are loopback only, for vps-apply's proofs and the owner's SSH tunnel.
+name: vps-apps
+
+x-app: &app
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+
+networks:
+  # The only network with a way out: Caddy (ACME and Cloudflare's API) and OmniRoute (the model providers).
+  # No traffic between containers on it.
+  egress:
+    driver_opts:
+      com.docker.network.bridge.name: vps-egress
+      com.docker.network.bridge.enable_icc: "false"
+  # Carries the published ports only: Docker publishes no port of a container that is on internal networks alone.
+  # No traffic between containers on it, and the DOCKER-USER guard drops everything a container on it sends.
+  loop:
+    driver_opts:
+      com.docker.network.bridge.name: vps-loop
+      com.docker.network.bridge.enable_icc: "false"
+  # Internal networks have no way out. Each joins exactly the two containers that talk.
+  valkey: {internal: true}          # valkey, omniroute
+  paperclip-db: {internal: true}    # paperclip-db, paperclip
+  llm-openclaw: {internal: true}    # omniroute, openclaw
+  llm-hermes: {internal: true}      # omniroute, hermes
+  llm-paperclip: {internal: true}   # omniroute, paperclip
+  edge-omniroute: {internal: true}  # caddy, omniroute
+  edge-openclaw: {internal: true}   # caddy, openclaw
+  edge-paperclip: {internal: true}  # caddy, paperclip
+
+services:
+  valkey:
+    <<: *app
+    # Valkey 9.1.4 (2026-11-18), a security release (CVE-2026-130822), so under STD-0003 rule 2 before its two weeks.
+    image: docker.io/valkey/valkey:9.1.4@sha256:3ab0eca823ebbf0fe352476ebac330ac9e5f14b592b9a954eab296d341e81b0e
+    container_name: valkey
+    user: "${VALKEY_UID:?}:${VALKEY_GID:?}"
+    command: ["valkey-server", "/etc/valkey/valkey.conf"]
+    # D-0046 rule 1: 0.5 GiB.
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 256
+    networks: [valkey, loop]
+    ports: ["127.0.0.1:6379:6379"]
+    volumes:
+      - ./valkey.conf:/etc/valkey/valkey.conf:ro
+      # The password file `vps-apply secrets` writes (root:valkey, 0640); valkey.conf includes it.
+      - /etc/valkey/vps-secret.conf:/etc/valkey/vps-secret.conf:ro
+      # The host package's data folder, owned by its valkey user. Its dump.rdb is restored from the final backup,
+      # sha256-checked, before this container starts (vps-backup restore), as in the rollback the other way.
+      - /var/lib/valkey:/data
+    healthcheck:
+      # A PING with no password is answered NOAUTH: the server is up and refuses unauthenticated clients.
+      test: ["CMD-SHELL", "valkey-cli ping 2>&1 | grep -q NOAUTH"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  omniroute:
+    <<: *app
+    # Version 3.8.53, pushed 2026-11-06 (D-0046).
+    image: docker.io/diegosouzapw/omniroute@sha256:b52a17661a1aff42ffb78f349f423e986dfc55b57274f28559f8387622ef8ee4
+    container_name: omniroute
+    user: "${OMNIROUTE_UID:?}:${OMNIROUTE_GID:?}"
+    # D-0046 rule 1: 2.5 GiB.
+    mem_limit: 2560m
+    memswap_limit: 2560m
+    pids_limit: 512
+    networks: [egress, valkey, llm-openclaw, llm-hermes, llm-paperclip, edge-omniroute]
+    # Loopback for vps-apply's proof, and the tailnet address for D-0046 rule 16's grant from c1.
+    ports: ["127.0.0.1:20128:20128", "${TAILNET_IPV4:?}:20128:20128"]
+    volumes: ["${OMNIROUTE_HOME:?}/data:/app/data"]
+    env_file: ["${OMNIROUTE_HOME:?}/.config/vps-apps/secrets.env"]
+    environment:
+      REQUIRE_API_KEY: "true"
+    depends_on:
+      valkey: {condition: service_healthy}
+
+  openclaw:
+    <<: *app
+    # Version 2026.11.3, built 2026-11-10 (D-0046).
+    image: ghcr.io/openclaw/openclaw@sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b
+    container_name: openclaw
+    user: "${OPENCLAW_UID:?}:${OPENCLAW_GID:?}"
+    command: ["node", "openclaw.mjs", "gateway", "--port", "18789", "--bind", "lan"]
+    # D-0046 rule 1: 3 GiB.
+    mem_limit: 3g
+    memswap_limit: 3g
+    pids_limit: 1024
+    # No egress: it reaches OmniRoute on llm-openclaw, and Caddy reaches it on edge-openclaw (D-0046 rule 9: tools off).
+    networks: [llm-openclaw, edge-openclaw, loop]
+    # Loopback for vps-apply's proof, and the tailnet address for D-0046 rule 16's grant from c1.
+    ports: ["127.0.0.1:18789:18789", "${TAILNET_IPV4:?}:18789:18789"]
+    volumes: ["${OPENCLAW_HOME:?}/data:/home/node/.openclaw"]
+    env_file: ["${OPENCLAW_HOME:?}/.config/vps-apps/secrets.env"]
+    # The image's home belongs to its own uid 1000, so the cache goes on a tmpfs this uid owns.
+    tmpfs: ["/home/node/.cache:uid=${OPENCLAW_UID:?},gid=${OPENCLAW_GID:?},mode=0700"]
+    environment:
+      HOME: /home/node
+      OPENCLAW_NO_AUTO_UPDATE: "1"
+      DO_NOT_TRACK: "1"
+
+  hermes:
+    <<: *app
+    # Version v0.23.1, built 2026-11-10 (D-0046). Browser tools stay off (rule 1).
+    image: docker.io/nousresearch/hermes-agent@sha256:276d44685c65c0cb2a25f190b63c65c8906f9dc76486fb1c05ae71b5826bda08
+    container_name: hermes
+    # The image's s6-overlay init refuses `user:`. It starts as root, remaps its hermes user to HERMES_UID and
+    # HERMES_GID, and runs the gateway as that user, so it keeps only the capabilities that step needs.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    command: ["gateway", "run", "--replace"]
+    # D-0046 rule 1: 4 GiB.
+    mem_limit: 4g
+    memswap_limit: 4g
+    pids_limit: 1024
+    # No port and no way out: it reaches OmniRoute on llm-hermes only.
+    networks: [llm-hermes]
+    volumes: ["${HERMES_HOME:?}/data:/opt/data"]
+    env_file: ["${HERMES_HOME:?}/.config/vps-apps/secrets.env"]
+    environment:
+      HERMES_UID: "${HERMES_UID:?}"
+      HERMES_GID: "${HERMES_GID:?}"
+
+  paperclip-db:
+    <<: *app
+    # PostgreSQL 16.10 on Debian bookworm: the digest D-0046 rule 18 names.
+    image: docker.io/library/postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
+    container_name: paperclip-db
+    user: "${PAPERCLIP_UID:?}:${PAPERCLIP_GID:?}"
+    # D-0046 rule 17: 0.5 GiB.
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 256
+    networks: [paperclip-db, loop]
+    ports: ["127.0.0.1:5432:5432"]
+    # A folder the paperclip user owns, so the image's entrypoint runs initdb as that user with no chown.
+    volumes: ["${PAPERCLIP_HOME:?}/db:/var/lib/postgresql/data"]
+    env_file: ["${PAPERCLIP_HOME:?}/.config/vps-apps/secrets.env"]
+    environment:
+      POSTGRES_USER: paperclip
+      POSTGRES_DB: paperclip
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "paperclip", "-d", "paperclip"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  paperclip:
+    <<: *app
+    # Release 2026.1106.0, built 2026-11-06T23:09:51Z (D-0046 rule 18).
+    image: ghcr.io/paperclipai/paperclip@sha256:d6584f05cf57a4b26c117eb083725f18c1fe69ddafa7d16c9f8cce83f6fa17da
+    container_name: paperclip
+    user: "${PAPERCLIP_UID:?}:${PAPERCLIP_GID:?}"
+    # D-0046 rule 17: 1.5 GiB.
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    pids_limit: 512
+    # Its database and OmniRoute only: Valkey's 6379 and OpenClaw's 18789 stay out of reach (D-0046 rule 15). No
+    # network routes it to the internet, a worker or the lab: its workers fetch work from it (D-0046 rule 14).
+    networks: [paperclip-db, llm-paperclip, edge-paperclip, loop]
+    # Loopback only until D-0046 rule 16's follow-up change publishes 3100.
+    ports: ["127.0.0.1:3100:3100"]
+    volumes: ["${PAPERCLIP_HOME:?}/data:/paperclip"]
+    env_file: ["${PAPERCLIP_HOME:?}/.config/vps-apps/secrets.env"]
+    environment:
+      PORT: "3100"
+      HOST: 0.0.0.0
+      HOME: /paperclip
+      PAPERCLIP_HOME: /paperclip
+      # D-0046 rule 20: authenticated mode only, never local_trusted.
+      PAPERCLIP_DEPLOYMENT_MODE: authenticated
+      PAPERCLIP_DEPLOYMENT_EXPOSURE: private
+      PAPERCLIP_PUBLIC_URL: http://127.0.0.1:3100
+      PAPERCLIP_SENTRY_RUN_FAILURES: "off"
+    depends_on:
+      paperclip-db: {condition: service_healthy}
+
+  caddy:
+    <<: *app
+    # Built here from caddy/Dockerfile: Caddy 2.11.9 plus caddy-dns/cloudflare v0.2.4, both stages pinned by digest.
+    # Built when this tag is missing, so a new pin (a new tag) builds again; the role prunes the build cache after.
+    build: {context: ./caddy}
+    image: vps-apps/caddy:2.11.9-cloudflare-0.2.4
+    container_name: caddy
+    # Started only once the private values exist (/etc/vps-apps/caddy.env): the role names this profile then.
+    profiles: [edge]
+    user: "${CADDY_UID:?}:${CADDY_GID:?}"
+    read_only: true
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 256
+    networks: [egress, edge-omniroute, edge-openclaw, edge-paperclip]
+    # 443 on the tailnet address only, never 0.0.0.0, to 8443 inside (no capability).
+    ports: ["${TAILNET_IPV4:?}:443:8443"]
+    volumes:
+      # Certificates and the ACME account, owned by the caddy user.
+      - /var/lib/vps-apps/caddy:/data
+    tmpfs: ["/config:uid=${CADDY_UID:?},gid=${CADDY_GID:?},mode=0700"]
+    # CF_DNS_API_TOKEN (a token for the one zone, DNS edit) and VPS_DOMAIN: private, root-only, never in git.
+    # Optional here so the project loads before the owner places it; the profile keeps Caddy off until then.
+    env_file: [{path: /etc/vps-apps/caddy.env, required: false}]
+    environment:
+      ACME_CA_SERVER: "${ACME_CA_SERVER:-https://acme-staging-v02.api.letsencrypt.org/directory}"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8082/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
