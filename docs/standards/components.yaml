@@ -89,6 +89,17 @@ components:
     sources: []
     not-detected: a Debian package installed by role proxmox_nginx (now proxmox_proxy, which moves 443 and 80 to Apache httpd) from Debian's own repository; the row goes when the package is purged
     checked: 2026-11-14
+  - name: Traefik Proxy
+    kind: software
+    used-for: the VPS apps host's HTTPS entry on its tailnet address only, with a 100.64.0.0/10 allow list and a Cloudflare DNS-01 wildcard certificate (D-0046, docs/specs/2026-12-vps-docker-compose-traefik.md)
+    licence: MIT
+    licence-source: https://raw.githubusercontent.com/traefik/traefik/master/LICENSE.md
+    paid-edition: Traefik Labs keeps JWT, OpenID Connect and LDAP sign-in, distributed Let's Encrypt, a web application firewall and FIPS builds in Traefik Hub, its paid edition, and says to upgrade to it for them; none of these is used here
+    paid-edition-source: https://doc.traefik.io/traefik/features/
+    verdict: fail
+    exit-path: Caddy (Apache-2.0, no paywalled features on its sponsor page), with its Cloudflare DNS-01 module; the routes are one file, hosts/vps-apps/traefik/dynamic.yml
+    sources: [image:docker.io/library/traefik]
+    checked: 2026-12-01
   - name: Apache httpd
     kind: software
     used-for: reverse proxy for the Proxmox web UI on 443, in place of nginx
@@ -653,17 +664,38 @@ components:
     sources: []
     not-detected: installed from AlmaLinux 10 appstream by role vps_app_host; the scanner reads no package names
     checked: 2026-11-14
+  - name: Docker Engine
+    kind: software
+    used-for: the container engine of the VPS apps host's Compose project (packages docker-ce and docker-ce-cli, built from Moby), in place of Podman once the cutover runs (D-0046, docs/specs/2026-12-vps-docker-compose-traefik.md)
+    licence: Apache-2.0
+    licence-source: https://raw.githubusercontent.com/moby/moby/master/LICENSE
+    paid-edition: none found for the engine; Docker's paid subscriptions cover Docker Desktop and Docker Hub, and Mirantis Container Runtime is another company's tested, supported build of the same code
+    paid-edition-source: https://docs.docker.com/engine/
+    verdict: pass
+    sources: []
+    not-detected: installed by package name from Docker's package repository (url:download.docker.com/, under the containerd row) by role vps_app_host; the scanner reads no package names
+    checked: 2026-12-01
+  - name: Docker Compose
+    kind: software
+    used-for: runs the VPS apps host's seven containers as one project from hosts/vps-apps/compose.yaml (package docker-compose-plugin)
+    licence: Apache-2.0
+    licence-source: https://raw.githubusercontent.com/docker/compose/main/LICENSE
+    paid-edition: none found; the repository is Apache-2.0 and Docker's paid subscriptions cover Docker Desktop and Docker Hub
+    paid-edition-source: https://docs.docker.com/engine/
+    verdict: pass
+    sources: []
+    not-detected: installed by package name from Docker's package repository by role vps_app_host; the scanner reads no package names
+    checked: 2026-12-01
   - name: Valkey
     kind: software
-    used-for: OmniRoute's Redis-protocol store on the VPS apps host, on loopback only (D-0046); chosen over Redis, whose company holds features back in a paid edition
+    used-for: OmniRoute's Redis-protocol store on the VPS apps host, on loopback only (D-0046), from AlmaLinux 10 appstream and, once the cutover runs, the valkey/valkey image; chosen over Redis, whose company holds features back in a paid edition
     licence: BSD-3-Clause
     licence-source: https://valkey.io/
     paid-edition: none found; the project page says it is backed by the Linux Foundation and names only third-party hosted services and support, not a paid edition
     paid-edition-source: https://valkey.io/
     verdict: pass
-    sources: []
-    not-detected: installed from AlmaLinux 10 appstream by role vps_app_host; the scanner reads no package names
-    checked: 2026-11-14
+    sources: [image:docker.io/valkey/valkey]
+    checked: 2026-12-01
   - name: OmniRoute
     kind: software
     used-for: the model router on the VPS apps host, one Quadlet unit under user omniroute, loopback only (D-0046)

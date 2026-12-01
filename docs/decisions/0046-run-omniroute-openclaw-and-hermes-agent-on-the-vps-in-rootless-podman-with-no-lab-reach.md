@@ -1,6 +1,6 @@
 ---
 id: D-0046
-title: Run OmniRoute, OpenClaw, Hermes Agent and Paperclip on the VPS in rootless Podman with no lab reach and one narrow path in from c1, narrow the VPS's SSH logins before any key lands, and keep their config in hosts/ until the agents can make repos
+title: Run OmniRoute, OpenClaw, Hermes Agent and Paperclip on the VPS in Docker Compose behind a tailnet-only Traefik with no lab reach and one narrow path in from c1, narrow the VPS's SSH logins before any key lands, and keep their config in hosts/ until the agents can make repos
 status: accepted
 date: 2026-11-30
 decision-makers: [owner]
@@ -17,10 +17,10 @@ accepted-evidence:
   approval-names: "typed acceptance naming D-0046 and D-0066 on 2026-11-30; the record is D-0046 as it stands on main at fadb808 (last changed in #522, 7a49d47, and unchanged since), apart from these acceptance fields. The message names no PR or head, so the commit is main's head when it was typed"
   check: "verified directly by the Antigravity orchestrator in conversation://69fc0603-373b-4067-a717-b3fedf1da53d at 2026-11-30T15:11:00Z; this change touches only this record's status, date and accepted-evidence and its index row (D-0001)"
   merged: "PR #1044 merged at 2026-11-30T15:17Z as 3987501; the record has since been edited in place under D-0006, each change with its line in CORRECTIONS.md"
-revisit-when: an app needs more memory than its cap or the VPS has; an app needs to reach the lab or a model on the home GPU, or a path toward c1; the owner wants a chat channel for an app; the agents get a GitHub account that can create repositories; OpenBao's production store or the owner's sign-in to it changes; Paperclip stops publishing release images on GHCR, a newer release at least two weeks old replaces 2026.1106.0, or it adds telemetry or a paid edition; central-hub-app's API changes the control-plane adapter; c1's worker gets enough root disk for Paperclip's image and the owner wants it moved back; the lab gets a second always-on host outside Proxmox that agents can rebuild from, or the agents get a hardware or out-of-band reach to the Proxmox host; tailscale is replaced (D-0043); or the VPS is replaced
+revisit-when: an app needs more memory than its cap or the VPS has; an app needs to reach the lab or a model on the home GPU, or a path toward c1; the owner wants a chat channel for an app; the agents get a GitHub account that can create repositories; OpenBao's production store or the owner's sign-in to it changes; Paperclip stops publishing release images on GHCR, a newer release at least two weeks old replaces 2026.1106.0, or it adds telemetry or a paid edition; central-hub-app's API changes the control-plane adapter; c1's worker gets enough root disk for Paperclip's image and the owner wants it moved back; the lab gets a second always-on host outside Proxmox that agents can rebuild from, or the agents get a hardware or out-of-band reach to the Proxmox host; tailscale is replaced (D-0043); the owner rules on Traefik's pending STD-0006 exception; or the VPS is replaced
 ---
 
-# Run OmniRoute, OpenClaw, Hermes Agent and Paperclip on the VPS in rootless Podman with no lab reach and one narrow path in from c1, narrow the VPS's SSH logins before any key lands, and keep their config in hosts/ until the agents can make repos
+# Run OmniRoute, OpenClaw, Hermes Agent and Paperclip on the VPS in Docker Compose behind a tailnet-only Traefik with no lab reach and one narrow path in from c1, narrow the VPS's SSH logins before any key lands, and keep their config in hosts/ until the agents can make repos
 
 ## Context and Problem Statement
 
@@ -58,6 +58,7 @@ Paperclip joins them. On 2026-11-30 at 18:20:31 UTC the owner chose Paperclip on
 2. **A VM in the home lab.**
 3. **The VPS with a rootful container engine**, all apps under one user.
 4. **Don't host them**: use hosted equivalents.
+5. **The VPS with Docker Engine and Docker Compose, each container as its own app user's uid, behind Traefik on the tailnet address only**, as the owner's other VPS stack runs.
 
 For Paperclip: on c1, behind Argo CD, the Cilium Gateway and Keycloak sign-in, next to central-hub-app and hill90-app (P1); on the VPS in rootless Podman, loopback only, under the rules here (P2); or single-node Kubernetes on the VPS (`k3s` or `kubeadm`) with Argo CD, in place of Podman (P3).
 
@@ -65,13 +66,15 @@ For Paperclip: on c1, behind Argo CD, the Cilium Gateway and Keycloak sign-in, n
 
 Chosen: **option 1**, and for Paperclip **P2**, the owner's choice of 2026-11-30 at 18:20:31 UTC, after P1's deploy ran out of disk on c1's worker: the VPS has the disk, and Paperclip gets the same isolation as the other apps. Every rule below is an agent pick unless it cites the owner.
 
+On 2026-11-30 the owner chose option O2 = A (conversation://69fc0603-373b-4067-a717-b3fedf1da53d): option 5 replaces option 1's rootless Podman, with a dev-VM rehearsal and a backup of PostgreSQL and Valkey first. Its design, footprint and cutover are [the spec](../specs/2026-12-vps-docker-compose-traefik.md). Until the cutover runs on the VPS, the VPS keeps running the Podman units of option 1, and `vps_app_host_runtime` stays `podman`.
+
 Diagram: not applicable. The apps add no route to the lab; the only network paths are the tailnet SSH logins in rule 4 and rule 16's one arrow, c1's egress proxy to `tag:vps` on the granted ports, and none back.
 
 ### Rules
 
 1. **What runs.** OmniRoute, OpenClaw and Hermes Agent, all MIT with no paid edition in use, and Valkey (BSD-3-Clause) as OmniRoute's Redis-protocol store. Not Redis: Redis Ltd holds features back in a paid edition (STD-0006 rule 2). Light use only, with memory caps: OpenClaw 3 GiB, Hermes Agent 4 GiB with browser tools off, OmniRoute 2.5 GiB, Valkey 0.5 GiB, about 10.5 of 15 GiB with the system. With Paperclip's caps (rule 17) about 12.5 of 15 GiB. No local model on the VPS. No Nous Portal subscription.
-2. **How it runs.** Each app runs under its own Linux user, in that user's rootless Podman from AlmaLinux's own packages. Each runs as a Quadlet unit of its user (`hosts/vps-apps/<app>/<app>.container`), so each gets its memory cap from rule 1. OpenClaw's gateway runs in its image's own container, not as a plain Node process: a plain process has no cap unless a separate user-level cgroup setup is built, and the image is what OpenClaw publishes. Its tool sandboxes stay off until the sandbox proof in rule 9 shows how they run; they must not get the user's Podman socket inside the gateway's container without that proof, and `sandbox.backend: "podman"` as first planned would put Podman inside Podman.
-3. **No new listener on the public address.** Every app binds to 127.0.0.1. The owner reaches a dashboard by an SSH tunnel over the tailnet, which `autogroup:admin` may already open. Tailscale Serve is not used: it needs the tailnet's HTTPS certificates turned on, which they are not, and turning them on publishes the machine names to a public ledger. The VPS gets no grant into the lab, and a policy test, added at S1, proves `tag:vps` reaches no lab address. The one exception is rule 16's path from c1 toward the VPS.
+2. **How it runs.** One Docker Compose project, `vps-apps`, from `hosts/vps-apps/compose.yaml`, on Docker Engine and Docker Compose from Docker's package repository (option 5, the owner's O2 = A). Each app keeps its own Linux user, and its container runs as that user's uid and gid with its data in a folder the user owns; Hermes Agent's image starts as root with five capabilities and drops to its user's uid itself. Every container has its memory cap from rule 1, `no-new-privileges`, all other capabilities dropped and a PID limit, and none mounts the Docker socket. OpenClaw's gateway runs in its image's own container; its tool sandboxes stay off until the sandbox proof in rule 9. Before the cutover, each app runs as a rootless Podman Quadlet unit of its user (`hosts/vps-apps/<app>/<app>.container`), as it did under option 1.
+3. **No new listener on the public address.** Every app's host port binds to 127.0.0.1. Under option 5, Traefik binds 443 on the VPS's tailnet address only, lets in `100.64.0.0/10` only, and serves one wildcard certificate from Cloudflare's DNS-01 challenge, so certificate logs name the domain and never an app or machine; the domain and the Cloudflare token stay on the VPS, never in git. A `DOCKER-USER` chain drops every new connection from the public interface to a container. Before the cutover to option 5, the owner reaches a dashboard by an SSH tunnel over the tailnet, which `autogroup:admin` may already open; after it, OmniRoute and OpenClaw also answer through Traefik on the tailnet, and Paperclip stays on the tunnel until its `PAPERCLIP_PUBLIC_URL` names its HTTPS address. Tailscale Serve is not used: it needs the tailnet's HTTPS certificates turned on, which they are not, and turning them on publishes the machine names to a public ledger. The VPS gets no grant into the lab, and a policy test, added at S1, proves `tag:vps` reaches no lab address. The one exception is rule 16's path from c1 toward the VPS.
 4. **SSH logins are narrowed before any key, token or secret lands.** In this order, each a pipeline job:
    - **S1**, tailnet apply 1: remove `tag:github-actions`'s grant and SSH rule (nothing in this repository uses them; other repositories and the tailnet's devices were not checked); let `tag:agent-box` reach `tag:vps` on tcp:22 as `root` and `deploy`; narrow `tag:agent` to `deploy` only; and add the policy test of rule 3, which denies `tag:vps` the Proxmox host and an address in every lab VLAN, so the tailnet refuses any later policy that gives the VPS lab reach. This reverses the policy's line "tag:agent-box gets no destination of its own" and changes its deny test for `tag:vps:22`.
    - **S2**, a new box wrapper, `vps-host`, that runs the reviewed host role on the VPS over Tailscale SSH. It is a box limit, and so is its timer if it gets one.
@@ -156,6 +159,9 @@ The lab's only tailnet route is the connector CT 900, a container on the Proxmox
 - Bad: the memory caps of the VPS's apps come to about 12.5 of 15 GiB with the system, so the next app on the VPS needs a measurement or a cap taken from another.
 - Bad: no general Paperclip telemetry switch was found, so rule 20 relies on watching connections.
 - Neutral: Paperclip ships through `vps-apply host`, from reviewed `main`, not through Argo CD.
+- Good: under option 5 the owner reaches OmniRoute and OpenClaw in a browser on the tailnet over HTTPS, with no SSH tunnel.
+- Bad: under option 5 the Docker daemon runs as root. A container break-out lands as the app's own uid, except in Hermes Agent's init and Traefik, which keep root inside their containers with a few capabilities.
+- Bad: Traefik fails STD-0006 rule 2 (Traefik Labs keeps features in its paid Traefik Hub), so it is a `pending` exception until the owner's call; none of those features is used.
 - Neutral: not yet run on the VPS: the first start of both Paperclip units, the entrypoints under rootless Podman's default user mapping with named volumes, and `pasta`'s two `-T` forwards.
 
 ### Confirmation
@@ -172,12 +178,14 @@ The lab's only tailnet route is the connector CT 900, a container on the Proxmox
 - A request to Paperclip's API with no session is refused, which shows authenticated mode is on.
 - The tailnet policy's `tests` pass on every apply: they deny `tag:agent` port 6443 on `tag:vps`, deny `tag:vps` the Proxmox host and every lab VLAN, and accept the proxy's tag only on the granted ports.
 - With Paperclip stopped, `delegate.sh` and `acpx` still start and finish a task.
+- Under option 5: `vps-apply status` shows every container running and passes the Hermes Agent proof (its gateway state is `running` with a fresh heartbeat) and the Traefik proof (its ping check and a TLS answer on the tailnet address); the `DOCKER-USER` chain ends in its drop; and a probe of the app ports from the public interface is refused.
 
 ### Exit path
 
 - OmniRoute → any OpenAI-style gateway, or the apps call the provider directly.
 - OpenClaw ↔ Hermes Agent: each can stand in for the other.
-- Podman → any OCI runtime; the images are standard OCI images.
+- Docker Engine ↔ Podman: the images are standard OCI images, and `vps_app_host_runtime` switches between the two with the same data folders.
+- Traefik → Caddy (Apache-2.0); the routes are one file.
 - Valkey → OmniRoute's in-memory fallback.
 - The hosted model provider → another provider behind OmniRoute, or a local model on the home GPU after a design of its own.
 - The VPS → a home VM; the host role is not tied to the provider.
@@ -198,6 +206,7 @@ The lab's only tailnet route is the connector CT 900, a container on the Proxmox
 
 - Good: one daemon, familiar tooling.
 - Bad: a container break-out is root on the host, and one user would hold every app's keys.
+- Option 5 keeps the rootful engine but runs each container as its own app user's uid with its own secrets file, which answers the second point and most of the first.
 
 ### Option 4: don't host them
 
@@ -221,4 +230,5 @@ The lab's only tailnet route is the connector CT 900, a container on the Proxmox
 - Evidence: research batch RB-0230 (2026-11-14), which read each project's licence file, README and official docs and measured package listings and network state on the VPS, with RB-0234 (2026-11-18) for the proposed rebuild login.
 - Paperclip sources, read 2026-11-30: <https://github.com/paperclipai/paperclip> (`Dockerfile`, `doc/DOCKER.md`, `docker/docker-compose.yml`, `docker/docker-compose.quickstart.yml`, `.env.example`), <https://github.com/paperclipai/paperclip/releases>, <https://github.com/paperclipai/paperclip/pkgs/container/paperclip>; the release tag `2026.1106.0`, its digest and its labels were read from GHCR, and the memory run was made, later the same day. PostgreSQL's SSLRequest, which the database proof sends: <https://www.postgresql.org/docs/16/protocol-message-formats.html>.
 - The VPS host runbook: [set-up-the-vps-app-host.md](../runbooks/set-up-the-vps-app-host.md).
+- Option 5: [the spec](../specs/2026-12-vps-docker-compose-traefik.md), with its footprint and component checks; Docker's packet filtering page, <https://docs.docker.com/engine/network/packet-filtering-firewalls/>; Traefik's feature comparison, <https://doc.traefik.io/traefik/features/>, read 2026-12-01.
 - Related: D-0021 (the Gateway), D-0023 (Argo CD), D-0027 (only c1 reads this repo), D-0038 (the secrets store), D-0043 (tailscale is a swappable stopgap), STD-0003 (versions at least two weeks old), STD-0006 (free and open-source components), REQ-0002 in `docs/PRD.md` (every decision names its exit path).
