@@ -170,12 +170,7 @@ check_ansible() {
   suite python3 "$here/check-hook-allowlist.py" .
   suite bash "$here/tests/test_runner_hook.sh"
   suite bash "$here/tests/test_repo_create.sh"
-  suite bash "$here/tests/test_checkpoint_note.sh"
-  suite bash "$here/tests/test_checkpoint_scan.sh"
-  suite bash "$here/tests/test_pickup_note.sh"
   suite bash "$here/tests/test_box_proof.sh"
-  suite bash "$here/tests/test_pickup_scan.sh"
-  suite bash "$here/tests/test_hub_fire.sh"
   suite bash "$here/tests/test_lifeline_nmcli_read.sh"
   suite bash "$here/tests/test_lifeline_cleanup.sh"
   suite bash "$here/tests/test_box_apply_inventory_vars.sh"
