@@ -85,3 +85,4 @@ The agent that writes the code does not edit the acceptance criteria in the same
 | [Run the Central Hub web app on c1, built at pod start from a pinned commit](2026-11-central-hub-app-on-c1.md) | done | 2026-11-20 |
 | [Keep the lab's private inventory on the agent box, with one fixed wrapper to read and edit it](2026-11-private-values-on-the-box.md) | done | 2026-11-21 |
 | [Move the VPS apps from rootless Podman to Docker Engine and Docker Compose behind a tailnet-only Caddy, with a verified backup first](2026-12-vps-docker-compose-caddy.md) | proposed | 2026-12-01 |
+| [Let hub-mcp read the bi-temporal fact graph through two read-only tools, graph_query and graph_stats](2026-12-hub-mcp-bitemporal-graph-read.md) | proposed | 2026-12-01 |
