@@ -98,7 +98,7 @@ flowchart LR
 | Ports | Tailnet address: Caddy 443, OmniRoute 20128, OpenClaw 18789. Loopback: Valkey 6379, `paperclip-db` 5432, Paperclip 3100, and 20128 and 18789 for the proofs. |
 | The guard | `vps-apps-docker-user.service` fills Docker's `DOCKER-USER` chain so no published port takes a new connection from the public interface; every apply checks the chain ends in its drop. |
 | App secrets | The same mode 600 files `vps-apply secrets` writes, read by each container as its `env_file`. Valkey's password stays in `/etc/valkey/vps-secret.conf`, mounted read-only. |
-| Cutover and rollback | `vps-backup switch`, after an owner-run backup from the last six hours: writers stop, a final backup is taken, and Valkey's RDB (sha256), PostgreSQL (row counts) and Paperclip's data are restored before any writer starts, in both directions. |
+| Cutover and rollback | `vps-backup switch`. The cutover refuses unless an owner-run backup from the last six hours passed. In both directions the writers stop, a final backup is taken, and Valkey's RDB (sha256), PostgreSQL (row counts) and Paperclip's data are restored from it before any writer starts. |
 
 Steps: [Set up the VPS app host](../runbooks/set-up-the-vps-app-host.md#the-docker-runtime-coded-not-run).
 
