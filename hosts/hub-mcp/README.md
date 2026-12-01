@@ -1,6 +1,6 @@
 # hub-mcp
 
-A read-only MCP server for agents: it searches and reads the agent notebook, reads c1, and reads pull requests, issues and commits on GitHub. It changes nothing. MIT licence (`pyproject.toml`).
+A read-only MCP server for agents: it searches and reads the agent notebook, reads c1, reads pull requests, issues and commits on GitHub, and reads the agents' bi-temporal fact graph. It changes nothing. MIT licence (`pyproject.toml`).
 
 It speaks stdio by default, for a local agent, or streamable HTTP with `--transport streamable-http`. Over HTTP it refuses to start without a Keycloak issuer and audience, and every request but `/healthz` needs a bearer token from that issuer with the audience and one allowed group. The one exception is `--allow-insecure-local`, which works only on a loopback address.
 
@@ -11,6 +11,7 @@ It speaks stdio by default, for a local agent, or streamable HTTP with `--transp
 | `notebook_search`, `notebook_read` | The notebook's clean folders only (research, handbook, areas, atomic notes, repository link notes). Never tasks, worklogs, incidents, meta or archive. |
 | `c1_read` | c1, through one of three modes in `HUB_MCP_C1_MODE`. `incluster`: the pod's ServiceAccount, `get` only, on the kinds in `c1.py` `INCLUSTER_RESOURCES`, as summaries. `jumpbox`: the agent box's read-only wrapper over SSH. `disabled`: nothing. Never Secrets. |
 | `github_read` | The repositories in `HUB_MCP_GITHUB_REPOS`, through the `gh` CLI or GitHub's REST API. Redirects are not followed. |
+| `graph_query`, `graph_stats` | The SQLite fact graph in `HUB_MCP_GRAPH_DB`, opened read-only (`mode=ro`, `PRAGMA query_only = ON`) on each call. `graph_query` filters by subject, predicate, world time `valid_at`, system time `recorded_at` (now when neither time is given) and `min_trust`, `limit` 1 to 200, and returns each fact with its evidence row; a fact whose evidence row is missing is never returned. `graph_stats` counts entities, evidence, facts and facts per trust grade. Both answer `available: false` when no graph is set. Contract: [the spec](../../docs/specs/2026-12-hub-mcp-bitemporal-graph-read.md). |
 
 ## Settings
 
@@ -19,6 +20,7 @@ Nothing private has a default here (CLAUDE.md rule 4). Each value comes from the
 | Variable | What it is | Default |
 |---|---|---|
 | `HUB_MCP_NOTEBOOK_DIR` | The notebook checkout | none: the notebook tools refuse |
+| `HUB_MCP_GRAPH_DB` | The fact graph's SQLite file | none: the graph tools answer `available: false` |
 | `HUB_MCP_C1_MODE` | `incluster`, `jumpbox` or `disabled` | `jumpbox` |
 | `HUB_MCP_JUMPBOX_HOST`, `HUB_MCP_SSH_KEY`, `HUB_MCP_KNOWN_HOSTS` | The jumpbox, its key and its known hosts file, for mode `jumpbox` | none: `c1_read` refuses |
 | `HUB_MCP_GITHUB_REPOS` | Repositories `github_read` may read, comma-separated `owner/name` | `jonhill90/central-hub,jonhill90/central-hub-app` |
