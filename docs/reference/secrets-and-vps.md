@@ -33,12 +33,12 @@ Setup and day-to-day use: [Set up the secrets store](../runbooks/set-up-the-secr
 
 ## The VPS apps
 
-A rented server outside the home runs OmniRoute, OpenClaw, Hermes Agent and Paperclip in rootless Podman, with no reach into the lab (D-0046). That is the live layout on 2026-12-01. A second runtime, Docker Engine and Docker Compose behind a tailnet-only Caddy, is code on `main` behind the role variable `vps_app_host_runtime` (`podman` by default) and has not run on any host: it waits for the dev-VM rehearsal (D-0046 rule 12) and the owner's go for the cutover (see [The Docker runtime](#the-docker-runtime-coded-not-live)). How the VPS sits on the tailnet is on [DNS and Tailscale](dns-and-tailscale.md#the-vps-on-the-tailnet-one-way-only).
+A rented server outside the home runs OmniRoute, OpenClaw, Hermes Agent and Paperclip in rootless Podman, with no reach into the lab (D-0046). That is the live layout on 2026-12-01. A second runtime, Docker Engine and Docker Compose behind a tailnet-only Caddy, is code on `main` behind the role variable `vps_app_host_runtime` (`podman` by default) and has not run on the VPS or a rehearsal VM: it waits for the dev-VM rehearsal (D-0046 rule 12) and the owner's go for the cutover (see [The Docker runtime](#the-docker-runtime-coded-not-live)). How the VPS sits on the tailnet is on [DNS and Tailscale](dns-and-tailscale.md#the-vps-on-the-tailnet-one-way-only).
 
 | Item | How it is set | Source |
 |---|---|---|
 | One user per app | Each app runs under its own Linux user, in that user's rootless Podman, as a Quadlet unit under `hosts/vps-apps/<app>/`. Under Docker each container runs as that user's uid and gid, on a data folder the user owns. | D-0046 rule 2 |
-| Loopback only | Every app binds to the host's 127.0.0.1. Nothing new listens on the public address, and every apply checks it. The owner reaches a dashboard by an SSH tunnel over the tailnet. Under Docker, Caddy's 443, OmniRoute's 20128 and OpenClaw's 18789 also bind the tailnet address, never the public one. | D-0046 rule 3, the spec |
+| Loopback only | Every app binds to the host's 127.0.0.1. Nothing new listens on the public address, and every apply checks it. The owner reaches a dashboard by an SSH tunnel over the tailnet. Under Docker, OmniRoute's 20128 and OpenClaw's 18789 also bind the tailnet address, and Caddy's 443 binds that address only; none binds the public one. | D-0046 rule 3, the spec |
 | Memory caps | Each app has a memory cap, and the caps together stay inside the VPS's memory with room for the system. | D-0046 rules 1 and 17 |
 | Models | OmniRoute fronts the model providers for all the apps; no local model runs on the VPS. | D-0046 rules 1 and 6 |
 | Secrets | Made on the VPS by its own `vps-apply` wrapper, each in a mode 600 file of its app user, after SSH logins are narrowed and never before. A provider key comes from OpenBao through a job on the agent box, because the VPS can't reach OpenBao. | D-0046 rule 4 |
@@ -94,9 +94,9 @@ flowchart LR
 | Item | How it is set |
 |---|---|
 | Caddy's private values | `CF_DNS_API_TOKEN` (one zone, DNS edit) and `VPS_DOMAIN` in `/etc/vps-apps/caddy.env` on the VPS (root, mode 600), placed by the owner and later by OpenBao (`kv/vps/*`). Caddy reads the token at run time only, its admin API is off, and it stays off until that file exists. |
-| Certificate | One wildcard certificate for `*.<domain>` by Cloudflare's DNS-01 challenge, so the public certificate logs name no app (D-0045). |
+| Certificate | One wildcard certificate for `*.<domain>` by Cloudflare's DNS-01 challenge, so the public certificate logs name no app (D-0045, the spec). |
 | Ports | Tailnet address: Caddy 443, OmniRoute 20128, OpenClaw 18789. Loopback: Valkey 6379, `paperclip-db` 5432, Paperclip 3100, and 20128 and 18789 for the proofs. |
-| The guard | `vps-apps-docker-user.service` fills Docker's `DOCKER-USER` chain so no published port takes a new connection from the public interface; every apply checks the chain ends in its drop. |
+| The guard | `vps-apps-docker-user.service` fills Docker's `DOCKER-USER` chain so no published port takes a new connection from the public interface; every Docker apply checks the chain ends in its drop. |
 | App secrets | The same mode 600 files `vps-apply secrets` writes, read by each container as its `env_file`. Valkey's password stays in `/etc/valkey/vps-secret.conf`, mounted read-only. |
 | Cutover and rollback | `vps-backup switch`. The cutover refuses unless an owner-run backup from the last six hours passed. In both directions the writers stop, a final backup is taken, and Valkey's RDB (sha256), PostgreSQL (row counts) and Paperclip's data are restored from it before any writer starts. |
 

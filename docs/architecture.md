@@ -26,7 +26,7 @@ Status: the live system as of 2026-12-01. It describes the code in `hosts/`: a h
  ┌──────────── VPS (rented, outside the home, no lab reach) ────────────┐
  │  rootless Podman, one Linux user per app, loopback only:             │
  │  valkey · omniroute · openclaw · hermes · paperclip-db · paperclip   │
- │  (coded, not live: Docker Compose + Caddy, tailnet address only)     │
+ │  (coded, not live: Docker Compose behind a tailnet-only Caddy)       │
  └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -47,7 +47,7 @@ Status: the live system as of 2026-12-01. It describes the code in `hosts/`: a h
 | Secrets | OpenBao in c1, with a SOPS copy of every secret; External Secrets makes the Kubernetes Secrets (D-0038) | `hosts/kubernetes/home/c1/apps/openbao/`, `hosts/kubernetes/home/c1/apps/external-secrets/` | another secrets store behind External Secrets |
 | Monitoring and logs | Prometheus, Grafana, Loki and Alloy in c1 (D-0024) | `hosts/kubernetes/home/c1/apps/kube-prometheus-stack/`, `hosts/kubernetes/home/c1/apps/loki/`, `hosts/kubernetes/home/c1/apps/alloy/` | another metrics and log stack |
 | Cloudflare token for cert-manager's DNS-01 challenge | OpenTofu, cloudflare/cloudflare, from one hand-made bootstrap token | `hosts/terraform/home/certificates/` | another DNS host's credential; the issuer's solver changes, not the certificate |
-| VPS apps | Quadlet units in rootless Podman, one Linux user per app (D-0046); a Docker Compose project behind Caddy is coded behind `vps_app_host_runtime`, `podman` by default, and not yet run ([spec](specs/2026-12-vps-docker-compose-caddy.md)) | `hosts/vps-apps/`, `hosts/ansible/roles/vps_app_host/` | another host that runs the same containers; Apache httpd with lego in place of Caddy |
+| VPS apps | Quadlet units in rootless Podman, one Linux user per app (D-0046); a Docker Compose project behind Caddy is coded behind `vps_app_host_runtime`, `podman` by default, and not yet run on the VPS ([spec](specs/2026-12-vps-docker-compose-caddy.md)) | `hosts/vps-apps/`, `hosts/ansible/roles/vps_app_host/` | another host that runs the same containers; Apache httpd with lego in place of Caddy |
 | c1 to VPS path | the `vps-egress` pod on c1, the only device with a path to the VPS (D-0046) | `hosts/kubernetes/home/c1/apps/vps-egress/` | another egress proxy with its own tailnet identity |
 
 ## What reads what
