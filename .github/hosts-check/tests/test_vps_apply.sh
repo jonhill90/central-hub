@@ -10,13 +10,21 @@
 # DATABASE_URL kept (PostgreSQL stores its first password) while its two signing secrets are made again; a running
 # Paperclip restarted and waited for, a failed restart or health recorded as FAIL with exit 1; its database proof passes
 # only on a PostgreSQL reply and its own only on health 200 naming authenticated mode.
-# Usage: .github/hosts-check/tests/test_vps_apply.sh   (needs python3)
+# Docker mode (docs/specs/2026-12-vps-docker-compose-caddy.md), once the runtime file says `docker`: state read from the
+# containers, the container-name addresses written, a running container whose secrets changed made again by Compose and
+# no Podman unit touched; Hermes Agent's proof (its gateway state, written since its container started) and Caddy's
+# (healthy, TLS of at least 1.2 on the tailnet address, neither address nor domain printed); status runs both.
+# The cutover and the rollback (`vps-backup switch`, which `vps-apply host` runs through the role), against the stand-in
+# host in vps_backup_stub.py: no change at all without a recent owner backup; the writers stop before the final backup;
+# Valkey's RDB from that backup is restored, sha256-checked, before Valkey or any writer starts, in both directions, and
+# then PostgreSQL and Paperclip's data; a tampered RDB stops the rollback with no Valkey and no writer started.
+# Usage: .github/hosts-check/tests/test_vps_apply.sh   (needs python3, openssl, tar)
 set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 python3 -I - hosts/ansible/roles/vps_app_host/files/vps-apply.py "$t" <<'P'
-import contextlib, http.server, importlib.machinery, importlib.util, io, json, os, re, socket, socketserver, stat, subprocess, sys, threading, types
+import contextlib, http.server, importlib.machinery, importlib.util, io, json, os, re, socket, socketserver, ssl, stat, subprocess, sys, threading, types
 from pathlib import Path
 
 src, t = sys.argv[1], Path(sys.argv[2])
@@ -364,9 +372,258 @@ if all(f"vps-apply: {a}: " in lines for a in m.APPS) and "vps-apply: omniroute: 
         lines.index("vps-apply: paperclip-db: ") < lines.index("vps-apply: paperclip: ") and no_values(lines, pw, env):
     ok("status names each app's secrets and service state and runs OmniRoute's, OpenClaw's and Paperclip's proofs when they run")
 else: bad(f"status: {lines!r}")
+
+# Docker mode (docs/specs/2026-12-vps-docker-compose-caddy.md): the same host once vps-backup's cutover wrote `docker`
+# into the runtime file. A stand-in `docker inspect` answers each container's state, start time and health.
+(t / "runtime").write_text("docker\n")
+running = {c: "true" for c in m.CONTAINERS}
+health = {"caddy": "healthy"}
+started = "2026-12-01T08:00:00.123456789Z"
+def drun(argv, **kw):
+    calls.append(argv)
+    if argv[:2] == ["docker", "inspect"]:
+        value = {"{{.State.Running}}": running.get(argv[-1]), "{{.State.Health.Status}}": health.get(argv[-1]),
+                 "{{.State.StartedAt}}": started if argv[-1] in running else None}.get(argv[3])
+        return subprocess.CompletedProcess(argv, 0 if value is not None else 1, f"{value or ''}\n", "")
+    return subprocess.CompletedProcess(argv, 0, "", "")
+m.subprocess.run = drun
+recreate = lambda app: [*m.COMPOSE, "up", "-d", "--no-deps", "--force-recreate", app]
+
+calls.clear()
+running["hermes"] = "false"
+st = {a: m.app_state(a) for a in ("omniroute", "hermes", "no-such-container")}
+running["hermes"] = "true"
+if st == {"omniroute": "active", "hermes": "inactive", "no-such-container": "unknown"} and \
+        calls and all(c[:2] == ["docker", "inspect"] for c in calls):
+    ok("under Docker an app's state is its container's (`docker inspect`), not a user unit's")
+else: bad(f"docker app_state: {st} {calls}")
+
+app_conf["hermes"].unlink()
+calls.clear()
+out, pw, env = secrets(False)
+a, pc = apps(), m.read_env(pc_file)
+recreated = [c[-1] for c in calls if c[:len(m.COMPOSE)] == m.COMPOSE and "--force-recreate" in c]
+if env["REDIS_URL"] == f"redis://:{pw}@valkey:6379" and pc["DATABASE_URL"].endswith(f"@paperclip-db:{m.PAPERCLIP_DB_PORT}/paperclip") and \
+        a["openclaw"]["OPENAI_BASE_URL"] == a["hermes"]["OPENAI_BASE_URL"] == "http://omniroute:20128/v1" and \
+        "base_url: http://omniroute:20128/v1" in app_conf["hermes"].read_text() and "127.0.0.1" not in app_conf["hermes"].read_text() and \
+        no_values(out, pw, env):
+    ok("under Docker secrets writes the container-name addresses: valkey, paperclip-db and omniroute, in a new config too")
+else: bad(f"docker addresses: {out!r}")
+if sorted(recreated) == ["hermes", "omniroute", "openclaw", "paperclip"] and recreate("omniroute") in calls and \
+        not any(c[:1] == ["runuser"] or "systemctl" in c for c in calls):
+    ok("each running container whose secrets changed is made again by Compose, and no Podman unit or host Valkey is touched")
+else: bad(f"docker recreate: {recreated} {calls}")
+calls.clear()
+out, pw, env = secrets(False)
+if not any("--force-recreate" in c for c in calls) and "made none" in out:
+    ok("a second run under Docker changes nothing and recreates no container")
+else: bad(f"docker second run: {calls} {out!r}")
+
+state_file = homes["hermes"] / m.HERMES_STATE
+for doc, want, label in (({"gateway_state": "running", "updated_at": "2026-12-01T08:00:05+00:00", "pid": "not-printed"}, "pass", "a running gateway whose state was written since its container started"),
+                         ({"gateway_state": "running", "updated_at": "2026-12-01T07:59:59Z"}, "FAIL", "a state written before its container started"),
+                         ({"gateway_state": "stopped", "updated_at": "2026-12-01T08:00:05Z"}, "FAIL", "a gateway that is not running")):
+    state_file.write_text(json.dumps(doc))
+    r = m.hermes_proof()
+    if r.startswith(want) and "not-printed" not in r: ok(f"hermes proof: {want} on {label}")
+    else: bad(f"hermes proof on {label}: {r}")
+state_file.unlink()
+r = m.hermes_proof()
+if r.startswith("FAIL"): ok("hermes proof fails when its state file is missing")
+else: bad(f"hermes proof with no file: {r}")
+
+key, crt = t / "caddy.key", t / "caddy.crt"
+subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=*.example.test",
+                "-keyout", str(key), "-out", str(crt)], check=True, capture_output=True)
+sctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+sctx.load_cert_chain(crt, key)
+tls_srv = socket.create_server(("127.0.0.1", 0))
+def tls_serve():
+    while True:
+        try:
+            conn, _ = tls_srv.accept()
+            with sctx.wrap_socket(conn, server_side=True):
+                pass
+        except (OSError, ssl.SSLError):
+            if tls_srv.fileno() < 0:
+                return
+threading.Thread(target=tls_serve, daemon=True).start()
+tls_port = tls_srv.getsockname()[1]
+m.COMPOSE_ENV, m.CADDY_ENV = t / "vps-apps.env", t / "caddy.env"
+m.COMPOSE_ENV.write_text("TAILNET_IPV4=127.0.0.1\nVALKEY_UID=1\n")
+m.CADDY_ENV.write_text("CF_DNS_API_TOKEN=cf-token-not-printed\nVPS_DOMAIN=example.test\n")
+contexts = []
+def spy_context():
+    contexts.append(ssl.create_default_context())
+    return contexts[-1]
+m.ssl = types.SimpleNamespace(create_default_context=spy_context, TLSVersion=ssl.TLSVersion, CERT_NONE=ssl.CERT_NONE)
+r = m.caddy_proof(port=tls_port)
+if r == "pass (healthy, TLS on the tailnet address)" and not any(x in r for x in ("127.0.0.1", "example.test", "cf-token")):
+    ok("caddy proof passes on a healthy container serving TLS on the tailnet address, printing neither address nor domain")
+else: bad(f"caddy proof: {r}")
+if contexts and contexts[-1].minimum_version >= ssl.TLSVersion.TLSv1_2:
+    ok("caddy proof's TLS context refuses any version before TLS 1.2")
+else: bad(f"caddy proof TLS floor: {[c.minimum_version for c in contexts]}")
+health["caddy"] = "unhealthy"
+r = m.caddy_proof(port=tls_port)
+if r.startswith("FAIL (health unhealthy"): ok("caddy proof fails when Caddy's own health check is not healthy")
+else: bad(f"caddy proof unhealthy: {r}")
+health["caddy"] = "healthy"
+r = m.caddy_proof(port=int(dead.rsplit(":", 1)[1]))
+if r.startswith("FAIL (health healthy, TLS: "): ok("caddy proof fails when nothing serves TLS on the tailnet address")
+else: bad(f"caddy proof no TLS: {r}")
+m.CADDY_ENV.write_text("CF_DNS_API_TOKEN=cf-token-not-printed\n")
+r = m.caddy_proof(port=tls_port)
+if r == "FAIL (no tailnet address or domain on this host)": ok("caddy proof fails with no domain on the host")
+else: bad(f"caddy proof no domain: {r}")
+m.CADDY_ENV.write_text("CF_DNS_API_TOKEN=cf-token-not-printed\nVPS_DOMAIN=example.test\n")
+
+state_file.write_text(json.dumps({"gateway_state": "running", "updated_at": "2026-12-01T08:00:05Z"}))
+real_caddy_proof = m.caddy_proof
+m.caddy_proof = lambda: real_caddy_proof(port=tls_port)
+codes.update({"/v1/models": 401, "/healthz": 200})
+def docker_status():
+    calls.clear()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        m.status()
+    return out.getvalue()
+lines = docker_status()
+if "vps-apply: runtime: docker" in lines and "vps-apply: valkey: active" in lines and \
+        all(f"vps-apply: {c}: active" in lines for c in m.CONTAINERS[1:]) and \
+        all(f"vps-apply: {c} proof: pass" in lines for c in ("omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "caddy")) and \
+        not any(c[:1] == ["runuser"] or "systemctl" in c for c in calls) and "cf-token" not in lines and "example.test" not in lines:
+    ok("status under Docker reads every container's state and runs every proof, Hermes Agent's and Caddy's too")
+else: bad(f"docker status: {lines!r}")
+m.CADDY_ENV.unlink()
+lines = docker_status()
+if "vps-apply: caddy: off (no /etc/vps-apps/caddy.env yet)" in lines and "caddy proof" not in lines:
+    ok("until the owner's private file exists, status shows Caddy off and runs no Caddy proof")
+else: bad(f"docker status without caddy.env: {lines!r}")
+tls_srv.close()
 srv.shutdown()
 srv.server_close()
 pg.shutdown()
 pg.server_close()
 sys.exit(fail)
 P
+r1=$?
+
+python3 -I - hosts/ansible/roles/vps_app_host/files/vps-backup.py "$t/switch" "$PWD/.github/hosts-check/tests" <<'P'
+import contextlib, io, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[3])
+import vps_backup_stub
+
+Path(sys.argv[2]).mkdir()
+m, host, valkey = vps_backup_stub.load(sys.argv[1], sys.argv[2])
+fail = 0
+def check(cond, msg, detail=""):
+    global fail
+    print(f"ok   {msg}" if cond else f"FAIL {msg}: {detail}")
+    fail |= not cond
+
+# Podman runs: each app's secrets file with loopback addresses, its Quadlet files, Paperclip's data volume.
+for app, text in {"omniroute": "REDIS_URL=redis://:pw@127.0.0.1:6379\n", "openclaw": "OPENAI_BASE_URL=http://127.0.0.1:20128/v1\n",
+                  "hermes": "OPENAI_BASE_URL=http://127.0.0.1:20128/v1\n",
+                  "paperclip": "DATABASE_URL=postgres://paperclip:pw@127.0.0.1:5432/paperclip\n"}.items():
+    (host.home(app) / ".config/vps-apps/secrets.env").write_text(text)
+    units = host.home(app) / ".config/containers/systemd"
+    units.mkdir(parents=True)
+    for unit in (["paperclip-db", "paperclip"] if app == "paperclip" else [app]):
+        (units / f"{unit}.container").write_text("[Container]\n")
+host.volume("paperclip-data").mkdir(parents=True)
+(host.volume("paperclip-data") / "uploads.bin").write_bytes(b"paperclip files")
+host.status = [f"{n} proof: pass" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip")]
+writers = ("paperclip", "openclaw", "hermes", "omniroute")
+
+# Each restore and the final backup leave a mark in the event log; after the final backup the host's dump.rdb is
+# made stale, so only a restore from that backup can bring its RDB back.
+finals, tamper = [], {"on": False}
+for name in ("restore_valkey", "restore_pg", "restore_paperclip_data"):
+    def wrap(fn, name=name):
+        def inner(*a, **kw):
+            host.mark(name)
+            return fn(*a, **kw)
+        return inner
+    setattr(m, name, wrap(getattr(m, name)))
+real_backup = m.backup
+def backup(trigger):
+    host.mark(f"backup {trigger}")
+    folder = real_backup(trigger)
+    if trigger == "final":
+        finals.append(folder)
+        (m.VALKEY_DATA / "dump.rdb").write_bytes(b"stale rdb")
+        if tamper["on"]:
+            (folder / "valkey.rdb").write_bytes(b"tampered")
+    return folder
+m.backup = backup
+
+def switch(fn):
+    host.events.clear()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        try:
+            fn()
+            r = None
+        except m.Fail as e:
+            r = e
+    return r, host.events[:], out.getvalue()
+def at(ev, pred):
+    return next((i for i, e in enumerate(ev) if pred(e)), len(ev) + 1000)
+def first(ev, text):
+    return at(ev, lambda e: text in e)
+def secrets_text():
+    return "".join((host.home(a) / ".config/vps-apps/secrets.env").read_text() for a in writers)
+
+r, ev, out = switch(m.to_docker)
+check(isinstance(r, m.Fail) and "no owner-run backup" in str(r) and not ev,
+      "with no recent owner backup the cutover refuses before it stops or changes anything", (r, ev))
+
+with contextlib.redirect_stdout(io.StringIO()):
+    real_backup("owner")
+r, ev, out = switch(m.to_docker)
+b = first(ev, "backup final")
+rv = first(ev, "restore_valkey")
+check(r is None and all(first(ev, f"systemctl --user stop {w}.service") < b for w in writers) and
+      not any(f"start {w}.service" in e for e in ev for w in writers),
+      "the cutover stops every writer before the final backup and starts no Podman writer", (r, out))
+check(b < first(ev, "systemctl disable --now valkey") < rv < at(ev, lambda e: e.endswith("up -d --wait valkey")) and
+      (m.VALKEY_DATA / "dump.rdb").read_bytes() == (finals[-1] / "valkey.rdb").read_bytes(),
+      "the cutover restores the final backup's RDB after the host Valkey stops and before the valkey container starts", ev)
+check(rv < first(ev, "restore_pg") < first(ev, "restore_paperclip_data") < at(ev, lambda e: e.endswith("/opt/vps-apps up -d")) and
+      at(ev, lambda e: e.endswith("up -d --wait paperclip-db")) < first(ev, "restore_pg"),
+      "it restores PostgreSQL into a fresh paperclip-db and Paperclip's data before any writer's container starts", ev)
+check(m.runtime() == "docker" and "@valkey:6379" in secrets_text() and "127.0.0.1" not in secrets_text() and
+      not list(host.home("paperclip").glob(".config/containers/systemd/*.container")) and
+      ev[-1] == f"{m.VPS_APPLY} status" and "proofs: pass" in out,
+      "it writes the container names, removes the Quadlet files and ends on every proof passing", (m.runtime(), out))
+
+for app in writers:
+    units = host.home(app) / ".config/containers/systemd"
+    for unit in (["paperclip-db", "paperclip"] if app == "paperclip" else [app]):
+        (units / f"{unit}.container").write_text("[Container]\n")
+tamper["on"] = True
+r, ev, out = switch(m.to_podman)
+check(isinstance(r, m.Fail) and str(r) == "valkey.rdb sha256" and (m.VALKEY_DATA / "dump.rdb").read_bytes() == b"stale rdb" and
+      not any("enable --now valkey" in e for e in ev) and not any(f"start {u}.service" in e for e in ev for u in (*writers, "paperclip-db")),
+      "a rollback whose final RDB fails its sha256 check stops there: no Valkey and no writer starts", (r, ev[-5:]))
+tamper["on"] = False
+r, ev, out = switch(m.to_podman)
+b = first(ev, "backup final")
+rv = first(ev, "restore_valkey")
+starts = [first(ev, f"systemctl --user start {w}.service") for w in writers]
+check(r is None and first(ev, f"/opt/vps-apps stop {' '.join(writers)}") < b and
+      b < at(ev, lambda e: e.endswith("/opt/vps-apps down")) < rv,
+      "the rollback stops the writers' containers, takes the final backup from the Docker side, then stops the project", (r, out))
+check(rv < first(ev, "enable --now valkey") and rv < min(starts) and
+      (m.VALKEY_DATA / "dump.rdb").read_bytes() == (finals[-1] / "valkey.rdb").read_bytes() != b"stale rdb",
+      "the rollback restores the Docker side's final RDB before the host Valkey or any Podman writer starts", ev)
+check(first(ev, "systemctl --user start paperclip-db.service") < first(ev, "restore_pg") < first(ev, "restore_paperclip_data") < min(starts) and
+      max(starts) < len(ev) and m.runtime() == "podman" and "@127.0.0.1:6379" in secrets_text() and "proofs: pass" in out,
+      "it restores PostgreSQL and Paperclip's data before the writers start, puts the addresses back and ends on every proof", (ev, out))
+valkey.close()
+sys.exit(fail)
+P
+r2=$?
+exit $(( r1 | r2 ))

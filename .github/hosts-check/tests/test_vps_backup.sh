@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+# vps-backup (hosts/ansible/roles/vps_app_host/files/vps-backup.py, docs/specs/2026-12-vps-docker-compose-caddy.md),
+# imported against the stand-in host in vps_backup_stub.py (stand-in PostgreSQL, Podman, Docker, systemd and a Valkey
+# that speaks RESP; the real tar). `backup` writes a root-only folder with the dump, the RDB, the data and secrets tar
+# files and a manifest of each file's size and sha256 and each table's row count, under either runtime; it refuses a
+# BGSAVE still running or failed, and fails, with no manifest, a dump `pg_restore --list` refuses. `check-recent` counts
+# only an owner-run backup that passed in the last six hours. A restore checks each file's sha256 first: a Valkey RDB
+# whose sha256 differs replaces no dump.rdb, and a good one is dump.rdb owned by valkey:valkey, mode 0600; a restore
+# whose row counts differ fails. `addresses` swaps each peer address between 127.0.0.1 and the container name and back,
+# keeping each file's mode, owner and other lines. `proofs` needs a passed proof for every app (and Caddy's under
+# Docker once its private file exists): a missing or failed proof fails. A cutover whose final RDB fails its sha256
+# check starts no Valkey and no app. Nothing prints a value. Then the role: Podman
+# by default, and the cutover refuses before any change without a recent owner backup.
+# Usage: .github/hosts-check/tests/test_vps_backup.sh   (needs python3 with yaml, tar)
+set -uo pipefail
+cd "$(dirname "$0")/../../.." || exit 1
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+python3 -I - hosts/ansible/roles/vps_app_host "$t" "$PWD/.github/hosts-check/tests" <<'P'
+import contextlib, io, json, stat, sys
+from pathlib import Path
+role, t = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path.insert(0, sys.argv[3])
+import yaml
+import vps_backup_stub
+
+m, host, valkey = vps_backup_stub.load(role / "files/vps-backup.py", t)
+fail = 0
+def check(cond, msg, detail=""):
+    global fail
+    print(f"ok   {msg}" if cond else f"FAIL {msg}: {detail}")
+    fail |= not cond
+
+def quiet(fn, *a):
+    """Run fn; return (its result or the Fail, everything it printed)."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        try:
+            r = fn(*a)
+        except m.Fail as e:
+            r = e
+    return r, out.getvalue()
+
+secret_values = ["valkey-pw-not-printed", "pg-pw-not-printed", "sk-not-printed", "cf-token-not-printed"]
+for app, line in {"omniroute": "REDIS_URL=redis://:valkey-pw-not-printed@127.0.0.1:6379\nJWT_SECRET=sk-not-printed\n",
+                  "openclaw": "OPENAI_API_KEY=sk-not-printed\nOPENAI_BASE_URL=http://127.0.0.1:20128/v1\n",
+                  "hermes": "OPENAI_API_KEY=sk-not-printed\nOPENAI_BASE_URL=http://127.0.0.1:20128/v1\n",
+                  "paperclip": "POSTGRES_PASSWORD=pg-pw-not-printed\n"
+                               "DATABASE_URL=postgres://paperclip:pg-pw-not-printed@127.0.0.1:5432/paperclip\n"}.items():
+    (host.home(app) / ".config/vps-apps/secrets.env").write_text(line)
+    (host.home(app) / "data/state.db").write_bytes(f"{app} data".encode())
+m.CADDY_ENV.write_text("CF_DNS_API_TOKEN=cf-token-not-printed\nVPS_DOMAIN=example.test\n")
+(m.WORK / "runtime").write_text("docker\n")
+def leaked(text): return [v for v in secret_values if v in text]
+
+folder, out = quiet(m.backup, "owner")
+man = json.loads((folder / "manifest.json").read_text()) if isinstance(folder, Path) else {}
+want_files = {"paperclip.dump", "valkey.rdb", "omniroute-data.tar", "openclaw-data.tar", "hermes-data.tar",
+              "paperclip-data.tar", "secrets.tar"}
+check(set(man.get("files", {})) == want_files and man["result"] == "pass" and man["trigger"] == "owner" and
+      man["runtime"] == "docker" and
+      all(f["size"] == (folder / n).stat().st_size and f["sha256"] == m.sha256(folder / n) for n, f in man["files"].items()),
+      "backup writes the manifest: each file's size and sha256, the runtime and the trigger", man)
+check(man.get("rows") == host.rows and (folder / "valkey.rdb").read_bytes() == (m.VALKEY_DATA / "dump.rdb").read_bytes() and
+      valkey.saves == 1, "it holds each table's row count and the RDB of the BGSAVE it waited for", man.get("rows"))
+check(stat.S_IMODE(folder.stat().st_mode) == 0o700 and stat.S_IMODE(m.BACKUPS.stat().st_mode) == 0o700,
+      "each backup folder and the backups folder are root-only (0700)")
+with __import__("tarfile").open(folder / "secrets.tar") as tf:
+    names = sorted(tf.getnames())
+check(len(names) == 6 and any(n.endswith("caddy.env") for n in names) and any(n.endswith("vps-secret.conf") for n in names),
+      "secrets.tar holds the four apps' secrets files, Valkey's password file and Caddy's private file", names)
+check(not leaked(out) and "pass (2 tables counted)" in out, "backup prints names, sizes and pass only, no value", out)
+check(any("docker exec -i paperclip-db pg_dump" in e for e in host.events), "under Docker it dumps inside the container")
+
+(m.WORK / "runtime").unlink()
+host.volume("paperclip-data").mkdir(parents=True)
+(host.volume("paperclip-data") / "uploads.bin").write_bytes(b"podman volume data")
+folder2, out = quiet(m.backup, "podmanrun")
+check(isinstance(folder2, Path) and m.manifest(folder2)["runtime"] == "podman" and
+      any("podman exec -i paperclip-db pg_dump" in e and "runuser -u paperclip" in e for e in host.events) and
+      any("podman unshare tar" in e for e in host.events),
+      "under Podman it dumps as the paperclip user and reads Paperclip's data volume through podman unshare", out)
+(m.WORK / "runtime").write_text("docker\n")
+
+valkey.mode = "stuck"
+r, out = quiet(m.valkey_bgsave, 0.2)
+check(isinstance(r, m.Fail) and str(r) == "valkey bgsave not finished", "a BGSAVE still running is refused", r)
+valkey.mode, valkey.in_progress = "failed", 0
+r, out = quiet(m.valkey_bgsave, 0.2)
+check(isinstance(r, m.Fail) and str(r) == "valkey bgsave not finished", "a BGSAVE that finished with an error is refused", r)
+valkey.mode, valkey.status = "ok", "ok"
+
+host.list_ok = False
+before = set(m.BACKUPS.iterdir())
+r, out = quiet(m.backup, "badlist")
+new = set(m.BACKUPS.iterdir()) - before
+check(isinstance(r, m.Fail) and str(r) == "pg_restore --list" and len(new) == 1 and not (new.pop() / "manifest.json").exists(),
+      "a dump that pg_restore --list refuses fails the backup and writes no manifest", r)
+host.list_ok = True
+
+r, out = quiet(m.check_recent)
+check(r is None and folder.name in out, "check-recent passes on the owner-run backup that passed", out)
+man = m.manifest(folder)
+for label, edit in (("older than six hours", {"time": man["time"] - 6 * 3600 - 60}), ("that did not pass", {"result": "fail"})):
+    (folder / "manifest.json").write_text(json.dumps({**man, **edit}))
+    r, out = quiet(m.check_recent)
+    check(isinstance(r, m.Fail) and "no owner-run backup" in str(r), f"check-recent refuses an owner backup {label}", out)
+(folder / "manifest.json").write_text(json.dumps(man))
+final = folder.with_name(folder.name.replace("-owner", "-final"))
+folder.rename(final)
+r, out = quiet(m.check_recent)
+check(isinstance(r, m.Fail), "check-recent does not count a backup the switch took (only owner-run ones)", out)
+final.rename(folder)
+
+dump = m.VALKEY_DATA / "dump.rdb"
+dump.write_bytes(b"live rdb")
+rdb = folder / "valkey.rdb"
+good = rdb.read_bytes()
+rdb.write_bytes(good + b"tampered")
+host.chowns.clear()
+r, out = quiet(m.restore_valkey, folder)
+check(isinstance(r, m.Fail) and str(r) == "valkey.rdb sha256" and dump.read_bytes() == b"live rdb" and
+      not (m.VALKEY_DATA / "dump.rdb.restore").exists(),
+      "a Valkey RDB whose sha256 differs from the manifest replaces no dump.rdb and leaves no copy", r)
+rdb.write_bytes(good)
+host.chowns.clear()
+r, out = quiet(m.restore_valkey, folder)
+check(r is None and dump.read_bytes() == good and stat.S_IMODE(dump.stat().st_mode) == 0o600 and
+      host.chowns == [("dump.rdb.restore", host.uid("valkey"), host.uid("valkey"))] and "sha256 matches" in out,
+      "a good RDB becomes dump.rdb, owned by valkey:valkey, mode 0600, its sha256 checked", (r, host.chowns))
+
+host.rows = {"public.companies": "0"}
+host.restored = {"public.companies": "2", "public.agents": "4"}
+r, out = quiet(m.restore_pg, "docker", folder)
+check(isinstance(r, m.Fail) and str(r) == "row counts differ", "a restore whose row counts differ from the manifest fails", r)
+host.restored = None
+r, out = quiet(m.restore_pg, "docker", folder)
+check(r is None and host.rows == m.manifest(folder)["rows"] and "row counts match" in out,
+      "a restore whose row counts equal the manifest's passes", out)
+(folder / "paperclip.dump").write_bytes(b"tampered")
+n = len(host.events)
+r, out = quiet(m.restore_pg, "docker", folder)
+check(isinstance(r, m.Fail) and str(r) == "paperclip.dump sha256" and not any("pg_restore" in e for e in host.events[n:]),
+      "a dump whose sha256 differs is never handed to pg_restore", r)
+(folder / "paperclip-data.tar").write_bytes(b"tampered")
+r, out = quiet(m.restore_paperclip_data, "docker", folder)
+check(isinstance(r, m.Fail) and str(r) == "paperclip-data.tar sha256", "a data tar whose sha256 differs is not unpacked", r)
+r, out = quiet(m.restore_paperclip_data, "docker", folder2)
+check(r is None and (host.home("paperclip") / "data/uploads.bin").read_bytes() == b"podman volume data" and
+      ["chown", "-R", "paperclip:paperclip", str(host.home("paperclip") / "data")] in host.calls,
+      "Paperclip's data moves from its Podman volume's backup to the paperclip user's folder, owned by that user", out)
+
+files = {a: host.home(a) / ".config/vps-apps/secrets.env" for a in ("omniroute", "openclaw", "hermes", "paperclip")}
+conf = host.home("openclaw") / "data/openclaw.json"
+conf.write_text('{"models": {"baseUrl": "http://127.0.0.1:20128/v1", "other": "http://127.0.0.1:9999"}}\n')
+(host.home("hermes") / "data/config.yaml").write_text("model:\n  base_url: http://127.0.0.1:20128/v1\n")
+for p in [*files.values(), conf]:
+    p.chmod(0o600)
+before = {p: p.read_text() for p in [*files.values(), conf]}
+host.chowns.clear()
+r, out = quiet(m.addresses, "docker")
+text = {a: p.read_text() for a, p in files.items()}
+check("@valkey:6379" in text["omniroute"] and "http://omniroute:20128/v1" in text["openclaw"] + text["hermes"] and
+      "@paperclip-db:5432/paperclip" in text["paperclip"] and "127.0.0.1" not in "".join(text.values()) and
+      '"baseUrl": "http://omniroute:20128/v1"' in conf.read_text() and "http://127.0.0.1:9999" in conf.read_text() and
+      "base_url: http://omniroute:20128/v1" in (host.home("hermes") / "data/config.yaml").read_text(),
+      "addresses docker writes the container names into the secrets files and first-start configs, nothing else", text)
+check(all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in before) and len(host.chowns) == 6 and not leaked(out),
+      "it keeps each file's mode and owner and prints no value", (host.chowns, out))
+r, out = quiet(m.addresses, "podman")
+check(all(p.read_text() == v for p, v in before.items()), "addresses podman puts every file back as it was")
+r, out = quiet(m.addresses, "podman")
+check("changed none" in out, "a second run changes nothing", out)
+
+host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "caddy")]
+r, out = quiet(m.proofs, 0)
+check(r is None and "caddy" in out, "proofs passes when every app's proof, and Caddy's under Docker, passed", out)
+for label, status in (("missing", [x for x in host.status if not x.startswith("hermes")]),
+                      ("failed", [x.replace("hermes proof: pass", "hermes proof: FAIL") for x in host.status]),
+                      ("missing Caddy", host.status[:-1])):
+    keep, host.status = host.status, status
+    r, out = quiet(m.proofs, 0)
+    host.status = keep
+    who = "caddy" if "Caddy" in label else "hermes"
+    check(isinstance(r, m.Fail) and str(r) == f"proofs: no pass for {who}", f"proofs fails on a {label} proof", r)
+m.CADDY_ENV.unlink()
+host.status = host.status[:-1]
+r, out = quiet(m.proofs, 0)
+check(r is None, "with no private file yet, Caddy's proof is not required", out)
+
+# A cutover whose final RDB fails its sha256 check: dump.rdb is not replaced and no Valkey (or anything else) starts.
+(m.WORK / "runtime").unlink()
+real_backup = m.backup
+def tampered(trigger):
+    out = real_backup(trigger)
+    (out / "valkey.rdb").write_bytes(b"tampered")
+    return out
+m.backup = tampered
+host.events.clear()
+r, out = quiet(m.to_docker)
+check(isinstance(r, m.Fail) and str(r) == "valkey.rdb sha256" and m.runtime() == "podman" and
+      (m.VALKEY_DATA / "dump.rdb").read_bytes() != b"tampered" and not (m.VALKEY_DATA / "dump.rdb.restore").exists() and
+      not any(" up " in e or "enable --now valkey" in e or "start" in e.split() for e in host.events) and
+      not leaked(out), "a cutover whose final RDB fails its sha256 check starts no Valkey and no app", host.events[-6:])
+m.backup = real_backup
+(m.WORK / "runtime").write_text("docker\n")
+
+host.euid = 1000
+r, out = quiet(m.main, ["backup"])
+check(r == 2 and "run it as root" in out, "vps-backup refuses to run as any user but root", out)
+host.euid = 0
+r, out = quiet(m.main, ["switch", "docker"])
+check(r == 0 and "docker already runs; nothing to do" in out, "a switch to the runtime that runs changes nothing", out)
+r, out = quiet(m.main, ["restore"])
+check(r == 2 and "usage:" in out, "an unknown action prints the usage", out)
+
+defaults = yaml.safe_load((role / "defaults/main.yml").read_text())
+docker = yaml.safe_load((role / "tasks/docker.yml").read_text())
+cmds = [x.get("ansible.builtin.command") for x in docker]
+check(defaults["vps_app_host_runtime"] == "podman", "the role's runtime is podman by default, so merging changes nothing")
+check(cmds[0] == "{{ vps_app_host_backup_path }} check-recent" and docker[0].get("when") == "vps_app_host_runtime_now == 'podman'" and
+      cmds.index("{{ vps_app_host_backup_path }} switch docker") > 0 and
+      cmds[-1] == "{{ vps_app_host_backup_path }} proofs",
+      "the cutover refuses before any change without a recent owner backup, and the apply ends on every proof", cmds)
+valkey.close()
+sys.exit(fail)
+P
