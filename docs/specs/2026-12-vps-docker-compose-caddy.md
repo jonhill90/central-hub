@@ -66,20 +66,20 @@ The runtime is a role variable, `vps_app_host_runtime`, `podman` by default. Mer
 
 The VPS has 4 vCPU, 15 GiB of memory and 199 GB of disk (D-0046). Its free memory and disk today are `[not tested]`: `vps-host status` does not report them, and no other path to the VPS is used.
 
-| Container | Memory cap | Idle memory | Image on disk |
-|---|---|---|---|
-| `valkey` | 512 MiB | 16 MiB `[measured locally]` | 169 MB `[measured locally]` |
-| `omniroute` | 2560 MiB | 437 to 492 MiB `[measured locally]` | 2.39 GB `[measured locally]` |
-| `openclaw` | 3072 MiB | 1.28 to 1.56 GiB `[measured locally]` | 2.96 GB `[measured locally]` |
-| `hermes` | 4096 MiB | 257 to 281 MiB `[measured locally]` | 4.56 GB `[measured locally]` |
-| `paperclip-db` | 512 MiB | 279 to 301 MiB `[measured locally]` | 615 MB `[measured locally]` |
-| `paperclip` | 1536 MiB | 618 to 635 MiB `[measured locally]` | 17.4 GB `[measured locally]` |
-| `caddy` | 256 MiB | 61 to 62 MiB `[measured locally]` | 161 MB `[measured locally]` |
-| Docker Engine and containerd | none | about 150 MiB `[estimate]` | about 400 MB `[estimate]` |
-| **Total** | **12,544 MiB (12.25 GiB)** | **about 3.1 to 3.5 GiB** `[estimate]` | **about 28.7 GB** `[estimate]` |
+| Container | Idle memory | Image on disk |
+|---|---|---|
+| `valkey` | 16 MiB `[measured locally]` | 169 MB `[measured locally]` |
+| `omniroute` | 437 to 492 MiB `[measured locally]` | 2.39 GB `[measured locally]` |
+| `openclaw` | 1.28 to 1.56 GiB `[measured locally]` | 2.96 GB `[measured locally]` |
+| `hermes` | 257 to 281 MiB `[measured locally]` | 4.56 GB `[measured locally]` |
+| `paperclip-db` | 279 to 301 MiB `[measured locally]` | 615 MB `[measured locally]` |
+| `paperclip` | 618 to 635 MiB `[measured locally]` | 17.4 GB `[measured locally]` |
+| `caddy` | 61 to 62 MiB `[measured locally]` | 161 MB `[measured locally]` |
+| Docker Engine and containerd | about 150 MiB `[estimate]` | about 400 MB `[estimate]` |
+| **Total** | **about 3.1 to 3.5 GiB** `[estimate]` | **about 28.7 GB** `[estimate]` |
 
 - "Measured locally" means readings on 2026-12-01 in Docker Desktop 29.1.3, `linux/amd64` images under emulation, idle, with stub secrets: one reading per app, and two Caddy containers read after about a minute. It is not the VPS and not D-0046 rule 17's 30-minute run. The image sizes are Docker's own figure for its containerd image store (packed plus unpacked), which Docker 29 uses by default.
-- The caps reach 12.25 GiB, 0.25 GiB over D-0046's 12 GiB, for Caddy; with the system that leaves about 2.5 GiB of the 15 GiB `[estimate]`. Rule 17's measurement on the VPS still decides any change to a cap.
+- The memory caps are the configured limits in the layout table above, not measurements: they add up to 12,544 MiB (12.25 GiB), 0.25 GiB over D-0046's 12 GiB, for Caddy; with the system that leaves about 2.5 GiB of the 15 GiB `[estimate]`. Rule 17's measurement on the VPS still decides any change to a cap.
 - Building Caddy's image pulls the 409 MB builder image `[measured locally]` and Go's module cache; the build took about three minutes under emulation `[measured locally]`. The role removes the build cache after a build.
 - Paperclip's image is about 17.4 GB in this store, against D-0046's 6 GB from Podman's store. During the cutover the Podman images stay until the rollback is no longer needed, so the VPS needs room for both, about 45 GB `[estimate]`, against 199 GB.
 
