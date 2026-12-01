@@ -155,4 +155,4 @@ Once narrowed, agent-azure cannot remove its own Role Based Access Control Admin
 
 - [Use break-glass access](use-break-glass-access.md): the emergency paths for central-hub, c1 and the Proxmox host.
 - [D-0025](../decisions/0025-use-keycloak-behind-oidc-for-sign-in-to-lab-apps-on-c1.md): Keycloak for sign-in.
-- [D-0030](../decisions/0030-give-cloud-agents-one-github-account-of-their-own.md): the same idea for GitHub, agents with an identity of their own.
+- D-0030, retired on 2026-11-30 (its line is in [the decisions corrections log](../decisions/CORRECTIONS.md)): the same idea for GitHub, agents with an identity of their own.

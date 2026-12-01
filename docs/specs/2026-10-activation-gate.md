@@ -109,7 +109,7 @@ The criteria below were first written by the agent that wrote the gate check and
 - [AGENTS.md](../../AGENTS.md) "Activation gate": read for the 7 items as written.
 - [D-0023](../decisions/0023-use-argo-cd-as-the-gitops-engine.md): read for the Argo CD install.
 - [D-0027](../decisions/0027-let-c1-read-central-hub-before-the-activation-gate.md): read for the c1 exception to the gate.
-- [D-0030](../decisions/0030-give-cloud-agents-one-github-account-of-their-own.md): read for item 1's identity route.
+- D-0030, retired on 2026-11-30 (its line is in [the decisions corrections log](../decisions/CORRECTIONS.md)): it held item 1's identity route.
 - [D-0022](../decisions/0022-reach-clusters-by-ssh-now-and-keep-admin-kubeconfigs-for-break-glass.md): read for the cluster's break-glass credential.
 - [`hosts/ansible/roles/k8s_gitops`](../../hosts/ansible/roles/k8s_gitops/): read for the source switch, the projects and the pause switch.
 - [Use break-glass access](../runbooks/use-break-glass-access.md): read before using any emergency path.
