@@ -64,7 +64,7 @@ For Paperclip: on c1, behind Argo CD, the Cilium Gateway and Keycloak sign-in, n
 
 ## Decision Outcome
 
-Chosen: **option 1**, and for Paperclip **P2**, the owner's choice of 2026-11-30 at 18:20:31 UTC, after P1's deploy ran out of disk on c1's worker: the VPS has the disk, and Paperclip gets the same isolation as the other apps. Every rule below is an agent pick unless it cites the owner.
+Chosen: **option 1** until the cutover runs on the VPS, then **option 5** in its place (next paragraph); for Paperclip **P2**. Option 1 and P2 were the owner's choice of 2026-11-30 at 18:20:31 UTC, after P1's deploy ran out of disk on c1's worker: the VPS has the disk, and Paperclip gets the same isolation as the other apps. Every rule below is an agent pick unless it cites the owner.
 
 On 2026-11-30 the owner chose option O2 = A (conversation://69fc0603-373b-4067-a717-b3fedf1da53d): option 5 replaces option 1's rootless Podman, with a dev-VM rehearsal and a backup of PostgreSQL and Valkey first. O2 = A named Traefik as the proxy; Traefik fails STD-0006 rule 2, and on 2026-12-01 the owner chose Caddy in its place (the same conversation). Its design, footprint and cutover are [the spec](../specs/2026-12-vps-docker-compose-caddy.md). Until the cutover runs on the VPS, the VPS keeps running the Podman units of option 1, and `vps_app_host_runtime` stays `podman`.
 
