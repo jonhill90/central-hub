@@ -18,7 +18,7 @@ jobs:
   # GITHUB_ENV, and that must never reach the job that judges the PR.
   tests:
     # A description edit changes no code, so the change's tests do not run again; a newer skipped run never hides an
-    # older failure from the merge verdict (pr-merge-verdict.py, superseded()).
+    # older failure from the merge check.
     if: github.event.action != 'edited'
     runs-on: ubuntu-24.04
     steps:

@@ -4,7 +4,8 @@
 #   2. A wrapper without session_args: both users get args, as before.
 #   3. An empty session_args: the session user gets no line for that wrapper.
 #   4. The real wrapper list: tailnet-stack's session line has no card-ID apply (it has apply-recorded), the runner's has it.
-#   5-6. pr-merge: sessions get `check *` only; pass-record: add, show, halt, resume; the runner gets neither.
+#   5-6. The retired merge sweep, pass ledger and reviewer (pr-merge, pass-record, review-runner) have no wrapper, and the
+#        template has no review-claude line.
 #   7. proxmox-host runs as its own user (run_as hostops): the session's line has check, check <job>, log and guard status, the
 #      runner's adds apply, and neither runs it as the keys user. Sessions may also run guard clear.
 #   8-9. tailnet-policy: as guardops (D-0063), sessions get plan, the ledger actions, apply-recorded and log, the runner also the
@@ -39,12 +40,10 @@ d = yaml.safe_load(open(role + "defaults/main.yml"))["agent_box_wrappers"]
 ts = [w for w in d if w["name"] == "tailnet-stack"][0]
 e = render([ts])
 print("4", len(lines(e, "sess")) == 1 and " apply *" not in lines(e, "sess")[0] and "apply-recorded *" in lines(e, "sess")[0], "apply *" in lines(e, "run")[0])
-pm = [w for w in d if w["name"] == "pr-merge"][0]
-pr = [w for w in d if w["name"] == "pass-record"][0]
-g = render([pm, pr])
-sl = lines(g, "sess")
-print("5", "pr-merge.sh check *" in sl[0] and "merge *" not in sl[0] and "sweep" not in sl[0], all(x in sl[1] for x in ("add *", "show *", "halt *", "resume *")))
-print("6", lines(g, "run") == [], not any(w.get("runner") for w in (pm, pr)))
+names = {w["name"] for w in d}
+print("5", not names & {"pr-merge", "pass-record"}, "review-runner" not in names)
+tmpl = open(role + "templates/sudoers.j2").read()
+print("6", "review-claude" not in tmpl, "agent_box_review_runner" not in tmpl)
 ph = [w for w in d if w["name"] == "proxmox-host"][0]
 h = render([ph]).splitlines()
 hs = [l for l in h if l.startswith("sess ALL=")]
@@ -117,8 +116,8 @@ check 1 "1. session_args for the session, full args for the runner"
 check 2 "2. no session_args: both get args"
 check 3 "3. empty session_args: the session gets no line"
 check 4 "4. tailnet-stack: no card-ID apply in the session's line (apply-recorded yes), apply in the runner's"
-check 5 "5. sessions: pr-merge check only (no merge, no sweep); pass-record add, show, halt, resume"
-check 6 "6. the runner user gets no pr-merge or pass-record line (the merge job is gone)"
+check 5 "5. no pr-merge, pass-record or review-runner wrapper (retired)"
+check 6 "6. the sudoers template has no review-claude line"
 check 7 "7. proxmox-host: as hostops; the session checks and reads the log, only the runner has the ungated apply; sessions have apply-recorded"
 check 8 "8. tailnet-policy: as guardops, the session gets plan, the ledger and apply-recorded, the runner also the card-ID apply"
 check 9 "9. vps-host: the session gets bootstrap, apply, status and log (no secrets), the runner every action"

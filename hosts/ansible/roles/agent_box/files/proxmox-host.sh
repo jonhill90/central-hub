@@ -56,7 +56,7 @@
 #   sudo -n -u hostops .../proxmox-host.sh go [<job>] <commit, 40 hex> <go message ID> <ISO time> orchestrator
 #   sudo -n -u hostops .../proxmox-host.sh ledger [<job>]
 # Any session can name itself the reviewer or the orchestrator, so a ledger line proves a recorder's word and the message ID it
-# gave, not the owner's; the pass-record ledger has the same limit (its header says so). The runner's three-argument `apply` below
+# gave, not the owner's. The runner's three-argument `apply` below
 # is unchanged and is not gated by the ledger.
 # What is printed (and so what GitHub's public run log holds): the commit, the hash, counts of tasks, the pass ID,
 # pass or fail. Never a task's diff, a host name or an address. The full output stays in {work}/logs/.
