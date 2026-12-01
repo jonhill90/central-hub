@@ -674,6 +674,7 @@ def caddy_proof(address=None, domain=None, port=443):
     if not address or not domain:
         return "FAIL (no tailnet address or domain on this host)"
     ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     # Staging certificates are not trusted, and the trust check is the manual one; this proves Caddy serves TLS.
     ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
     try:
