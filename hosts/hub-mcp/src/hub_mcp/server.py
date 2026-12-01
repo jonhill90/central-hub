@@ -15,7 +15,7 @@ except ImportError:  # mcp 1.x
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from hub_mcp import auth, c1, notebook, remote
+from hub_mcp import auth, c1, graph, notebook, remote
 
 mcp = MCPServer("hub-mcp")
 
@@ -59,6 +59,33 @@ def github_read(repo: str, kind: str = "prs", state: str = "open", limit: int = 
     default jonhill90/central-hub, jonhill90/central-hub-app). limit capped at 20.
     """
     return remote.github_read(repo, kind, state, limit)
+
+
+@mcp.tool()
+def graph_query(
+    subject: str | None = None,
+    predicate: str | None = None,
+    valid_at: str | None = None,
+    recorded_at: str | None = None,
+    min_trust: str | None = None,
+    limit: int = 50,
+) -> dict:
+    """Facts from the bi-temporal fact graph (HUB_MCP_GRAPH_DB), each with its evidence row. Read-only.
+
+    subject, predicate: exact match. valid_at (world time) and recorded_at (system time): ISO 8601,
+    whole seconds, Z or +HH:MM; with neither, recorded_at is now. min_trust: measured_live > sourced >
+    inferred > not_tested. limit 1..200. Returns available false when no graph is configured.
+    """
+    return graph.query(subject, predicate, valid_at, recorded_at, min_trust, limit)
+
+
+@mcp.tool()
+def graph_stats() -> dict:
+    """Counts in the fact graph: entities, evidence, facts, active and superseded facts, facts per trust grade.
+
+    Returns available false when no graph is configured.
+    """
+    return graph.stats()
 
 
 @mcp.custom_route(HEALTH_PATH, methods=["GET"])
