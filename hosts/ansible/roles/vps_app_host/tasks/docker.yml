@@ -224,13 +224,8 @@
   loop_control:
     label: "{{ item.item }}"
 
+# A passed proof for every app, and Caddy's once its private file exists; a missing proof fails like a failed one.
+# vps-backup waits up to three minutes, since Paperclip has no health check in Compose and answers after about 23 s.
 - name: Every container runs and every proof passes
-  ansible.builtin.command: "{{ vps_app_host_apply_path }} status"
-  register: vps_app_host_docker_status
+  ansible.builtin.command: "{{ vps_app_host_backup_path }} proofs"
   changed_when: false
-  # Paperclip has no health check in Compose and takes about 23 s to answer (D-0046), so the proofs get 3 minutes.
-  until: >-
-    vps_app_host_docker_status.rc == 0 and ' proof: FAIL' not in vps_app_host_docker_status.stdout
-    and vps_app_host_docker_status.stdout is not search(': (inactive|failed|unknown)$', multiline=True)
-  retries: 18
-  delay: 10

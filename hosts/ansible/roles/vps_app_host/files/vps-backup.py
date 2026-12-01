@@ -9,6 +9,8 @@ Installed by the vps_app_host role as /usr/local/sbin/vps-backup, root only. `de
                                BGSAVE, the apps' data and secrets files as tar files, and manifest.json
   vps-backup check-recent      exit 0 only if an owner-run backup from the last six hours passed
   vps-backup addresses <rt>    write runtime <rt>'s addresses into the apps' secrets files and first-start configs
+  vps-backup proofs            exit 0 only once `vps-apply status` shows a passed proof for every app (and Caddy
+                               under Docker once its private file exists), waiting up to three minutes
   vps-backup switch <rt>       the cutover (docker) or the rollback (podman): stop the writers, take the final
                                backup, restore Valkey, PostgreSQL and Paperclip's data from it before any writer
                                starts, then start the writers and run every proof
@@ -58,7 +60,7 @@ ADDRESS = {
     "paperclip": ("DATABASE_URL", "@", "paperclip-db", ":5432"),
 }
 CONFIGS = {"openclaw": "data/openclaw.json", "hermes": "data/config.yaml"}
-USAGE = "usage: vps-backup backup | check-recent | addresses docker|podman | switch docker|podman"
+USAGE = "usage: vps-backup backup | check-recent | proofs | addresses docker|podman | switch docker|podman"
 
 
 class Fail(Exception):
@@ -334,18 +336,24 @@ def quadlet(app, *args):
     return run(as_user(app, ["systemctl", "--user", *args]), f"{app} {args[0]}", timeout=300)
 
 
-def proofs():
-    """vps-apply status until every app runs and every proof passes, or WAIT seconds."""
-    deadline = time.monotonic() + WAIT
+def required_proofs():
+    """Every proof the running runtime must show: one per app, and Caddy's once its private file exists."""
+    names = ["valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"]
+    return names + ["caddy"] if runtime() == "docker" and CADDY_ENV.is_file() else names
+
+
+def proofs(wait=WAIT):
+    """vps-apply status until it shows `<name> proof: pass` for every required proof, or `wait` seconds. A proof
+    that is missing, because its app does not run or its secret is absent, fails like one that says FAIL."""
+    deadline = time.monotonic() + wait
     while True:
-        out = run([VPS_APPLY, "status"], "status")
-        bad = [line for line in out.splitlines()
-               if line.endswith((": inactive", ": failed", ": unknown")) or " proof: FAIL" in line]
-        if not bad:
-            say("proofs: pass")
+        out = run([VPS_APPLY, "status"], "status").splitlines()
+        missing = [n for n in required_proofs() if not any(x.startswith(f"vps-apply: {n} proof: pass") for x in out)]
+        if not missing:
+            say(f"proofs: pass ({', '.join(required_proofs())})")
             return
         if time.monotonic() >= deadline:
-            raise Fail(f"proofs: {len(bad)} failing")
+            raise Fail(f"proofs: no pass for {', '.join(missing)}")
         time.sleep(5)
 
 
@@ -411,6 +419,8 @@ def main(argv):
                 backup("owner")
             case ["check-recent"]:
                 check_recent()
+            case ["proofs"]:
+                proofs()
             case ["addresses", "docker" | "podman" as rt]:
                 addresses(rt)
             case ["switch", "docker" | "podman" as rt]:
