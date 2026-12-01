@@ -70,7 +70,9 @@ def graph_query(
     min_trust: str | None = None,
     limit: int = 50,
 ) -> dict:
-    """Facts from the bi-temporal fact graph (HUB_MCP_GRAPH_DB), each with its evidence row. Read-only.
+    """Facts from the bi-temporal fact graph, each with its evidence row. Read-only.
+
+    The graph is HUB_MCP_GRAPH_DB (SQLite) or HUB_MCP_GRAPH_DSN (PostgreSQL), never both.
 
     subject, predicate: exact match. valid_at (world time) and recorded_at (system time): ISO 8601,
     whole seconds, Z or +HH:MM; with neither, recorded_at is now. min_trust: measured_live > sourced >
