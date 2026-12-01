@@ -1,6 +1,6 @@
 ---
 title: Move c1's apps and add-ons under Argo CD, with a runbook for each
-status: accepted
+status: done
 date: 2026-11-08
 system: 8
 accepted-evidence:
@@ -12,6 +12,13 @@ accepted-evidence:
   check: "the drafting agent read the message in the project thread at 2026-11-08T07:16Z; it is the owner's typed acceptance of PR #62 at head b470fd8. An independent check by a reviewing agent is still to do."
   merged: "PR #62 merged at 2026-11-08T07:30:48Z as b50aaf5"
 done-evidence:
+  approved-by: owner
+  approved-at: 2026-12-01T03:02:32Z
+  approved-commit: ee275754b1e7d5cddc6de5857efb7e35504f6bde
+  approval-ref: conversation://69fc0603-373b-4067-a717-b3fedf1da53d
+  approval-names: "option O6 = A, which keeps this spec and sets each finished spec to done"
+  check: "the owner chose option O6 = A on 2026-11-30 (conversation://69fc0603-373b-4067-a717-b3fedf1da53d); the work this spec describes is on main at ee275754b1e7d5cddc6de5857efb7e35504f6bde. approved-at and approved-commit are that main commit's time and SHA, because the choice was not recorded with its own clock time."
+  merged: "PR 2.5, which sets status done; its number and merge commit are added after it merges (D-0006 step 6)"
 supersedes: []
 superseded-by:
 ---
@@ -129,3 +136,4 @@ Today Jellyfin's setup wizard has not run (measured: `StartupWizardCompleted: fa
 - 2026-11-08: Steps 2 to 6 and 9 are in git, each with a runbook, and CI checks that each renders the same objects as its Ansible role. Two private values reach the cluster through the root Application: the zone and the Gateway's address. Agent picks 132-143.
 - 2026-11-09: Step 9 ran on c1 after the owner's go (06:11 UTC): one hand sync of `gateway`, then Ansible stopped applying the Gateway and Grafana's route, and, on the owner's go (06:46 UTC), `gateway` syncs on its own (move-gateway-to-argo-cd.md).
 - 2026-11-10: The owner chose "Turn on auto-sync for every app" (card, 02:50 UTC), so a rebuilt cluster installs every app from git with no hand sync (`hosts/rebuild-k8s.sh`, stage `apps`). A read-only check on c1 at 02:54 UTC found 9 Applications Synced and 4 OutOfSync (`jellyfin`, `kube-prometheus-stack`, `local-path`, `secret-store`), all Healthy. Auto-sync went on for the 5 Synced apps it was off for (`metrics-server`, `loki`, `alloy`, `external-secrets`, `cert-manager`), so nothing live changes. The 4 OutOfSync stay off until each one's diff is reconciled, because an automatic sync would change live objects (agent pick). `prune` is unchanged: on for `monitoring-extras` and `alerts` only. Every Ansible `*_by_argocd` switch is still at its default, false, so the roles still apply the same objects; each move runbook's last step turns its switch on.
+- 2026-11-30: status set to done under the owner's option O6 = A: the work this spec describes is finished on `main`.

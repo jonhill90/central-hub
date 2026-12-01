@@ -1,10 +1,24 @@
 ---
 title: Keep the lab's private inventory on the agent box, with one fixed wrapper to read and edit it
-status: proposed
+status: done
 date: 2026-11-21
 system: 8
 accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-11-21T01:31:49Z
+  approved-commit: d911b12fa2ff1f6706b93e81b950fd2c367d5b2c
+  approval-ref: conversation://69fc0603-373b-4067-a717-b3fedf1da53d
+  approval-names: "option O6 = A, which keeps this spec as a real change of this repository"
+  check: "no owner message accepting this spec when it was written is recorded; the owner's choice of option O6 = A on 2026-11-30 (conversation://69fc0603-373b-4067-a717-b3fedf1da53d) accepts it after the fact. approved-at and approved-commit are the time and SHA of the commit that put the spec on main."
+  merged: "PR #831, merged as d911b12"
 done-evidence:
+  approved-by: owner
+  approved-at: 2026-12-01T03:02:32Z
+  approved-commit: ee275754b1e7d5cddc6de5857efb7e35504f6bde
+  approval-ref: conversation://69fc0603-373b-4067-a717-b3fedf1da53d
+  approval-names: "option O6 = A, which keeps this spec and sets each finished spec to done"
+  check: "the owner chose option O6 = A on 2026-11-30 (conversation://69fc0603-373b-4067-a717-b3fedf1da53d); the work this spec describes is on main at ee275754b1e7d5cddc6de5857efb7e35504f6bde. approved-at and approved-commit are that main commit's time and SHA, because the choice was not recorded with its own clock time."
+  merged: "PR 2.5, which sets status done; its number and merge commit are added after it merges (D-0006 step 6)"
 supersedes: []
 superseded-by:
 ---
@@ -89,3 +103,4 @@ Each choice cites what it rests on. Where a choice is an agent pick for the owne
 ## Decision log
 
 - 2026-11-21: Wiring PR changed choices 2 and 7: the working copy sits in its own folder, so the bundle gets a copy `invops` seals itself (a later PR); import reads the two old copies through exact cat lines. Drafted by the box builder lane at the orchestrator's order, from D-0036, D-0038, D-0058, D-0061, D-0063 and the box's code at main `6d56549` and later. The home of the values (choice 1) is not a free pick: it follows from D-0038 rule 11 and D-0058 rule 5. Choices 2, 4, 5 and 7 are agent picks for the owner to change.
+- 2026-11-30: status set to done under the owner's option O6 = A: the work this spec describes is finished on `main`.

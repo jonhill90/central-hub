@@ -1,6 +1,6 @@
 ---
 title: Build the home lab from code and the first cluster c1
-status: accepted
+status: done
 date: 2026-10-26
 system: 8
 accepted-evidence:
@@ -12,6 +12,13 @@ accepted-evidence:
   check: the drafting agent read the message in the Gaming PC thread at 2026-10-27T00:07Z; it names the PR and the head SHA. Merging was blocked by unsigned commits, so the branch was re-signed with the same tree as f190fb0afb88f73cc6e74cadb52b12105d632c0f and force-pushed on the owner's go of 2026-10-27T00:12:51Z (cmsg_01X43rfNYp4H1dL1V2dkfkwN47cYg7DjBjdfnn1xkU88Qe). An independent check by a reviewing agent is still to do.
   merged: "PR #44, commit 3195033"
 done-evidence:
+  approved-by: owner
+  approved-at: 2026-12-01T03:02:32Z
+  approved-commit: ee275754b1e7d5cddc6de5857efb7e35504f6bde
+  approval-ref: conversation://69fc0603-373b-4067-a717-b3fedf1da53d
+  approval-names: "option O6 = A, which keeps this spec and sets each finished spec to done"
+  check: "the owner chose option O6 = A on 2026-11-30 (conversation://69fc0603-373b-4067-a717-b3fedf1da53d); the work this spec describes is on main at ee275754b1e7d5cddc6de5857efb7e35504f6bde. approved-at and approved-commit are that main commit's time and SHA, because the choice was not recorded with its own clock time."
+  merged: "PR 2.5, which sets status done; its number and merge commit are added after it merges (D-0006 step 6)"
 supersedes: []
 superseded-by:
 ---
@@ -86,3 +93,4 @@ Parts, in order:
 - 2026-10-26: Home-lab changes fold into the one kubeadm runbook, with a place note per step (owner's yes).
 - 2026-10-26: Cilium's Gateway API is the way in for web traffic (owner's yes, 22:47 UTC); ingress stays out of this spec's scope and is built as BUILD-PATH step S11.
 - 2026-10-26: Agent choices for the owner's review: VM ID ranges, node sizes, node VLAN (prod, VLAN 10), lab DNS tool for the API name, token expiry.
+- 2026-11-30: status set to done under the owner's option O6 = A: the work this spec describes is finished on `main`.

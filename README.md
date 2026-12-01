@@ -1,11 +1,22 @@
 # central-hub
 
-The Central Hub platform repository.
+The Central Hub platform repository: the code, decisions and runbooks for the infrastructure and platform the owner's apps and agents run on.
 
-**Status: Foundation.** The lab cluster c1 runs from this repository: Argo CD reads it read-only (D-0027), and the apps it installs are in `hosts/kubernetes/home/c1/apps/`. The secrets store, OpenBao, runs in prod's c1 since 2026-11-18 (`docs/runbooks/set-up-the-secrets-store.md`). No other cluster reads this repository until the Activation gate in `AGENTS.md` passes. Each change is a pull request that the reviewer clears; Jon taps only for the steps D-0042 rule 6 keeps (`AGENTS.md` rule 1).
+**Status: Foundation.** What runs from this repository today:
 
-- What the platform is for: `docs/PRD.md`
-- Decisions: `docs/decisions/`
-- Changes (specs): `docs/specs/`
-- Agents: start with `AGENTS.md`
-- Security reports: `SECURITY.md`
+- **Home lab on Proxmox.** One Proxmox host runs an OPNsense firewall that splits the lab into VLANs, a remote-access subnet router, and the agent box, the VM on the dev VLAN that applies every change through one fixed wrapper per job.
+- **Cluster c1.** The prod Kubernetes cluster in the home lab. Argo CD on c1 reads this repository read-only (D-0027) and installs the apps in `hosts/kubernetes/home/c1/apps/`. The secrets store, OpenBao, runs inside c1.
+- **The VPS.** A rented server outside the home, with no reach into the lab, runs `valkey`, `omniroute`, `openclaw`, `hermes`, `paperclip-db` and `paperclip` in rootless Podman (D-0046). Only c1's egress pod has a path to it, one way.
+
+No other cluster reads this repository until the Activation gate in [`AGENTS.md`](AGENTS.md) passes. Each change is a pull request.
+
+## Start here
+
+- What the platform is for: [`docs/PRD.md`](docs/PRD.md)
+- How the parts fit today: [`docs/architecture.md`](docs/architecture.md)
+- How each part works, with drawings: [`docs/reference/README.md`](docs/reference/README.md)
+- Why things are the way they are: [`docs/decisions/README.md`](docs/decisions/README.md)
+- Changes in progress or finished: [`docs/specs/README.md`](docs/specs/README.md)
+- How to do one job, step by step: [`docs/runbooks/README.md`](docs/runbooks/README.md)
+- Rules for agents: [`AGENTS.md`](AGENTS.md)
+- Reporting a vulnerability: [`SECURITY.md`](SECURITY.md)

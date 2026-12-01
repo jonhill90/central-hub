@@ -28,7 +28,7 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 | [Sign in to the OPNsense web GUI through Keycloak](sign-in-to-opnsense-through-keycloak.md) | manual | draft |
 | [Sign in to the lab's Linux boxes with SSH certificates from OpenBao](sign-in-to-linux-boxes-with-ssh-certificates.md) | automated | draft |
 | [Run the dev lab redeploy from GitHub Actions on the agent box](set-up-the-lab-redeploy-workflow.md) | manual | draft |
-| [Merge a pull request with the box's sweep](merge-a-pr-through-the-merge-job.md) | manual | draft |
+| [Merge a pull request with the box's sweep](merge-a-pr-through-the-merge-job.md) | manual | retired |
 | [Change the tailnet stack through the pipeline job](run-the-tailnet-stack-as-a-pipeline-job.md) | manual | draft |
 | [Change the tailnet policy file through the pipeline job](run-the-tailnet-policy-as-a-pipeline-job.md) | manual | draft |
 | [Give the agent box a lifeline to Proxmox and keep OPNsense's configuration](set-up-the-box-lifeline.md) | manual | draft |

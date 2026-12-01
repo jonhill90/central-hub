@@ -1,6 +1,6 @@
 ---
 title: Let web traffic into c1's apps, with certificates browsers trust
-status: accepted
+status: done
 date: 2026-10-27
 system: 8
 accepted-evidence:
@@ -12,6 +12,13 @@ accepted-evidence:
   check: the Gaming PC thread read the message in the records thread on 2026-10-27; it names PR jonhill90/central-hub#47 and head 0622e3b itself. An independent check by a reviewing agent is still to do.
   merged: "PR #47 merged at 2026-10-27T02:56:35Z as b52d931"
 done-evidence:
+  approved-by: owner
+  approved-at: 2026-12-01T03:02:32Z
+  approved-commit: ee275754b1e7d5cddc6de5857efb7e35504f6bde
+  approval-ref: conversation://69fc0603-373b-4067-a717-b3fedf1da53d
+  approval-names: "option O6 = A, which keeps this spec and sets each finished spec to done"
+  check: "the owner chose option O6 = A on 2026-11-30 (conversation://69fc0603-373b-4067-a717-b3fedf1da53d); the work this spec describes is on main at ee275754b1e7d5cddc6de5857efb7e35504f6bde. approved-at and approved-commit are that main commit's time and SHA, because the choice was not recorded with its own clock time."
+  merged: "PR 2.5, which sets status done; its number and merge commit are added after it merges (D-0006 step 6)"
 supersedes: []
 superseded-by:
 ---
@@ -76,3 +83,4 @@ Parts, in order:
 - 2026-10-27: One Let's Encrypt wildcard certificate for `*.apps.c1.prod.<zone>`, with a private certificate authority later as its own step (owner's pick of option C, 02:20 UTC).
 - 2026-10-27: The DNS-01 token is an account-owned Cloudflare token that OpenTofu makes in `hosts/terraform/home/certificates/`, limited to DNS edits on the one zone and replaced every 76 days; OpenTofu reads a bootstrap token from the environment, never from the repository (the owner's 02:49 UTC ask that this live in code; `hosts/AGENT-PICKS.md` rows 72 to 80).
 - 2026-10-27: Agent choices for the owner's review: cert-manager v1.21.3 under STD-0003's security exception, the HTTPS listener and its Secret, the smoke test (`hosts/AGENT-PICKS.md` rows 63 to 71); the Argo CD web UI on its own name through the Gateway, with plain HTTP redirected (rows 81 to 88).
+- 2026-11-30: status set to done under the owner's option O6 = A: the work this spec describes is finished on `main`.

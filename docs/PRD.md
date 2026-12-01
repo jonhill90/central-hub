@@ -1,6 +1,6 @@
 # Central Hub platform: product requirements
 
-**System:** 8, Platform (runs Central Hub). **Status:** draft for the owner's review. **Rules for this page:** D-0007 rule 1; it sits at `docs/PRD.md` under D-0008.
+**System:** 8, Platform (runs Central Hub). **Status:** living; it changes when the platform's purpose changes. **Rules for this page:** D-0007 rule 1 and its name and place, `docs/PRD.md` (D-0007).
 
 This page says what the platform is for and how we know it works. It holds no "how": how lives in decision records (`docs/decisions/`), specs (`docs/specs/`) and runbooks (`docs/runbooks/`).
 
@@ -16,7 +16,7 @@ This page says what the platform is for and how we know it works. It holds no "h
 
 ## Goals
 
-1. **Run upstream Kubernetes on any site,** to learn Kubernetes and prove that knowledge. Start with one cluster whose control plane and workers run in the home lab on Proxmox. The rented VPS is not a worker for now; whether and how it joins is decided later. Add cloud sites without redesign.
+1. **Run upstream Kubernetes on any site,** to learn Kubernetes and prove that knowledge. Today the one cluster, c1, runs its control plane and worker in the home lab on Proxmox, and Argo CD on it installs its apps from this repository. A rented VPS outside the home runs the agent and control-plane apps (OmniRoute, OpenClaw, Hermes Agent and Paperclip) in rootless Podman, with no reach into the lab (D-0046); it is not a Kubernetes worker. Add cloud sites without redesign.
 2. **Provide shared services** to the apps and agents that use the platform: identity, secrets, storage, data, networking, backup and monitoring.
 3. **The owner understands every piece.** Each one is explained before it is added: purpose, dependencies and how it fails (REQ-0001).
 4. **Every piece can be replaced** without data loss, through portable formats and explicit boundaries. Each decision record names its exit path (REQ-0002, REQ-0011).
@@ -27,6 +27,7 @@ This page says what the platform is for and how we know it works. It holds no "h
 ## Non-goals
 
 - The apps themselves. They live in their own repos and consume the platform.
+- Agent-harness governance and working knowledge. central-hub holds infrastructure and platform decisions, code and runbooks only; how the agents are run and approved, and what they learn while working, live outside it.
 - Research and knowledge. That is the agent notebook's job ([jonhill90/agent-notebook](https://github.com/jonhill90/agent-notebook), named Research until 2026-11-08), not this one's.
 - Depending on one vendor (REQ-0008).
 - Agents running unattended on personal devices (REQ-0019).
@@ -49,6 +50,7 @@ This page says what the platform is for and how we know it works. It holds no "h
 - **Changes in progress or finished:** `docs/specs/README.md`. Read it before starting a change that spans several sessions or crosses systems.
 - **Rules in force now:** `docs/standards/README.md`. Read it before naming, numbering or addressing anything.
 - **How the parts fit today:** [`docs/architecture.md`](architecture.md). Read it before adding or replacing a component.
+- **How each part works, with drawings:** [`docs/reference/README.md`](reference/README.md). Read it when you need more than the architecture page gives, starting from its five-layer map.
 - **What our words mean:** `docs/glossary.md`. Read it when a term here is unclear.
 - **How to do one job, step by step:** `docs/runbooks/`. Read the runbook before running any process by hand.
 - **Where each kind of document goes:** D-0012.

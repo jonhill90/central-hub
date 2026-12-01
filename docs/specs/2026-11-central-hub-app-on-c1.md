@@ -1,10 +1,24 @@
 ---
 title: Run the Central Hub web app on c1, built at pod start from a pinned commit
-status: proposed
+status: done
 date: 2026-11-20
 system: 8
 accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-11-20T08:38:40Z
+  approved-commit: 2a54b22957b97325dba5701d3a7a3a7e9700ea29
+  approval-ref: conversation://69fc0603-373b-4067-a717-b3fedf1da53d
+  approval-names: "option O6 = A, which keeps this spec as a real change of this repository"
+  check: "no owner message accepting this spec when it was written is recorded; the owner's choice of option O6 = A on 2026-11-30 (conversation://69fc0603-373b-4067-a717-b3fedf1da53d) accepts it after the fact. approved-at and approved-commit are the time and SHA of the commit that put the spec on main."
+  merged: "PR #768, merged as 2a54b22"
 done-evidence:
+  approved-by: owner
+  approved-at: 2026-12-01T03:02:32Z
+  approved-commit: ee275754b1e7d5cddc6de5857efb7e35504f6bde
+  approval-ref: conversation://69fc0603-373b-4067-a717-b3fedf1da53d
+  approval-names: "option O6 = A, which keeps this spec and sets each finished spec to done"
+  check: "the owner chose option O6 = A on 2026-11-30 (conversation://69fc0603-373b-4067-a717-b3fedf1da53d); the work this spec describes is on main at ee275754b1e7d5cddc6de5857efb7e35504f6bde. approved-at and approved-commit are that main commit's time and SHA, because the choice was not recorded with its own clock time."
+  merged: "PR 2.5, which sets status done; its number and merge commit are added after it merges (D-0006 step 6)"
 supersedes: []
 superseded-by:
 ---
@@ -58,3 +72,4 @@ Build an image of the commit in the app's CI, store it in a registry chosen by t
 - 2026-11-20: built at pod start from a pinned commit, because no registry can hold our image today without an account or a browser step. The reviewer cleared the route with six conditions: fetch by full sha with git, `npm ci` with the lockfile, build in an init container with memory limits, say that every restart needs GitHub and npm and name the registry as the way off, copy notebook-runner's egress policy with ingress only from the Gateway, and leave sign-in to a separate Keycloak client change.
 - 2026-11-21: sign-in through Keycloak, as the reviewer's last condition asked, in a separate change. The app gets the code flow (its spec 0007, decision 0005); realm lab gets client `central-hub-app` in `realm.yaml.j2`, so every rebuild's identity stage makes it; the role copies the client secret to `central-hub-app/central-hub-app-sso` and the realm address and public origins to `central-hub-app/central-hub-app-oidc`, which the pod mounts as optional files; the chart allows egress to Keycloak's Service, probes `/api/v1/health` (up while sign-in is not yet configured, because the rebuild waits for every app to be healthy before the identity stage), and the login probe checks the client. Runbook: `docs/runbooks/sign-in-to-the-central-hub-app-with-keycloak.md`.
 - 2026-11-21: the owner named the app `hub`. Its route key is now `hub`, so it answers on `hub.<zone>` and `hub.apps.c1.prod.<zone>`, not on `central-hub-app.<zone>`; the Unbound override list, the tailnet split-DNS name and the realm client's redirect hosts follow (`k8s_identity_central_hub_app_host_label`). The Argo CD app, namespace, Service and Keycloak client id keep the name `central-hub-app`. The rename was applied on 2026-11-22 (commit 67d83032): `hub.<zone>` answers `200` from the agent box, and the old HTTPRoute is pruned. The old Unbound override `central-hub-app.<zone>` is removed, once the OPNsense apply has run, by the role's list `opnsense_lab_short_app_names_retired`.
+- 2026-11-30: status set to done under the owner's option O6 = A: the work this spec describes is finished on `main`.
