@@ -35,7 +35,7 @@ The chart is `hosts/kubernetes/home/c1/apps/hub-mcp`. It builds no image: an ini
 
 ## Change it
 
-- Code: edit `src/`, add a test in `tests/`, run `uv run pytest`.
-- A dependency: edit `pyproject.toml`, run `uv lock`, then `uv export --frozen --no-dev --no-emit-project --no-header --format requirements-txt -o requirements.txt`, and add any new package to the `hub-mcp Python packages` row in `docs/standards/components.yaml`.
+- Code: edit `src/`, add a test in `tests/`, run `uv run pytest`. CI runs the same tests in job `hub-mcp` of workflow `hosts` (`.github/hosts-check/run.sh hub-mcp`).
+- A dependency: edit `pyproject.toml`, run `uv lock`, then `uv export --frozen --no-dev --no-emit-project --no-header --format requirements-txt -o requirements.txt`, and add any new package to the `hub-mcp Python packages` row in `docs/standards/components.yaml`. After `uv lock`, export `.github/hosts-check/requirements-hub-mcp.txt` again as its header says; CI fails when its versions differ from the lock.
 - A new kind for `c1_read`: add it to `INCLUSTER_RESOURCES` and to the ClusterRole in the chart. CI fails when the two differ.
 - A new version on c1: set `source.commit` in the chart's values to a commit of main.

@@ -295,7 +295,9 @@ def test_github_rejects_bad_kind_and_state(fake_run):
     assert fake_run == []
 
 
-def test_github_argv_and_limit_cap(fake_run):
+def test_github_argv_and_limit_cap(fake_run, monkeypatch):
+    # The gh backend on purpose: "auto" picks http on a host with no gh, and fake_run would see no call.
+    monkeypatch.setenv("HUB_MCP_GITHUB_MODE", "gh")
     remote.github_read("jonhill90/central-hub", "prs", "open", 500)
     argv, kw = fake_run[0]
     assert kw["shell"] is False
