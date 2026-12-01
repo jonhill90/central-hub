@@ -19,7 +19,7 @@ cat > "$w/bin/pveum" <<'S'
 #!/bin/sh
 case "$*" in
   "acl modify "*) echo "$*" >> "$ACLS" ;;
-  *" list "*|*" list") echo '[{"groupid":"iac","roleid":"IacOps","userid":"iac@pve","tokenid":"apply","poolid":"firewall"},{"poolid":"remote-access"},{"poolid":"k8s"}]' ;;
+  *" list "*|*" list") echo '[{"groupid":"iac","roleid":"IacOps","userid":"iac@pve","tokenid":"apply","poolid":"firewall"},{"poolid":"remote-access"},{"poolid":"k8s"}'"${EXTRA_POOL:+,{\"poolid\":\"$EXTRA_POOL\"\}}"']' ;;
 esac
 exit 0
 S
@@ -67,8 +67,16 @@ else echo "not ok  VM 100 only"; fail=1; fi
 # measured for template 9000 on /vms/9000 VM.Config.Options). With no pre-added pool member, an empty host's
 # create of VM 100 and CT 900 by the token needs its own /vms ACL, so each must be granted to the token.
 run "empty host, ACLs" ""
-for id in 100 900; do
+for id in 100 900 260; do
   if grep -q "^acl modify /vms/$id --tokens iac@pve!apply --roles IacOps" "$w/acls"; then echo "ok   the token holds IacOps on /vms/$id, so its create there passes the /vms check on an empty host"
   else echo "not ok  the token has no ACL on /vms/$id: its create of the guest on an empty host would fail"; fail=1; fi
 done
+# VM 260, the VPS rehearsal VM, is made in pool dev (home/vps-rehearsal): with pool dev there, the token gets
+# IacOps on /pool/dev, unpropagated; with no pool dev yet, no such line is tried.
+if grep -q "^acl modify /pool/dev " "$w/acls"; then echo "not ok  a /pool/dev line was tried with no pool dev"; fail=1
+else echo "ok   with no pool dev yet, no /pool/dev line is tried"; fi
+EXTRA_POOL=dev; export EXTRA_POOL
+run "empty host with pool dev, ACLs" ""
+if grep -q "^acl modify /pool/dev --tokens iac@pve!apply --roles IacOps --propagate 0" "$w/acls"; then echo "ok   with pool dev there, the token holds IacOps on /pool/dev, unpropagated, for VM 260's create"
+else echo "not ok  the token has no unpropagated ACL on /pool/dev"; fail=1; fi
 [ "$fail" -eq 0 ]

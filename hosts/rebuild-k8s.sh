@@ -504,6 +504,7 @@ CI_RUNNER_VMID=300
 DESKTOP_VMID=400   # the one desktop VM the token may stop (agent-access.sh, DESKTOP_POWER_VMID)
 OPNSENSE_TEST_VMID=257
 LAB_TEST_VMID=256   # the lab test copy (hosts/terraform/home/lab-test), built only while dev is down
+VPS_REHEARSAL_VMID=260   # the VPS rehearsal VM (hosts/terraform/home/vps-rehearsal), never running during a dev run
 runner_mark() { printf '%s' "$env_dir/ci-runner-stopped"; }
 preflight_stop_runner() { # node
   local node=$1 i st out
@@ -596,6 +597,17 @@ for r in rows:
 preflight_memory() {
   local min node free field guests desktops needs margin=512 add
   local existing declared
+  # VM 260 is the VPS rehearsal VM (hosts/terraform/home/vps-rehearsal, D-0046 rule 12): it never runs during a dev
+  # rebuild run, so the rule counts it as a VM to keep stopped. Read on every dev run, a re-run on VMs the state already
+  # holds too. Stopped, it may stay; running, the run refuses rather than stopping it, so a cutover or rollback mid-way is never cut off.
+  if guests=$(preflight_guests); then
+    if grep -q "guest vmid=$VPS_REHEARSAL_VMID type=qemu status=running " <<<"$guests"; then
+      echo "preflight: refused, VM $VPS_REHEARSAL_VMID (the VPS rehearsal VM) is running; stop it or destroy it first (D-0046 rule 12)"
+      return 1
+    fi
+  else
+    echo "preflight: the guest list was not read, so VM $VPS_REHEARSAL_VMID (the VPS rehearsal VM) could not be checked"
+  fi
   # A re-run on VMs the state already holds allocates no new VMs, and their memory is already taken, so the
   # node's free memory says nothing about it (measured on the box, 2026-11-14: 3547 MiB free with dev up).
   # Only a fresh build, or a run after a teardown, is checked. An unreadable state file counts as no VMs.

@@ -7,7 +7,7 @@ runner: the pipeline job .github/workflows/lab-vps-host.yml on the agent box's r
 outcome: the VPS has one Linux user per app with rootless Podman (or, once the owner moves it, the Docker Compose project behind a tailnet-only Caddy), user deploy whose sudo allows vps-apply only, Valkey on loopback with a password made on the host, and nothing new listening on a public address
 needs: D-0046; for the Docker runtime, docs/specs/2026-12-vps-docker-compose-caddy.md; the agent box with the vps-host wrapper installed (a box limit, D-0036 rule 3); the tailnet steps S1 and S4 of D-0046 rule 4; the private inventory value below
 private-values: [vps-name]
-files: [hosts/ansible/roles/vps_app_host/, hosts/vps-apps/, hosts/ansible/playbooks/vps-app-host.yml, hosts/ansible/roles/agent_box/files/vps-host.sh, .github/workflows/lab-vps-host.yml]
+files: [hosts/ansible/roles/vps_app_host/, hosts/vps-apps/, hosts/ansible/playbooks/vps-app-host.yml, hosts/ansible/playbooks/vps-app-host-rehearsal.yml, hosts/terraform/home/vps-rehearsal/, hosts/ansible/roles/agent_box/files/vps-host.sh, .github/workflows/lab-vps-host.yml]
 last-tested: not yet run
 superseded-by:
 ---
@@ -69,7 +69,7 @@ With `vps_app_host_runtime: docker` the role runs the apps as the Docker Compose
 
 **Before the cutover.** Each is the owner's step (owner decision A1).
 
-1. **Rehearse twice (D-0046 rule 12).** The cutover and the rollback, twice, on a throwaway AlmaLinux 10 VM on the dev VNet with 8 GiB of memory and 80 GB of disk, the Podman stack, a stub provider and stub secrets, and Let's Encrypt's staging directory; never during a dev rebuild run or the Sunday GPU block. Not built yet: neither that VM nor a path that applies the role to it exists in this repository.
+1. **Rehearse twice (D-0046 rule 12).** The cutover and the rollback, twice, on a throwaway AlmaLinux 10 VM on the dev VNet with 8 GiB of memory and 80 GB of disk, the Podman stack, a stub provider and stub secrets, and Let's Encrypt's staging directory; never during a dev rebuild run or the Sunday GPU block. The VM and the path that applies the role to it are in [Rehearse on a dev VM](#rehearse-on-a-dev-vm); not run yet.
 2. **Caddy's private values.** A Cloudflare token for the one zone with DNS edit only, and the domain, in `/etc/vps-apps/caddy.env` on the VPS, with the DNS records the owner adds.
 3. **A backup.** From the owner's own root login on the VPS, `vps-backup backup` (`deploy`'s sudo does not name it, D-0046 rule 4).
    expect: one line per file with its size (`paperclip.dump`, `valkey.rdb`, a data tar per app and `secrets.tar`), then `pass (<n> tables counted)`; the files and their `manifest.json` (each file's size and sha256, each table's row count) are in a root-only folder under `/var/lib/vps-apply/backups/` whose name ends in `-owner`. The cutover refuses unless such a backup passed in the last six hours.
@@ -83,6 +83,71 @@ With `vps_app_host_runtime: docker` the role runs the apps as the Docker Compose
 3. **Measure (D-0046 rule 17).** Each container's memory every 10 seconds for 30 minutes, idle and after one company and one agent in Paperclip. A cap changes only as rule 17 says.
 
 **The rollback.** A PR that sets `vps_app_host_runtime` back to `podman`, after the owner's go, then `apply`. The role puts the Quadlet files back unstarted, and `vps-backup switch podman` stops the writers' containers, takes the final backup from the Docker side, stops the project and Docker, puts the addresses back, restores Valkey's RDB (sha256 checked) before the host's Valkey starts, PostgreSQL into an emptied `paperclip-db` volume and Paperclip's data into `paperclip-data`, and only then starts the writers and runs every proof. A failed sha256 or row-count check stops it before any writer starts; the proofs run after the writers started, so a failed proof leaves them running and fails the apply. The Podman images, volumes and data stay until a later cleanup.
+
+## Rehearse on a dev VM
+
+D-0046 rule 12 and [the spec](../specs/2026-12-vps-docker-compose-caddy.md)'s step 4: the cutover and the rollback run twice on a throwaway AlmaLinux 10 VM before the VPS. Written from the code in this repository; not run yet. The run folder `hosts/terraform/home/vps-rehearsal/` makes VM 260 on VNet dev, in pool dev (so the agents' dev token holds its dev-VM rights on it, as on the lab test copy), with 8 GiB and 80 GB, and only when `vps_rehearsal_enabled` is `true`: off, its plan makes nothing, and it shares no state with any other folder. `playbooks/vps-app-host-rehearsal.yml` applies role `vps_app_host` to it from the owner's controller, never to a host in group `vps_app_host`, with the runtime from `-e vps_rehearsal_runtime=podman|docker`, Caddy on Let's Encrypt's staging directory and `vps_app_host_harden` off; it refuses any other value before a role task runs. The VPS's own path and the role's defaults (`podman`, the production directory) do not change.
+
+**Rules for the whole run.** Every step here is the owner's; `tofu apply` and `tofu destroy` on the Mac, the tailnet join and the run of `iac-access.sh` each wait for a typed go (owner decision A1). Never during a dev rebuild run or the Sunday GPU block: a dev run that starts while VM 260 runs is refused by its preflight (`hosts/rebuild-k8s.sh`, `VPS_REHEARSAL_VMID`), and a stopped VM 260 may stay. The preflight reads it only when a run starts, and nothing in the code knows the GPU block, so start the VM only when neither is going. The VM gets stub secrets only (the ones `vps-apply secrets` makes on it, gone with the VM) and no model provider key, so OmniRoute has no provider. Never run `vps-apply host` on the VM: it applies `main`'s role defaults, which are the VPS's. Commands run from `hosts/ansible/` unless they say otherwise; `<dev address>` is the VM's address in the private `home.tfvars`.
+
+1. **Room on the dev host.** Read the node's free memory and `local-lvm`'s free space.
+   expect: at least 8 GiB of memory and 80 GB free beside what runs; otherwise the rehearsal waits, and so does the cutover.
+2. **The IaC token's rights, once.** On the Proxmox host, run `hosts/terraform/home/bootstrap/iac-access.sh` again (after `agent-access.sh`, which makes pool dev).
+   expect: `iac-access: done`; the token holds IacOps on `/vms/260` and, unpropagated, on `/pool/dev`.
+3. **Make the VM.** In `hosts/terraform/home/vps-rehearsal/`, copy `home.tfvars.example` to the git-ignored `home.tfvars`, fill in the private values, and set `vps_rehearsal_enabled = true`.
+
+   ```sh
+   tofu init -backend-config="path=<folder outside the repo>/home-vps-rehearsal.tfstate"
+   tofu plan -var-file=home.tfvars
+   tofu apply -var-file=home.tfvars
+   ```
+
+   expect: the plan shows `Plan: 1 to add, 0 to change, 0 to destroy.`, the one VM 260; the apply makes it and starts it.
+4. **Join the tailnet.** On the VM, install Tailscale and join with a one-off ephemeral auth key the owner makes. The Docker runtime publishes on the tailnet address, and its apply stops unless `tailscale ip -4` gives one in `100.64.0.0/10`.
+   expect: `tailscale ip -4` prints a `100.` address.
+5. **The inventory.** In the private `inventories/home/hosts.yml`, group `vps_app_host_rehearsal` as in `hosts.example.yml`, with `ansible_host` the dev address.
+6. **Podman first.**
+
+   ```sh
+   ansible-playbook -i inventories/home playbooks/vps-app-host-rehearsal.yml -e vps_rehearsal_runtime=podman
+   ```
+
+   expect: `failed=0`, and the public-port check passes. Then on the VM `sudo vps-apply secrets`, the same playbook again (Paperclip starts once its file exists), and `sudo vps-apply status`.
+   expect: as in steps 4 to 6 above: Valkey, OmniRoute, `paperclip-db` and Paperclip `active`, each with `proof: pass`.
+7. **Test data.** Write one key into Valkey (`valkey-cli` as root, with the password from `/etc/valkey/vps-secret.conf`), and make one company in Paperclip through an SSH tunnel to the VM's 127.0.0.1:3100.
+   expect: the key reads back, and the company is listed.
+8. **A backup.** On the VM, `sudo vps-backup backup` from the admin login, standing in for the owner's own root login.
+   expect: as in [Before the cutover](#the-docker-runtime-coded-not-run), step 3: `pass (<n> tables counted)`, in a folder whose name ends in `-owner`.
+9. **Caddy's file, if wanted.** For the Caddy proof, `/etc/vps-apps/caddy.env` (root, mode 600) with a Cloudflare token for the zone, DNS edit only, and a name kept for the rehearsal; certificates come from the staging directory. Without the file, Caddy stays off.
+10. **The cutover.**
+
+    ```sh
+    ansible-playbook -i inventories/home playbooks/vps-app-host-rehearsal.yml -e vps_rehearsal_runtime=docker
+    ```
+
+    expect: as in [The cutover](#the-docker-runtime-coded-not-run), step 1, ending in `vps-backup proofs` passing and `failed=0`.
+11. **Status.** On the VM, `sudo vps-apply status`.
+    expect: `runtime: docker`, each container `active`, and `proof: pass` for every app; `caddy: off (no /etc/vps-apps/caddy.env yet)` without step 9.
+12. **The public ports.** From the controller, try each published port on the dev address: `nc -z -w 3 <dev address> <port>` for 443, 20128, 18789, 6379, 5432 and 3100.
+    expect: none connects; only 22 answers on the dev address.
+13. **The data survived.** The Valkey key and the Paperclip company from step 7 are there under Docker.
+14. **The rollback.**
+
+    ```sh
+    ansible-playbook -i inventories/home playbooks/vps-app-host-rehearsal.yml -e vps_rehearsal_runtime=podman
+    ```
+
+    expect: as in [The rollback](#the-docker-runtime-coded-not-run); then `sudo vps-apply status` says `runtime: podman` with every proof passing, and the step 7 data is there.
+15. **Twice.** Repeat steps 8 to 14 once more, with a fresh backup, since the cutover refuses one older than six hours.
+16. **Destroy the VM.** In `hosts/terraform/home/vps-rehearsal/`:
+
+    ```sh
+    tofu destroy -var-file=home.tfvars
+    ```
+
+    expect: `Destroy complete! Resources: 1 destroyed.` Then set `vps_rehearsal_enabled = false` in `home.tfvars`, remove the VM's entry from `hosts.yml`, and check the tailnet no longer lists it.
+
+What each run shows, and any of the real-host assumptions it settles, goes in the cutover's PR.
 
 ## Proofs
 

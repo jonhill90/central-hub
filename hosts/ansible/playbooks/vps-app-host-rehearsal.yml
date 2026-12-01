@@ -1,0 +1,34 @@
+---
+# The VPS apps host's rehearsal (D-0046 rule 12, docs/specs/2026-12-vps-docker-compose-caddy.md step 4): role
+# vps_app_host on the throwaway dev VM of hosts/terraform/home/vps-rehearsal, from the owner's controller, never
+# on the VPS. The runtime comes from the command line, so the cutover and the rollback rehearse with no change to
+# the role's defaults on main, which the VPS follows:
+#   ansible-playbook -i inventories/home playbooks/vps-app-host-rehearsal.yml -e vps_rehearsal_runtime=podman
+#   ansible-playbook -i inventories/home playbooks/vps-app-host-rehearsal.yml -e vps_rehearsal_runtime=docker
+# Caddy uses Let's Encrypt's staging directory, and the host firewall step stays off. Order and proofs:
+# docs/runbooks/set-up-the-vps-app-host.md, "Rehearse on a dev VM".
+- name: VPS apps host rehearsal
+  hosts: vps_app_host_rehearsal
+  become: true
+  gather_facts: false
+  vars:
+    vps_rehearsal_runtime: podman
+    vps_rehearsal_acme_staging: https://acme-staging-v02.api.letsencrypt.org/directory
+    vps_app_host_runtime: "{{ vps_rehearsal_runtime }}"
+    vps_app_host_acme_ca: "{{ vps_rehearsal_acme_staging }}"
+    vps_app_host_harden: false
+  pre_tasks:
+    - name: Refuse anything but a rehearsal VM, a known runtime, the staging directory and no hardening
+      tags: [rehearsal_guard]
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname not in groups.get('vps_app_host', [])
+          - vps_app_host_runtime in ['podman', 'docker']
+          - vps_app_host_acme_ca == 'https://acme-staging-v02.api.letsencrypt.org/directory'
+          - not (vps_app_host_harden | bool)
+        fail_msg: >-
+          The rehearsal runs only on a host outside group vps_app_host, with vps_rehearsal_runtime podman or docker,
+          Let's Encrypt's staging directory and vps_app_host_harden false (D-0046 rule 12).
+        quiet: true
+  roles:
+    - role: vps_app_host
