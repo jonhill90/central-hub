@@ -1,0 +1,46 @@
+# The tailnet check and the routes (D-0046), imported by the Caddyfile's one site.
+(tailnet_apps) {
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Strict-Transport-Security "max-age=31536000"
+		X-Robots-Tag none
+		-Server
+	}
+
+	# Only the tailnet's own range, judged by the connection's own address (no X-Forwarded-For is trusted).
+	# A handle block, not a bare respond: Caddy runs handle before respond, so a bare respond would come after
+	# the routes. Handle blocks run in file order and only the first that matches, so this one goes first.
+	@not_tailnet not remote_ip 100.64.0.0/10
+	handle @not_tailnet {
+		respond 403 {
+			close
+		}
+	}
+
+	# Each route checks the range again, so a reordering can never send an outside client to an app.
+	@omniroute {
+		host omniroute.{$VPS_DOMAIN}
+		remote_ip 100.64.0.0/10
+	}
+	handle @omniroute {
+		reverse_proxy omniroute:20128
+	}
+	@openclaw {
+		host openclaw.{$VPS_DOMAIN}
+		remote_ip 100.64.0.0/10
+	}
+	handle @openclaw {
+		reverse_proxy openclaw:18789
+	}
+	@paperclip {
+		host paperclip.{$VPS_DOMAIN}
+		remote_ip 100.64.0.0/10
+	}
+	handle @paperclip {
+		reverse_proxy paperclip:3100
+	}
+	handle {
+		respond 404
+	}
+}

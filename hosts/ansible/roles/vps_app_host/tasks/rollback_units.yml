@@ -1,0 +1,26 @@
+---
+# One app's Quadlet unit files back in place for the rollback, with vps_app_host_app set to its name. Nothing is
+# started here: vps-backup starts paperclip-db first and the writers only after the restore.
+
+- name: Look up this app user for the rollback
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ vps_app_host_app }}"
+
+- name: This app's Quadlet unit files
+  ansible.builtin.copy:
+    src: "{{ vps_app_host_units_dir }}/{{ vps_app_host_app }}/{{ vps_app_host_unit }}.container"
+    dest: "/home/{{ vps_app_host_app }}/.config/containers/systemd/{{ vps_app_host_unit }}.container"
+    owner: "{{ vps_app_host_app }}"
+    group: "{{ vps_app_host_app }}"
+    mode: "0644"
+  loop: "{{ vps_app_host_units[vps_app_host_app] | default([vps_app_host_app]) }}"
+  loop_control:
+    loop_var: vps_app_host_unit
+
+- name: Let the user's systemd read the units again
+  ansible.builtin.command:
+    argv: [runuser, -u, "{{ vps_app_host_app }}", --, env,
+           "XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[vps_app_host_app][1] }}",
+           systemctl, --user, daemon-reload]
+  changed_when: false

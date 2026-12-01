@@ -1,0 +1,231 @@
+---
+# The Docker runtime (docs/specs/2026-12-vps-docker-compose-caddy.md, D-0046 option 5), only with vps_app_host_runtime
+# `docker`. While Podman still runs, this is the cutover: it refuses before any change unless an owner-run backup from
+# the last six hours passed, installs and writes everything with Docker stopped, and then `vps-backup switch docker`
+# stops the writers, takes the final backup, starts Docker and the guard, restores before any writer starts, starts
+# the project and runs every proof. Once Docker runs, each apply writes the same files and brings the project up.
+
+- name: Refuse the cutover unless an owner-run backup from the last six hours passed
+  ansible.builtin.command: "{{ vps_app_host_backup_path }} check-recent"
+  changed_when: false
+  when: vps_app_host_runtime_now == 'podman'
+
+- name: Docker's signing key
+  ansible.builtin.rpm_key:
+    key: "{{ vps_app_host_docker_gpg_key }}"
+    state: present
+
+- name: Docker's package repository, signed packages only
+  ansible.builtin.yum_repository:
+    name: docker-ce-stable
+    description: Docker CE stable
+    baseurl: "{{ vps_app_host_docker_repo }}"
+    gpgcheck: true
+    gpgkey: "{{ vps_app_host_docker_gpg_key }}"
+
+- name: Docker Engine, its CLI, containerd and Compose, pinned
+  ansible.builtin.dnf:
+    name: "{{ vps_app_host_docker_packages }}"
+    state: present
+
+# "ip": a port published with no address lands on loopback; "userland-proxy": false, every published port goes
+# through the kernel's address translation, where the guard sees it (the spec, security invariant 1).
+- name: Docker's daemon settings
+  ansible.builtin.template:
+    src: docker-daemon.json.j2
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+  register: vps_app_host_daemon_json
+
+- name: Folder for Docker's drop-in
+  ansible.builtin.file:
+    path: /etc/systemd/system/docker.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Docker starts after the tailnet's address exists
+  ansible.builtin.template:
+    src: docker-after-tailnet.conf.j2
+    dest: /etc/systemd/system/docker.service.d/vps-apps.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: The DOCKER-USER guard script
+  ansible.builtin.copy:
+    src: vps-apps-docker-user.sh
+    dest: "{{ vps_app_host_guard_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The DOCKER-USER guard unit, run after Docker and again after each Docker restart
+  ansible.builtin.template:
+    src: vps-apps-docker-user.service.j2
+    dest: /etc/systemd/system/vps-apps-docker-user.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Let systemd read Docker's drop-in and the guard unit
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Caddy's own system user, with no login
+  ansible.builtin.user:
+    name: "{{ vps_app_host_caddy_user }}"
+    system: true
+    shell: /sbin/nologin
+    password: "!"
+    create_home: false
+    home: "{{ vps_app_host_caddy_dir }}"
+
+- name: Caddy's certificate folder, and the root-only folder of its private file
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "0700"
+  loop:
+    - {path: "{{ vps_app_host_caddy_dir }}", owner: "{{ vps_app_host_caddy_user }}"}
+    - {path: "{{ vps_app_host_caddy_env | dirname }}", owner: root}
+
+- name: The Compose project's folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ vps_app_host_compose_dir }}"
+    - "{{ vps_app_host_compose_dir }}/caddy"
+
+- name: The Compose project's files from hosts/vps-apps/
+  ansible.builtin.copy:
+    src: "{{ vps_app_host_units_dir }}/{{ item }}"
+    dest: "{{ vps_app_host_compose_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [compose.yaml, valkey.conf, caddy/Dockerfile, caddy/Caddyfile, caddy/apps.caddy]
+
+# Each container runs as its app user's uid and gid with its data in a folder that user owns (D-0046 rule 2).
+- name: Each app's data folder, and Paperclip's database folder
+  ansible.builtin.file:
+    path: "/home/{{ item.0 }}/{{ item.1 }}"
+    state: directory
+    owner: "{{ item.0 }}"
+    group: "{{ item.0 }}"
+    mode: "0700"
+  loop: "{{ vps_app_host_app_users | product(['data']) | list + [['paperclip', 'db']] }}"
+
+- name: Look up the users the containers run as
+  ansible.builtin.getent:
+    database: passwd
+
+- name: Read the tailnet IPv4 address the three tailnet ports publish on
+  ansible.builtin.command: tailscale ip -4
+  register: vps_app_host_tailnet_ip
+  changed_when: false
+  failed_when: vps_app_host_tailnet_ip.stdout_lines[0] | default('') is not match('^100\.')
+
+# No secret, host name or domain: uids, gids, home folders, the tailnet address and the ACME directory.
+- name: The project's .env, from this host's own values
+  vars:
+    vps_app_host_pw: "{{ ansible_facts.getent_passwd }}"
+  ansible.builtin.copy:
+    dest: "{{ vps_app_host_compose_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      # Written by role vps_app_host. No secret is here.
+      TAILNET_IPV4={{ vps_app_host_tailnet_ip.stdout_lines[0] }}
+      ACME_CA_SERVER={{ vps_app_host_acme_ca }}
+      VALKEY_UID={{ vps_app_host_pw['valkey'][1] }}
+      VALKEY_GID={{ vps_app_host_pw['valkey'][2] }}
+      CADDY_UID={{ vps_app_host_pw[vps_app_host_caddy_user][1] }}
+      CADDY_GID={{ vps_app_host_pw[vps_app_host_caddy_user][2] }}
+      {% for app in vps_app_host_app_users %}
+      {{ app | upper }}_UID={{ vps_app_host_pw[app][1] }}
+      {{ app | upper }}_GID={{ vps_app_host_pw[app][2] }}
+      {{ app | upper }}_HOME={{ vps_app_host_pw[app][4] }}
+      {% endfor %}
+
+- name: Check every service's memory cap equals its swap cap
+  ansible.builtin.command: docker compose --project-directory {{ vps_app_host_compose_dir }} --profile edge config --format json
+  register: vps_app_host_compose_config
+  changed_when: false
+  failed_when: >-
+    vps_app_host_compose_config.rc != 0 or
+    (vps_app_host_compose_config.stdout | from_json).services.values()
+    | rejectattr('mem_limit', 'defined') | list | length > 0 or
+    (vps_app_host_compose_config.stdout | from_json).services.values()
+    | selectattr('mem_limit', 'defined') | rejectattr('memswap_limit', 'defined') | list | length > 0 or
+    (vps_app_host_compose_config.stdout | from_json).services.values()
+    | map(attribute='mem_limit') | list != (vps_app_host_compose_config.stdout | from_json).services.values()
+    | map(attribute='memswap_limit') | list
+
+- name: Look for the owner's private file Caddy needs
+  ansible.builtin.stat:
+    path: "{{ vps_app_host_caddy_env }}"
+  register: vps_app_host_caddy_env_file
+
+- name: The cutover, from Podman to Docker
+  ansible.builtin.command: "{{ vps_app_host_backup_path }} switch docker"
+  register: vps_app_host_switch
+  changed_when: true
+  when: vps_app_host_runtime_now == 'podman'
+
+- name: Docker and the guard run
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: "{{ 'restarted' if vps_app_host_daemon_json.changed and vps_app_host_runtime_now == 'docker' else 'started' }}"
+  loop: [docker, vps-apps-docker-user]
+
+- name: Write the Docker runtime's addresses into the apps' secrets files and first-start configs
+  ansible.builtin.command: "{{ vps_app_host_backup_path }} addresses docker"
+  register: vps_app_host_addresses
+  changed_when: "'changed none' not in vps_app_host_addresses.stdout"
+
+# Compose makes again any container whose settings or env_file values changed, and builds Caddy's image when its tag
+# is missing. Caddy's profile is named only once its private file exists.
+- name: Bring the project up
+  ansible.builtin.command:
+    argv: "{{ ['docker', 'compose', '--project-directory', vps_app_host_compose_dir]
+              + (['--profile', 'edge'] if vps_app_host_caddy_env_file.stat.exists else [])
+              + ['up', '-d', '--wait', '--remove-orphans'] }}"
+  register: vps_app_host_up
+  changed_when: "'Recreated' in vps_app_host_up.stderr or 'Created' in vps_app_host_up.stderr or 'Started' in vps_app_host_up.stderr"
+
+- name: Remove the build cache after Caddy's build
+  ansible.builtin.command: docker builder prune -af
+  changed_when: false
+
+- name: Read the DOCKER-USER chain
+  ansible.builtin.command: "{{ item }} -w -S DOCKER-USER"
+  register: vps_app_host_docker_user
+  changed_when: false
+  loop: [iptables, ip6tables]
+
+- name: Check the DOCKER-USER chain ends in its drop
+  ansible.builtin.assert:
+    that: (item.stdout_lines | last) == '-A DOCKER-USER -j DROP'
+    fail_msg: "{{ item.item }}: DOCKER-USER does not end in its drop"
+    quiet: true
+  loop: "{{ vps_app_host_docker_user.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# A passed proof for every app, and Caddy's once its private file exists; a missing proof fails like a failed one.
+# vps-backup waits up to three minutes, since Paperclip has no health check in Compose and answers after about 23 s.
+- name: Every container runs and every proof passes
+  ansible.builtin.command: "{{ vps_app_host_backup_path }} proofs"
+  changed_when: false

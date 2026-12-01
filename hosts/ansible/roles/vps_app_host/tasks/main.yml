@@ -66,6 +66,14 @@
     group: root
     mode: "0755"
 
+- name: vps-backup, the root-only backup, restore and runtime switch (the spec), which the owner runs before a cutover
+  ansible.builtin.copy:
+    src: vps-backup.py
+    dest: "{{ vps_app_host_backup_path }}"
+    owner: root
+    group: root
+    mode: "0700"
+
 - name: vps-apply's folder, root only
   ansible.builtin.file:
     path: "{{ vps_app_host_apply_dir }}"
@@ -97,6 +105,15 @@
     line: port {{ vps_app_host_valkey_port }}
   notify: Restart Valkey if it runs
 
+# The backup rests on this: with no append-only file, dump.rdb is the whole store (the spec). The Docker runtime's
+# hosts/vps-apps/valkey.conf carries the same line.
+- name: Valkey keeps all its state in its RDB file
+  ansible.builtin.lineinfile:
+    path: "{{ vps_app_host_valkey_conf }}"
+    regexp: '^appendonly '
+    line: appendonly no
+  notify: Restart Valkey if it runs
+
 - name: Valkey refuses clients from other addresses even if bind changes
   ansible.builtin.lineinfile:
     path: "{{ vps_app_host_valkey_conf }}"
@@ -116,20 +133,47 @@
     path: "{{ vps_app_host_valkey_secret_conf }}"
   register: vps_app_host_valkey_secret
 
+# `docker` once vps-backup's cutover has run, `podman` before it and after a rollback (the spec).
+- name: Read which runtime runs the apps now
+  ansible.builtin.slurp:
+    src: "{{ vps_app_host_apply_dir }}/runtime"
+  register: vps_app_host_runtime_file
+  failed_when: false
+
+- name: Note the runtime that runs now
+  ansible.builtin.set_fact:
+    vps_app_host_runtime_now: >-
+      {{ 'docker' if (vps_app_host_runtime_file.content | default('') | b64decode | trim) == 'docker' else 'podman' }}
+
 # Valkey stays off until `vps-apply secrets` has made its password (S5): with no password file it would
-# not start, and without a password it must not.
+# not start, and without a password it must not. Under Docker the `valkey` container runs in its place, and
+# vps-backup starts this service again in a rollback, after it restored the RDB file.
 - name: Valkey runs once its password exists
   ansible.builtin.systemd_service:
     name: valkey
     enabled: true
     state: started
-  when: vps_app_host_valkey_secret.stat.exists
+  when:
+    - vps_app_host_valkey_secret.stat.exists
+    - vps_app_host_runtime == 'podman'
+    - vps_app_host_runtime_now == 'podman'
+
+- name: Docker Engine, Compose, Caddy and the guard, and the cutover when Podman still runs
+  ansible.builtin.include_tasks: docker.yml
+  when: vps_app_host_runtime == 'docker'
+
+- name: The rollback to Podman when Docker runs
+  ansible.builtin.include_tasks: rollback.yml
+  when:
+    - vps_app_host_runtime == 'podman'
+    - vps_app_host_runtime_now == 'docker'
 
 - name: Include the apps' Quadlet units
   ansible.builtin.include_tasks: units.yml
   loop: "{{ vps_app_host_app_users }}"
   loop_control:
     loop_var: vps_app_host_app
+  when: vps_app_host_runtime == 'podman'
 
 - name: Close the public SSH door and turn the host firewall on, only after the owner's card
   ansible.builtin.include_tasks: harden.yml

@@ -19,3 +19,14 @@ argument_specs:
       vps_app_host_units: {type: dict, description: "Each app user's Quadlet units in start order; a user not named runs one unit named after it."}
       vps_app_host_units_dir: {type: path, description: "The folder of the apps' Quadlet unit files, hosts/vps-apps/ in the checkout."}
       vps_app_host_tailnet_interface: {type: str, description: "The tailnet's interface, put in firewalld's trusted zone when hardening."}
+      vps_app_host_runtime: {type: str, choices: [podman, docker], description: "The apps' runtime; podman until the cutover's typed go."}
+      vps_app_host_backup_path: {type: path, description: "Where vps-backup is installed (root only)."}
+      vps_app_host_guard_path: {type: path, description: "Where the DOCKER-USER guard script is installed."}
+      vps_app_host_docker_repo: {type: str, description: "Docker's RHEL package repository."}
+      vps_app_host_docker_gpg_key: {type: str, description: "The key Docker's packages are signed with."}
+      vps_app_host_docker_packages: {type: list, elements: str, description: "Docker Engine, its CLI, containerd and Compose, each pinned."}
+      vps_app_host_compose_dir: {type: path, description: "Where the Compose project's files and .env go."}
+      vps_app_host_caddy_user: {type: str, description: "Caddy's own system user."}
+      vps_app_host_caddy_dir: {type: path, description: "Caddy's certificates and ACME account, owned by its user."}
+      vps_app_host_caddy_env: {type: path, description: "The owner's private, root-only file with the Cloudflare token and the domain."}
+      vps_app_host_acme_ca: {type: str, description: "The ACME directory Caddy uses."}

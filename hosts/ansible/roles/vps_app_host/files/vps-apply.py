@@ -10,7 +10,12 @@ through sudo with these first arguments only (/etc/sudoers.d/vps-apply):
                               and once OmniRoute runs, one OmniRoute API key each for OpenClaw and Hermes Agent
   vps-apply secrets rotate    make every host secret again, but the passwords an app stored at first start
   vps-apply status            what is applied, which secrets exist (never a value), each app's service
-                              state, and OmniRoute's, OpenClaw's and Paperclip's local health checks when they run
+                              state, and OmniRoute's, OpenClaw's, Hermes Agent's and Paperclip's proofs when they
+                              run (under Docker also Caddy's)
+
+The apps run in rootless Podman until vps-backup's cutover writes `docker` into /var/lib/vps-apply/runtime, and in
+the Docker Compose project /opt/vps-apps after it (docs/specs/2026-12-vps-docker-compose-caddy.md). Each runtime
+gives the apps other addresses for each other, and vps-apply writes the ones of the runtime that runs.
 
 `secrets` refuses unless SUDO_USER is `deploy`. That guards against running it by mistake; it is not a
 boundary, because a root session can set SUDO_USER itself. What keeps secrets from agent sessions is the
@@ -27,11 +32,13 @@ import pwd
 import re
 import secrets
 import socket
+import ssl
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 WORK = Path("/var/lib/vps-apply")
@@ -100,6 +107,13 @@ APP_UNITS = {"paperclip": ("paperclip-db", "paperclip")}
 # The only words a failed `secrets` run records or prints about the agent apps: fixed labels, never a value.
 APP_FAIL_LABELS = ("openclaw key", "hermes key", "openclaw restart", "hermes restart", "paperclip restart",
                    "paperclip health")
+# Docker mode (the spec): the Compose project, its containers in start order, and Caddy's private file.
+COMPOSE = ["docker", "compose", "--project-directory", "/opt/vps-apps"]
+COMPOSE_ENV = Path("/opt/vps-apps/.env")
+CONTAINERS = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "caddy")
+CADDY_ENV = Path("/etc/vps-apps/caddy.env")
+# Hermes Agent v0.23.1 writes its gateway's state here, in its data folder (gateway/status.py, gateway_state.json).
+HERMES_STATE = "data/gateway_state.json"
 USAGE = "usage: vps-apply host <40-hex commit> | secrets [rotate] | status"
 
 
@@ -114,6 +128,21 @@ def record(action, commit, result):
             "commit": commit, "result": result}
     with SUMMARY.open("a") as f:
         f.write(json.dumps(line) + "\n")
+
+
+def runtime():
+    """`docker` once vps-backup's cutover has run, `podman` before it and after a rollback."""
+    path = WORK / "runtime"
+    return "docker" if path.is_file() and path.read_text().strip() == "docker" else "podman"
+
+
+def peer(name):
+    """The address an app uses for another: Podman's pasta forwards loopback ports, Docker's networks use names."""
+    return name if runtime() == "docker" else "127.0.0.1"
+
+
+def app_omniroute_v1():
+    return APP_OMNIROUTE_V1.replace("127.0.0.1", peer("omniroute"))
 
 
 def git(*args, log):
@@ -196,7 +225,7 @@ def make_secrets(rotate):
     want = {}
     for name in OMNIROUTE_NAMES:
         if name == "REDIS_URL":
-            want[name] = f"redis://:{valkey_pw}@127.0.0.1:{VALKEY_PORT}"
+            want[name] = f"redis://:{valkey_pw}@{peer('valkey')}:{VALKEY_PORT}"
             (kept if old.get(name) == want[name] else made).append(name)
         elif name == "INITIAL_PASSWORD" and old.get(name):
             # Kept even on `rotate`: OmniRoute hashes INITIAL_PASSWORD into its SQLite store at first boot and
@@ -217,7 +246,9 @@ def make_secrets(rotate):
         path.parent.mkdir(mode=0o700, exist_ok=True)
         os.chown(path.parent, pwd.getpwnam(OMNIROUTE_USER).pw_uid, grp.getgrnam(OMNIROUTE_USER).gr_gid)
         write_secret_file(path, "".join(f"{k}={v}\n" for k, v in want.items()), OMNIROUTE_USER, OMNIROUTE_USER, 0o600)
-    if "valkey password" in made:
+    if "valkey password" in made and runtime() == "docker":
+        subprocess.run([*COMPOSE, "restart", "valkey"], check=True, capture_output=True)
+    elif "valkey password" in made:
         subprocess.run(["systemctl", "enable", "--quiet", "valkey"], check=True)
         subprocess.run(["systemctl", "restart", "valkey"], check=True)
     result = f"made {len(made)}, kept {len(kept)}"
@@ -226,7 +257,7 @@ def make_secrets(rotate):
     # A running OmniRoute reads its secrets at start only. One that is not running starts with them later.
     restarted = False
     if want != old and app_state(OMNIROUTE_USER) == "active":
-        r = user_systemctl(OMNIROUTE_USER, "restart", f"{OMNIROUTE_USER}.service")
+        r = restart_app(OMNIROUTE_USER)
         if r is None or r.returncode != 0:
             record(action, "", f"{result}; FAIL: omniroute restart")
             die("omniroute restart failed")
@@ -282,7 +313,7 @@ def make_app_secrets(rotate, omniroute_restarted):
     for app, (path, old, have) in plans.items():
         names = APP_NAMES[app]
         api = minted.get(app) or have[names[0]]
-        want = {"OPENAI_API_KEY": api, "OPENAI_BASE_URL": APP_OMNIROUTE_V1}
+        want = {"OPENAI_API_KEY": api, "OPENAI_BASE_URL": app_omniroute_v1()}
         if app == "openclaw":
             want["OMNIROUTE_API_KEY"] = api
             want["OPENCLAW_GATEWAY_TOKEN"] = have.get("OPENCLAW_GATEWAY_TOKEN") or secrets.token_urlsafe(32)
@@ -302,12 +333,12 @@ def make_app_secrets(rotate, omniroute_restarted):
         if seeded:
             conf.parent.mkdir(mode=0o700, exist_ok=True)
             chown_app(conf.parent, app)
-            write_secret_file(conf, conf_text, app, app, 0o600)
+            write_secret_file(conf, conf_text.replace(APP_OMNIROUTE_V1, app_omniroute_v1()), app, app, 0o600)
         print(f"vps-apply: {app} secrets: made {', '.join(made) or 'none'}; "
               f"{conf_name}: {'written' if seeded else 'kept'}")
         # Like OmniRoute: a running app reads its secrets file at start only.
         if want != old and app_state(app) == "active":
-            r = user_systemctl(app, "restart", f"{app}.service")
+            r = restart_app(app)
             if r is None or r.returncode != 0:
                 print(f"vps-apply: {app}: restart FAIL", file=sys.stderr)
                 failed.append(f"{app} restart")
@@ -332,7 +363,7 @@ def make_paperclip_secrets(rotate):
     # Hex, so DATABASE_URL needs no escaping.
     db_password = old.get("POSTGRES_PASSWORD") or secrets.token_hex(32)
     want = {"POSTGRES_PASSWORD": db_password,
-            "DATABASE_URL": f"postgres://paperclip:{db_password}@127.0.0.1:{PAPERCLIP_DB_PORT}/paperclip"}
+            "DATABASE_URL": f"postgres://paperclip:{db_password}@{peer('paperclip-db')}:{PAPERCLIP_DB_PORT}/paperclip"}
     for name in ("BETTER_AUTH_SECRET", "PAPERCLIP_AGENT_JWT_SECRET"):
         want[name] = have.get(name) or secrets.token_hex(32)
     # Names from the fixed list only, never read out of a dict that holds values.
@@ -348,7 +379,7 @@ def make_paperclip_secrets(rotate):
     # A running Paperclip reads its secrets at start only. Its database's password never changes here, so the
     # database is not restarted. A Paperclip that is not running is started by `vps-apply host`.
     if want != old and app_state(PAPERCLIP_USER) == "active":
-        r = user_systemctl(PAPERCLIP_USER, "restart", f"{PAPERCLIP_USER}.service")
+        r = restart_app(PAPERCLIP_USER)
         if r is None or r.returncode != 0:
             print(f"vps-apply: {PAPERCLIP_USER}: restart FAIL", file=sys.stderr)
             return ["paperclip restart"]
@@ -441,10 +472,35 @@ def user_systemctl(app, *args):
         return None
 
 
+def docker_inspect(name, fmt):
+    """One field of a container's `docker inspect`, or "" when it is missing; never raises."""
+    try:
+        r = subprocess.run(["docker", "inspect", "-f", fmt, name], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
 def app_state(app, unit=None):
-    """The state of one of the app user's units, by default the one named after the app."""
+    """The state of one of the app user's units, by default the one named after the app. Under Docker, of the
+    container of that name: `active` while it runs."""
+    if runtime() == "docker":
+        running = docker_inspect(unit or app, "{{.State.Running}}")
+        return {"true": "active", "false": "inactive"}.get(running, "unknown")
     r = user_systemctl(app, "is-active", f"{unit or app}.service")
     return (r.stdout.strip() or "unknown") if r is not None else "unknown"
+
+
+def restart_app(app):
+    """Restart an app so it reads its secrets file again. Under Docker the container is made again, since Compose
+    reads env_file when it creates one. None when it cannot run; never raises."""
+    if runtime() != "docker":
+        return user_systemctl(app, "restart", f"{app}.service")
+    try:
+        return subprocess.run([*COMPOSE, "up", "-d", "--no-deps", "--force-recreate", app],
+                              capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 def status():
@@ -465,22 +521,28 @@ def status():
         except KeyError:
             names = ["no such user"]
         print(f"vps-apply: {app} secrets: {', '.join(names) or 'none'}")
-    active = subprocess.run(["systemctl", "is-active", "valkey"], capture_output=True, text=True).stdout.strip()
+    docker = runtime() == "docker"
+    print(f"vps-apply: runtime: {runtime()}")
+    if docker:
+        active = app_state("valkey")
+    else:
+        active = subprocess.run(["systemctl", "is-active", "valkey"], capture_output=True, text=True).stdout.strip()
     print(f"vps-apply: valkey: {active}")
     if active == "active" and VALKEY_SECRET.is_file():
         print(f"vps-apply: valkey proof: {valkey_proof()}")
-    for app in APPS:
-        for unit in APP_UNITS.get(app, (app,)):
-            state = app_state(app, unit)
-            print(f"vps-apply: {unit}: {state}")
-            if unit == OMNIROUTE_USER and state == "active":
-                print(f"vps-apply: omniroute proof: {omniroute_proof()}")
-            if unit == "openclaw" and state == "active":
-                print(f"vps-apply: openclaw proof: {openclaw_proof()}")
-            if unit == "paperclip-db" and state == "active":
-                print(f"vps-apply: paperclip-db proof: {paperclip_db_proof()}")
-            if unit == PAPERCLIP_USER and state == "active":
-                print(f"vps-apply: paperclip proof: {paperclip_proof()}")
+    units = [(c, c) for c in CONTAINERS[1:]] if docker else \
+        [(app, unit) for app in APPS for unit in APP_UNITS.get(app, (app,))]
+    proofs = {OMNIROUTE_USER: omniroute_proof, "openclaw": openclaw_proof, "hermes": hermes_proof,
+              "paperclip-db": paperclip_db_proof, PAPERCLIP_USER: paperclip_proof, "caddy": caddy_proof}
+    for app, unit in units:
+        if unit == "caddy" and not CADDY_ENV.is_file():
+            # The role leaves Caddy stopped until the owner's private values are on the host (the spec).
+            print("vps-apply: caddy: off (no /etc/vps-apps/caddy.env yet)")
+            continue
+        state = app_state(app, unit)
+        print(f"vps-apply: {unit}: {state}")
+        if state == "active":
+            print(f"vps-apply: {unit} proof: {proofs[unit]()}")
 
 
 def valkey_ask(lines):
@@ -557,6 +619,74 @@ def paperclip_db_proof(port=None):
         f"FAIL (127.0.0.1:{int(port)} is not PostgreSQL)"
 
 
+def parse_time(text):
+    """An ISO 8601 time as Hermes Agent or Docker writes it (Docker's has nanoseconds), or None."""
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)?", str(text).strip())
+    if not m:
+        return None
+    zone = "+00:00" if m.group(3) in (None, "Z") else m.group(3)
+    return datetime.fromisoformat(m.group(1) + (m.group(2) or "")[:7] + zone)
+
+
+def container_started():
+    """When Hermes Agent's container last started, from the runtime that runs it, or None."""
+    if runtime() == "docker":
+        return parse_time(docker_inspect("hermes", "{{.State.StartedAt}}"))
+    try:
+        uid = pwd.getpwnam("hermes").pw_uid
+        r = subprocess.run(["runuser", "-u", "hermes", "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "podman",
+                            "inspect", "-f", "{{.State.StartedAt}}", "hermes"], capture_output=True, text=True,
+                           timeout=30)
+    except (KeyError, OSError, subprocess.SubprocessError):
+        return None
+    # Podman prints Go's time format: "2026-12-01 08:00:00.123456789 +0000 UTC".
+    m = re.match(r"(\S+) (\S+) ([+-]\d\d)(\d\d)", r.stdout.strip())
+    return parse_time(f"{m.group(1)}T{m.group(2)}{m.group(3)}:{m.group(4)}") if m else None
+
+
+def hermes_proof(path=None, started=None):
+    """Hermes Agent publishes no port, so its proof is its own gateway state file: `running`, written since its
+    container last started, so a state left by an earlier run does not count. It prints no part of the file."""
+    path = path or app_home("hermes") / HERMES_STATE
+    started = started or container_started()
+    try:
+        doc = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as e:
+        return f"FAIL: {type(e).__name__}"
+    state = doc.get("gateway_state") if isinstance(doc, dict) else None
+    updated = parse_time(doc.get("updated_at", "")) if isinstance(doc, dict) else None
+    fresh = bool(updated and started and updated >= started)
+    return "pass (gateway running, state written since the container started)" if state == "running" and fresh \
+        else f"FAIL (gateway running: {state == 'running'}, written since start: {fresh})"
+
+
+def compose_env(name):
+    """One value of /opt/vps-apps/.env (no secret is in it), or None."""
+    return read_env(COMPOSE_ENV).get(name)
+
+
+def caddy_proof(address=None, domain=None, port=443):
+    """Caddy's own health check is healthy, and its 443 on the tailnet address answers TLS with a certificate for a
+    name under the domain. Neither the address nor the domain is printed."""
+    health = docker_inspect("caddy", "{{.State.Health.Status}}") if address is None else "healthy"
+    address = address or compose_env("TAILNET_IPV4")
+    domain = domain or read_env(CADDY_ENV).get("VPS_DOMAIN")
+    if not address or not domain:
+        return "FAIL (no tailnet address or domain on this host)"
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    # Staging certificates are not trusted, and the trust check is the manual one; this proves Caddy serves TLS.
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    try:
+        with socket.create_connection((address, port), timeout=10) as raw, \
+                ctx.wrap_socket(raw, server_hostname=f"omniroute.{domain}") as tls:
+            cert = tls.getpeercert(binary_form=True)
+    except (OSError, ValueError) as e:
+        return f"FAIL (health {health or 'none'}, TLS: {type(e).__name__})"
+    return "pass (healthy, TLS on the tailnet address)" if health == "healthy" and cert else \
+        f"FAIL (health {health or 'none'}, certificate: {bool(cert)})"
+
+
 def find_key(doc, key):
     """The first value of `key` anywhere in a parsed JSON document, or None."""
     if isinstance(doc, dict):
@@ -595,11 +725,13 @@ def main(argv):
     if os.geteuid() != 0:
         die("run it through sudo", 2)
     WORK.mkdir(mode=0o700, parents=True, exist_ok=True)
-    lock = (WORK / "lock").open("w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        die("another vps-apply run is going; try again when it ends")
+    # `status` only reads, so it takes no lock: vps-backup runs it for its proofs inside a `host` run.
+    if argv != ["status"]:
+        lock = (WORK / "lock").open("w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            die("another vps-apply run is going; try again when it ends")
     match argv:
         case ["host", commit]:
             host(commit)

@@ -1,0 +1,16 @@
+---
+# The rollback (docs/specs/2026-12-vps-docker-compose-caddy.md, step 3), only when vps_app_host_runtime is `podman`
+# while Docker runs. The cutover removed the Quadlet files, so they are put back first, unstarted, and then
+# `vps-backup switch podman` stops the writers' containers, takes the final backup from the Docker side, stops the
+# project and Docker, puts the addresses back, and restores Valkey's RDB (sha256 checked), PostgreSQL (row counts
+# checked) and Paperclip's data before it starts any Podman writer, then runs every proof. units.yml runs after it.
+
+- name: Put each app's Quadlet unit files back, unstarted
+  ansible.builtin.include_tasks: rollback_units.yml
+  loop: "{{ vps_app_host_app_users }}"
+  loop_control:
+    loop_var: vps_app_host_app
+
+- name: The rollback, from Docker to Podman
+  ansible.builtin.command: "{{ vps_app_host_backup_path }} switch podman"
+  changed_when: true

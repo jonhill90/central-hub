@@ -1,0 +1,442 @@
+#!/usr/bin/python3 -I
+"""vps-backup: the VPS apps' backup, restore and runtime switch (docs/specs/2026-12-vps-docker-compose-caddy.md).
+
+Installed by the vps_app_host role as /usr/local/sbin/vps-backup, root only. `deploy`'s sudo does not name it
+(D-0046 rule 4): the owner runs `backup` from their own login, and `vps-apply host` runs `switch` as root.
+
+  vps-backup backup            one backup of whichever runtime runs, into a new root-only folder under
+                               /var/lib/vps-apply/backups/: Paperclip's pg_dump, Valkey's RDB after a finished
+                               BGSAVE, the apps' data and secrets files as tar files, and manifest.json
+  vps-backup check-recent      exit 0 only if an owner-run backup from the last six hours passed
+  vps-backup addresses <rt>    write runtime <rt>'s addresses into the apps' secrets files and first-start configs
+  vps-backup proofs            exit 0 only once `vps-apply status` shows a passed proof for every app (and Caddy
+                               under Docker once its private file exists), waiting up to three minutes
+  vps-backup switch <rt>       the cutover (docker) or the rollback (podman): stop the writers, take the final
+                               backup, restore Valkey, PostgreSQL and Paperclip's data from it before any writer
+                               starts, then start the writers and run every proof
+
+It prints names, sizes and pass or fail only, never a value.
+"""
+import grp
+import hashlib
+import json
+import os
+import pwd
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+WORK = Path("/var/lib/vps-apply")
+BACKUPS = WORK / "backups"
+COMPOSE_DIR = Path("/opt/vps-apps")
+COMPOSE = ["docker", "compose", "--project-directory", str(COMPOSE_DIR)]
+CADDY_ENV = Path("/etc/vps-apps/caddy.env")
+VALKEY_DATA = Path("/var/lib/valkey")
+VALKEY_SECRET = Path("/etc/valkey/vps-secret.conf")
+VALKEY_PORT = 6379
+VPS_APPLY = "/usr/local/sbin/vps-apply"
+# The writers, in the order they stop; they start in the reverse order. paperclip-db and Valkey keep running with
+# no client while the final backup is taken.
+WRITERS = ("paperclip", "openclaw", "hermes", "omniroute")
+DATA_APPS = ("omniroute", "openclaw", "hermes")
+# The spec's proof that backups work on this host: an owner-run backup that passed, at most this old.
+MAX_AGE = 6 * 3600
+WAIT = 180
+# Each table's exact row count, as one "schema.table|count" line per table, from inside the database container.
+ROWS_SQL = ("SELECT table_schema || '.' || table_name || '|' || (xpath('/row/c/text()', query_to_xml(format("
+            "'SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text "
+            "FROM information_schema.tables WHERE table_type = 'BASE TABLE' "
+            "AND table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1")
+# Each app's peer address in its secrets file and first-start config (vps-apply's peer()): the name holding it, the
+# text before the host, the peer's container name and the port after it.
+ADDRESS = {
+    "omniroute": ("REDIS_URL", "@", "valkey", ":6379"),
+    "openclaw": ("OPENAI_BASE_URL", "http://", "omniroute", ":20128"),
+    "hermes": ("OPENAI_BASE_URL", "http://", "omniroute", ":20128"),
+    "paperclip": ("DATABASE_URL", "@", "paperclip-db", ":5432"),
+}
+CONFIGS = {"openclaw": "data/openclaw.json", "hermes": "data/config.yaml"}
+USAGE = "usage: vps-backup backup | check-recent | proofs | addresses docker|podman | switch docker|podman"
+
+
+class Fail(Exception):
+    """A step that failed, named by a fixed label; never carries a value."""
+
+
+def say(msg):
+    print(f"vps-backup: {msg}", flush=True)
+
+
+def run(argv, label, stdin=None, stdout=None, timeout=600):
+    """Run a command; raise Fail(label) unless it exits 0. Its output is never printed."""
+    try:
+        r = subprocess.run(argv, stdin=stdin, stdout=stdout or subprocess.PIPE, stderr=subprocess.PIPE,
+                           timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        raise Fail(label) from None
+    if r.returncode != 0:
+        raise Fail(label)
+    return r.stdout.decode(errors="replace") if stdout is None else ""
+
+
+def as_user(user, argv):
+    uid = pwd.getpwnam(user).pw_uid
+    return ["runuser", "-u", user, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", *argv]
+
+
+def home(user):
+    return Path(pwd.getpwnam(user).pw_dir)
+
+
+def runtime():
+    path = WORK / "runtime"
+    return "docker" if path.is_file() and path.read_text().strip() == "docker" else "podman"
+
+
+def set_runtime(rt):
+    tmp = WORK / "runtime.new"
+    tmp.write_text(rt + "\n")
+    os.replace(tmp, WORK / "runtime")
+
+
+def db_exec(rt, argv):
+    """A command inside the paperclip-db container of runtime `rt`, reading stdin."""
+    if rt == "docker":
+        return ["docker", "exec", "-i", "paperclip-db", *argv]
+    return as_user("paperclip", ["podman", "exec", "-i", "paperclip-db", *argv])
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+# Valkey, over its loopback port, which both runtimes publish.
+
+def resp(conn, *args):
+    """Send one command in RESP and read one reply: str, int or bytes. An error reply raises Fail."""
+    conn.sendall(b"*%d\r\n" % len(args) + b"".join(b"$%d\r\n%s\r\n" % (len(a), a) for a in (x.encode() for x in args)))
+    f = conn.makefile("rb")
+    line = f.readline().rstrip(b"\r\n")
+    kind, rest = line[:1], line[1:]
+    if kind == b"+":
+        return rest.decode()
+    if kind == b":":
+        return int(rest)
+    if kind == b"$":
+        return f.read(int(rest) + 2)[:-2]
+    raise Fail(f"valkey {args[0].lower()}")
+
+
+def valkey_bgsave(wait=WAIT):
+    """BGSAVE, then wait until it finished and succeeded; refuse a save still running or failed."""
+    m = re.search(r"^requirepass (\S+)$", VALKEY_SECRET.read_text(), re.M)
+    if not m:
+        raise Fail("valkey password")
+    with socket.create_connection(("127.0.0.1", VALKEY_PORT), timeout=10) as c:
+        resp(c, "AUTH", m.group(1))
+        before = resp(c, "LASTSAVE")
+        time.sleep(1)
+        resp(c, "BGSAVE")
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            info = resp(c, "INFO", "persistence").decode()
+            done = "rdb_bgsave_in_progress:0" in info and resp(c, "LASTSAVE") > before
+            if done and "rdb_last_bgsave_status:ok" in info:
+                return
+            time.sleep(1)
+    raise Fail("valkey bgsave not finished")
+
+
+# Backup.
+
+def pg_rows(rt):
+    out = run(db_exec(rt, ["psql", "-U", "paperclip", "-d", "paperclip", "-At", "-c", ROWS_SQL]), "row counts")
+    return dict(line.rsplit("|", 1) for line in out.splitlines() if "|" in line)
+
+
+def paperclip_volume(name):
+    out = run(as_user("paperclip", ["podman", "volume", "inspect", "-f", "{{.Mountpoint}}", name]), "podman volume")
+    return out.strip()
+
+
+def backup(trigger):
+    """One backup of the running runtime. Returns its folder; raises Fail, and writes no manifest, if a part fails."""
+    rt = runtime()
+    BACKUPS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    out = BACKUPS / f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{trigger}"
+    out.mkdir(mode=0o700)
+    dump = out / "paperclip.dump"
+    with dump.open("wb") as f:
+        run(db_exec(rt, ["pg_dump", "-U", "paperclip", "-Fc", "paperclip"]), "pg_dump", stdout=f)
+    with dump.open("rb") as f:
+        listing = run(db_exec(rt, ["pg_restore", "--list"]), "pg_restore --list", stdin=f)
+    if not listing.strip():
+        raise Fail("pg_restore --list")
+    rows = pg_rows(rt)
+    valkey_bgsave()
+    shutil.copyfile(VALKEY_DATA / "dump.rdb", out / "valkey.rdb")
+    for app in DATA_APPS:
+        run(["tar", "-C", str(home(app) / "data"), "-cf", str(out / f"{app}-data.tar"), "."], f"{app} data")
+    with (out / "paperclip-data.tar").open("wb") as f:
+        if rt == "docker":
+            run(["tar", "-C", str(home("paperclip") / "data"), "-cf", "-", "."], "paperclip data", stdout=f)
+        else:
+            mount = paperclip_volume("paperclip-data")
+            run(as_user("paperclip", ["podman", "unshare", "tar", "-C", mount, "-cf", "-", "."]), "paperclip data",
+                stdout=f)
+    keep = [VALKEY_SECRET, *(home(a) / ".config/vps-apps/secrets.env" for a in (*DATA_APPS, "paperclip"))]
+    keep += [p for p in (CADDY_ENV,) if p.is_file()]
+    run(["tar", "-C", "/", "-cf", str(out / "secrets.tar"), *(str(p).lstrip("/") for p in keep if p.is_file())],
+        "secrets")
+    files = {p.name: {"size": p.stat().st_size, "sha256": sha256(p)} for p in sorted(out.iterdir())}
+    manifest = {"time": int(time.time()), "trigger": trigger, "runtime": rt, "result": "pass", "files": files,
+                "rows": rows}
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    for name, f in files.items():
+        say(f"backup {out.name}: {name} {f['size']} bytes")
+    say(f"backup {out.name}: pass ({len(rows)} tables counted)")
+    return out
+
+
+def manifest(folder):
+    return json.loads((folder / "manifest.json").read_text())
+
+
+def check_recent():
+    now = time.time()
+    for folder in sorted(BACKUPS.glob("*-owner"), reverse=True) if BACKUPS.is_dir() else ():
+        try:
+            m = manifest(folder)
+        except (OSError, ValueError):
+            continue
+        if m.get("result") == "pass" and now - m.get("time", 0) <= MAX_AGE:
+            say(f"recent owner backup: {folder.name}: pass")
+            return
+    raise Fail("no owner-run backup that passed in the last six hours; run `vps-backup backup` first")
+
+
+# Restore. Each checks the backup's own sha256 before anything is changed.
+
+def checked(folder, name):
+    path = folder / name
+    if sha256(path) != manifest(folder)["files"][name]["sha256"]:
+        raise Fail(f"{name} sha256")
+    return path
+
+
+def restore_valkey(folder, data=VALKEY_DATA):
+    """dump.rdb from the backup, owned by valkey:valkey, mode 0600, its sha256 checked against the manifest after
+    the copy; on a mismatch nothing replaces dump.rdb and no Valkey is started."""
+    want = manifest(folder)["files"]["valkey.rdb"]["sha256"]
+    tmp = data / "dump.rdb.restore"
+    shutil.copyfile(folder / "valkey.rdb", tmp)
+    os.chown(tmp, pwd.getpwnam("valkey").pw_uid, grp.getgrnam("valkey").gr_gid)
+    os.chmod(tmp, 0o600)
+    if sha256(tmp) != want:
+        tmp.unlink()
+        raise Fail("valkey.rdb sha256")
+    os.replace(tmp, data / "dump.rdb")
+    say("restore: valkey.rdb: pass (sha256 matches)")
+
+
+def wait_db(rt):
+    deadline = time.monotonic() + WAIT
+    while time.monotonic() < deadline:
+        try:
+            run(db_exec(rt, ["pg_isready", "-U", "paperclip", "-d", "paperclip"]), "pg_isready", timeout=30)
+            return
+        except Fail:
+            time.sleep(2)
+    raise Fail("paperclip-db not ready")
+
+
+def restore_pg(rt, folder):
+    """The final dump into a fresh database, then every table's row count compared with the manifest."""
+    wait_db(rt)
+    with checked(folder, "paperclip.dump").open("rb") as f:
+        run(db_exec(rt, ["pg_restore", "-U", "paperclip", "-d", "paperclip", "--exit-on-error", "--no-owner"]),
+            "pg_restore", stdin=f)
+    if pg_rows(rt) != manifest(folder)["rows"]:
+        raise Fail("row counts differ")
+    say("restore: paperclip.dump: pass (row counts match)")
+
+
+def restore_paperclip_data(rt, folder):
+    tar = checked(folder, "paperclip-data.tar")
+    if rt == "docker":
+        target = home("paperclip") / "data"
+        shutil.rmtree(target, ignore_errors=True)
+        target.mkdir(mode=0o700)
+        run(["tar", "-C", str(target), "--no-same-owner", "-xf", str(tar)], "paperclip data")
+        run(["chown", "-R", "paperclip:paperclip", str(target)], "paperclip data owner")
+    else:
+        # Unpacked as the container's root, which is the paperclip user; the image's entrypoint hands the folder
+        # to its own user at start, as it did when the volume was first made (D-0046 rule 15).
+        run(as_user("paperclip", ["podman", "volume", "rm", "-f", "paperclip-data"]), "podman volume")
+        run(as_user("paperclip", ["podman", "volume", "create", "paperclip-data"]), "podman volume")
+        with tar.open("rb") as f:
+            run(as_user("paperclip", ["podman", "unshare", "tar", "-C", paperclip_volume("paperclip-data"),
+                                      "--no-same-owner", "-xf", "-"]), "paperclip data", stdin=f)
+    say("restore: paperclip-data.tar: pass (sha256 matches)")
+
+
+# Addresses.
+
+def rewrite(path, pattern, host):
+    """Change one address in a file in place, keeping its owner and mode and the rest of the file."""
+    if not path.is_file():
+        return False
+    text = path.read_text()
+    new = re.sub(pattern, lambda m: m.group(1) + host + m.group(3), text)
+    if new == text:
+        return False
+    st = path.stat()
+    tmp = path.with_name(path.name + ".new")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(new)
+    os.chown(tmp, st.st_uid, st.st_gid)
+    os.chmod(tmp, st.st_mode & 0o7777)
+    os.replace(tmp, path)
+    return True
+
+
+def addresses(rt):
+    changed = []
+    for app, (name, before, peer, port) in ADDRESS.items():
+        host = peer if rt == "docker" else "127.0.0.1"
+        either = rf"(127\.0\.0\.1|{re.escape(peer)})({re.escape(port)})"
+        try:
+            base = home(app)
+        except KeyError:
+            continue
+        if rewrite(base / ".config/vps-apps/secrets.env", rf"(?m)^({name}=[^\n]*?{re.escape(before)})" + either, host):
+            changed.append(f"{app} secrets")
+        if app in CONFIGS and rewrite(base / CONFIGS[app], rf"({re.escape(before)})" + either, host):
+            changed.append(f"{app} config")
+    say(f"addresses ({rt}): changed {', '.join(changed) or 'none'}")
+
+
+# The switch.
+
+def compose(*args, label="compose"):
+    profile = ["--profile", "edge"] if CADDY_ENV.is_file() else []
+    return run([*COMPOSE, *profile, *args], label, timeout=1800)
+
+
+def quadlet(app, *args):
+    return run(as_user(app, ["systemctl", "--user", *args]), f"{app} {args[0]}", timeout=300)
+
+
+def required_proofs():
+    """Every proof the running runtime must show: one per app, and Caddy's once its private file exists."""
+    names = ["valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"]
+    return names + ["caddy"] if runtime() == "docker" and CADDY_ENV.is_file() else names
+
+
+def proofs(wait=WAIT):
+    """vps-apply status until it shows `<name> proof: pass` for every required proof, or `wait` seconds. A proof
+    that is missing, because its app does not run or its secret is absent, fails like one that says FAIL."""
+    deadline = time.monotonic() + wait
+    while True:
+        out = run([VPS_APPLY, "status"], "status").splitlines()
+        missing = [n for n in required_proofs() if not any(x.startswith(f"vps-apply: {n} proof: pass") for x in out)]
+        if not missing:
+            say(f"proofs: pass ({', '.join(required_proofs())})")
+            return
+        if time.monotonic() >= deadline:
+            raise Fail(f"proofs: no pass for {', '.join(missing)}")
+        time.sleep(5)
+
+
+def empty(path, owner):
+    """Move a non-empty folder aside (kept, never deleted) and make an empty one owned by `owner`."""
+    if path.exists() and any(path.iterdir()):
+        path.rename(path.with_name(f"{path.name}.before-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"))
+    path.mkdir(mode=0o700, exist_ok=True)
+    shutil.chown(path, owner, owner)
+
+
+def to_docker():
+    check_recent()
+    for app in WRITERS:
+        quadlet(app, "stop", f"{app}.service")
+    final = backup("final")
+    quadlet("paperclip", "stop", "paperclip-db.service")
+    run(["systemctl", "disable", "--now", "valkey"], "valkey stop")
+    run(["systemctl", "enable", "--now", "docker"], "docker start")
+    run(["systemctl", "enable", "vps-apps-docker-user"], "guard")
+    run(["systemctl", "restart", "vps-apps-docker-user"], "guard")
+    addresses("docker")
+    restore_valkey(final)
+    compose("up", "-d", "--wait", "valkey")
+    empty(home("paperclip") / "db", "paperclip")
+    compose("up", "-d", "--wait", "paperclip-db")
+    restore_pg("docker", final)
+    restore_paperclip_data("docker", final)
+    set_runtime("docker")
+    compose("up", "-d")
+    for app in (*DATA_APPS, "paperclip"):
+        for unit in (home(app) / ".config/containers/systemd").glob("*.container"):
+            unit.unlink()
+        quadlet(app, "daemon-reload")
+    proofs()
+
+
+def to_podman():
+    compose("stop", *WRITERS)
+    final = backup("final")
+    compose("down")
+    run(["systemctl", "disable", "--now", "vps-apps-docker-user", "docker.socket", "docker"], "docker stop")
+    addresses("podman")
+    restore_valkey(final)
+    run(["systemctl", "enable", "--now", "valkey"], "valkey start")
+    run(as_user("paperclip", ["podman", "volume", "rm", "-f", "paperclip-db"]), "podman volume")
+    quadlet("paperclip", "start", "paperclip-db.service")
+    restore_pg("podman", final)
+    restore_paperclip_data("podman", final)
+    set_runtime("podman")
+    for app in reversed(WRITERS):
+        quadlet(app, "start", f"{app}.service")
+    proofs()
+
+
+def main(argv):
+    if os.geteuid() != 0:
+        print("vps-backup: run it as root", file=sys.stderr)
+        return 2
+    try:
+        match argv:
+            case ["backup"]:
+                backup("owner")
+            case ["check-recent"]:
+                check_recent()
+            case ["proofs"]:
+                proofs()
+            case ["addresses", "docker" | "podman" as rt]:
+                addresses(rt)
+            case ["switch", "docker" | "podman" as rt]:
+                if runtime() == rt:
+                    say(f"switch: {rt} already runs; nothing to do")
+                else:
+                    (to_docker if rt == "docker" else to_podman)()
+                    say(f"switch: {rt}: pass")
+            case _:
+                print(USAGE, file=sys.stderr)
+                return 2
+    except Fail as e:
+        print(f"vps-backup: FAIL: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
