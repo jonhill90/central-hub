@@ -1,7 +1,10 @@
-"""Read-only queries over the bi-temporal fact graph (G3/G4/G5), a SQLite file named in HUB_MCP_GRAPH_DB.
+"""Read-only queries over the bi-temporal fact graph (G3/G4/G5), a SQLite file named in HUB_MCP_GRAPH_DB or a
+PostgreSQL 16 database named in HUB_MCP_GRAPH_DSN (graph_pg.py), never both.
 
-Spec: docs/specs/2026-12-hub-mcp-bitemporal-graph-read.md. Standard library only. Each call opens its own
-connection with mode=ro, query_only and trusted_schema off, and closes it. Every caller value is a bound parameter.
+Specs: docs/specs/2026-12-hub-mcp-bitemporal-graph-read.md and, for PostgreSQL, Track A of
+docs/specs/2026-12-c1-facts-graph-postgres-and-delivery.md. This module checks every argument before any store is
+opened and shapes both stores' answers. SQLite uses the standard library: each call opens its own connection with
+mode=ro, query_only and trusted_schema off, and closes it. Every caller value is a bound parameter.
 """
 
 from __future__ import annotations
@@ -13,8 +16,9 @@ import sqlite3
 import stat
 import urllib.parse
 
-# No default: the file's location is the deployer's (CLAUDE.md rule 4), set in HUB_MCP_GRAPH_DB.
+# No default: the file's location and the database are the deployer's (CLAUDE.md rule 4).
 GRAPH_DB_ENV = "HUB_MCP_GRAPH_DB"
+GRAPH_DSN_ENV = "HUB_MCP_GRAPH_DSN"
 
 # Highest first: measured_live > sourced > inferred > not_tested (G5).
 TRUST_GRADES = ("measured_live", "sourced", "inferred", "not_tested")
@@ -52,6 +56,17 @@ def _absent(reason: str) -> dict:
     return {"available": False, "reason": reason}
 
 
+def graph_dsn() -> str | None:
+    """The DSN in HUB_MCP_GRAPH_DSN, or None when it is unset or empty; ValueError when HUB_MCP_GRAPH_DB is set too.
+
+    Both set is refused, not ranked, so a deploy never reads a store its operator did not mean. No error names a value.
+    """
+    dsn = os.environ.get(GRAPH_DSN_ENV, "").strip()
+    if dsn and os.environ.get(GRAPH_DB_ENV, "").strip():
+        raise ValueError(f"both {GRAPH_DB_ENV} and {GRAPH_DSN_ENV} are set; set only one of them")
+    return dsn or None
+
+
 def graph_path() -> tuple[str | None, str | None]:
     """(path, None) for a regular file, (None, reason) when the graph is absent; ValueError otherwise.
 
@@ -59,7 +74,7 @@ def graph_path() -> tuple[str | None, str | None]:
     """
     value = os.environ.get(GRAPH_DB_ENV, "")
     if not value.strip():
-        return None, f"the graph is not configured ({GRAPH_DB_ENV} is not set)"
+        return None, f"the graph is not configured (neither {GRAPH_DB_ENV} nor {GRAPH_DSN_ENV} is set)"
     try:
         st = os.stat(value)  # follows a symbolic link to what it points to
     except (FileNotFoundError, NotADirectoryError):
@@ -135,14 +150,23 @@ def _now() -> str:
 
 
 def _read(fn):
-    """Run fn(con) on a fresh read-only connection, or return the absent answer."""
+    """Run fn(con, statements) on a fresh read-only connection to the configured store, or return the absent answer.
+
+    statements["query"] is graph_query's statement in that store's placeholders, with the same parameters in the
+    same order in both stores; PostgreSQL's also has "stats", graph_stats in one statement (graph_pg.STATS_SQL).
+    """
+    dsn = graph_dsn()
+    if dsn is not None:
+        from hub_mcp import graph_pg  # psycopg is imported only when a DSN is set
+
+        return graph_pg.read(dsn, fn)
     path, reason = graph_path()
     if path is None:
         return _absent(reason)
     con = connect(path)
     try:
         check_schema(con)
-        return fn(con)
+        return fn(con, {"query": _QUERY_SQL})
     except sqlite3.Error as exc:
         raise ValueError(f"the graph could not be read ({exc})") from None
     finally:
@@ -174,8 +198,8 @@ def query(
         *TRUST_GRADES, max_rank, *TRUST_GRADES, limit + 1,
     )
 
-    def run(con: sqlite3.Connection) -> dict:
-        rows = con.execute(_QUERY_SQL, params).fetchall()
+    def run(con, statements: dict) -> dict:
+        rows = con.execute(statements["query"], params).fetchall()
         n = len(FACT_COLUMNS)
         facts = [
             {**dict(zip(FACT_COLUMNS, row[:n])), "evidence": dict(zip(EVIDENCE_COLUMNS, row[n:]))}
@@ -197,21 +221,31 @@ def query(
 
 
 def stats() -> dict:
-    def run(con: sqlite3.Connection) -> dict:
-        def count(sql: str) -> int:
-            return con.execute(sql).fetchone()[0]
+    def run(con, statements: dict) -> dict:
+        if "stats" in statements:  # PostgreSQL: one fixed statement, the grades bound as parameters
+            entities, evidence, facts, active, superseded, *grades = con.execute(
+                statements["stats"], TRUST_GRADES).fetchone()
+            by_trust = dict(zip(TRUST_GRADES, grades))
+        else:
+            def count(sql: str) -> int:
+                return con.execute(sql).fetchone()[0]
 
-        by_trust = dict.fromkeys(TRUST_GRADES, 0)
-        for grade, n in con.execute("SELECT trust_grade, COUNT(*) FROM facts GROUP BY trust_grade"):
-            if grade in by_trust:
-                by_trust[grade] = n
+            by_trust = dict.fromkeys(TRUST_GRADES, 0)
+            for grade, n in con.execute("SELECT trust_grade, COUNT(*) FROM facts GROUP BY trust_grade"):
+                if grade in by_trust:
+                    by_trust[grade] = n
+            entities = count("SELECT COUNT(*) FROM entities")
+            evidence = count("SELECT COUNT(*) FROM evidence")
+            facts = count("SELECT COUNT(*) FROM facts")
+            active = count("SELECT COUNT(*) FROM facts WHERE superseded_at IS NULL")
+            superseded = count("SELECT COUNT(*) FROM facts WHERE superseded_at IS NOT NULL")
         return {
             "available": True,
-            "entities": count("SELECT COUNT(*) FROM entities"),
-            "evidence": count("SELECT COUNT(*) FROM evidence"),
-            "facts": count("SELECT COUNT(*) FROM facts"),
-            "active_facts": count("SELECT COUNT(*) FROM facts WHERE superseded_at IS NULL"),
-            "superseded_facts": count("SELECT COUNT(*) FROM facts WHERE superseded_at IS NOT NULL"),
+            "entities": entities,
+            "evidence": evidence,
+            "facts": facts,
+            "active_facts": active,
+            "superseded_facts": superseded,
             "by_trust": by_trust,
         }
 
