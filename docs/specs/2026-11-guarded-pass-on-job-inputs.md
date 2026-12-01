@@ -53,7 +53,7 @@ This spec keys the pass and the go to an **inputs digest**: a hash of the git ob
 
 - `hosts/ansible/roles/agent_box/files/opnsense-prod.sh`: read when changing the ledger keys.
 - `hosts/ansible/roles/agent_box/files/tailnet-stack.sh`: read when changing the plan step.
-- `docs/decisions/0065-merge-plain-prs-on-green-and-ship-changes-without-a-rebuild.md`: read for why a change must not wait on unrelated merges.
+- D-0065, retired on 2026-11-30 (its line is in [the decisions corrections log](../decisions/CORRECTIONS.md)): read for why a change must not wait on unrelated merges.
 
 ## Decision log
 

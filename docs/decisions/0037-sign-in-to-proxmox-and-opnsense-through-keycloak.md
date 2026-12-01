@@ -6,7 +6,7 @@ date: 2026-11-14
 decision-makers: [owner]
 proposed-by: drafting-agent
 consulted: []
-waits-on: [D-0025, D-0028, D-0034]
+waits-on: [D-0025, D-0028]
 supersedes: []
 superseded-by:
 revisit-when: Keycloak's second factor moves from seeded TOTP to WebAuthn or a passkey; the OPNsense plugin os-openid-connect (rule 5) is abandoned, changes its licence, or fails a code read of a new version; OPNsense's community edition gets its own OIDC sign-in; OPNsense is replaced; Proxmox drops or changes its OpenID Connect realm type; or c1 stops being where Keycloak runs
@@ -51,7 +51,7 @@ Proposed option: **1**. The owner asked for both machines on Keycloak with local
    - **DPoP stays on.** The plugin uses DPoP whenever Keycloak offers it and has no setting to turn it off, so every sign-in binds its tokens to a key the firewall keeps. Its DPoP code was read with the rest (evidence finding 24).
    - **One pinned package, read before use.** The package is pinned by version and SHA-256 and checked against the release's build attestation. Its code is read before it goes on the firewall, and again for each new version. The plugin is installed by hand and is never updated by OPNsense's own updates.
    - **Proven on a throwaway OPNsense first.** The lab firewall gets it only after a test OPNsense in dev has shown a Keycloak sign-in, a refused unknown identity, and root's password sign-in with Keycloak stopped. The test signs in at a throwaway Keycloak on the agent box, so realm lab on c1 is not touched until the lab firewall step.
-   - **The firewall step is the owner's.** Installing it on the lab firewall changes the firewall and who can sign in to it, so it waits for the owner's tap (D-0036 rule 8, D-0042 rule 6). Client `opnsense` is added to realm lab on c1 only in that step.
+   - **The firewall step is the owner's.** Installing it on the lab firewall changes the firewall and who can sign in to it, so it waits for the owner's tap. Client `opnsense` is added to realm lab on c1 only in that step.
 
 6. **A second factor for admins, in place before the Proxmox realm.** Every member of `lab-admins` has a TOTP seed in the controller's `identity.env` (`TOTP_<USER NAME>`, base32), imported into realm lab as the user's OTP credential, so it survives each delete and import of the realm. Keycloak's built-in browser and direct grant flows ask any user who has an OTP credential for the code, so every admin is asked at every sign-in, Proxmox's included. The Proxmox realm (rule 1) is applied only after the realm import that adds the seeds, in the same change; the owner adds their seed to an authenticator app before their first sign-in by scanning a QR code that `hosts/ansible/bootstrap/show-totp-qr.sh` shows on the controller's own screen for a short time and then deletes, so the seed is never typed, pasted, printed or logged.
 
@@ -120,4 +120,4 @@ The role's own proof checks that Proxmox builds a sign-in link to Keycloak for c
 ## More Information
 
 - Evidence: [`docs/evidence/0037-sign-in-to-proxmox-and-opnsense-through-keycloak.md`](../evidence/0037-sign-in-to-proxmox-and-opnsense-through-keycloak.md).
-- D-0025 (Keycloak over OIDC), D-0028 (the lab CA the host trusts), D-0034 (how the owner approves).
+- D-0025 (Keycloak over OIDC), D-0028 (the lab CA the host trusts).

@@ -22,7 +22,7 @@ superseded-by:
 - the WAN safety check;
 - the tailnet client in CT 900.
 
-[D-0035](../decisions/0035-let-agents-tear-down-and-rebuild-the-lab-on-the-owners-github-approval.md) rule 3(a) lets a layer run on prod only after the same change passed that layer on dev. Dev today, pool `dev` and VMs 250 to 257, holds a copy of the Kubernetes layer and a throwaway OPNsense (VM 257). It has no copy of the host, its SDN, VM 100 or CT 900. So the host, network and firewall layer has nowhere to pass first.
+D-0035 rule 3(a), retired on 2026-11-30, let a layer run on prod only after the same change passed that layer on dev. Dev today, pool `dev` and VMs 250 to 257, holds a copy of the Kubernetes layer and a throwaway OPNsense (VM 257). It has no copy of the host, its SDN, VM 100 or CT 900. So the host, network and firewall layer has nowhere to pass first.
 
 This change adds that place: **a test copy**, one Proxmox VE VM in pool dev with nested virtualisation. It runs its own SDN, its own OPNsense and its own connector container, all built by the same code that builds the real ones. Proxmox names this use: nested virtualisation lets you "test some dangerous/tricky procedure involving hypervisors before actually doing it on the real thing" ([Proxmox VE wiki, Nested Virtualization](https://pve.proxmox.com/wiki/Nested_Virtualization)). Each hand step then becomes code on the copy first.
 
@@ -88,7 +88,7 @@ The first `prove` runs on 2026-11-18 met that lower range: 7431 MiB at 23:37 UTC
 - [Set up the lab network and firewall](../runbooks/set-up-lab-network-and-firewall.md): read when wiring each step against the nested host.
 - [Set up a Proxmox VE host by hand](../runbooks/set-up-proxmox-host.md): read when turning its steps 0 to 6 into the answer file and a first-boot playbook.
 - [Prove OPNsense sign-in through Keycloak on a throwaway dev VM](../runbooks/prove-opnsense-sign-in-on-dev.md): read for the pattern this copy follows (guards, token, uploads, destroy) and for an OPNsense first boot with no console.
-- [D-0035](../decisions/0035-let-agents-tear-down-and-rebuild-the-lab-on-the-owners-github-approval.md): read for why dev comes first.
+- D-0035, retired on 2026-11-30 (its line is in [the decisions corrections log](../decisions/CORRECTIONS.md)): it said why dev comes first.
 
 ## Decision log
 

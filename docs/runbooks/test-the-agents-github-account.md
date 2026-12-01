@@ -7,7 +7,7 @@ runner: the owner, for the account, the invitations, the connections and the app
 outcome: D-0030 rule 2's five checks have run in one cloud session connected as the agent account, and their output is in the D-0030 evidence file, pass or fail
 needs: the agent account, with two-factor sign-in on, invited as a collaborator on the four repositories and with the invitations accepted; the Claude GitHub App installed on those repositories; the owner's own GitHub login on a phone or browser
 private-values: [agent-account-name]
-files: [docs/decisions/0030-give-cloud-agents-one-github-account-of-their-own.md, docs/evidence/0030-give-cloud-agents-one-github-account-of-their-own.md]
+files: []
 last-tested: not yet run
 superseded-by:
 ---
@@ -83,4 +83,4 @@ A self-hosted environment can carry its own git credentials ([Configure git](htt
 
 ## Related
 
-- [D-0030](../decisions/0030-give-cloud-agents-one-github-account-of-their-own.md) and its [evidence](../evidence/0030-give-cloud-agents-one-github-account-of-their-own.md).
+- D-0030 and its evidence file, retired on 2026-11-30 (its line is in [the decisions corrections log](../decisions/CORRECTIONS.md)).
