@@ -193,7 +193,8 @@ services:
     # Built here from caddy/Dockerfile: Caddy 2.11.9 plus caddy-dns/cloudflare v0.2.4, both stages pinned by digest.
     # Built when this tag is missing, so a new pin (a new tag) builds again; the role prunes the build cache after.
     build: {context: ./caddy}
-    image: vps-apps/caddy:2.11.9-cloudflare-0.2.4
+    # localhost/: a local name, never pulled from a registry.
+    image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4
     container_name: caddy
     # Started only once the private values exist (/etc/vps-apps/caddy.env): the role names this profile then.
     profiles: [edge]

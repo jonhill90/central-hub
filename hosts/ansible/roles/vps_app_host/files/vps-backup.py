@@ -49,12 +49,13 @@ ROWS_SQL = ("SELECT table_schema || '.' || table_name || '|' || (xpath('/row/c/t
             "'SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text "
             "FROM information_schema.tables WHERE table_type = 'BASE TABLE' "
             "AND table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1")
-# Each runtime's address of a peer in a secrets file or first-start config (vps-apply's peer()).
+# Each app's peer address in its secrets file and first-start config (vps-apply's peer()): the name holding it, the
+# text before the host, the peer's container name and the port after it.
 ADDRESS = {
-    "omniroute": ("REDIS_URL", r"(@)(127\.0\.0\.1|valkey)(:6379)", "valkey"),
-    "openclaw": ("OPENAI_BASE_URL", r"(http://)(127\.0\.0\.1|omniroute)(:20128)", "omniroute"),
-    "hermes": ("OPENAI_BASE_URL", r"(http://)(127\.0\.0\.1|omniroute)(:20128)", "omniroute"),
-    "paperclip": ("DATABASE_URL", r"(@)(127\.0\.0\.1|paperclip-db)(:5432)", "paperclip-db"),
+    "omniroute": ("REDIS_URL", "@", "valkey", ":6379"),
+    "openclaw": ("OPENAI_BASE_URL", "http://", "omniroute", ":20128"),
+    "hermes": ("OPENAI_BASE_URL", "http://", "omniroute", ":20128"),
+    "paperclip": ("DATABASE_URL", "@", "paperclip-db", ":5432"),
 }
 CONFIGS = {"openclaw": "data/openclaw.json", "hermes": "data/config.yaml"}
 USAGE = "usage: vps-backup backup | check-recent | addresses docker|podman | switch docker|podman"
@@ -308,15 +309,16 @@ def rewrite(path, pattern, host):
 
 def addresses(rt):
     changed = []
-    for app, (name, pattern, peer) in ADDRESS.items():
+    for app, (name, before, peer, port) in ADDRESS.items():
         host = peer if rt == "docker" else "127.0.0.1"
+        either = rf"(127\.0\.0\.1|{re.escape(peer)})({re.escape(port)})"
         try:
             base = home(app)
         except KeyError:
             continue
-        if rewrite(base / ".config/vps-apps/secrets.env", rf"(?m)(?<=^{name}=)" + pattern, host):
+        if rewrite(base / ".config/vps-apps/secrets.env", rf"(?m)^({name}=[^\n]*?{re.escape(before)})" + either, host):
             changed.append(f"{app} secrets")
-        if app in CONFIGS and rewrite(base / CONFIGS[app], pattern, host):
+        if app in CONFIGS and rewrite(base / CONFIGS[app], rf"({re.escape(before)})" + either, host):
             changed.append(f"{app} config")
     say(f"addresses ({rt}): changed {', '.join(changed) or 'none'}")
 
