@@ -82,10 +82,6 @@ agent_box_wrappers:
   # have no sudo line: the dev rebuild calls the first ones as the keys user, and the host and firewall jobs call the readers.
   - name: dev-worker-address
     args: [box-key, box-backend-on, box-backend-off, box-prove]
-  # The `*` lets sudo pass the repository, number and head; the wrapper checks each one itself. Sessions get the
-  # read-only `check` only: `merge` and `sweep` have no sudo line, the timer's unit runs the sweep as the keys user.
-  - name: pr-merge
-    args: ["check *"]
   # Makes one empty public repository under the owner's account as the GitHub App, with a token narrowed to Repository
   # creation (files/repo-create.sh). The `*` passes the name, which the wrapper checks; it refuses a name that exists.
   - name: repo-create
@@ -121,18 +117,11 @@ agent_box_wrappers:
   # holds no key and writes nothing to the firewall; the daily timer (opnsense-cert-check.timer) runs `check` as the keys user.
   - name: opnsense-cert-check
     args: [check, status]
-  # The stateless reviewer (files/review-runner.sh): one fresh Claude Code process per PR head records the reviewer's pass when it clears the
-  # head. Sessions may only read a verdict and the log; the timer runs `sweep` as the keys user (agent_box_review_runner, off by default).
-  - name: review-runner
-    args: ["show *", log]
   # Read-only proof of the box's installs for a session that cannot open the root-only files (files/box-proof.sh): the last
   # 50 lines of box-apply's log and each project's pickup cap. Runs as root, writes nothing, filters token-like values.
   - name: box-proof
     args: [apply-log, caps]
     run_as: root
-  # The pass ledger the merge sweep reads (D-0042 rule 2) and its stop switch (rule 8). The wrapper checks every argument.
-  - name: pass-record
-    args: ["add *", "show *", "digest-pass *", "halt *", "resume *"]
   # The dev rebuild (hosts/rebuild-k8s.sh), dev VMs 250-257 only.
   - name: rebuild
     # up and rebuild may name the commit to build (`*`); the wrapper takes only 7 to 40 hex digits on main.
@@ -638,17 +627,3 @@ agent_box_self_apply_interval: 10min
 # that starts stops VM 300 for its length under ephemeral-dev, as a hand run does.
 agent_box_rebuild_auto: false
 agent_box_rebuild_auto_interval: 24h
-
-# The merge sweep (D-0042 rule 2): a systemd timer that runs `pr-merge.sh sweep` as the keys user. Off until the inventory
-# turns it on, because installing it is a change to the box's limits (D-0042 rule 6).
-agent_box_merge_sweep: false
-# 2 minutes, so a green plain PR waits at most about 2 minutes for its merge (D-0065 rule 5); it was 5.
-agent_box_merge_sweep_interval: 2min
-
-# The stateless reviewer (review-runner.sh): a timer that runs `review-runner.sh sweep` as the keys user, and a sudo line that lets the keys
-# user run review-claude.sh as the session user, whose Claude Code sign-in the review uses. Off until the inventory turns it on, because it
-# makes the box record the reviewer's pass without a reviewer thread (an access-rights change, D-0042 rule 6) and spends the owner's sign-in.
-agent_box_review_runner: false
-agent_box_review_runner_interval: 2min
-agent_box_review_runner_parallel: 4
-agent_box_review_runner_model: sonnet

@@ -47,7 +47,7 @@ A pod on c1 is to take these jobs over, so a dev rebuild no longer stops the not
 - The private inventory has `agent_box_ci_runner` with the runner's STD-0001 name, ID 300, a free dev address below the DHCP pool, its size, the Proxmox node, the GitHub App's ID and the repository ([hosts.example.yml](../../hosts/ansible/inventories/home/hosts.example.yml)).
 - The box's allow rules (`agent_box_allow`) include `Bash(ci-runner plan)`, `Bash(ci-runner apply)`, `Bash(ci-runner configure)` and `Bash(ci-runner bump)`.
 - The GitHub App "Central Hub Agents" has the repository permission Administration (write), accepted on its installation. GitHub requires it to create a registration token ([self-hosted runners API](https://docs.github.com/en/rest/actions/self-hosted-runners)). The wrapper asks for a token cut down to agent-notebook and that one permission.
-- For `ci-runner bump`, the App is installed on central-hub with Contents and Pull requests (write), the permissions `pr-merge` already uses there.
+- For `ci-runner bump`, the App is installed on central-hub with Contents and Pull requests (write).
 
 ## Steps
 

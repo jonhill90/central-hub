@@ -27,11 +27,6 @@ Defaults:{{ agent_box_inventory_user }} env_reset
 {{ agent_box_inventory_user }} ALL=({{ agent_box_keys_user }}) NOPASSWD: /usr/bin/cat {{ agent_box_keys_dir }}/prod/inventory-hosts.yml
 {{ agent_box_inventory_user }} ALL=({{ agent_box_guard_user }}) NOPASSWD: /usr/bin/cat {{ agent_box_guard_dir }}/inventory/hosts.yml
 {% endif %}
-{% if agent_box_review_runner | bool %}
-# The stateless reviewer: the keys user runs one root-owned script as {{ agent_box_user }} (its Claude Code sign-in), with the model name only.
-Defaults:{{ agent_box_keys_user }} env_reset
-{{ agent_box_keys_user }} ALL=({{ agent_box_user }}) NOPASSWD: {{ agent_box_libexec_dir }}/review-claude.sh *
-{% endif %}
 {% if agent_box_self_apply | bool %}
 # box-apply (D-0036): the box applies its own role from reviewed main, as root, with plan or apply only.
 {{ agent_box_user }} ALL=(root) NOPASSWD: {{ agent_box_libexec_dir }}/box-apply.py plan, {{ agent_box_libexec_dir }}/box-apply.py apply

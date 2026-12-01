@@ -97,7 +97,7 @@ To install Apache httpd and leave nginx serving, set `proxmox_proxy_cutover: fal
 
 ## The box's own apply
 
-The orchestrator's pick (relayed 2026-11-18, 22:36 UTC): the box applies a host job itself, the way its merge sweep merges on a recorded pass, so no workflow dispatch and no new token is needed. A session on the box runs `sudo -n -u hostops /usr/local/libexec/agent-box/proxmox-host.sh apply-recorded [<job>] <check hash>`. The wrapper checks `main`'s head again and refuses, naming each thing missing and running nothing, unless all of these hold:
+The orchestrator's pick (relayed 2026-11-18, 22:36 UTC): the box applies a host job itself, the way the retired merge sweep merged on a recorded pass, so no workflow dispatch and no new token is needed. A session on the box runs `sudo -n -u hostops /usr/local/libexec/agent-box/proxmox-host.sh apply-recorded [<job>] <check hash>`. The wrapper checks `main`'s head again and refuses, naming each thing missing and running nothing, unless all of these hold:
 
 1. The re-check gives the hash named (so a new commit on `main` or a changed host stops it).
 2. The job's ledger holds a **reviewer pass** for this job, this commit and this hash: `proxmox-host pass [<job>] <commit, 40 hex> <check hash> <pass message ID> <ISO time> reviewer`. A pass for another hash, commit or job does not count.
@@ -105,7 +105,7 @@ The orchestrator's pick (relayed 2026-11-18, 22:36 UTC): the box applies a host 
 
 Every job needs the go. `sso` and `agent-access` change access rights; the proxy changes what the host listens on, and the wrapper can't tell from a diff which of its changes open 443 or 80 to the firewall, so it asks for the go on all three. `proxmox-host ledger [<job>]` prints the lines and marks a spent go. The ledger is `hostops`'s own folder, `/var/lib/agent-box-host/ledger/`, and only these actions write it.
 
-What this does not prove: any session can name itself the reviewer or the orchestrator, so a ledger line proves the recorder's word and the message ID it gave, not the owner's (the pass-record ledger has the same limit). The runner's three-argument `apply` stays as it was and is not gated by the ledger; nothing can start it today. Tested with a stand-in `ansible-playbook` in `.github/hosts-check/tests/test_proxmox_host_args.sh` (test 12: each refusal, the wrong recorders, a pass or go for another hash, commit or job, an apply that passes, a spent go) and `test_sudoers_session_args.sh` (test 7). Not yet run on the box or the host. The wrapper and its sudo lines are box limits, so they reach the box through a box-limit install with the next line, not by this change alone.
+What this does not prove: any session can name itself the reviewer or the orchestrator, so a ledger line proves the recorder's word and the message ID it gave, not the owner's. The runner's three-argument `apply` stays as it was and is not gated by the ledger; nothing can start it today. Tested with a stand-in `ansible-playbook` in `.github/hosts-check/tests/test_proxmox_host_args.sh` (test 12: each refusal, the wrong recorders, a pass or go for another hash, commit or job, an apply that passes, a spent go) and `test_sudoers_session_args.sh` (test 7). Not yet run on the box or the host. The wrapper and its sudo lines are box limits, so they reach the box through a box-limit install with the next line, not by this change alone.
 
 ## Change the agents' Proxmox rights through the host job
 
