@@ -34,7 +34,19 @@ One Compose project, `vps-apps`, in `/opt/vps-apps/` on the VPS: `compose.yaml`,
 - **Every value in the table is configured, not measured:** the pins are D-0046's and the Components section's, the caps are D-0046 rules 1 and 17 plus Caddy's own, and the ports and networks are this spec's.
 - **Names, ports and networks** are new: project `vps-apps`, bridges `vps-egress` and `vps-loop`, and the internal networks named in the table. None clashes with the owner's other stack, which uses its own prefix, and ports 80, 2019, 8080 and 8082 are never published here.
 - **Each internal network joins two containers that talk, and no others**, so the reach is the one of the Podman forwards today: Valkey from OmniRoute only (`valkey`); `paperclip-db` from Paperclip only (`paperclip-db`); each of OpenClaw, Hermes Agent and Paperclip reaches OmniRoute on its own `llm-*` network and nothing else; Caddy reaches each app it routes on its own `edge-*` network. Paperclip reaches neither Valkey's 6379 nor OpenClaw's 18789, as D-0046 rule 15 says.
-- **Only `egress` routes to the internet**, and only Caddy (ACME, Cloudflare's API) and OmniRoute (model providers) join it. OpenClaw, Hermes Agent and Paperclip reach a model only through OmniRoute.
+- **Only `egress` routes to the internet**, and only Caddy (ACME, Cloudflare's API) and OmniRoute (model providers) join it. Their traffic toward a tailnet address still meets the tailnet policy, which gives `tag:vps` no grant into the lab or toward c1 (D-0046 rules 3 and 16). Every container's outbound paths, and nothing else:
+
+  | Container | Opens connections to |
+  |---|---|
+  | `valkey` | nothing |
+  | `omniroute` | the internet (model providers); `valkey:6379` |
+  | `openclaw` | `omniroute:20128` only |
+  | `hermes` | `omniroute:20128` only |
+  | `paperclip-db` | nothing |
+  | `paperclip` | `paperclip-db:5432` and `omniroute:20128` only |
+  | `caddy` | the internet (ACME, Cloudflare's API); `omniroute`, `openclaw` and `paperclip` on their `edge-*` networks |
+
+  OpenClaw and Hermes Agent have no internet egress: their chat channels stay off (D-0046 rule 6, J4), they reach a model only through OmniRoute, and a tool of theirs that would fetch from the internet does not work. A later change that adds a bot token adds that app's scoped egress with it. Paperclip has no internet egress and no route to OpenClaw, Hermes Agent, the builder host or the lab: it opens no connection to a worker, and its workers fetch work from it (D-0046 rule 14). Wiring that pull, for the `acpx` builders through an inbound path to 3100 and for OpenClaw and Hermes Agent through a network to Paperclip, is out of scope (see below).
 - **`loop` carries the published ports only.** Docker publishes no port of a container that sits on internal networks alone (in the local smoke run of the decision log, 6379, 5432, 18789 and 3100 did not answer until a non-internal network was added). `vps-loop` and `vps-egress` are created with `com.docker.network.bridge.enable_icc` set to `false`, so two containers on the same bridge cannot reach each other over it, and the guard below drops every packet a container on `vps-loop` sends, so `loop` is no way out and no way across.
 - **Each app container runs as its own Linux user's uid and gid** (`user:` in Compose), with its data in a folder that user owns, so D-0046 rule 2's one-user-per-app ownership carries over and a rollback finds the same files. Caddy gets its own system user, `caddy`, which owns its certificate folder `/var/lib/vps-apps/caddy`. Hermes Agent is the one exception: its image's init (s6-overlay) refuses `user:`, so it starts as root with only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID` and `SETGID`, remaps its own user to `HERMES_UID` and `HERMES_GID`, and runs the gateway as that user, as the local smoke run showed.
 - **Every container** has `no-new-privileges`, drops all capabilities but the ones named here, has a PID limit and a memory cap with as much swap as memory, and logs to rotated files. Caddy keeps no capability at all: it listens on 8443 inside its container, and Compose publishes that as 443 on the tailnet address. No container mounts the Docker socket: Caddy reads its routes from a file, not from Docker.
@@ -72,7 +84,7 @@ The runtime is a role variable, `vps_app_host_runtime`, `podman` by default. Mer
    - **Paperclip's data**: it restores the data tar into `paperclip-data` (checked against its sha256), unpacked through `podman unshare` as the `paperclip` user, so the container's own user owns the files, as rule 15 says.
    Only then does it start the writers' Quadlet units and run every proof.
 4. **Rehearse first (D-0046 rule 12).** The whole cutover and the rollback run twice on a throwaway AlmaLinux 10 VM on the dev VNet, with the Podman stack, a stub provider and stub secrets on it first and no real key, before the VPS, never during a dev rebuild run or the Sunday GPU block. The VM uses Let's Encrypt's staging directory. It gets 8 GiB of memory and 80 GB of disk, as rule 12 says for option 5: rule 12's 4 GiB is below the seven containers' idle total in the footprint below plus the system. Whether the dev host has that room free is `[not tested]`; if it does not, the rehearsal waits, and so does the cutover.
-5. **Measure after the cutover (D-0046 rule 17).** After the first start under Docker, each container's memory is read every 10 seconds for 30 minutes, idle, after making one company and one agent in Paperclip, and during one dispatched run; a cap changes only as rule 17 says.
+5. **Measure after the cutover (D-0046 rule 17).** After the first start under Docker, each container's memory is read every 10 seconds for 30 minutes, idle and after making one company and one agent in Paperclip; the reading during one dispatched run waits until a worker fetches work from Paperclip (D-0046 rule 14). A cap changes only as rule 17 says.
 
 ## Footprint
 
@@ -115,6 +127,8 @@ The VPS has 4 vCPU, 15 GiB of memory and 199 GB of disk `[sourced: D-0046]`. Its
 - Serving Paperclip's or OpenClaw's control UI in a browser through Caddy. Measured: Paperclip answers 403 to any origin but its `PAPERCLIP_PUBLIC_URL`, which stays `http://127.0.0.1:3100` until the domain is on the VPS, and OpenClaw's control UI allows only its localhost origins. Caddy routes both names, but the owner keeps the SSH tunnel for these two UIs until a later change, made once the domain is on the VPS, names each HTTPS address as the app's allowed origin.
 - OpenClaw's tool sandboxes. Under Docker OpenClaw gets no container engine socket, so its tools stay off (D-0046 rules 2 and 9) until a later change designs rule 9's sandbox proof for Docker.
 - Removing Podman or the Valkey package from the VPS; a later cleanup after the rollback window.
+- The workers' pull adapter (D-0046 rule 14): how the `acpx` builders and any VPS-side worker fetch work from Paperclip, and the inbound path or network each needs. Until that later change, no worker takes work from Paperclip.
+- Chat channels for OpenClaw and Hermes Agent, and the scoped internet egress a bot token would need (D-0046 rule 6, J4).
 
 ## Acceptance criteria
 
@@ -131,7 +145,7 @@ The VPS has 4 vCPU, 15 GiB of memory and 199 GB of disk `[sourced: D-0046]`. Its
 ### Manual (what the owner checks)
 
 - [ ] The rehearsal VM: two clean cutovers and one rollback, with every proof passing, `pg_restore` row counts equal, and a public-interface probe of 443, 3100, 5432, 6379, 18789 and 20128 refused.
-- [ ] The rehearsal VM, from inside the `paperclip` container: `valkey:6379`, `openclaw:18789` and the tailnet address's 18789 do not answer, and `omniroute:20128` does.
+- [ ] The rehearsal VM, from inside the `paperclip` container: `valkey:6379`, `openclaw:18789`, the tailnet address's 18789 and an internet address do not answer, and `omniroute:20128` does; from inside `openclaw` and `hermes`, an internet address does not answer and `omniroute:20128` does.
 - [ ] The VPS: a passed backup, then the cutover, then `vps-host status` with every proof passing, including Hermes Agent's and Caddy's, and rule 17's 30-minute reading under Docker.
 - [ ] From a tailnet device, `https://omniroute.<domain>/api/health` answers 200 with a trusted certificate, and the tailnet address's 20128 and 18789 answer; from off the tailnet, 443, 20128 and 18789 do not answer.
 - [ ] The rehearsal's rollback: a Paperclip row and a Valkey key, both written under Docker just before the rollback, are present under Podman after it.
@@ -154,6 +168,7 @@ The VPS has 4 vCPU, 15 GiB of memory and 199 GB of disk `[sourced: D-0046]`. Its
 - 2026-12-01: Caddy's admin API is off, so a change to its files takes a restart, and its routes are a file. With no reload there is no reload that cuts open WebSocket connections, the point D-0055 raised against Caddy.
 - 2026-12-01: OmniRoute's 20128 and OpenClaw's 18789 are published on the tailnet address as well as loopback, so D-0046 rule 16's grant from c1 needs no tailnet change at the cutover. Moving c1's path onto Caddy's 443 would be a tailnet apply, which A1 keeps as the owner's typed go.
 - 2026-12-01: one internal network per pair of containers that talk, and inter-container traffic off on the two bridges, in place of shared `proxy`, `llm` and `loop` networks, which would have let Paperclip reach Valkey and OpenClaw, against D-0046 rule 15.
+- 2026-12-01: Paperclip's workers pull. D-0046 rule 14 had Paperclip hand work to the `acpx` builders, but under Docker Paperclip has no egress, and rules 3 and 16 forbid `tag:vps` to start a connection toward c1 or the lab. Giving Paperclip egress or a bridge toward the builders was weighed and left out; instead each worker fetches work from Paperclip, so every connection starts on the worker's side, and the pull adapter is a later change.
 - 2026-12-01: the rollback restores Valkey's RDB from the Docker side's final backup, checked by sha256, before the host's Valkey starts, as the cutover does the other way, so a key written under Docker survives a rollback.
 - 2026-12-01: a local smoke run of the Caddy image (Docker Desktop, `linux/amd64`, stub token) found two things the design now handles. The builder stage marks the binary with `cap_net_bind_service`, which a container with no capabilities and `no-new-privileges` refuses to run, so the build removes it and Caddy listens on 8443. And a bare `respond 403` for addresses off the tailnet came after the routes (Caddy orders `handle` before `respond`), so a client off the range got 200; the check is now the first `handle` block and every route repeats the range, and the rerun gave 403 off the range, 200 on it and 404 for an unknown name.
 - 2026-12-01: a local smoke run in Docker Desktop with stub secrets found three things the design now handles: Hermes Agent's init refuses `user:`, OpenClaw needs a cache folder its uid owns (a tmpfs), and containers on internal networks alone get no published port (`loop`). It also found that Hermes Agent v0.23.1 serves an API on 127.0.0.1:8642 inside its own container, which neither the host nor another container can reach.
