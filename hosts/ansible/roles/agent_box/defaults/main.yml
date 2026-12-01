@@ -126,9 +126,9 @@ agent_box_wrappers:
   - name: review-runner
     args: ["show *", log]
   # Read-only proof of the box's installs for a session that cannot open the root-only files (files/box-proof.sh): the last
-  # 50 lines of box-apply's log, the digest passes for one head, and each project's pickup cap. Runs as root, writes nothing, filters token-like values.
+  # 50 lines of box-apply's log and each project's pickup cap. Runs as root, writes nothing, filters token-like values.
   - name: box-proof
-    args: [apply-log, "digest-pass *", caps]
+    args: [apply-log, caps]
     run_as: root
   # The pass ledger the merge sweep reads (D-0042 rule 2) and its stop switch (rule 8). The wrapper checks every argument.
   - name: pass-record

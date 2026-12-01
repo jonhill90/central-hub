@@ -43,11 +43,6 @@ LOG = "/var/log/box-apply.log"
 KEEP_RUNS = 50
 # On main, outside the role, so adding a line is not itself a limit change. Read from the commit being applied.
 APPROVALS = "hosts/ansible/agent-box-limit-approvals.txt"
-# The reviewer's recorded digest passes (pass-record digest-pass), one JSON line each. Written by user keys through
-# pass-record; root reads it. It replaces the separate approval PR (the owner's order of 2026-11-22 00:10 UTC).
-LEDGER = "/var/lib/agent-box/passes/limits.jsonl"
-# The owner's standing go for box installs: his order that dropped the box-install cards (2026-11-17 06:21:09 UTC).
-STANDING_TAP = "cmsg_01X43rfNYp4H1dL1V2dkfkwN9ubbtsV3Wpcx228ZrApLVh"
 
 run = {"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "mode": None}
 
@@ -181,33 +176,9 @@ HEX64 = re.compile(r"[0-9a-f]{64}")
 REF = re.compile(r"[A-Za-z0-9_.:-]{6,200}")
 
 
-def ledger_entries(base):
-    """The reviewer's recorded digest passes for this baseline, from the pass ledger (`pass-record digest-pass`), as
-    (label, from, to, digest, pass, tap) rows. The standing tap is the owner's go that replaced the approval PR for
-    box installs (2026-11-22). The ledger is written through pass-record, which only the orchestrator or reviewer may name
-    themselves for a digest pass; a line that is not well formed is left out."""
-    out = []
-    try:
-        with open(LEDGER) as f:
-            lines = f.read().splitlines()
-    except OSError:
-        return out
-    for n, line in enumerate(lines, 1):
-        try:
-            e = json.loads(line)
-            frm, to, digest, ref = e["from"], e["to"], e["digest"], e["relay_ref"]
-        except (ValueError, KeyError, TypeError):
-            say(f"{LEDGER} line {n} is not a digest pass; left out")
-            continue
-        if e.get("recorder") not in ("orchestrator", "reviewer") or frm != base:
-            continue
-        out.append((f"{LEDGER} line {n}", frm, to, digest, ref, STANDING_TAP))
-    return out
-
-
 def approved_limit_change(rules, repo, base, new):
     """The approval for the limit change since the baseline, or None. It comes from a line on main
-    (`<from> <to> <digest> <pass> <tap>`) or from the reviewer's recorded digest pass in the ledger. A candidate counts
+    (`<from> <to> <digest> <pass> <tap>`), merged like any other PR; the retired pass ledger is never read. A candidate counts
     when its from is the baseline, its to is on main, its digest matches, and its pass and tap are ids (the box can't
     check either; a tap of "none" never counts). A limit that changed again after to doesn't spoil it: only to is applied."""
     text = git(repo, "show", f"{new}:{APPROVALS}", check=False).stdout
@@ -222,7 +193,6 @@ def approved_limit_change(rules, repo, base, new):
         if words[0] != base:
             continue
         cands.append((f"{APPROVALS} line {n}", *words))
-    cands += ledger_entries(base)
     fallback = None
     for label, frm, to, digest, pass_ref, tap in cands:
         if not (HEX40.fullmatch(to) and HEX64.fullmatch(digest) and REF.fullmatch(pass_ref) and REF.fullmatch(tap)) \
@@ -647,8 +617,7 @@ def main():
         if ok is None:
             digest = limit_digest(repo, base, new, hit_files(hits))
             stop("a limit changed since the baseline and main holds no approval line for it, so this waits "
-                 f"(D-0036 rule 6): {'; '.join(hits)}. To approve exactly this change, the reviewer records "
-                 f"`pass-record digest-pass {base} {new} {digest} <ref> <time>`, or a merged line in "
+                 f"(D-0036 rule 6): {'; '.join(hits)}. To approve exactly this change, merge a line in "
                  f"{APPROVALS}: {base} {new} {digest} <pass> <tap>", code=3)
         limit_apply(s, rules, repo, base, ok, mode)
         return
