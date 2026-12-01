@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# hosts/vps-apps/compose.yaml, the VPS apps' Docker Compose project (docs/specs/2026-12-vps-docker-compose-caddy.md):
+# the seven services; every pulled image pinned by digest and Caddy's built under a localhost/ name; every service a
+# memory cap equal to its swap cap (12,544 MiB in all), a PID limit, no-new-privileges, cap_drop ALL and rotated logs,
+# with capabilities added back to Hermes Agent's init only; off 127.0.0.1 only Caddy's 443, OmniRoute's 20128 and
+# OpenClaw's 18789 are published, each on ${TAILNET_IPV4} only; no Docker socket; only Caddy and OmniRoute on `egress`;
+# each internal network has exactly its two members; `loop` and `egress` set enable_icc false; Paperclip reaches
+# neither Valkey nor OpenClaw nor the internet; every app runs as its own user's uid and gid.
+# Usage: .github/hosts-check/tests/test_vps_compose.sh   (needs python3 with yaml)
+set -uo pipefail
+cd "$(dirname "$0")/../../.." || exit 1
+python3 -I - hosts/vps-apps/compose.yaml <<'P'
+import re, sys
+import yaml
+
+doc = yaml.safe_load(open(sys.argv[1]))
+s, nets = doc["services"], doc["networks"]
+fail = 0
+def ok(msg): print(f"ok   {msg}")
+def bad(msg):
+    global fail
+    print(f"FAIL {msg}")
+    fail = 1
+def check(cond, msg, detail=""):
+    ok(msg) if cond else bad(f"{msg}: {detail}")
+
+names = {"valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "caddy"}
+check(doc.get("name") == "vps-apps" and set(s) == names, "project vps-apps has exactly the seven services", sorted(s))
+
+pulled = {n: v["image"] for n, v in s.items() if "build" not in v}
+check(set(pulled) == names - {"caddy"} and all(re.search(r"@sha256:[0-9a-f]{64}$", i) for i in pulled.values()),
+      "every pulled service's image is pinned by digest", pulled)
+c = s["caddy"]
+check(c.get("build", {}).get("context") == "./caddy" and c["image"].startswith("localhost/"),
+      "Caddy is the one built image, under a localhost/ name that is never pulled", c.get("image"))
+
+def mib(v):
+    m = re.fullmatch(r"(\d+)([mg])", str(v))
+    return int(m.group(1)) * (1024 if m.group(2) == "g" else 1) if m else None
+caps = {n: (mib(v.get("mem_limit")), mib(v.get("memswap_limit"))) for n, v in s.items()}
+check(all(a and a == b for a, b in caps.values()), "every service has a memory cap equal to its swap cap", caps)
+check(sum(a for a, _ in caps.values() if a) == 12544, "the memory caps add up to 12,544 MiB",
+      sum(a for a, _ in caps.values() if a))
+check(all(isinstance(v.get("pids_limit"), int) and v["pids_limit"] > 0 for v in s.values()),
+      "every service has a PID limit")
+check(all("no-new-privileges:true" in v.get("security_opt", []) and v.get("cap_drop") == ["ALL"] for v in s.values()),
+      "every service has no-new-privileges and cap_drop [ALL]")
+added = {n: v["cap_add"] for n, v in s.items() if v.get("cap_add")}
+check(added == {"hermes": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"]},
+      "only Hermes Agent's init gets capabilities back, the five the spec names", added)
+check(all(v.get("logging", {}).get("driver") == "json-file" and v["logging"].get("options", {}).get("max-size")
+          for v in s.values()), "every service logs to rotated json files")
+users = {n: v.get("user") for n, v in s.items() if n != "hermes"}
+want_users = {n: f"${{{k}_UID:?}}:${{{k}_GID:?}}" for n, k in
+              {"valkey": "VALKEY", "omniroute": "OMNIROUTE", "openclaw": "OPENCLAW", "paperclip-db": "PAPERCLIP",
+               "paperclip": "PAPERCLIP", "caddy": "CADDY"}.items()}
+check(users == want_users and "user" not in s["hermes"] and
+      s["hermes"]["environment"] == {"HERMES_UID": "${HERMES_UID:?}", "HERMES_GID": "${HERMES_GID:?}"},
+      "each container runs as its own user's uid and gid; Hermes Agent remaps its user to HERMES_UID and HERMES_GID",
+      users)
+
+published, bad_ports = set(), []
+for n, v in s.items():
+    for p in v.get("ports", []):
+        host, _, rest = str(p).partition(":")
+        if host == "127.0.0.1":
+            continue
+        if host == "${TAILNET_IPV4" and rest.startswith("?}:"):
+            published.add((n, rest[3:]))
+        else:
+            bad_ports.append((n, p))
+check(not bad_ports, "every published port names an address, 127.0.0.1 or the tailnet address", bad_ports)
+check(published == {("caddy", "443:8443"), ("omniroute", "20128:20128"), ("openclaw", "18789:18789")},
+      "off loopback only Caddy's 443, OmniRoute's 20128 and OpenClaw's 18789, each on ${TAILNET_IPV4} only", published)
+check(s["paperclip"]["ports"] == ["127.0.0.1:3100:3100"] and "ports" not in s["hermes"],
+      "Paperclip's 3100 is on loopback only and Hermes Agent publishes nothing")
+socks = [(n, vol) for n, v in s.items() for vol in v.get("volumes", []) if "docker.sock" in str(vol)]
+check(not socks, "no service mounts the Docker socket", socks)
+
+members = {}
+for n, v in s.items():
+    for net in v.get("networks", []):
+        members.setdefault(net, set()).add(n)
+check(members.get("egress") == {"caddy", "omniroute"}, "only Caddy and OmniRoute join egress", members.get("egress"))
+pairs = {"valkey": {"valkey", "omniroute"}, "paperclip-db": {"paperclip-db", "paperclip"},
+         "llm-openclaw": {"omniroute", "openclaw"}, "llm-hermes": {"omniroute", "hermes"},
+         "llm-paperclip": {"omniroute", "paperclip"}, "edge-omniroute": {"caddy", "omniroute"},
+         "edge-openclaw": {"caddy", "openclaw"}, "edge-paperclip": {"caddy", "paperclip"}}
+internal = {n for n, v in nets.items() if (v or {}).get("internal") is True}
+check(internal == set(pairs) and all(members.get(n) == p for n, p in pairs.items()),
+      "each internal network has exactly the two members the layout names",
+      {n: sorted(members.get(n, ())) for n in nets})
+check(set(nets) - internal == {"egress", "loop"} and
+      all(nets[n].get("driver_opts", {}).get("com.docker.network.bridge.enable_icc") == "false" and
+          nets[n]["driver_opts"].get("com.docker.network.bridge.name") == f"vps-{n}" for n in ("egress", "loop")),
+      "the two bridges, vps-egress and vps-loop, are the only non-internal networks and set enable_icc false")
+check(members.get("loop") == {n for n, v in s.items() if any(str(p).startswith("127.0.0.1:") for p in v.get("ports", []))
+                              and "egress" not in v["networks"]},
+      "loop joins exactly the containers with a loopback port and no egress", members.get("loop"))
+pc = set(s["paperclip"]["networks"])
+check(not pc & {"egress", "valkey", "llm-openclaw", "llm-hermes"} and
+      not any(members[n] >= {"paperclip", "openclaw"} or members[n] >= {"paperclip", "hermes"} for n in internal),
+      "Paperclip shares no network with Valkey, OpenClaw or Hermes Agent and has no egress (D-0046 rules 14 and 15)", pc)
+check(set(s["openclaw"]["networks"]) & {"egress"} == set() and s["hermes"]["networks"] == ["llm-hermes"],
+      "OpenClaw and Hermes Agent have no internet egress")
+
+check(c.get("profiles") == ["edge"] and c.get("read_only") is True and
+      c.get("env_file") == [{"path": "/etc/vps-apps/caddy.env", "required": False}],
+      "Caddy runs only under the edge profile, read-only, with its private file optional until the owner places it")
+check(s["valkey"]["volumes"][0] == "./valkey.conf:/etc/valkey/valkey.conf:ro" and
+      s["valkey"]["command"] == ["valkey-server", "/etc/valkey/valkey.conf"] and "/var/lib/valkey:/data" in s["valkey"]["volumes"],
+      "the valkey container reads hosts/vps-apps/valkey.conf and the host package's data folder")
+check(s["paperclip"]["environment"]["PAPERCLIP_DEPLOYMENT_MODE"] == "authenticated",
+      "Paperclip runs in authenticated mode only (D-0046 rule 20)")
+text = open(sys.argv[1]).read()
+sources = [str(vol).split(":")[0] for v in s.values() for vol in v.get("volumes", [])]
+check(not re.search(r"\b(?!127\.0\.0\.1\b|0\.0\.0\.0\b)\d{1,3}(\.\d{1,3}){3}\b", text) and
+      not any(x.startswith("/home/") for x in sources),
+      "compose.yaml holds no host address (only loopback and the in-container 0.0.0.0) and mounts no literal home folder",
+      sources)
+sys.exit(fail)
+P

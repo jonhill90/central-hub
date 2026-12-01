@@ -164,6 +164,11 @@ check_ansible() {
   suite bash "$here/tests/test_identity_admin_recover.sh"
   suite bash "$here/tests/test_sudoers_session_args.sh"
   suite bash "$here/tests/test_vps_apply.sh"
+  suite bash "$here/tests/test_vps_backup.sh"
+  suite bash "$here/tests/test_vps_compose.sh"
+  suite bash "$here/tests/test_vps_caddy.sh"
+  suite bash "$here/tests/test_vps_docker_user.sh"
+  suite bash "$here/tests/test_vps_valkey_conf.sh"
   # A pipeline job's check run changes nothing (D-0041 rule 4): the playbooks the box's host jobs run.
   suite python3 "$here/check-check-mode.py" . playbooks/proxmox-proxy.yml playbooks/proxmox-memory.yml playbooks/proxmox-connector.yml playbooks/proxmox-connector-route.yml playbooks/proxmox-ksm.yml playbooks/proxmox-ksm-off.yml playbooks/proxmox-restic-box.yml
   suite bash "$here/tests/test_check_check_mode.sh"

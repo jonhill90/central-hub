@@ -4,8 +4,8 @@ status: draft
 kind: automated
 trigger: once for the VPS, after D-0046's record and the agent box's vps-host wrapper are installed; apply again after each change to role vps_app_host
 runner: the pipeline job .github/workflows/lab-vps-host.yml on the agent box's runner, through the box's `vps-host` wrapper
-outcome: the VPS has one Linux user per app with rootless Podman, user deploy whose sudo allows vps-apply only, Valkey on loopback with a password made on the host, and nothing new listening on a public address
-needs: D-0046; the agent box with the vps-host wrapper installed (a box limit, D-0036 rule 3); the tailnet steps S1 and S4 of D-0046 rule 4; the private inventory value below
+outcome: the VPS has one Linux user per app with rootless Podman (or, once the owner moves it, the Docker Compose project behind a tailnet-only Caddy), user deploy whose sudo allows vps-apply only, Valkey on loopback with a password made on the host, and nothing new listening on a public address
+needs: D-0046; for the Docker runtime, docs/specs/2026-12-vps-docker-compose-caddy.md; the agent box with the vps-host wrapper installed (a box limit, D-0036 rule 3); the tailnet steps S1 and S4 of D-0046 rule 4; the private inventory value below
 private-values: [vps-name]
 files: [hosts/ansible/roles/vps_app_host/, hosts/vps-apps/, hosts/ansible/playbooks/vps-app-host.yml, hosts/ansible/roles/agent_box/files/vps-host.sh, .github/workflows/lab-vps-host.yml]
 last-tested: not yet run
@@ -14,7 +14,7 @@ superseded-by:
 
 # Set up the VPS apps host
 
-**Status:** draft, not run. Written on 2026-11-14 from the code in this PR, the AlmaLinux 10 package lists measured on the VPS, and the docs named in D-0046's evidence. The record is [D-0046](../decisions/README.md), merged with status proposed.
+**Status:** draft, not run. Written on 2026-11-14 from the code in this PR, the AlmaLinux 10 package lists measured on the VPS, and the docs named in D-0046's evidence. The record is [D-0046](../decisions/README.md), merged with status proposed. Updated on 2026-12-01 for the Docker runtime ([its spec](../specs/2026-12-vps-docker-compose-caddy.md)). The VPS runs the rootless Podman units today; the Docker runtime is code on `main` behind `vps_app_host_runtime`, checked by the unit tests named under Proofs and by the spec's local smoke runs in Docker Desktop, and never run on the VPS or a rehearsal VM.
 
 ## What it builds
 
@@ -24,6 +24,8 @@ superseded-by:
 - **`vps-apply`**, which lets the VPS apply this role to itself from reviewed `main`, as the agent box does (D-0036). `vps-apply host <commit>` refuses a commit that is not on `main`.
 - **Valkey** bound to 127.0.0.1 and ::1, with protected mode on, and its password read from a file that only `vps-apply secrets` writes. Valkey stays off until that file exists.
 - **A check** that fails the run if any port other than 22 listens on an address that is not loopback or the tailnet's. Port 22 is the owner's own sshd, which this runbook does not change.
+- **The runtime**, role variable `vps_app_host_runtime`: `podman` (the default, and what the VPS runs) applies the Quadlet units below; `docker` applies the Docker Compose project instead (see [The Docker runtime](#the-docker-runtime-coded-not-run)). `vps-apply host` passes the role no variables, so the VPS runs whatever the role's defaults on `main` say.
+- **`vps-backup`**, root only, installed under either runtime: the backup the owner takes before a cutover, and the switch between the runtimes.
 
 No secret is made by the role. `vps-apply secrets` makes Valkey's password, OmniRoute's own secrets and Paperclip's, after the narrowing (D-0046 rule 4, S5).
 
@@ -55,17 +57,48 @@ No secret is made by the role. `vps-apply secrets` makes Valkey's password, Omni
 
 After a change to role `vps_app_host` merges, start `lab-vps-host` with action `apply`. The VPS checks out `main`'s commit and applies the role to itself.
 
+## The Docker runtime (coded, not run)
+
+With `vps_app_host_runtime: docker` the role runs the apps as the Docker Compose project `vps-apps` instead of the Quadlet units ([the spec](../specs/2026-12-vps-docker-compose-caddy.md)). None of this has run on the VPS or on a rehearsal VM.
+
+- **What it installs.** Docker Engine, its CLI, containerd and Compose, each pinned, from Docker's signed RHEL repository; `daemon.json` with `"ip": "127.0.0.1"` and `"userland-proxy": false`; a drop-in that starts Docker once the tailnet address exists; the guard `vps-apps-docker-user.service`, which fills the `DOCKER-USER` chain (IPv4 and IPv6) so no published port takes a new connection from the public interface; Caddy's own system user `caddy`; and in `/opt/vps-apps/` the files of `hosts/vps-apps/` (`compose.yaml`, `valkey.conf`, `caddy/`) with an `.env` of each app user's uid, gid and home folder, Valkey's and Caddy's uid and gid, the tailnet IPv4 address and the ACME directory. No secret, host name or domain is in any of them.
+- **The containers.** `valkey`, `omniroute`, `openclaw`, `hermes`, `paperclip-db`, `paperclip` and `caddy`, each image pinned by digest except Caddy's, which the role builds on the VPS with its Cloudflare DNS-01 module. Each app runs as its own user's uid and gid on that user's data folder (Hermes Agent's init starts as root with five capabilities and drops to its user). Only Caddy and OmniRoute reach the internet; every other pair that talks has its own internal network, so Paperclip reaches only its database and OmniRoute.
+- **Ports.** Off loopback, on the tailnet address only: Caddy's 443, and OmniRoute's 20128 and OpenClaw's 18789 for D-0046 rule 16's path from c1. On 127.0.0.1: Valkey's 6379, `paperclip-db`'s 5432 and Paperclip's 3100, and 20128 and 18789 again for the proofs. Hermes Agent publishes none.
+- **Caddy.** One wildcard site, `*.<domain>`, with routes for `omniroute.`, `openclaw.` and `paperclip.<domain>`. Its first rule answers 403 and closes the connection for any address outside `100.64.0.0/10`, and its admin API is off. It stays off until `/etc/vps-apps/caddy.env` (root, mode 600) holds `CF_DNS_API_TOKEN` and `VPS_DOMAIN`; placing it is the owner's secrets step, never this repository's. Paperclip's and OpenClaw's own web UIs stay on the SSH tunnel until a later change names their HTTPS addresses as allowed origins.
+- **Valkey** reads `hosts/vps-apps/valkey.conf`, and the host package's config gets the same `appendonly no`, so `dump.rdb` is Valkey's whole store under either runtime. The apps' addresses for each other change from `127.0.0.1` to the container names (`valkey`, `paperclip-db`, `omniroute`), in the secrets files and in OpenClaw's and Hermes Agent's first-start configs, and back on a rollback.
+
+**Before the cutover.** Each is the owner's step (owner decision A1).
+
+1. **Rehearse twice (D-0046 rule 12).** The cutover and the rollback, twice, on a throwaway AlmaLinux 10 VM on the dev VNet with 8 GiB of memory and 80 GB of disk, the Podman stack, a stub provider and stub secrets, and Let's Encrypt's staging directory; never during a dev rebuild run or the Sunday GPU block. Not built yet: neither that VM nor a path that applies the role to it exists in this repository.
+2. **Caddy's private values.** A Cloudflare token for the one zone with DNS edit only, and the domain, in `/etc/vps-apps/caddy.env` on the VPS, with the DNS records the owner adds.
+3. **A backup.** From the owner's own root login on the VPS, `vps-backup backup` (`deploy`'s sudo does not name it, D-0046 rule 4).
+   expect: one line per file with its size (`paperclip.dump`, `valkey.rdb`, a data tar per app and `secrets.tar`), then `pass (<n> tables counted)`; the files and their `manifest.json` (each file's size and sha256, each table's row count) are in a root-only folder under `/var/lib/vps-apply/backups/` whose name ends in `-owner`. The cutover refuses unless such a backup passed in the last six hours.
+
+**The cutover.**
+
+1. **The switch.** A PR that sets `vps_app_host_runtime: docker` in the role's defaults merges after the owner's typed go names it and its commit (it writes the `DOCKER-USER` chain, a firewall change). Then start `lab-vps-host` with action `apply`.
+   expect: the role installs and writes everything with the Podman units still running, then `vps-backup switch docker` stops Paperclip, OpenClaw, Hermes Agent and OmniRoute, takes the final backup, stops `paperclip-db` and the host's Valkey, starts Docker and the guard, writes the container-name addresses, and restores before any writer starts: Valkey's `dump.rdb` (sha256 checked), PostgreSQL into an empty folder (every table's row count compared) and Paperclip's data. It then starts the project, removes the Quadlet files and runs `vps-backup proofs`, which must pass. The apply also checks that both chains end in their drop.
+2. **Check.** Start `lab-vps-host` with action `status`.
+   expect: `runtime: docker`, each container `active`, and a `proof: pass` line for Valkey, OmniRoute, OpenClaw, Hermes Agent, `paperclip-db`, Paperclip and, once its private file exists, Caddy; otherwise `caddy: off (no /etc/vps-apps/caddy.env yet)`.
+3. **Measure (D-0046 rule 17).** Each container's memory every 10 seconds for 30 minutes, idle and after one company and one agent in Paperclip. A cap changes only as rule 17 says.
+
+**The rollback.** A PR that sets `vps_app_host_runtime` back to `podman`, after the owner's go, then `apply`. The role puts the Quadlet files back unstarted, and `vps-backup switch podman` stops the writers' containers, takes the final backup from the Docker side, stops the project and Docker, puts the addresses back, restores Valkey's RDB (sha256 checked) before the host's Valkey starts, PostgreSQL into an emptied `paperclip-db` volume and Paperclip's data into `paperclip-data`, and only then starts the writers and runs every proof. A failed sha256 or row-count check stops it before any writer starts; the proofs run after the writers started, so a failed proof leaves them running and fails the apply. The Podman images, volumes and data stay until a later cleanup.
+
 ## Proofs
 
 - `vps-apply status` checks Valkey itself (step 5): no password is refused, the password gets `PONG`.
 - `vps-apply status` checks OmniRoute when it runs (step 5): health answers 200 and `/v1/models` with no API key gets 401. It prints only the status codes. Not yet run on the VPS.
 - `vps-apply status` checks Paperclip's database and Paperclip when they run (step 5): the database answers PostgreSQL on 127.0.0.1:5432, and Paperclip's health answers 200 in authenticated mode. It prints only the status and pass or fail. Not yet run on the VPS.
 - Every apply fails if a port other than 22 listens on a public address (the role's last task).
+- `vps-apply status` checks Hermes Agent when it runs, under either runtime; it publishes no port, so its proof is its gateway state file, which must say `running` and have been written since its container last started. Under Docker it also checks Caddy, once its private file exists: its own health check is healthy and the tailnet address's 443 answers TLS 1.2 or later; it prints neither the address nor the domain. Neither proof has run on the VPS or a rehearsal VM.
+- `vps-backup proofs`, which ends the cutover, the rollback and every Docker apply, needs a `proof: pass` line for every app (and Caddy's under Docker once its file exists); a missing proof fails like a failed one.
+- Unit tests, run by CI with stand-ins for Docker, Podman, PostgreSQL, Valkey and `iptables`: `.github/hosts-check/tests/test_vps_compose.sh`, `test_vps_caddy.sh`, `test_vps_docker_user.sh`, `test_vps_valkey_conf.sh`, `test_vps_backup.sh` and `test_vps_apply.sh`.
 - The sudo rule is checked with `visudo` before it is written, and lists `vps-apply` only.
 - **The VPS's host key is trusted on first use, on purpose for now.** `vps-host` connects with `StrictHostKeyChecking=accept-new` and its own known-hosts file, so the first run records the key and any later run against a changed key stops. The box reaches the VPS only over the tailnet, where Tailscale's node keys already prove which node answers at that address ([Tailscale SSH](https://tailscale.com/docs/features/tailscale-ssh)). Pinning the key in the box's private inventory is a later step, not built.
 
 ## Way back
 
 - To undo a role change, start `apply` after the revert merges. `vps-apply host` takes any commit on `main`.
-- To make new secrets, run `secrets-rotate`. Services that read them restart with them.
+- To make new secrets, run `secrets-rotate`. Services that read them restart with them. Under Docker, a running container whose secrets changed is made again.
+- To leave the Docker runtime, follow [the rollback](#the-docker-runtime-coded-not-run).
 - To remove the setup, the owner deletes the app users and packages; that is a delete, so it is the owner's step (D-0042 rule 6). The VPS itself is never torn down (D-0035 rule 2).
