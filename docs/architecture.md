@@ -1,24 +1,32 @@
 # Architecture
 
-How the parts fit today. This file is living: it changes with each PR that changes how the parts fit (D-0012). It holds no "why" (see `docs/decisions/`) and no steps (see `docs/runbooks/`).
+How the parts fit today. This file is living: it changes with each PR that changes how the parts fit (D-0012). It holds no "why" (see `docs/decisions/`) and no steps (see `docs/runbooks/`). Deeper drawings and how each part works are in [`docs/reference/`](reference/README.md), starting with [Lab overview](reference/lab-overview.md).
 
-Created with the first real files in `hosts/` (D-0012 rule 2). Status: home lab, version 0.1. It describes the code in `hosts/`; the build that applies it is the spec [Build the home lab from code and the first cluster c1](specs/2026-10-home-lab-and-c1.md).
+Status: the live system as of 2026-11-30. It describes the code in `hosts/`: a home lab on one Proxmox host with the cluster c1, and a VPS outside the home that the lab can't be reached from.
 
 ```text
- owner's machine ── runs ──▶ OpenTofu (local state) ──▶ Proxmox API (token: iac@pve!apply)
-        │                     Ansible ───────────────▶ Proxmox host, firewall VM
-        │
-        └── remote access ──▶ remote-access container (pool remote-access) ──┐
-                                                                             ▼
- ┌──────────────────────── Proxmox host (one node, home) ─────────────────────────────┐
+ owner's devices ── tailnet ──▶ remote-access container: subnet router into the lab
+                                                                             │
+ ┌──────────────────────── Proxmox host (one node, home) ────────────────────▼───────┐
  │  SDN zone "lab", VNets per VLAN (STD-0002): 10 prod · 20 qa/stage · 30 dev · 50 mgmt │
  │                                                                                    │
- │  pool firewall       firewall VM (OPNsense): routes between VLANs, lab DNS          │
- │  pool remote-access  remote-access container: subnet router into the lab           │
- │  pool k8s            c1 node VMs: control plane + worker(s), VLAN 10               │
- │                        └─ Kubernetes (kubeadm), Cilium; pods 10.240.0.0/16,         │
- │                           services 10.96.0.0/16 (STD-0002)                          │
- └────────────────────────────────────────────────────────────────────────────────────┘
+ │  firewall VM (OPNsense): routes and filters between VLANs, lab DNS                 │
+ │  remote-access container: tailnet subnet router                                    │
+ │  agent box (dev VLAN): one fixed wrapper per job applies this repository's code    │
+ │       │   OpenTofu ──▶ Proxmox API     Ansible ──▶ host, firewall, c1 nodes        │
+ │       ▼                                                                            │
+ │  c1 node VMs, VLAN 10: one control plane + one worker                              │
+ │     └─ Kubernetes (kubeadm), Cilium (CNI, LB IPAM, Gateway API)                     │
+ │        Argo CD ── reads main, read-only ──▶ hosts/kubernetes/home/c1/              │
+ │        Keycloak · OpenBao · External Secrets · cert-manager                        │
+ │        Prometheus · Loki · Grafana · Jellyfin · central-hub-app · vps-egress       │
+ └────────────────────────────────────────────┬───────────────────────────────────────┘
+                                              │ one way, c1 → VPS, named app ports only
+                                              ▼
+ ┌──────────── VPS (rented, outside the home, no lab reach) ────────────┐
+ │  rootless Podman, one Linux user per app, loopback only:             │
+ │  valkey · omniroute · openclaw · hermes · paperclip-db · paperclip   │
+ └──────────────────────────────────────────────────────────────────────┘
 ```
 
 ## Parts
@@ -27,14 +35,23 @@ Created with the first real files in `hosts/` (D-0012 rule 2). Status: home lab,
 |---|---|---|---|
 | Terraform account, role, token and pools | a script run once on the Proxmox host | `hosts/terraform/home/bootstrap/` | the same steps by hand (`docs/runbooks/set-up-proxmox-host.md`) |
 | Lab network (SDN zone, VNets) | OpenTofu, bpg/proxmox | `hosts/terraform/home/network/` | any provider that manages Proxmox SDN; VLANs stay in one data file |
-| Firewall VM | OpenTofu (VM), Ansible oxlorg.opnsense (config) | `hosts/terraform/home/firewall/`, `hosts/ansible/roles/` | another router appliance; addresses stay per STD-0002 |
+| Firewall VM (OPNsense) | OpenTofu (VM), Ansible oxlorg.opnsense (config) | `hosts/terraform/home/firewall/`, `hosts/ansible/roles/` | another router appliance; addresses stay per STD-0002 |
 | Remote-access container | OpenTofu | `hosts/terraform/home/remote-access/` | any subnet router |
+| Agent box | OpenTofu (VM), Ansible role `agent_box` | `hosts/terraform/home/jumpbox/`, `hosts/ansible/roles/agent_box/` | another VM that runs the same wrappers |
 | c1 node VMs | OpenTofu | `hosts/terraform/home/k8s/` | bare-metal nodes later |
+| c1 cluster | kubeadm, by the Ansible roles and the rebuild script | `hosts/ansible/roles/`, `docs/runbooks/build-kubeadm-cluster.md` | another distribution; upstream Kubernetes APIs stay |
+| Networking in c1 | Cilium: CNI, load-balancer addresses and the shared Gateway (D-0017, D-0021) | `hosts/kubernetes/home/c1/apps/gateway/` | another Gateway API implementation; routes stay Gateway API objects |
+| c1's apps and add-ons | Argo CD, from `main` (D-0023, D-0027) | `hosts/kubernetes/home/c1/apps/`, `hosts/kubernetes/home/c1/root/` | another GitOps engine reading the same folders |
+| Sign-in | Keycloak in c1, one realm with a client per app (D-0025); LLDAP as its user store is proposed (D-0039) | `hosts/ansible/roles/k8s_identity/` | another OIDC provider |
+| Secrets | OpenBao in c1, with a SOPS copy of every secret; External Secrets makes the Kubernetes Secrets (D-0038) | `hosts/kubernetes/home/c1/apps/openbao/`, `hosts/kubernetes/home/c1/apps/external-secrets/` | another secrets store behind External Secrets |
+| Monitoring and logs | Prometheus, Grafana, Loki and Alloy in c1 (D-0024) | `hosts/kubernetes/home/c1/apps/kube-prometheus-stack/`, `hosts/kubernetes/home/c1/apps/loki/`, `hosts/kubernetes/home/c1/apps/alloy/` | another metrics and log stack |
 | Cloudflare token for cert-manager's DNS-01 challenge | OpenTofu, cloudflare/cloudflare, from one hand-made bootstrap token | `hosts/terraform/home/certificates/` | another DNS host's credential; the issuer's solver changes, not the certificate |
-| c1 cluster | kubeadm, by runbook | `docs/runbooks/build-kubeadm-cluster.md` | another distribution; upstream Kubernetes APIs stay |
+| VPS apps | Quadlet units in rootless Podman, one Linux user per app (D-0046) | `hosts/vps-apps/` | another host that runs the same containers |
+| c1 to VPS path | the `vps-egress` pod on c1, the only device with a path to the VPS (D-0046) | `hosts/kubernetes/home/c1/apps/vps-egress/` | another egress proxy with its own tailnet identity |
 
 ## What reads what
 
 - Terraform and Ansible both read the VLAN data file for this place (one file, two readers). It is the copy in code of STD-0002's Home VLANs table, and the docs check fails when they differ.
-- Only the lab cluster c1 reads this repo, through Argo CD and read-only (D-0027). No other cluster reads it until the Activation gate passes (AGENTS.md).
-- The rest is applied from the agent box, not by hand: one wrapper per job runs the repository's code, among them the dev and prod rebuilds, the dev VMs, the CI runner, the tailnet stack and the store in prod's c1 ([set-up-the-agent-box.md](runbooks/set-up-the-agent-box.md)). The Proxmox host's web proxy job is written, and its key is made on the box by default (`agent_box_proxmox_host_job`, an access right under D-0042 rule 6 that the owner's go of 2026-11-18 covers, D-0061); it runs once the controller has given the host the key's line. The diagram above shows the first build, run from the owner's machine. The one-time bootstrap script on the Proxmox host is still run by hand (table above).
+- Only the cluster c1 reads this repository, through Argo CD and read-only (D-0027). No other cluster reads it until the Activation gate passes (AGENTS.md).
+- Everything else is applied from the agent box, not by hand: one wrapper per job runs the repository's code, among them the dev and prod rebuilds, the dev VMs, the CI runner, the tailnet stack and the secrets store in c1 ([set-up-the-agent-box.md](runbooks/set-up-the-agent-box.md)). The one-time bootstrap script on the Proxmox host is still run by hand (table above).
+- The VPS can't reach the lab. The tailnet policy gives one path the other way, from c1's `vps-egress` pod to the VPS apps' own ports, and the policy tests deny the VPS every lab VLAN ([DNS and Tailscale](reference/dns-and-tailscale.md)).

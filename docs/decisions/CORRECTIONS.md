@@ -6,6 +6,12 @@ It has four parts: decision changes, which the owner accepts by name; ID changes
 
 ## Decision changes
 
+### Accepted with the PR that drops six specs and refreshes the platform's truth docs
+
+The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6).
+
+- 2026-11-30 · specs: the five `2026-11-hill90-*-on-c1.md` stubs and `2026-11-guarded-pass-on-job-inputs.md` removed, six finished specs set to `done` with their evidence, and the specs index; runbook `merge-a-pr-through-the-merge-job.md` retired; `README.md`, `docs/PRD.md` and `docs/architecture.md` refreshed to the live system · the owner's acceptance of options O6 = A, O1 = B and O4 = C on 2026-11-30 (conversation://69fc0603-373b-4067-a717-b3fedf1da53d)
+
 ### Accepted with PR #1053, which replaces the evidence and explanations folders with docs/reference/
 
 PR #1053: head 71c3f29; merged as 9f2bb37 at 2026-12-01T02:57:39Z. On 2026-11-30 the owner accepted option O4 = C: one living `docs/reference/` folder, laid out on a five-layer progressive-disclosure map (definitions, standards, relationships, constraints, best practices), replaces the `explanations/` and `evidence/` folders, and each record names its research batch and key sources inline under More Information (conversation://69fc0603-373b-4067-a717-b3fedf1da53d). This PR adds `docs/reference/` and moves the provenance inline; the next PR removes the two old folders.
@@ -15,7 +21,7 @@ PR #1053: head 71c3f29; merged as 9f2bb37 at 2026-12-01T02:57:39Z. On 2026-11-30
 - 2026-11-30 · D-0026 title, revisit-when, Context, Considered Options (option 5 new), Decision Outcome, the folder tree, "What changes, in place", rules 2 and 5, Consequences, Confirmation, options and related records (file name kept) · `docs/reference/` holds polished system and operational reference in place of the `explanations/` folder; working knowledge stays in the agent notebook, which nothing here links into · the same acceptance
 - 2026-11-30 · D-0001, D-0002, D-0003, D-0004, D-0005, D-0006, D-0007, D-0011, D-0012, D-0015, D-0016, D-0017, D-0018, D-0019, D-0021 to D-0028, D-0033, D-0037 to D-0040, D-0043, D-0045 to D-0055 More Information or the Context line that linked an evidence file · each link to an evidence file replaced by the research batch ID and a one-sentence summary of its method, checks and key sources · the same acceptance
 - 2026-11-30 · `AGENTS.md` "Docs or notebook?" and "Where to look"; runbook `test-the-agents-github-account.md`; `docs/reference/` (new: README, six pages and the drawings); the docs checks (`check_docs.py`, `run.sh`, their README, and the evidence schema removed); the decisions index · links and checks follow the new layout · the same acceptance
-- 2026-11-30 · `docs/evidence/` and `docs/explanations/` removed · nothing reads them once `docs/reference/` and the inline citations landed in #1053 · the same acceptance
+- 2026-11-30 · `docs/evidence/` and `docs/explanations/` removed · nothing reads them once `docs/reference/` and the inline citations landed in #1053 · the same acceptance · PR #1054: head d0febb8; merged as ee27575 at 2026-12-01T03:02:33Z
 
 ### Accepted with PR #1052, which retires fourteen agent-governance records
 

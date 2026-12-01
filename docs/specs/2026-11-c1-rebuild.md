@@ -1,6 +1,6 @@
 ---
 title: Rebuild c1 on its permanent choices and restore its apps from backup
-status: accepted
+status: done
 date: 2026-11-11
 system: 8
 accepted-evidence:
@@ -12,6 +12,13 @@ accepted-evidence:
   check: the drafting agent read the message in the project thread at 2026-11-11T05:03Z; it is the owner's typed acceptance of PR jonhill90/central-hub#178 at head 555a7863092f78cbe2aff3610d38712256ca6be6. A reviewing agent checked it before the merge.
   merged: "PR #178 merged at head 555a7863 as aad7cd355901d3e5d447c66530c060a3a836bcf3"
 done-evidence:
+  approved-by: owner
+  approved-at: 2026-12-01T03:02:32Z
+  approved-commit: ee275754b1e7d5cddc6de5857efb7e35504f6bde
+  approval-ref: conversation://69fc0603-373b-4067-a717-b3fedf1da53d
+  approval-names: "option O6 = A, which keeps this spec and sets each finished spec to done"
+  check: "the owner chose option O6 = A on 2026-11-30 (conversation://69fc0603-373b-4067-a717-b3fedf1da53d); the work this spec describes is on main at ee275754b1e7d5cddc6de5857efb7e35504f6bde. approved-at and approved-commit are that main commit's time and SHA, because the choice was not recorded with its own clock time."
+  merged: "PR 2.5, which sets status done; its number and merge commit are added after it merges (D-0006 step 6)"
 supersedes: []
 superseded-by:
 ---
@@ -126,3 +133,4 @@ The old cluster's data is in Azure: restic, 7 daily snapshots kept, and 7 days o
 
 - 2026-11-09: drafted before the owner's answers, so they could drop straight in.
 - 2026-11-11: filled in from the owner's answers on 2026-11-10 and 2026-11-11.
+- 2026-11-30: status set to done under the owner's option O6 = A: the work this spec describes is finished on `main`.

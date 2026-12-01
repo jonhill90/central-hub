@@ -1,6 +1,6 @@
 ---
 title: Merge a pull request with the box's sweep
-status: draft
+status: retired
 kind: manual
 trigger: each time a PR's head has CI green, the reviewer's clearance (D-0042)
 runner: the orchestrator session records the passes over ssh; the box's timer merges
@@ -14,7 +14,7 @@ superseded-by:
 
 # Merge a pull request with the box's sweep
 
-**Status:** in use. Written 2026-11-14 with the sweep (D-0056, retired on 2026-11-30; its line is in [the decisions corrections log](../decisions/CORRECTIONS.md)). The sweep, `pr-merge check`, the verdict script and `pass-record` reached the box by two controller runs of the agent box playbook on 2026-11-15: the first at 05:40 to 05:44 UTC (owner card row 19a), the second at 08:21 to 08:23 UTC at main e0a9b3e (row 19d), which also put #367's owner path on the box (run times as the orchestrator reported them). The workflow `merge.yml` that D-0042 rule 2 first named was removed, and D-0042 rule 2 and AGENTS.md rule 2 name the sweep. This page keeps its old file name because D-0042 links to it.
+**Status:** retired on 2026-11-30, along with D-0056 and D-0042, under O1 = B; their lines are in [the decisions corrections log](../decisions/CORRECTIONS.md). The file name kept `merge-job` only for a link from D-0042, which is now retired too. It is kept as a historical record, not an active procedure; don't run it. Written 2026-11-14 with the sweep. The sweep, `pr-merge check`, the verdict script and `pass-record` reached the box by two controller runs of the agent box playbook on 2026-11-15: the first at 05:40 to 05:44 UTC (owner card row 19a), the second at 08:21 to 08:23 UTC at main e0a9b3e (row 19d), which also put #367's owner path on the box (run times as the orchestrator reported them). The workflow `merge.yml` that D-0042 rule 2 first named was removed, and D-0042 rule 2 and AGENTS.md rule 2 name the sweep.
 
 A cloud session cannot start a GitHub workflow here (the GitHub integration answers 403, measured 2026-11-14), so the merge does not run by dispatch. A timer on the agent box runs `pr-merge.sh sweep` as the keys user every few minutes. It merges every open, non-draft PR whose head is green with a clean merge; a PR that changes a guarded path (AGENTS.md rule 2) also needs the reviewer's recorded pass for its exact head. It is not GitHub's auto-merge, and it never passes `--admin`.
 

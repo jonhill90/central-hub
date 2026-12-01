@@ -74,19 +74,13 @@ The agent that writes the code does not edit the acceptance criteria in the same
 <!-- Kept by hand from each spec's front matter until the index generator covers specs. -->
 | Spec | Status | Date |
 |---|---|---|
-| [Build the home lab from code and the first cluster c1](2026-10-home-lab-and-c1.md) | accepted | 2026-10-26 |
-| [Let web traffic into c1's apps, with certificates browsers trust](2026-10-c1-way-in-for-web-traffic.md) | proposed | 2026-10-27 |
-| [Move c1's apps and add-ons under Argo CD, with a runbook for each](2026-11-c1-apps-under-argo-cd.md) | accepted | 2026-11-08 |
+| [Build the home lab from code and the first cluster c1](2026-10-home-lab-and-c1.md) | done | 2026-10-26 |
+| [Let web traffic into c1's apps, with certificates browsers trust](2026-10-c1-way-in-for-web-traffic.md) | done | 2026-10-27 |
+| [Move c1's apps and add-ons under Argo CD, with a runbook for each](2026-11-c1-apps-under-argo-cd.md) | done | 2026-11-08 |
 | [Give the home lab its own certificate authority that survives rebuilds](2026-11-lab-pki.md) | proposed | 2026-11-08 |
 | [Let c1's backups sign in to Azure with c1's own service-account tokens, so nothing has to renew a token](2026-11-c1-backups-without-a-renewed-token.md) | proposed | 2026-11-09 |
 | [Pass the Activation gate, so a cluster may read central-hub](2026-10-activation-gate.md) | proposed | 2026-10-28 |
-| [Rebuild c1 on its permanent choices and restore its apps from backup](2026-11-c1-rebuild.md) | accepted | 2026-11-11 |
+| [Rebuild c1 on its permanent choices and restore its apps from backup](2026-11-c1-rebuild.md) | done | 2026-11-11 |
 | [Rebuild the lab's host, network and firewall layer on a test copy in dev before prod](2026-11-lab-test-copy.md) | proposed | 2026-11-18 |
-| [Run the Central Hub web app on c1, built at pod start from a pinned commit](2026-11-central-hub-app-on-c1.md) | proposed | 2026-11-20 |
-| [Run hill90-app on c1, built at pod start from a pinned commit](2026-11-hill90-app-on-c1.md) | proposed | 2026-11-28 |
-| [Run hill90-app's knowledge manager on c1, beside its API](2026-11-hill90-knowledge-on-c1.md) | proposed | 2026-11-29 |
-| [Run hill90-app's model router on c1, beside its API](2026-11-hill90-model-router-on-c1.md) | proposed | 2026-11-29 |
-| [Run an S3 server (Garage) for hill90-app on c1, beside its API](2026-11-hill90-s3-on-c1.md) | proposed | 2026-11-29 |
-| [Run hill90-app's MCP gateway on c1, beside its API](2026-11-hill90-mcp-gateway-on-c1.md) | proposed | 2026-11-29 |
-| [Keep the lab's private inventory on the agent box, with one fixed wrapper to read and edit it](2026-11-private-values-on-the-box.md) | proposed | 2026-11-21 |
-| [Tie a guarded apply's pass to the files the job reads, not to main's commit](2026-11-guarded-pass-on-job-inputs.md) | proposed | 2026-11-23 |
+| [Run the Central Hub web app on c1, built at pod start from a pinned commit](2026-11-central-hub-app-on-c1.md) | done | 2026-11-20 |
+| [Keep the lab's private inventory on the agent box, with one fixed wrapper to read and edit it](2026-11-private-values-on-the-box.md) | done | 2026-11-21 |
