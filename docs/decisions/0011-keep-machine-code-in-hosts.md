@@ -6,7 +6,7 @@ date: 2026-10-22
 decision-makers: [owner]
 proposed-by: drafting-agent
 consulted: []
-waits-on: [D-0001, D-0008]
+waits-on: [D-0001, D-0007]
 supersedes: []
 superseded-by:
 accepted-evidence:
@@ -24,7 +24,7 @@ revisit-when: the hosts/ code standard is written
 
 ## Context and Problem Statement
 
-D-0008 names the root folder `hosts/` as "machines below Kubernetes". It doesn't say what goes inside that folder, or where machines go when a cloud provider or a hypervisor runs them.
+D-0007 rule 10 names the root folder `hosts/` as "machines below Kubernetes". It doesn't say what goes inside that folder, or where machines go when a cloud provider or a hypervisor runs them.
 
 On 2026-10-20 at 03:03 UTC the owner asked where the code for the Proxmox hypervisor should go in central-hub, along with VPS machines, cloud VMs, cloud container services and machines still to come. The rule it serves is PRD goal 6: everything is controllable from this repository, and one-time console steps at the start are fine.
 
@@ -33,7 +33,7 @@ On 2026-10-25 at 02:53 UTC the owner said yes to the proposed home for configura
 ## Decision Drivers
 
 - **Controllable from this repository** (PRD goal 6). After one-time console steps at the start, every machine is created and configured from code here. Each job is first done by hand from a manual runbook, and its code follows (D-0012 "Manual first").
-- **D-0008 rule 3.** Root folders are named for their job. A vendor product is never a root folder name.
+- **D-0007 rule 10.** Root folders are named for their job. A vendor product is never a root folder name.
 - **Replaceable** (REQ-0011). Swapping a vendor product should replace one folder, not rename a root folder.
 - **Public repository** (CLAUDE.md rule 4). Single machine addresses and hostnames never go here. STD-0002 holds the rule for addresses.
 
@@ -53,7 +53,7 @@ Chosen option: **1**. The owner said yes to keeping `hosts/` on 2026-10-20 at 03
 
 ```
 central-hub/
-├── hosts/                     machines below Kubernetes (D-0008)
+├── hosts/                     machines below Kubernetes (D-0007)
 │   ├── terraform/             creates the machines: VPS, hypervisor VMs and networks, cloud VMs
 │   │   ├── <place>/<workload>/ one runnable folder per workload in each place (rule 8)
 │   │   └── modules/<name>/    only once code is reused (rule 3)
@@ -69,7 +69,7 @@ central-hub/
 1. **What `hosts/` holds.** Code for every machine below Kubernetes goes in `hosts/`, whoever runs the machine, and so does what the clusters run (the owner, 2026-11-08 07:51 UTC: no root `kubernetes/` folder). Kubernetes follows the same order as the other tools: tool, then place, then cluster, as `hosts/kubernetes/<place>/<cluster>/` (the owner, 2026-11-08 23:44 UTC, suggested a Kubernetes folder grouped by place). That covers machines the owner owns, VPS machines, VMs on their own hypervisor, and cloud VMs.
 2. **One subfolder per vendor product.** Each vendor product that creates or configures machines gets one subfolder in its own native layout, named for the product, for example `hosts/terraform/` or `hosts/ansible/`. Replacing the product replaces only that subfolder.
 3. **No Terraform modules of our own until code is reused.** A runnable folder holds its own resources. Code that two or more runnable folders use goes in `hosts/terraform/modules/<name>/`, called by a local path. It moves to its own repository, called by a tagged version, only when another repository needs it. A module is written only when it bundles real logic, such as a whole VM, and never as a thin wrapper around one resource, as HashiCorp's module guidance advises.
-4. **Not machines, not `hosts/`.** A managed container service with no machines to manage, such as AWS ECS, doesn't go in `hosts/`. It gets its own capability folder when it is first used (D-0008 rule 5).
+4. **Not machines, not `hosts/`.** A managed container service with no machines to manage, such as AWS ECS, doesn't go in `hosts/`. It gets its own capability folder when it is first used (D-0007 rule 10).
 5. **No private values.** Hostnames and single machine addresses stay blanks, filled in at apply time (CLAUDE.md rule 4; STD-0002).
 6. **Home-lab tools.** Terraform builds the Proxmox VMs and networks with the `bpg/proxmox` provider. Ansible configures the OPNsense firewall's settings with the `oxlorg.opnsense` collection.
 7. **Ansible layout.** `hosts/ansible/` holds one inventory folder per place (`inventories/<place>/`), one `playbooks/` folder and one plain `roles/` folder.
@@ -98,7 +98,7 @@ central-hub/
 
 ### 2. One root folder per vendor product
 - Good: newcomers and agents trained on public repositories expect it.
-- Bad: replacing a product renames a root folder, against D-0008 rule 3.
+- Bad: replacing a product renames a root folder, against D-0007 rule 10.
 
 ### 3. A root `infra/` folder
 - Good: the owner has used it before.
@@ -107,6 +107,6 @@ central-hub/
 
 ## More Information
 
-- **Evidence:** [../evidence/0011-keep-machine-code-in-hosts.md](../evidence/0011-keep-machine-code-in-hosts.md): batch RB-0086, the folder order under `hosts/`, with 29 repositories read at pinned commits and options 4 to 7 with their pros and cons. Its naming rules come from the repository layout batch RB-0036, which D-0008 rests on: [../evidence/0008-name-the-prd-specs-and-root-folders.md](../evidence/0008-name-the-prd-specs-and-root-folders.md), finding 2.
+- **Evidence:** [../evidence/0011-keep-machine-code-in-hosts.md](../evidence/0011-keep-machine-code-in-hosts.md): batch RB-0086, the folder order under `hosts/`, with 29 repositories read at pinned commits and options 4 to 7 with their pros and cons. Its naming rules come from the repository layout batch RB-0036, which D-0007's naming rules rest on: [../evidence/0007-use-a-one-page-prd-and-frozen-per-change-specs.md](../evidence/0007-use-a-one-page-prd-and-frozen-per-change-specs.md), finding 12.
 - **Modules guidance:** HashiCorp, "Creating modules", the section on when to write a module: <https://developer.hashicorp.com/terraform/language/modules/develop#when-to-write-a-module>, read in research batch RB-0083 on 2026-10-25.
-- Related records: D-0001, D-0008. Related standard: STD-0002.
+- Related records: D-0001, D-0007. Related standard: STD-0002.

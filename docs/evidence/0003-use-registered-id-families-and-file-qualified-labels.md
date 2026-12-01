@@ -1,9 +1,9 @@
 ---
 record: D-0003
-batch: RB-0003
-researched: 2026-10-12
-method: inventory of every ID family in the owner's files; rapid review of persistent-identifier and document-numbering practice; repository mining of 18 outside projects at commit SHAs; one independent design with a contrarian case
-checks: every claim labelled fetched, search summary or memory; after network access opened, every search-summary source was fetched and checked (21 confirmed, 6 corrected in wording or attribution, 6 still unfetched); 18 repositories, against a minimum of 10; the independent design kept unedited and every disagreement listed
+batch: RB-0003, with the family batches RB-0072 (requirements) and RB-0174 (tasks)
+researched: 2026-10-12 to 2026-11-09
+method: inventory of every ID family in the owner's files; rapid review of persistent-identifier and document-numbering practice; repository mining of 18 outside projects at commit SHAs; one independent design with a contrarian case; for RB-0072, the requirements register's history in git and the chat archive, requirement-ID practice and a reference count; for RB-0174, a count of task citations and a reading of the notebook's task notes and published tracker pages
+checks: every claim labelled fetched, search summary or memory; after network access opened, every search-summary source was fetched and checked (21 confirmed, 6 corrected in wording or attribution, 6 still unfetched); 18 repositories, against a minimum of 10; the independent design kept unedited and every disagreement listed; RB-0072's independent check re-read 9 ledger rows, 7 held and the reference count was corrected; RB-0174 had no independent check
 ---
 
 # Evidence for D-0003: registered ID families and file-qualified labels
@@ -67,6 +67,33 @@ Background (read, not relied on):
 
 All fetched 2026-10-12.
 
+## Findings for the family formats
+
+Batch RB-0072 (2026-10-23) asked which ID format requirements should use; batch RB-0174 (2026-11-09, light research with no ledger) asked what tasks should be numbered so tasks from other trackers can be synced in later.
+
+8. **The requirement format then in use was made by an agent and never compared with alternatives.** It first appears in the register's baseline commit, written by an agent coordinator before this project existed; no message from the owner proposes or chooses it (measured from git history and the chat archive; that an agent wrote it is inferred).
+9. **That format did not match the house style, and its prefix clashed outside the project.** The other families use a dash and four digits; NIST SP 800-53 uses the same two letters for its Supply Chain Risk Management controls, for example `SR-3` [21]. Under rule 2 it would also block any future prefix that starts with those letters (inferred).
+10. **Requirements tools use a short prefix and a number** (Doorstop [22], sphinx-needs [23]); some projects put type or place in the ID, and RTEMS rejected advice to put the requirement type in it [24].
+11. **The cost of a change grows, and two live names confuse.** On 2026-10-23 requirement IDs occurred about 4,700 times across the Research repo, the project files and central-hub (measured); keeping a second ID beside the current one repeats the confusion of finding 1 (inferred).
+12. **Trackers give each item one key from one sequence and keep the topic in the title** [25, 26]. Linear issue identifiers are a team key plus a number, such as `CEN-123` [27], and GitHub cites issues as `owner/repo#number` [26].
+13. **A tracker key can change when the item moves,** and each tracker numbers on its own, so two trackers can both have `123` (model knowledge and inference, not checked against either tracker's docs).
+14. **Tasks are one note each with their state in front matter,** and the notebook's vault already has the tools to show them as views (Bases, Properties) [28]. Task labels were cited about 2,300 times in about 290 notebook files, 38 central-hub files and 2 INPARA files (measured 2026-11-09).
+
+Findings 8 to 11 are why requirements are `REQ-NNNN`, written the same way in every live file (rule 5). Finding 13 is why a task's source key is kept in `external-refs` and never used as its ID; finding 12 sets the `<system>:<key>` shape; finding 14 shows the views need only the front matter the notes already have.
+
+Limits of these batches: ISO/IEC/IEEE 29148 was not read; NIST SP 800-53 was reached through a third-party catalogue; finding 13 is model knowledge; no sync tool was tested.
+
+References for the family formats (fetched 2026-10-23 or 2026-11-09):
+
+21. NIST SP 800-53 Rev. 5, control SR-3, through a third-party catalogue. <https://www.stigviewer.com/controls/nist-800-53/SR-3>
+22. Doorstop, document reference. <https://doorstop.readthedocs.io/en/latest/reference/document.html>
+23. sphinx-needs, configuration. <https://sphinx-needs.readthedocs.io/en/latest/configuration.html>
+24. RTEMS, "Requirements for requirements". <https://docs.rtems.org/docs/6.2/eng/req/req-for-req.html>
+25. Atlassian, "What is a work item?" (work item keys). <https://support.atlassian.com/jira-software-cloud/docs/what-is-a-work-item/>
+26. GitHub Docs, "Autolinked references and URLs". <https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/autolinked-references-and-urls>
+27. linear-cli, package `identifiers`. <https://pkg.go.dev/github.com/joa23/linear-cli/internal/linear/identifiers>
+28. Obsidian Help, "Bases". <https://obsidian.md/help/bases>
+
 ## Working files
 
-The ID inventory with every clash by file and line, the practice review with its 62 sources, the repository table and the independent design are kept in the owner's private research archive as batch RB-0003. They are not needed to read this file.
+The ID inventory with every clash by file and line, the practice review with its 62 sources, the repository table and the independent design are kept in the owner's private research archive as batch RB-0003, and the family batches as RB-0072 and RB-0174. They are not needed to read this file.

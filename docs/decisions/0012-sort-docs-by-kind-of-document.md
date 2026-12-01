@@ -6,7 +6,7 @@ date: 2026-10-23
 decision-makers: [owner]
 proposed-by: drafting-agent
 consulted: []
-waits-on: [D-0001, D-0007, D-0008, D-0009, D-0010]
+waits-on: [D-0001, D-0003, D-0007]
 supersedes: []
 superseded-by:
 accepted-evidence:
@@ -24,7 +24,7 @@ revisit-when: a kind folder passes about 30 files; a second reader group (not th
 
 ## Context and Problem Statement
 
-D-0008 names `docs/PRD.md`, `docs/specs/`, `docs/decisions/` and `docs/runbooks/`. D-0009 adds `docs/standards/`. D-0011 leaves the folders inside `docs/` to the documentation folder map work.
+D-0007 rule 10 names `docs/PRD.md`, `docs/specs/`, `docs/decisions/` and `docs/runbooks/`. D-0003 adds `docs/standards/`. D-0011 leaves the folders inside `docs/` to the documentation folder map work.
 
 On 2026-10-22 at 06:58 UTC the owner asked which folders central-hub needs for plans, specs, runbooks, architecture and any other kind of document that each likely scenario calls for. They also raised the runbook format as open. On 2026-10-19 at 02:43 UTC the owner had asked that a runbook explain why each step is done, briefly, and how the steps connect, so it reads like a story with reminders that link back; and that each job get a manual runbook first and an automated one later, because starting with the abstractions would hide what they are worth.
 
@@ -33,7 +33,7 @@ This record sets which kinds of document central-hub keeps, where each one goes,
 ## Decision Drivers
 
 - **A reader or agent can tell from the folder whether a file may be edited.** Some kinds are living (kept current). Others are frozen records (history).
-- **Fit accepted records.** Nothing in D-0007, D-0008, D-0009, D-0010 or D-0011 changes.
+- **Fit accepted records.** Nothing in D-0003, D-0007 or D-0011 changes.
 - **Two layers (D-0007).** Every document is one link from README or AGENTS.md.
 - **Public repository** (CLAUDE.md rule 4). Runbooks and postmortems tend to collect hostnames, addresses and contacts.
 - **Replaceable** (REQ-0011). Each folder has a stated way to drop it.
@@ -54,14 +54,14 @@ No standard or paper names docs folders. ISO/IEC/IEEE 15289 and ISO/IEC 20000-1 
 central-hub/
 ├── README.md  AGENTS.md  SECURITY.md
 ├── docs/
-│   ├── PRD.md              what the platform is for                 living   (D-0007, D-0008)
+│   ├── PRD.md              what the platform is for                 living   (D-0007)
 │   ├── architecture.md     how the parts fit today                  living   new
 │   ├── glossary.md         what our words mean                      living   new
-│   ├── specs/              one plan per change                      frozen   (D-0007, D-0010)
+│   ├── specs/              one plan per change                      frozen   (D-0007)
 │   ├── decisions/          why we chose something                   frozen   (D-0001)
 │   ├── evidence/           what a decision rests on                 frozen   (D-0016)
-│   ├── standards/          the rule in force now                    living   (D-0009)
-│   ├── runbooks/           how to do one job, step by step          living   (D-0008)
+│   ├── standards/          the rule in force now                    living   (D-0003)
+│   ├── runbooks/           how to do one job, step by step          living   (D-0007)
 │   ├── explanations/       how a part works, and what we learned    living   (D-0026)
 │   ├── postmortems/        what went wrong and what changed         frozen   new
 │   └── diagrams/           drawing source files only                living   new
@@ -71,7 +71,7 @@ central-hub/
 ### Rules
 
 1. **Kinds and places.** Each kind of document goes in the place shown above, and nowhere else.
-2. **Creation.** Each new file or folder appears with its first real file (D-0008 rule 5). The PR that adds it also adds its row to the AGENTS.md "Where to look" table, so it stays one link away (D-0007).
+2. **Creation.** Each new file or folder appears with its first real file (D-0007 rule 10). The PR that adds it also adds its row to the AGENTS.md "Where to look" table, so it stays one link away (D-0007).
 3. **One file until it grows.** `architecture.md` and `glossary.md` stay single files. A file becomes a folder of the same name, with a README, only when a second document on that kind arrives.
 4. **Every kind folder has a README** that indexes it, as `decisions/`, `specs/` and `standards/` do now.
 5. **Part READMEs.** Each root folder (`hosts/`, `kubernetes/`, `dns/`, `backup/`, `private-network/`) gets a `README.md` with its first file. It says what the part does, which decision record owns it, how it is dropped, and which runbooks run it. It points to records and never copies them.
@@ -123,7 +123,7 @@ superseded-by:
 <the decision, spec, standard or postmortem behind it>
 ```
 
-**Runbook status words.** `superseded` and `retired` mean what they mean for specs and standards (D-0010, D-0009). `tested` is the one new word. A runbook is living, so `accepted` would not say whether it still works, and `tested` does. These are the rules for setting it:
+**Runbook status words.** `superseded` and `retired` mean what they mean for specs and standards (D-0007, D-0003). `tested` is the one new word. A runbook is living, so `accepted` would not say whether it still works, and `tested` does. These are the rules for setting it:
 - Only a PR that records a replay on a fresh machine sets `tested`. That PR fills `last-tested` with the date, who ran it, and a link to the output.
 - Any later change to the steps puts the runbook back to `draft` until it is replayed.
 - These PRs are merged like every other PR (D-0031).
@@ -196,4 +196,4 @@ The sections are: Summary, Impact, How we found out, Timeline, Causes, What fixe
   - MADR 4.0.0, for `docs/decisions/`;
   - Diátaxis;
   - the RULES-v4 R1 runbook fields (trigger, runner, files).
-- Related records: D-0001, D-0007, D-0008, D-0009, D-0010, D-0011, D-0016. Related standard: STD-0002.
+- Related records: D-0001, D-0003, D-0007, D-0011, D-0016. Related standard: STD-0002.
