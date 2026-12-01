@@ -95,5 +95,5 @@ Diagram: not applicable. Two independent add-ons with no order between them.
 
 ## More Information
 
-- Evidence: [`docs/evidence/0051-use-external-secrets-and-local-path-as-c1s-secret-and-storage-add-ons.md`](../evidence/0051-use-external-secrets-and-local-path-as-c1s-secret-and-storage-add-ons.md).
+- Evidence: research batch RB-0208, the FOSS check of every central-hub piece, which read each add-on's licence file, the page on a planned commercial External Secrets offering, and SUSE's Application Collection entry for the Local Path Provisioner.
 - Related: D-0028 (cert-manager), D-0033 (backups), D-0038 (OpenBao behind ESO), STD-0003, STD-0006 and its register (`docs/standards/components.yaml`).

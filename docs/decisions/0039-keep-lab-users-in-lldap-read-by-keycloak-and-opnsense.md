@@ -89,5 +89,5 @@ Nothing below is measured yet. A dev rehearsal before prod:
 
 ## More Information
 
-- Evidence: [`docs/evidence/0039-keep-lab-users-in-lldap-read-by-keycloak-and-opnsense.md`](../evidence/0039-keep-lab-users-in-lldap-read-by-keycloak-and-opnsense.md).
+- Evidence: research batch RB-0212 (2026-11-14), which read each candidate's licence file, lldap's Keycloak and OPNsense guides, and OPNsense core's TOTP and LDAP authenticator sources, with the FOSS check RB-0208 for licences and paid tiers.
 - D-0025 (Keycloak), D-0037 (Proxmox and OPNsense sign-in).

@@ -79,5 +79,5 @@ Run Zot or Harbor (both Apache-2.0) on a lab VM as a pull-through cache, and poi
 
 ## More Information
 
-- Evidence: [`docs/evidence/0054-pull-images-from-docker-hub-by-digest-with-a-local-registry-as-the-way-off.md`](../evidence/0054-pull-images-from-docker-hub-by-digest-with-a-local-registry-as-the-way-off.md).
+- Evidence: research batch RB-0208, the FOSS check of every central-hub piece, which counted every image and package address under `hosts/` and read Docker's pull-limit page and the Zot, Harbor and containerd licence files.
 - Related: D-0035 (agent rebuilds), D-0045 (a hosted service kept as proposed), STD-0003, STD-0006 and its register (`docs/standards/components.yaml`).

@@ -222,7 +222,7 @@ On dev, from the agent box, with the logs named in the card for prod. They wait 
 
 ## More Information
 
-- **Evidence:** [docs/evidence/0038-run-openbao-on-its-own-vm-as-the-secrets-store-with-sops-for-bootstrap-files.md](../evidence/0038-run-openbao-on-its-own-vm-as-the-secrets-store-with-sops-for-bootstrap-files.md).
+- **Evidence:** research batch RB-0209 (2026-11-14), with RB-0012 (2026-10-14) behind it: OpenBao v2.7.2, SOPS v3.13.3 and External Secrets v2.14.0 read at those tags, with their licence files and docs.
 - **Licence check:** OpenBao, its plugins and SOPS are MPL-2.0, age is BSD-3-Clause and ESO is Apache-2.0; none has a paid edition (evidence findings 1 to 4).
 - **Where the admin address is built:** `hosts/kubernetes/home/c1/apps/openbao-store/templates/admin-path.yaml`, `hosts/ansible/roles/k8s_control_plane/tasks/main.yml`, and the settings `admin_address` in `docs/runbooks/set-up-the-secrets-store.md`.
 - Related records: D-0013, D-0017, D-0023, D-0028, D-0033, D-0050, D-0051.

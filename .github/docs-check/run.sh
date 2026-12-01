@@ -29,12 +29,12 @@ changed_md() {
 }
 
 style_md() {
-  # Check 3 (Markdown style): changed files, except edits to existing records and evidence files,
+  # Check 3 (Markdown style): changed files, except edits to existing records,
   # which are linted only in the PR that adds them (D-0019 rule 3).
   local base=${DOCS_BASE:-$(git merge-base origin/main HEAD)}
-  { git diff --name-only --diff-filter=ACMR "$base" HEAD -- '*.md' ':!docs/decisions/0*' ':!docs/evidence/0*'
-    # A moved record or evidence file counts as moved, not added: diff all of docs/ so git pairs the rename.
-    git diff --name-only --diff-filter=A -M "$base" HEAD -- docs | grep -E '^docs/(decisions|evidence)/0[^/]*\.md$' || true; } | sort -u
+  { git diff --name-only --diff-filter=ACMR "$base" HEAD -- '*.md' ':!docs/decisions/0*'
+    # A moved record counts as moved, not added: diff all of docs/ so git pairs the rename.
+    git diff --name-only --diff-filter=A -M "$base" HEAD -- docs | grep -E '^docs/decisions/0[^/]*\.md$' || true; } | sort -u
 }
 
 markdown() {
@@ -57,7 +57,7 @@ words() {
   # Report only: every rule on every document. Findings never fail the run.
   "$vale" --config .github/vale/vale.ini --no-exit --output line docs AGENTS.md README.md SECURITY.md
   # Gate: the owner-quote and owner-name rules (D-0016 rule 5) on every changed Markdown file,
-  # edited decision records and evidence files included, except the approval template.
+  # edited decision records included, except the approval template.
   local files
   files=$(changed_md | grep -v -x 'docs/specs/README.md' || true)
   if [ -z "$files" ]; then echo "words: no Markdown files changed"; return 0; fi

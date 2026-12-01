@@ -91,5 +91,5 @@ Workloads are in Argo CD (D-0023) and data is backed up off the box (D-0033). A 
 
 ## More Information
 
-- Evidence: [`docs/evidence/0050-install-kubernetes-on-c1-with-kubeadm-from-ansible.md`](../evidence/0050-install-kubernetes-on-c1-with-kubeadm-from-ansible.md).
+- Evidence: research batch RB-0208, the FOSS check of every central-hub piece, which read the Kubernetes, Kubespray, Talos and Omni licence files and Sidero's pricing page.
 - Related: STD-0003, STD-0006 and its register (`docs/standards/components.yaml`), D-0023, D-0033.

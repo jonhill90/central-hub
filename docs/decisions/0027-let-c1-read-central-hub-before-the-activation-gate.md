@@ -86,6 +86,6 @@ flowchart LR
 
 ## More Information
 
-- **Evidence:** [../evidence/0027-let-c1-read-central-hub-before-the-activation-gate.md](../evidence/0027-let-c1-read-central-hub-before-the-activation-gate.md).
+- **Evidence:** research batch RB-0089 (the batch behind D-0023), plus a read-only inventory of c1 and its Proxmox host on 2026-11-08 and a reading of AGENTS.md and D-0023; no independent check yet.
 - **Spec:** [../specs/2026-11-c1-apps-under-argo-cd.md](../specs/2026-11-c1-apps-under-argo-cd.md).
 - Related records: D-0002, D-0011, D-0023.

@@ -128,5 +128,5 @@ flowchart LR
 
 ## More Information
 
-- Evidence: [`docs/evidence/0053-send-alerts-to-self-hosted-ntfy-and-the-heartbeat-to-healthchecks-io.md`](../evidence/0053-send-alerts-to-self-hosted-ntfy-and-the-heartbeat-to-healthchecks-io.md).
+- Evidence: research batch RB-0181 (alerting design), which read vendor documentation and pricing pages and five public home-lab repositories at fixed commits, with the FOSS check RB-0208 for licences and paid plans.
 - Related: D-0024 (metrics and alerts on c1), D-0035 (rebuilds never touch the VPS), the PRD's goal 1 (the VPS is not a c1 worker), D-0045 (a hosted service kept as proposed), STD-0006 and its register (`docs/standards/components.yaml`).

@@ -218,7 +218,7 @@ The lab's only tailnet route is the connector CT 900, a container on the Proxmox
 
 ## More Information
 
-- Evidence: [`docs/evidence/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md`](../evidence/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md).
+- Evidence: research batch RB-0230 (2026-11-14), which read each project's licence file, README and official docs and measured package listings and network state on the VPS, with RB-0234 (2026-11-18) for the proposed rebuild login.
 - Paperclip sources, read 2026-11-30: <https://github.com/paperclipai/paperclip> (`Dockerfile`, `doc/DOCKER.md`, `docker/docker-compose.yml`, `docker/docker-compose.quickstart.yml`, `.env.example`), <https://github.com/paperclipai/paperclip/releases>, <https://github.com/paperclipai/paperclip/pkgs/container/paperclip>; the release tag `2026.1106.0`, its digest and its labels were read from GHCR, and the memory run was made, later the same day. PostgreSQL's SSLRequest, which the database proof sends: <https://www.postgresql.org/docs/16/protocol-message-formats.html>.
 - The VPS host runbook: [set-up-the-vps-app-host.md](../runbooks/set-up-the-vps-app-host.md).
 - Related: D-0021 (the Gateway), D-0023 (Argo CD), D-0027 (only c1 reads this repo), D-0038 (the secrets store), D-0043 (tailscale is a swappable stopgap), STD-0003 (versions at least two weeks old), STD-0006 (free and open-source components), REQ-0002 in `docs/PRD.md` (every decision names its exit path).

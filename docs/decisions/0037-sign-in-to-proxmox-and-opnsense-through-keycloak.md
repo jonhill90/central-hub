@@ -119,5 +119,5 @@ The role's own proof checks that Proxmox builds a sign-in link to Keycloak for c
 
 ## More Information
 
-- Evidence: [`docs/evidence/0037-sign-in-to-proxmox-and-opnsense-through-keycloak.md`](../evidence/0037-sign-in-to-proxmox-and-opnsense-through-keycloak.md).
+- Evidence: research batch RB-0211 (2026-11-14), which read Proxmox's and OPNsense's documentation and sources and the candidate OPNsense routes' licence and build files, with the FOSS check RB-0208 of the same night for licences and paid tiers.
 - D-0025 (Keycloak over OIDC), D-0028 (the lab CA the host trusts).

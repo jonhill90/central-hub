@@ -48,7 +48,7 @@ This record sets which kinds of document central-hub keeps, where each one goes,
 
 Chosen option: **1**, with option 3's part READMEs added on top. The owner said yes to writing this map as a decision record on 2026-10-23 at 02:13 UTC, and accepted this record under D-0001 on 2026-10-23 at 02:18 UTC.
 
-No standard or paper names docs folders. ISO/IEC/IEEE 15289 and ISO/IEC 20000-1 say layout is out of their scope, and no paper read tests a folder scheme. In the repos read, 12 of the 18 that have docs give decisions, proposals, runbooks or postmortems a folder of their own, even where their guides are sorted another way. Only 2 of 18 use Diátaxis at the top. Diátaxis itself says it is "not a scheme into which documentation must be placed - four boxes". (Batch RB-0069, [evidence](../evidence/0012-sort-docs-by-kind-of-document.md).)
+No standard or paper names docs folders. ISO/IEC/IEEE 15289 and ISO/IEC 20000-1 say layout is out of their scope, and no paper read tests a folder scheme. In the repos read, 12 of the 18 that have docs give decisions, proposals, runbooks or postmortems a folder of their own, even where their guides are sorted another way. Only 2 of 18 use Diátaxis at the top. Diátaxis itself says it is "not a scheme into which documentation must be placed - four boxes". (Batch RB-0069.)
 
 ```
 central-hub/
@@ -59,10 +59,9 @@ central-hub/
 │   ├── glossary.md         what our words mean                      living   new
 │   ├── specs/              one plan per change                      frozen   (D-0007)
 │   ├── decisions/          why we chose something                   frozen   (D-0001)
-│   ├── evidence/           what a decision rests on                 frozen   (D-0016)
 │   ├── standards/          the rule in force now                    living   (D-0003)
 │   ├── runbooks/           how to do one job, step by step          living   (D-0007)
-│   ├── explanations/       how a part works, and what we learned    living   (D-0026)
+│   ├── reference/          how the parts work and how to run them   living   (D-0026)
 │   ├── postmortems/        what went wrong and what changed         frozen   new
 │   └── diagrams/           drawing source files only                living   new
 └── <each root folder>/README.md   what this part is, the record that owns it, its runbooks
@@ -75,13 +74,25 @@ central-hub/
 3. **One file until it grows.** `architecture.md` and `glossary.md` stay single files. A file becomes a folder of the same name, with a README, only when a second document on that kind arrives.
 4. **Every kind folder has a README** that indexes it, as `decisions/`, `specs/` and `standards/` do now.
 5. **Part READMEs.** Each root folder (`hosts/`, `kubernetes/`, `dns/`, `backup/`, `private-network/`) gets a `README.md` with its first file. It says what the part does, which decision record owns it, how it is dropped, and which runbooks run it. It points to records and never copies them.
-6. **Not folders.** There is no `plans/` folder: a plan for one change is a spec (D-0007), and the ordered backlog stays outside this repo. There is no `playbooks/` folder: a response to an alert is a runbook whose trigger is that alert. There are no `how-to/`, `tutorials/` or `reference/` folders: runbooks are the how-tos, the polished version of what we learned about this system goes in `docs/explanations/` (D-0026), working notes stay in the agent notebook (rule 12), and generated reference stays next to the code it describes.
+6. **Not folders.** There is no `plans/` folder: a plan for one change is a spec (D-0007), and the ordered backlog stays outside this repo. There is no `playbooks/` folder: a response to an alert is a runbook whose trigger is that alert. There are no `how-to/` or `tutorials/` folders: runbooks are the how-tos, the polished description of how this system works and is run goes in `docs/reference/` (D-0026), working notes stay in the agent notebook (rule 12), and generated reference stays next to the code it describes. There is no `evidence/` folder: each record names its research batch and key sources inline under More Information (D-0016).
 7. **Decisions folder name.** It stays `docs/decisions/` (MADR, D-0001), not `docs/adr/`.
 8. **Glossary is the one source** for platform terms (REQ-0005). Other copies point to it. Terms about systems other than system 8 stay in the Research repo.
 9. **Diagrams.** A drawing written as text stays inside the page that uses it. `docs/diagrams/` holds only source files such as `.d2`, `.drawio` or `.svg`.
 10. **No private values in any document.** Hostnames, single machine addresses, contacts and secrets are never written here. A document names the key that holds the value in the private store, never the value (CLAUDE.md rule 4; STD-0002).
 11. **Security postmortems wait.** A postmortem for a security incident stays in a private GitHub security advisory until the fix is out, and only then lands in `docs/postmortems/` (SECURITY.md).
-12. **Documentation or knowledge.** Before placing a file, ask: "Is it about this repository's system, saying why it is so, what it is, or how to run or change it?" If yes, rules 1 to 11 place it, and a page that explains how a part works or what building it taught us goes in `docs/explanations/`. If no, it is knowledge, and it goes in the agent notebook, `jonhill90/agent-notebook`, which is laid out by its own organization standard, not by kind of document. Nothing here links into the notebook (D-0026).
+12. **Documentation or knowledge.** Before placing a file, ask: "Is it about this repository's system, saying why it is so, what it is, or how to run or change it?" If yes, rules 1 to 11 place it, and a page that explains how a part works, how it is reached or run, or what building it taught us goes in `docs/reference/`. If no, it is knowledge, and it goes in the agent notebook, `jonhill90/agent-notebook`, which is laid out by its own organization standard, not by kind of document. Nothing here links into the notebook (D-0026).
+
+13. **Five layers, read in order.** A reader or agent finds a fact by going from the general to the specific, one layer at a time (progressive disclosure). `docs/reference/README.md` carries this map:
+
+    | Layer | What it answers | Where it lives |
+    |---|---|---|
+    | Definitions | What a word means here | `docs/glossary.md` |
+    | Standards | The rule in force now | `docs/standards/` |
+    | Relationships | How the parts fit and depend on each other | `docs/architecture.md` and `docs/reference/` |
+    | Constraints | What must and must not be done, and why | `AGENTS.md` and `docs/decisions/` |
+    | Best practices | How to do one job well | `docs/runbooks/` and the agent notebook's handbook |
+
+    The last layer's notebook half is working knowledge (rule 12); nothing here links into it. There is still no `plans/` folder (rule 6).
 
 ### Runbook format
 
@@ -163,7 +174,7 @@ The sections are: Summary, Impact, How we found out, Timeline, Causes, What fixe
 ### Confirmation
 
 - A reviewing agent checks each PR that adds a file under `docs/` or a root folder README against these rules.
-- No `plans/`, `playbooks/`, `how-to/`, `tutorials/`, `reference/` or `adr/` folder appears under `docs/`.
+- No `plans/`, `playbooks/`, `how-to/`, `tutorials/`, `evidence/` or `adr/` folder appears under `docs/`.
 - Each new place has its row in the AGENTS.md "Where to look" table.
 - Each runbook has a `kind` value and a `why:` line on every step, and an `automated` runbook links a `tested` `manual` one.
 
@@ -188,7 +199,7 @@ The sections are: Summary, Impact, How we found out, Timeline, Causes, What fixe
 
 ## More Information
 
-- **Evidence:** [../evidence/0012-sort-docs-by-kind-of-document.md](../evidence/0012-sort-docs-by-kind-of-document.md): batch RB-0069, with the map tested on 5 real items, a recall check, a devil's advocate pass and an independent claim check.
+- **Evidence:** research batch RB-0069, with the map tested on 5 real items, a recall check, a devil's advocate pass and an independent claim check.
 - Sources it rests on:
   - AWS Well-Architected OPS07-BP03, the runbook template;
   - NIST SP 800-34 Rev. 1 chapter 4, for steps, escalation and validation;

@@ -120,5 +120,5 @@ The machines are made from one image variable and configured by Ansible roles. A
 
 ## More Information
 
-- Evidence: [`docs/evidence/0049-run-almalinux-on-lab-vms-and-debian-where-it-comes-with-the-platform.md`](../evidence/0049-run-almalinux-on-lab-vms-and-debian-where-it-comes-with-the-platform.md).
+- Evidence: research batch RB-0208, the FOSS check of every central-hub piece, which opened AlmaLinux's and Debian's own pages on their terms and AlmaLinux's and TuxCare's support pages.
 - Related: D-0040 (OPNsense), D-0047 (Proxmox VE), STD-0003, STD-0006 and its register (`docs/standards/components.yaml`).

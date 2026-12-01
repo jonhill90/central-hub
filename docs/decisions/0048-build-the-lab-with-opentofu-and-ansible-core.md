@@ -106,5 +106,5 @@ The code is plain HCL and YAML in git. Another provisioning tool reads the same 
 
 ## More Information
 
-- Evidence: [`docs/evidence/0048-build-the-lab-with-opentofu-and-ansible-core.md`](../evidence/0048-build-the-lab-with-opentofu-and-ansible-core.md).
+- Evidence: research batch RB-0208, the FOSS check of every central-hub piece, which read the OpenTofu, Terraform and ansible-core licence files, OpenTofu's manifesto and Red Hat's Ansible comparison page.
 - Related: D-0011, STD-0004, STD-0006 and its register (`docs/standards/components.yaml`), D-0041.

@@ -105,5 +105,5 @@ The role holds a listener, a certificate path and one upstream, and no variable 
 
 ## More Information
 
-- Evidence: [`docs/evidence/0055-serve-the-proxmox-web-ui-on-443-through-apache-httpd.md`](../evidence/0055-serve-the-proxmox-web-ui-on-443-through-apache-httpd.md).
+- Evidence: research batch RB-0208, the FOSS check of every central-hub piece, which read Apache httpd's licence and about page, `pveproxy`'s manual page and code, and the nginx, Caddy, Angie and HAProxy pages for the alternatives.
 - Related: D-0037 (sign-in to Proxmox), D-0042 (when agents may accept), STD-0006 and its register (`docs/standards/components.yaml`), runbook [serve-proxmox-on-443.md](../runbooks/serve-proxmox-on-443.md).
