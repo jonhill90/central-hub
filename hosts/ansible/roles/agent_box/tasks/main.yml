@@ -781,165 +781,21 @@
   when: agent_box_ci_runner | length > 0
   tags: [wrappers]
 
-- name: The checkpoint-note wrapper's one pull request (no wrapper but checkpoint-note names the file)
-  ansible.builtin.copy:
-    dest: "{{ agent_box_work_dir }}/checkpoint-note.json"
-    content: "{{ agent_box_checkpoint_note | to_nice_json }}\n"
-    owner: root
-    group: root
-    mode: "0644"
-  when: agent_box_checkpoint_note | length > 0
-  tags: [wrappers]
-
-- name: The ntfy-note wrapper's address (no wrapper but ntfy-note names the file)
-  ansible.builtin.copy:
-    dest: "{{ agent_box_work_dir }}/ntfy-note.json"
-    content: "{{ agent_box_ntfy_note | to_nice_json }}\n"
-    owner: "{{ agent_box_keys_user }}"
-    group: "{{ agent_box_keys_user }}"
-    mode: "0600"
-  when: agent_box_ntfy_note | length > 0
-  tags: [wrappers]
-
-- name: The checkpoint scan's checks, root's (checkpoint-scan.sh runs it)
-  ansible.builtin.copy:
-    src: checkpoint-scan.py
-    dest: "{{ agent_box_libexec_dir }}/checkpoint-scan.py"
-    owner: root
-    group: root
-    mode: "0755"
-  tags: [wrappers]
-
-- name: Hourly checkpoint scan service and timer
-  ansible.builtin.template:
-    src: "checkpoint-scan.{{ item }}.j2"
-    dest: "/etc/systemd/system/checkpoint-scan.{{ item }}"
-    owner: root
-    group: root
-    mode: "0644"
-  loop: [service, timer]
-  loop_control:
-    label: "/etc/systemd/system/checkpoint-scan.{{ item }}"
-  register: agent_box_checkpoint_scan_units
-  when: agent_box_checkpoint_scan | bool
-  tags: [wrappers]
-
-- name: Hourly checkpoint scan timer on
-  ansible.builtin.systemd_service:
-    name: checkpoint-scan.timer
-    enabled: true
-    state: started
-    daemon_reload: "{{ agent_box_checkpoint_scan_units is changed }}"
-  when: agent_box_checkpoint_scan | bool and not (ansible_check_mode and agent_box_checkpoint_scan_units is changed)
-  tags: [wrappers]
-
-- name: Is there a checkpoint scan timer to turn off
+- name: Retired harness timers an earlier apply may have installed (owner decision O1 = B, 2026-11-30)
   ansible.builtin.stat:
-    path: /etc/systemd/system/checkpoint-scan.timer
-  register: agent_box_checkpoint_scan_timer
-  when: not (agent_box_checkpoint_scan | bool)
+    path: "/etc/systemd/system/{{ item }}.timer"
+  loop: [pr-merge-sweep, review-runner, checkpoint-scan, pickup-scan]
+  register: agent_box_retired_timers
   tags: [wrappers]
 
-- name: Hourly checkpoint scan timer off, while agent_box_checkpoint_scan is false
+- name: Retired harness timers stopped and disabled (their units and scripts stay on disk until removed by hand)
   ansible.builtin.systemd_service:
-    name: checkpoint-scan.timer
+    name: "{{ item.item }}.timer"
     enabled: false
     state: stopped
-  when: not (agent_box_checkpoint_scan | bool) and agent_box_checkpoint_scan_timer.stat.exists | default(false)
-  tags: [wrappers]
-
-- name: The pickup scan's and the pickup wrapper's one list of projects (no wrapper but pickup-note names the file)
-  ansible.builtin.copy:
-    dest: "{{ agent_box_work_dir }}/pickup.json"
-    content: "{{ {'projects': agent_box_pickup_projects, 'watch': agent_box_pickup_watch} | to_nice_json }}\n"
-    owner: root
-    group: root
-    mode: "0644"
-  when: agent_box_pickup_projects | length > 0
-  tags: [wrappers]
-
-- name: The pickup scan's checks, root's (pickup-scan.sh runs it)
-  ansible.builtin.copy:
-    src: pickup-scan.py
-    dest: "{{ agent_box_libexec_dir }}/pickup-scan.py"
-    owner: root
-    group: root
-    mode: "0755"
-  tags: [wrappers]
-
-- name: The pickup gate's user, a system user with no login, no group, no keys and no sudo (it runs one task's done-check)
-  ansible.builtin.user:
-    name: pickup-gate
-    system: true
-    shell: /sbin/nologin
-    create_home: false
-    groups: ""
-    append: false
-  tags: [users, wrappers]
-
-- name: The pickup gate, root's (pickup-scan.py runs it through sudo; files/pickup-gate.sh)
-  ansible.builtin.copy:
-    src: pickup-gate.sh
-    dest: "{{ agent_box_libexec_dir }}/pickup-gate.sh"
-    owner: root
-    group: root
-    mode: "0755"
-  tags: [wrappers]
-
-- name: The hub dispatcher's wake, root's (pickup-scan.py calls it; files/hub-fire.py)
-  ansible.builtin.copy:
-    src: hub-fire.py
-    dest: "{{ agent_box_libexec_dir }}/hub-fire.py"
-    owner: root
-    group: root
-    mode: "0755"
-  tags: [wrappers]
-
-- name: The hub dispatcher's settings (mode and each project's trigger id; no token)
-  ansible.builtin.copy:
-    dest: "{{ agent_box_work_dir }}/hub-fire.json"
-    content: "{{ {'mode': agent_box_hub_fire_mode, 'projects': agent_box_hub_fire_projects} | to_nice_json }}\n"
-    owner: root
-    group: root
-    mode: "0644"
-  tags: [wrappers]
-
-- name: Pickup scan service and timer
-  ansible.builtin.template:
-    src: "pickup-scan.{{ item }}.j2"
-    dest: "/etc/systemd/system/pickup-scan.{{ item }}"
-    owner: root
-    group: root
-    mode: "0644"
-  loop: [service, timer]
+  loop: "{{ agent_box_retired_timers.results | selectattr('stat.exists') | list }}"
   loop_control:
-    label: "/etc/systemd/system/pickup-scan.{{ item }}"
-  register: agent_box_pickup_scan_units
-  when: agent_box_pickup_scan | bool
-  tags: [wrappers]
-
-- name: Pickup scan timer on
-  ansible.builtin.systemd_service:
-    name: pickup-scan.timer
-    enabled: true
-    state: started
-    daemon_reload: "{{ agent_box_pickup_scan_units is changed }}"
-  when: agent_box_pickup_scan | bool and not (ansible_check_mode and agent_box_pickup_scan_units is changed)
-  tags: [wrappers]
-
-- name: Is there a pickup scan timer to turn off
-  ansible.builtin.stat:
-    path: /etc/systemd/system/pickup-scan.timer
-  register: agent_box_pickup_scan_timer
-  when: not (agent_box_pickup_scan | bool)
-  tags: [wrappers]
-
-- name: Pickup scan timer off, while agent_box_pickup_scan is false
-  ansible.builtin.systemd_service:
-    name: pickup-scan.timer
-    enabled: false
-    state: stopped
-  when: not (agent_box_pickup_scan | bool) and agent_box_pickup_scan_timer.stat.exists | default(false)
+    label: "{{ item.item }}.timer"
   tags: [wrappers]
 
 - name: The rebuild wrapper's short-node pick, from the inventory (no keys)
