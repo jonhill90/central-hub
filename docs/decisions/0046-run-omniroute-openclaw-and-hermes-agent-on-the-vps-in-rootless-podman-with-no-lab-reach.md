@@ -184,7 +184,7 @@ The lab's only tailnet route is the connector CT 900, a container on the Proxmox
 
 - OmniRoute → any OpenAI-style gateway, or the apps call the provider directly.
 - OpenClaw ↔ Hermes Agent: each can stand in for the other.
-- Docker Engine ↔ Podman: the images are standard OCI images, and `vps_app_host_runtime` switches between the two with the same data folders.
+- Docker Engine ↔ Podman: the images are standard OCI images, and `vps_app_host_runtime` switches between the two: the other apps keep the same data folders, and Paperclip's database and data move by the final backup and its restore (the spec's cutover and rollback).
 - Caddy → Apache httpd (D-0055's proxy) with lego (MIT) for the DNS-01 certificate; the routes are one file.
 - Valkey → OmniRoute's in-memory fallback.
 - The hosted model provider → another provider behind OmniRoute, or a local model on the home GPU after a design of its own.
