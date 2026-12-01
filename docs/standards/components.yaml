@@ -89,16 +89,26 @@ components:
     sources: []
     not-detected: a Debian package installed by role proxmox_nginx (now proxmox_proxy, which moves 443 and 80 to Apache httpd) from Debian's own repository; the row goes when the package is purged
     checked: 2026-11-14
-  - name: Traefik Proxy
+  - name: Caddy
     kind: software
-    used-for: the VPS apps host's HTTPS entry on its tailnet address only, with a 100.64.0.0/10 allow list and a Cloudflare DNS-01 wildcard certificate (D-0046, docs/specs/2026-12-vps-docker-compose-traefik.md)
-    licence: MIT
-    licence-source: https://raw.githubusercontent.com/traefik/traefik/master/LICENSE.md
-    paid-edition: Traefik Labs keeps JWT, OpenID Connect and LDAP sign-in, distributed Let's Encrypt, a web application firewall and FIPS builds in Traefik Hub, its paid edition, and says to upgrade to it for them; none of these is used here
-    paid-edition-source: https://doc.traefik.io/traefik/features/
-    verdict: fail
-    exit-path: Caddy (Apache-2.0, no paywalled features on its sponsor page), with its Cloudflare DNS-01 module; the routes are one file, hosts/vps-apps/traefik/dynamic.yml
-    sources: [image:docker.io/library/traefik]
+    used-for: the VPS apps host's HTTPS entry on its tailnet address only, with a 100.64.0.0/10 allow list and a Cloudflare DNS-01 wildcard certificate (D-0046, docs/specs/2026-12-vps-docker-compose-caddy.md); its image is built on the VPS from hosts/vps-apps/caddy/Dockerfile
+    licence: Apache-2.0
+    licence-source: https://raw.githubusercontent.com/caddyserver/caddy/master/LICENSE
+    paid-edition: none found; the sponsor page says Caddy has no paywalled features and that sponsorships buy support and services, not a licence
+    paid-edition-source: https://caddyserver.com/sponsor
+    verdict: pass
+    sources: [image:docker.io/library/caddy]
+    checked: 2026-12-01
+  - name: caddy-dns/cloudflare
+    kind: software
+    used-for: Caddy's Cloudflare DNS-01 module, built into the VPS's Caddy image at a pinned tag (D-0046, docs/specs/2026-12-vps-docker-compose-caddy.md); its library libdns/cloudflare is MIT
+    licence: Apache-2.0
+    licence-source: https://raw.githubusercontent.com/caddy-dns/cloudflare/master/LICENSE
+    paid-edition: none found; a community module whose repository offers no paid edition
+    paid-edition-source: https://github.com/caddy-dns/cloudflare
+    verdict: pass
+    sources: []
+    not-detected: compiled into the Caddy image by xcaddy's --with argument in hosts/vps-apps/caddy/Dockerfile, a Go module path with no URL scheme, which the scanner reads as no reference
     checked: 2026-12-01
   - name: Apache httpd
     kind: software
@@ -666,7 +676,7 @@ components:
     checked: 2026-11-14
   - name: Docker Engine
     kind: software
-    used-for: the container engine of the VPS apps host's Compose project (packages docker-ce and docker-ce-cli, built from Moby), in place of Podman once the cutover runs (D-0046, docs/specs/2026-12-vps-docker-compose-traefik.md)
+    used-for: the container engine of the VPS apps host's Compose project (packages docker-ce and docker-ce-cli, built from Moby), in place of Podman once the cutover runs (D-0046, docs/specs/2026-12-vps-docker-compose-caddy.md)
     licence: Apache-2.0
     licence-source: https://raw.githubusercontent.com/moby/moby/master/LICENSE
     paid-edition: none found for the engine; Docker's paid subscriptions cover Docker Desktop and Docker Hub, and Mirantis Container Runtime is another company's tested, supported build of the same code
