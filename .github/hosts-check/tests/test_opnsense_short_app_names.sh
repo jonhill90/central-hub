@@ -15,11 +15,13 @@ import re, sys, yaml
 defaults = yaml.safe_load(open(sys.argv[1]))
 opts = yaml.safe_load(open(sys.argv[2]))["argument_specs"]["main"]["options"]
 runbook = open(sys.argv[3]).read()
-# The variable's own block, then its live default line: a commented-out "# default = [...]" doesn't match. Comments
-# inside the list are dropped before reading the names (a name has no quote, # or /), so a commented-out name isn't counted.
-block = re.search(r'^variable "app_split_dns_names" \{\n(.*?)^\}', open(sys.argv[4]).read(), re.S | re.M)
+# Drop every HCL comment (#, // and /* */, but not inside a string; a block comment keeps its line breaks), then read
+# the variable's own block and its default line, so a commented-out list or name is never counted.
+hcl = re.sub(r'"(?:\\.|[^"\\])*"|/\*.*?\*/|(?:#|//)[^\n]*',
+             lambda m: m[0] if m[0][0] == '"' else "\n" * m[0].count("\n"), open(sys.argv[4]).read(), flags=re.S)
+block = re.search(r'^variable "app_split_dns_names" \{\n(.*?)^\}', hcl, re.S | re.M)
 tf = block and re.search(r'^[ \t]*default[ \t]*=[ \t]*\[(.*?)\]', block.group(1), re.S | re.M)
-tailnet = re.findall(r'"([^"]*)"', re.sub(r'/\*.*?\*/|(#|//)[^\n]*', '', tf.group(1), flags=re.S)) if tf else None
+tailnet = re.findall(r'"([^"]*)"', tf.group(1)) if tf else None
 names, retired = defaults["opnsense_lab_short_app_names"], defaults["opnsense_lab_short_app_names_retired"]
 fail = 0
 def check(cond, msg):
