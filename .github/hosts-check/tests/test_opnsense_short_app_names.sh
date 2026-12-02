@@ -19,13 +19,17 @@ runbook = open(sys.argv[3]).read()
 # the variable's own block and its default line, so a commented-out list or name is never counted.
 hcl = re.sub(r'"(?:\\.|[^"\\])*"|/\*.*?\*/|(?:#|//)[^\n]*',
              lambda m: m[0] if m[0][0] == '"' else "\n" * m[0].count("\n"), open(sys.argv[4]).read(), flags=re.S)
-# The block ends at its matching brace (braces inside strings don't count), at any indentation.
-start, block, depth = re.search(r'^[ \t]*variable[ \t]+"app_split_dns_names"[ \t]*\{', hcl, re.M), None, 1
-for m in re.finditer(r'"(?:\\.|[^"\\])*"|[{}]', hcl[start.end():] if start else ""):
-    depth += {"{": 1, "}": -1}.get(m[0], 0)
-    if not depth:
-        block = hcl[start.end():start.end() + m.start()]
-        break
+# The block ends at its matching brace (braces inside strings don't count), at any indentation; keep only the
+# block's own text, not nested blocks like validation {}, so only the variable's own default is read.
+start, block, depth, pos, own = re.search(r'^[ \t]*variable[ \t]+"app_split_dns_names"[ \t]*\{', hcl, re.M), None, 1, 0, []
+body = hcl[start.end():] if start else ""
+for m in re.finditer(r'"(?:\\.|[^"\\])*"|[{}]', body):
+    if m[0] in ("{", "}"):
+        own += [body[pos:m.start()]] if depth == 1 else []
+        depth, pos = depth + (1 if m[0] == "{" else -1), m.end()
+        if not depth:
+            block = "".join(own)
+            break
 tf = block and re.search(r'^[ \t]*default[ \t]*=[ \t]*\[((?:"(?:\\.|[^"\\])*"|[^]"])*)\]', block, re.M)
 tailnet = re.findall(r'"([^"]*)"', tf.group(1)) if tf else None
 names, retired = defaults["opnsense_lab_short_app_names"], defaults["opnsense_lab_short_app_names_retired"]
