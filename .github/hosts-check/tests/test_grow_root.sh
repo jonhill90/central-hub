@@ -24,6 +24,7 @@ GiB=$((1024 * 1024 * 1024)) MiB=$((1024 * 1024))
 
 mkdir -p "$t/bin" "$t/sys/class/block/sda4" "$t/s"
 echo 4 > "$t/sys/class/block/sda4/partition"
+# The script runs with only this folder on its PATH, so a real tool on the runner (Ubuntu has growpart) never stands in.
 # Each stand-in reads and writes the fake disk's sizes in $S/<name> and logs every call that changes something to $S/calls.
 stub() { printf '#!/usr/bin/env bash\nS=%q\nv() { cat "$S/$1"; }\nw() { echo "$2" > "$S/$1"; }\n%s\n' "$t/s" "$2" > "$t/bin/$1"; chmod +x "$t/bin/$1"; }
 stub findmnt 'case "$*" in *SOURCE*) v src ;; *FSTYPE*) v fstype ;; esac'
@@ -56,7 +57,7 @@ disk() { # <src> <fstype> <disk> <part> <fs> [<pv> <vgfree> <lv>]
   : > "$t/s/calls"; echo "$1" > "$t/s/src"; echo "$2" > "$t/s/fstype"; echo "$3" > "$t/s/disk"; echo "$4" > "$t/s/part"; echo "$5" > "$t/s/fs"
   echo "${6:-0}" > "$t/s/pv"; echo "${7:-0}" > "$t/s/vgfree"; echo "${8:-0}" > "$t/s/lv"; echo "  /dev/sda4" > "$t/s/pvnames"
 }
-run() { : > "$t/s/calls"; out=$(env -i PATH="$t/bin:/usr/bin:/bin" GROW_ROOT_SYS="$t/sys" bash "$script" "$@" 2>&1); rc=$?; calls=$(cat "$t/s/calls"); }
+run() { : > "$t/s/calls"; out=$(env -i PATH="$t/bin" GROW_ROOT_SYS="$t/sys" bash "$script" "$@" 2>&1); rc=$?; calls=$(cat "$t/s/calls"); }
 
 # 1: plain partition, xfs, disk from 20 to 40 GiB
 disk /dev/sda4 xfs $((40 * GiB)) $((20 * GiB)) $((20 * GiB))
