@@ -122,6 +122,8 @@ spec:
       serviceAccountName: {{ $v.name }}
       # The token only with c1Mode incluster, for the ClusterRole above; the server reads it from the standard path.
       automountServiceAccountToken: {{ $incluster }}
+      # No legacy service env: the Service hub-mcp would add HUB_MCP_PORT=tcp://..., which the server reads as its port.
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: {{ $v.uid }}

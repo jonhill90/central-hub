@@ -404,6 +404,15 @@ PY
     ! grep -q 'automountServiceAccountToken: false' "$work/rendered/app-c1-hub-mcp-on-disabled.yaml"; then
     echo "hub-mcp: with c1Mode disabled and no feed, expected no ClusterRole, token, API egress or notebook sync" >&2; return 1
   fi
+  # The Service hub-mcp would inject HUB_MCP_PORT=tcp://<ip>:8080, which the server parses as its port: no service links.
+  python3 -I -B - "$hon" "$work/rendered/app-c1-hub-mcp-on-disabled.yaml" <<'EOF' || { echo "hub-mcp: the Deployment should set enableServiceLinks: false" >&2; return 1; }
+import sys
+import yaml
+for path in sys.argv[1:]:
+    deps = [d for d in yaml.safe_load_all(open(path)) if d and d["kind"] == "Deployment"]
+    assert len(deps) == 1, path
+    assert deps[0]["spec"]["template"]["spec"].get("enableServiceLinks") is False, path
+EOF
   python3 -I -B - "$hon" <<'EOF' || { echo "hub-mcp: ClusterRole hub-mcp-read differs from its allowlist" >&2; return 1; }
 import sys
 import yaml
