@@ -25,6 +25,8 @@
 #      clearance id); apply without one is refused.
 #  20. grow-root runs its playbook with no tags, no extra variables and no values file; its output shows nodes as cp-N and wk-N and
 #      masks every address, in the screen and in the log; apply needs a clearance id.
+#   4c. apply takes a GitHub PR+SHA clearance id, pr-<PR number>-<7 to 40 lowercase hex>, and logs it; a malformed one
+#      (PR 0, a non-hex SHA, uppercase, too short or long, none, a space) exits 2 and runs nothing.
 #   5. log prints the run's own lines.
 #   9. users runs the identity playbook with tags secrets,users, the values file, no realm replace and one fixed user; apply is its
 #      own verb; it never runs the keycloak tag.
@@ -116,6 +118,16 @@ else bad "4a. $rc [$calls] $out"; fi
 inventory "${prod_inv[@]}" "            cp-b: {ansible_host: 192.0.2.11, k8s_gitops_cluster_labels: {env: dev}}"
 run apply identity "$clr"
 if [[ $rc -ne 0 && -z $calls && $out == *"not prod"* ]]; then ok "4b. a host labelled env dev refuses before any run"; else bad "4b. $rc [$calls] $out"; fi
+
+inventory "${prod_inv[@]}"
+r4c=""
+for id in pr-1072-8abe28c6 pr-1072-8abe28c637c55b0f826438e4ac0fd264b23e2d6d; do
+  run apply identity "$id"; [[ $rc -eq 0 && -n $calls && $out == *"clearance $id"* ]] && r4c+="ok " || r4c+="$id:$rc "
+done
+for id in pr-0-abcdef0 pr-1072-xyz pr-1072-8ABE28C6 pr-1072-8abe28 pr-1072-8abe28c637c55b0f826438e4ac0fd264b23e2d6d0 pr-01072-8abe28c6 pr--8abe28c6 none "pr-1072-8abe28c6 " " pr-1072-8abe28c6" "pr-1072 8abe28c6" ""; do
+  run apply identity "$id"; [[ $rc -eq 2 && -z $calls ]] && r4c+="2 " || r4c+="[$id]:$rc "
+done
+if [[ $r4c == "ok ok 2 2 2 2 2 2 2 2 2 2 2 2 " ]]; then ok "4c. apply takes pr-<PR>-<SHA> clearance ids and logs them; malformed ones exit 2, nothing run"; else bad "4c. $r4c"; fi
 
 inventory "${prod_inv[@]}"
 run check identity; run log
