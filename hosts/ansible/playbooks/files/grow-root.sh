@@ -37,7 +37,7 @@ src=$(findmnt -n -o SOURCE /)
 fstype=$(findmnt -n -o FSTYPE /)
 [[ $fstype == xfs || $fstype == ext4 ]] || die "the root file system is $fstype; only xfs and ext4 are grown"
 kind=$(lsblk -dno TYPE "$src" | tr -d ' ') || die "the root's source $src is not a block device"
-lv='' vg='' pv=''
+lv='' vg='' pv='' pvgap=0 vgfree=0 extent=0
 case $kind in
   part) part=$src ;;
   lvm)
@@ -70,19 +70,25 @@ part_plan() { # prints "grow" when the disk has space after the partition, "full
   elif [[ $out == *NOCHANGE* ]]; then echo full
   else die "growpart --dry-run $disk $partnum failed (exit $rc)"; fi
 }
-pv_gap() { # bytes the physical volume could take from its device
-  local p d
-  read -r p d < <(pvs --noheadings --units b --nosuffix -o pv_size,dev_size "$pv")
-  echo $((d - p))
+to_bytes() { # <variable> <lvm size>: sets the variable to the size as a whole number of bytes. LVM can print a byte size
+  # with a fraction ("4194304.00"), which bash arithmetic refuses, so the fraction (zero for bytes) is dropped. Runs in
+  # this shell, not a subshell, so a size that is not a number stops the run.
+  local x=${2%%.*}
+  [[ $x =~ ^[0-9]+$ ]] || die "LVM printed '$2', not a number of bytes"
+  printf -v "$1" '%s' "$x"
 }
-vg_free() { # bytes free in the volume group, and its extent size
-  vgs --noheadings --units b --nosuffix -o vg_free,vg_extent_size "$vg"
+lvm_sizes() { # sets pvgap (bytes the physical volume could take from its device), vgfree and extent (the volume group's)
+  local a b p d
+  read -r a b < <(pvs --noheadings --units b --nosuffix -o pv_size,dev_size "$pv") || true
+  to_bytes p "${a:-}"; to_bytes d "${b:-}"; pvgap=$((d - p))
+  read -r a b < <(vgs --noheadings --units b --nosuffix -o vg_free,vg_extent_size "$vg") || true
+  to_bytes vgfree "${a:-}"; to_bytes extent "${b:-}"
 }
 report() { # <BEFORE|AFTER>
-  local line f
+  local line
   line="grow-root: $1 / ($fstype on $src) file system $(human "$(fssize "$fstype" "$src")"), device $(human "$(devsize "$src")")"
   [[ -n $disk ]] && line+=", disk $disk $(human "$(devsize "$disk")")"
-  if [[ -n $vg ]]; then read -r f _ < <(vg_free); line+=", volume group $vg free $(human "$f")"; fi
+  if [[ -n $vg ]]; then lvm_sizes; line+=", volume group $vg free $(human "$vgfree")"; fi
   echo "$line"
 }
 
@@ -92,8 +98,8 @@ pplan=$(part_plan)
 lvplan=''
 if [[ -n $lv ]]; then
   lvplan=full
-  read -r free extent < <(vg_free)
-  if [[ $pplan == grow || $(pv_gap) -ge $extent || $free -ge $extent ]]; then lvplan=grow; fi
+  lvm_sizes
+  if [[ $pplan == grow || $pvgap -ge $extent || $vgfree -ge $extent ]]; then lvplan=grow; fi
 fi
 fsgap=$(( $(devsize "$src") - $(fssize "$fstype" "$src") ))
 fsplan=full
@@ -112,13 +118,13 @@ if [[ $pplan == grow ]]; then
   echo "grow-root: grew partition $partnum of $disk"; changed=1
 fi
 if [[ -n $lv ]]; then
-  read -r _ extent < <(vg_free)
-  if [[ $(pv_gap) -ge $extent ]]; then
+  lvm_sizes
+  if [[ $pvgap -ge $extent ]]; then
     pvresize "$pv" >/dev/null || die "pvresize $pv failed"
     echo "grow-root: grew physical volume $pv"; changed=1
   fi
-  read -r free extent < <(vg_free)
-  if [[ $free -ge $extent ]]; then
+  lvm_sizes
+  if [[ $vgfree -ge $extent ]]; then
     lvextend -l +100%FREE "$lv" >/dev/null || die "lvextend $lv failed"
     echo "grow-root: grew logical volume $lv"; changed=1
   fi

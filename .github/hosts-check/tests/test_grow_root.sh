@@ -7,7 +7,9 @@
 #   3. A partition already grown (cloud-init at boot) with a smaller file system: only the file system grows.
 #   4. ext4 on an LVM logical volume: the partition, the physical volume, the logical volume and the file system grow, in that
 #      order; a second apply changes nothing.
-#   5. Refused with no change: a volume group with two physical volumes, btrfs, a root on RAID, no growpart on the node.
+#      LVM prints its byte sizes with a fraction (4194304.00), as some releases do.
+#   5. Refused with no change: a volume group with two physical volumes, btrfs, a root on RAID, no growpart on the node, and
+#      an LVM size that is not a number.
 #   6. The playbook runs apply only outside check mode and only when plan found something; it installs and deletes nothing.
 # Usage: .github/hosts-check/tests/test_grow_root.sh   (needs bash 4, numfmt)
 # shellcheck disable=SC2016  # the stand-ins' bodies are single-quoted on purpose: they expand when the stand-in runs
@@ -42,9 +44,9 @@ echo "growpart $*" >> "$S/calls"; w part $(( $(v disk) - 2097152 )); echo "CHANG
 stub lvs 'echo "  almalinux"'
 stub pvs 'case "$*" in
   *pv_name*) cat "$S/pvnames" ;;
-  *pv_size*) echo "  $(v pv) $(v part)" ;;
+  *pv_size*) echo "  $(v pv).00 $(v part).00" ;;
 esac'
-stub vgs 'echo "  $(v vgfree) 4194304"'
+stub vgs 'echo "  $(v vgfree).00 4194304.00"'
 stub pvresize 'echo "pvresize $*" >> "$S/calls"; w vgfree $(( $(v vgfree) + $(v part) - $(v pv) )); w pv "$(v part)"'
 stub lvextend 'echo "lvextend $*" >> "$S/calls"; w lv $(( $(v lv) + $(v vgfree) )); w vgfree 0'
 stub xfs_info 'echo "meta-data=/dev/root isize=512 agcount=4, agsize=1 blks"; echo "data     =                       bsize=4096   blocks=$(( $(v fs) / 4096 )), imaxpct=25"; echo "naming   =version 2              bsize=4096   ascii-ci=0"'
@@ -102,9 +104,10 @@ run apply; r5a="$rc|$calls|$out"
 disk /dev/sda4 btrfs $((40 * GiB)) $((20 * GiB)) $((20 * GiB)); run apply; r5b="$rc|$calls|$out"
 disk /dev/md0 xfs $((40 * GiB)) $((20 * GiB)) $((20 * GiB)); run apply; r5c="$rc|$calls|$out"
 mv "$t/bin/growpart" "$t/growpart.off"; disk /dev/sda4 xfs $((40 * GiB)) $((20 * GiB)) $((20 * GiB)); run plan; r5d="$rc|$calls|$out"; mv "$t/growpart.off" "$t/bin/growpart"
-if [[ $r5a == 1\|\|*"has 2 physical volumes"* && $r5b == 1\|\|*"only xfs and ext4"* && $r5c == 1\|\|*"raid1 device"* && $r5d == 1\|\|*"installs nothing"* ]]; then
-  ok "5. two physical volumes, btrfs, RAID and no growpart are refused with no change"
-else bad "5. [$r5a] [$r5b] [$r5c] [$r5d]"; fi
+disk /dev/mapper/almalinux-root ext4 $((30 * GiB)) $((20 * GiB)) $((19 * GiB)) $((20 * GiB)) junk $((19 * GiB)); run apply; r5e="$rc|$calls|$out"
+if [[ $r5e == 1\|\|*"LVM printed 'junk.00', not a number of bytes"* && $r5e != *BEFORE* && $r5a == 1\|\|*"has 2 physical volumes"* && $r5b == 1\|\|*"only xfs and ext4"* && $r5c == 1\|\|*"raid1 device"* && $r5d == 1\|\|*"installs nothing"* ]]; then
+  ok "5. two physical volumes, btrfs, RAID, no growpart and an LVM size that is not a number are refused with no change"
+else bad "5. [$r5a] [$r5b] [$r5c] [$r5d] [$r5e]"; fi
 
 # 6: the playbook
 code=$(grep -v '^ *#' "$playbook")
