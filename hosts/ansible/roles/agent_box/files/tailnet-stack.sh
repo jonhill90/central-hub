@@ -5,8 +5,8 @@
 # agent_box role; root owns it.
 #   sudo -n -u keys /usr/local/libexec/agent-box/tailnet-stack.sh plan
 #   sudo -n -u keys /usr/local/libexec/agent-box/tailnet-stack.sh apply <card message ID> <plan hash, 12 hex>
-#   sudo -n -u keys .../tailnet-stack.sh pass <commit, 40 hex> <plan hash> <pass message ID> <ISO time> reviewer
-#   sudo -n -u keys .../tailnet-stack.sh go <commit, 40 hex> <go message ID> <ISO time> orchestrator
+#   sudo -n -u keys .../tailnet-stack.sh pass <commit, 40 hex> <plan hash> <pass ID> <ISO time> reviewer
+#   sudo -n -u keys .../tailnet-stack.sh go <commit, 40 hex> <go ID> <ISO time> orchestrator
 #   sudo -n -u keys .../tailnet-stack.sh apply-recorded <plan hash, 12 hex>   (the box's own, D-0063 rule 3)
 #   sudo -n -u keys .../tailnet-stack.sh ledger
 #   sudo -n -u keys /usr/local/libexec/agent-box/tailnet-stack.sh log
@@ -18,7 +18,10 @@
 #   ledger holds a reviewer pass for the plan's commit and hash and a go for that commit whose message ID no earlier
 #   apply used (the owner's standing go, D-0061 rule 3). pass, go and ledger write and read that ledger; any session can
 #   name itself the recorder, so a line proves a recorder's word and its message ID, which a reviewing agent checks.
-#   The card-ID `apply` stays the workflow runner's. The shape is tailnet-policy.sh's.
+#   A pass or go ID is pr-<PR number>-<commit SHA, 7 to 40 lowercase hex> for a GitHub PR review of that commit, or a
+#   legacy cmsg_ message ID; any other form exits 2 and writes nothing.
+#   The card-ID `apply` stays the workflow runner's, and its card ID stays a cmsg_ message ID (the owner's card, the
+#   workflow's card_id input). The shape is tailnet-policy.sh's.
 # log: the newest run's summary lines.
 # What is printed (and so what GitHub's public run log holds): the stack, the commit, the plan's hash, the
 # counts of changes, the card ID, pass or fail, and on a failed init the last 12 lines of init's output with IP
@@ -37,8 +40,8 @@ if [[ ${1:-} == log && $# -eq 1 ]]; then
   exit 0
 fi
 
-usage() { echo "usage: tailnet-stack plan|apply <card ID> <plan hash>|apply-recorded <plan hash>|pass <commit> <plan hash> <cmsg_...> <ISO time> reviewer|go <commit> <cmsg_...> <ISO time> orchestrator|ledger|log" >&2; exit 2; }
-ref_ok() { [[ $1 =~ ^cmsg_[A-Za-z0-9]{10,80}$ ]]; }
+usage() { echo "usage: tailnet-stack plan|apply <card ID> <plan hash>|apply-recorded <plan hash>|pass <commit> <plan hash> <pr-<PR>-<SHA> or cmsg_...> <ISO time> reviewer|go <commit> <pr-<PR>-<SHA> or cmsg_...> <ISO time> orchestrator|ledger|log" >&2; exit 2; }
+ref_ok() { [[ $1 =~ ^pr-[1-9][0-9]*-[0-9a-f]{7,40}$ || $1 =~ ^cmsg_[A-Za-z0-9]{10,80}$ ]]; }
 iso='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
 case ${1:-} in
   plan) [[ $# -eq 1 ]] || usage; action=plan ;;

@@ -5,6 +5,9 @@
 #   2. apply-recorded with no saved plan refuses; after plan, it refuses naming both a missing pass and a missing go.
 #   3. With a reviewer pass for the plan's commit and hash and a go for the commit, it applies once; the go is then spent.
 #   4. It reads only the two OAuth lines of the controller's env file, and never prints them.
+#   5. pass and go take a GitHub PR+SHA clearance ID, pr-<PR number>-<7 to 40 lowercase hex>, as well as a legacy cmsg_ one:
+#      apply-recorded matches them, applies once and spends the go, and ledger lists them; a malformed one (PR 0, a non-hex
+#      or uppercase SHA, too short or long, a leading zero, a space, none) exits 2 and writes nothing.
 # Usage: .github/hosts-check/tests/test_tailnet_stack_ledger.sh   (needs git and python3)
 set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
@@ -73,4 +76,27 @@ job apply-recorded "$h2" > "$t/3b.out" 2>&1; rc=$?
 # 4
 grep -q "id=TESTID123" "$t/calls" && ok "4 tofu got the client ID from the env file" || bad "4 calls: $(head -2 "$t/calls")"
 if cat "$t"/*.out | grep -q 'TESTID123\|TESTSECRET456'; then bad "4 a client value was printed"; else ok "4 nothing printed holds the client's values"; fi
+# 5
+h3=$(job plan 2>&1 | sed -n 's/^tailnet-stack: plan \([0-9a-f]\{12\}\):.*/\1/p')
+before=$(cat "$t/work/ledger"/* | sha256sum)
+r5=""
+for id in pr-0-abc1234 pr-1078-short pr-1078-UPPER123 foo pr-1078-0bde6e pr-1078-0bde6ef7f2a7eae6fd470baf2f68bf30d9ccf7090 \
+          pr-01078-0bde6ef7 pr--0bde6ef7 "pr-1078-0bde6ef7 " " pr-1078-0bde6ef7" "pr-1078 0bde6ef7" cmsg_short ""; do
+  job pass "$c" "$h3" "$id" "$tm" reviewer >/dev/null 2>&1; a=$?
+  job go "$c" "$id" "$tm" orchestrator >/dev/null 2>&1; b=$?
+  [ $a = 2 ] && [ $b = 2 ] || r5+="[$id]:$a/$b "
+done
+[ -z "$r5" ] && [ "$(cat "$t/work/ledger"/* | sha256sum)" = "$before" ] && ok "5 malformed pass and go IDs exit 2 and write nothing" || bad "5 malformed: $r5"
+job pass "$c" "$h3" pr-1078-0bde6ef7 "$tm" reviewer >/dev/null; a=$?
+job go "$c" pr-1078-0bde6ef7f2a7eae6fd470baf2f68bf30d9ccf709 "$tm" orchestrator >/dev/null; b=$?
+job apply-recorded "$h3" > "$t/5.out" 2>&1; rc=$?
+[ $a = 0 ] && [ $b = 0 ] && [ $rc = 0 ] && grep -q "applied plan $h3.*reviewer pass pr-1078-0bde6ef7, go pr-1078-0bde6ef7f2a7eae6fd470baf2f68bf30d9ccf709$" "$t/5.out" \
+  && [ "$(grep -c -- ' apply -input' "$t/calls")" = 2 ] && ok "5 pr-<PR>-<SHA> pass and go IDs: apply-recorded matches them and applies once" || bad "5 $a $b rc=$rc $(cat "$t/5.out")"
+job ledger > "$t/5l.out" 2>&1
+grep -q '"relay_ref": "pr-1078-0bde6ef7"' "$t/5l.out" && grep -q "(used: .* $h3 pr-1078-0bde6ef7f2a7eae6fd470baf2f68bf30d9ccf709)" "$t/5l.out" \
+  && ok "5 ledger lists the pr- pass and the spent pr- go" || bad "5 ledger $(cat "$t/5l.out")"
+h4=$(job plan 2>&1 | sed -n 's/^tailnet-stack: plan \([0-9a-f]\{12\}\):.*/\1/p')
+job pass "$c" "$h4" pr-1078-0bde6ef7 "$tm" reviewer >/dev/null
+job apply-recorded "$h4" > "$t/5b.out" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "was used already" "$t/5b.out" && ok "5 the pr- go is spent: a second apply needs a new go" || bad "5b rc=$rc $(cat "$t/5b.out")"
 exit $fail
