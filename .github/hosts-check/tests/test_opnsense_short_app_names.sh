@@ -30,7 +30,8 @@ for m in re.finditer(r'"(?:\\.|[^"\\])*"|[{}]', body):
         if not depth:
             block = "".join(own)
             break
-tf = block and re.search(r'^[ \t]*default[ \t]*=[ \t]*\[((?:"(?:\\.|[^"\\])*"|[^]"])*)\]', block, re.M)
+# The list must hold only plain strings, so an element that isn't one (var.extra, a call) fails the check.
+tf = block and re.search(r'^[ \t]*default[ \t]*=[ \t]*\[(\s*(?:"[^"\\]*"\s*,\s*)*(?:"[^"\\]*"\s*,?\s*)?)\]', block, re.M)
 tailnet = re.findall(r'"([^"]*)"', tf.group(1)) if tf else None
 names, retired = defaults["opnsense_lab_short_app_names"], defaults["opnsense_lab_short_app_names_retired"]
 fail = 0
