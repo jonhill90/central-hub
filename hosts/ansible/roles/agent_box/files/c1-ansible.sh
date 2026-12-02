@@ -42,7 +42,7 @@ export ANSIBLE_COLLECTIONS_PATH=$libexec/collections ANSIBLE_HOME=$work/ansible-
 # names; a changed Certificate makes cert-manager issue again with a new key (rotationPolicy Always). It never installs cert-manager (tag certmanager),
 # never touches the nodes' trust (tag nodetrust) and never deletes: a run with issuing off in the inventory would remove the issuers, so
 # `apply certs` stops before that. `check certs` prints the diff of what would change.
-# clients: makes sure clients `proxmox`, `openbao`, `opnsense`, `central-hub-app`, `homeassistant`, `mealie`, `headlamp` and `hill90-app` are in the live realm (tags secrets and clients, the role's add-in-place path: files/ensure-client.sh
+# clients: makes sure clients `proxmox`, `openbao`, `opnsense`, `central-hub-app`, `homeassistant`, `mealie`, `headlamp`, `hill90-app` and `hub-mcp` are in the live realm (tags secrets and clients, the role's add-in-place path: files/ensure-client.sh
 # creates a client that is missing and updates one that is there; users, groups and the other clients are not touched, and the realm is
 # never replaced). Unlike `identity` it does not run the operator, database or keycloak tags, so a pending Keycloak or operator version
 # change on prod is not rolled out by it.
@@ -81,10 +81,15 @@ export ANSIBLE_COLLECTIONS_PATH=$libexec/collections ANSIBLE_HOME=$work/ansible-
 # (playbooks/k8s-node-ports.yml: one firewalld task of role k8s_node, no restart, no Helm, no kubectl, no delete), for nodes built before a port
 # was added to the list. check prints each port per node and whether it would be added; the output of this name shows each node as cp-N or wk-N
 # (control planes first, by name) and masks every IPv4 address, in the screen and in the log.
+# grow-root: grows each node's root file system into free space on its disk after the disk was made bigger, in place
+# (playbooks/k8s-grow-root.yml with files/grow-root.sh: growpart, then pvresize and lvextend when the root is on LVM, then xfs_growfs or
+# resize2fs; no install, no reboot, no restart, no delete). It grows only what has space to take, so a second apply changes nothing.
+# check runs only its read-only plan (growpart --dry-run) and prints each node's sizes and what apply would grow. Like node-ports, its
+# output shows each node as cp-N or wk-N and masks every IPv4 address, in the screen and in the log. No tags, no variables, no file.
 # ntfy-restart: restarts deploy/ntfy in namespace alerts so it re-reads its user and token list, which it reads only at start (playbooks/k8s-ntfy-restart.yml:
 # one fixed kubectl rollout restart, then a wait for the new pod; check lists the pod and the ntfy-auth ExternalSecret's condition and restarts nothing). It
 # needs no tags, no variable and no file, prints no Secret value and never deletes.
-declare -A playbook=([identity-admin-recover]=playbooks/k8s-identity-admin-recover.yml [identity-admin-check]=playbooks/k8s-identity-admin-check.yml [node-ports]=playbooks/k8s-node-ports.yml [identity]=playbooks/k8s-identity.yml [gateway]=playbooks/k8s-gateway.yml [gitops]=playbooks/k8s-gitops.yml [observability]=playbooks/k8s-observability.yml [users]=playbooks/k8s-identity.yml [clients]=playbooks/k8s-identity.yml [identity-values]=playbooks/k8s-identity.yml [backup-status]=playbooks/k8s-backup-status.yml [backup-restore-test]=playbooks/k8s-backup-restore-test.yml [backup-check]=playbooks/k8s-backup.yml [restore-inspect]=playbooks/k8s-restore-inspect.yml [certs]=playbooks/k8s-certs.yml [ntfy-restart]=playbooks/k8s-ntfy-restart.yml)
+declare -A playbook=([identity-admin-recover]=playbooks/k8s-identity-admin-recover.yml [identity-admin-check]=playbooks/k8s-identity-admin-check.yml [node-ports]=playbooks/k8s-node-ports.yml [identity]=playbooks/k8s-identity.yml [gateway]=playbooks/k8s-gateway.yml [gitops]=playbooks/k8s-gitops.yml [observability]=playbooks/k8s-observability.yml [users]=playbooks/k8s-identity.yml [clients]=playbooks/k8s-identity.yml [identity-values]=playbooks/k8s-identity.yml [backup-status]=playbooks/k8s-backup-status.yml [backup-restore-test]=playbooks/k8s-backup-restore-test.yml [backup-check]=playbooks/k8s-backup.yml [restore-inspect]=playbooks/k8s-restore-inspect.yml [certs]=playbooks/k8s-certs.yml [ntfy-restart]=playbooks/k8s-ntfy-restart.yml [grow-root]=playbooks/k8s-grow-root.yml)
 declare -A needs_file=([identity]="$keys/prod/identity.env" [users]="$keys/prod/identity.env" [clients]="$keys/prod/identity.env" [identity-values]="$keys/prod/identity.env")
 declare -A needs_var=([identity]=k8s_identity_values_file [users]=k8s_identity_values_file [clients]=k8s_identity_values_file [identity-values]=k8s_identity_values_file)
 # Fixed extra variables per name. identity, users and clients also set k8s_identity_secrets_store=openbao, so the realm's Secrets
@@ -96,7 +101,7 @@ declare -A fixed_vars=([identity]="k8s_identity_realm_replace=false k8s_identity
 # k8s_identity_ensure_clients (empty by default), so the wrapper names them: proxmox, the client the realm gained after prod's
 # realm was made. It is added in place, with no realm replace. Name another client here, in its own pull request, to add it.
 declare -A fixed_tags=([identity]="all,clients" [gateway]="gateway" [gitops]="source,ui,sso" [observability]="metrics_server,metrics,logs,route,proof" [users]="secrets,users" [clients]="secrets,clients" [identity-values]="always" [certs]="issue")
-declare -A fixed_json=([identity]='{"k8s_identity_ensure_clients":["proxmox"]}' [users]='{"k8s_identity_ensure_users":["signin-test"]}' [clients]='{"k8s_identity_ensure_clients":["proxmox","openbao","opnsense","central-hub-app","homeassistant","mealie","headlamp","hill90-app"]}')
+declare -A fixed_json=([identity]='{"k8s_identity_ensure_clients":["proxmox"]}' [users]='{"k8s_identity_ensure_users":["signin-test"]}' [clients]='{"k8s_identity_ensure_clients":["proxmox","openbao","opnsense","central-hub-app","homeassistant","mealie","headlamp","hill90-app","hub-mcp"]}')
 
 usage() { echo "usage: c1-ansible list|check <name>|apply <name> <clearance id>|log" >&2; exit 2; }
 action=${1:-} name='' clearance=''
@@ -367,7 +372,7 @@ exec > >(tee -a "$log") 2>&1
 echo "c1-ansible: $action $name at central-hub $commit${clearance:+, clearance $clearance}"
 mode=(--check --diff)
 [[ $action == apply ]] && mode=()
-if [[ $name == node-ports ]]; then
+if [[ $name == node-ports || $name == grow-root ]]; then
   amap=$(ansible-inventory -i "$inventory/" --list | python3 -I -c '
 import json, sys
 inv = json.load(sys.stdin); hv = inv["_meta"]["hostvars"]

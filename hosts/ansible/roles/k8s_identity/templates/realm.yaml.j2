@@ -283,6 +283,33 @@ spec:
         attributes:
           pkce.code.challenge.method: S256
 {{ mappers }}
+      # The hub MCP server (apps/hub-mcp, services/mcp of central-hub-app) checks each bearer token for this client id in
+      # `aud` (or as `azp`) and a group of its allowedGroups in `groups`. Its callers are agents' MCP clients on a
+      # workstation, which sign in with the code flow in a browser and listen for the redirect on a loopback port they
+      # pick: a public client (no secret on a laptop) with PKCE S256, as argocd-cli. Keycloak ignores the port of a
+      # loopback IP redirect (RFC 8252 section 7.3), so 127.0.0.1 and [::1] are allowed on any port, and no name is.
+      # The audience mapper puts the client id in the access token's `aud`, which the server's audience check reads.
+      - clientId: {{ k8s_identity_hub_mcp_name }}
+        name: Hub MCP server
+        protocol: openid-connect
+        publicClient: true
+        standardFlowEnabled: true
+        directAccessGrantsEnabled: false
+        implicitFlowEnabled: false
+        serviceAccountsEnabled: false
+        redirectUris: ["http://127.0.0.1/*", "http://[::1]/*"]
+        webOrigins: []
+        attributes:
+          pkce.code.challenge.method: S256
+        protocolMappers:
+          - name: hub-mcp audience
+            protocol: openid-connect
+            protocolMapper: oidc-audience-mapper
+            config:
+              included.client.audience: {{ k8s_identity_hub_mcp_name }}
+              id.token.claim: "false"
+              access.token.claim: "true"
+{{ mappers | regex_replace('^ *protocolMappers:\n', '') }}
 {% if k8s_identity_proxmox_hosts | length > 0 %}
       # Proxmox VE's web UI, through its own OpenID Connect realm (role proxmox_sso; Proxmox wiki, "User
       # Management", OpenID Connect): confidential, code flow. The UI sends its own origin, with no path, as
