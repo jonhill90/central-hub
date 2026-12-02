@@ -192,6 +192,7 @@ check_ansible() {
   suite bash "$here/tests/test_opnsense_proxmox_web.sh"
   suite bash "$here/tests/test_opnsense_sso.sh"
   suite bash "$here/tests/test_opnsense_sso_derive.sh"
+  suite bash "$here/tests/test_opnsense_short_app_names.sh"
 }
 
 check_manifests() {
