@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the hosts checks (STD-0005). CI runs the same commands.
-# Usage: .github/hosts-check/run.sh [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|hub-mcp|all] [K/N]   (default: all)
+# Usage: .github/hosts-check/run.sh [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|all] [K/N]   (default: all)
 # K/N (backup, ansible and proxy only) runs one shard of the job: see the shard note below.
 # Needs: python3 with requirements.txt installed; tofu, tflint, kubeconform and helm on PATH, or
 # TOOLS=<dir> holding them (install-tools.sh builds them); for ansible and manifests, the
@@ -331,10 +331,28 @@ PY
   if helm template central-hub-app "$app" --namespace central-hub-app --set-string vpsEgress.enabled=true > /dev/null 2>&1; then
     echo "central-hub-app: a quoted vpsEgress.enabled string should not render" >&2; return 1
   fi
-  # hub-mcp (hosts/hub-mcp): off by default twice. The root makes its Application, project namespace and gateway route only with
-  # hubMcpEnabled true, and the chart renders only the namespace and ServiceAccount until auth.confirmed is a real true; with it,
-  # an https issuer and a full source.commit, the workloads render and are schema-checked below. The ClusterRole must equal the
-  # server's own allowlist (c1.clusterrole_rules()), get and list only, never Secrets or ConfigMaps.
+  # central-hub-app's source.path: "" (the default) builds at the repository root with no SRC_PATH; services/web adds SRC_PATH
+  # and one cd before npm ci, and nothing else; a path that leaves the checkout does not render.
+  helm template central-hub-app "$app" --namespace central-hub-app --set source.path=services/web \
+    > "$work/rendered/app-central-hub-app-services-web.yaml"
+  if grep -q 'SRC_PATH' "$work/rendered/app-central-hub-app-oidc.yaml" ||
+    ! grep -q 'name: SRC_PATH, value: "services/web"' "$work/rendered/app-central-hub-app-services-web.yaml" ||
+    ! grep -A1 '^    cd "\$SRC_PATH"$' "$work/rendered/app-central-hub-app-services-web.yaml" | grep -q '^    npm ci --no-audit --no-fund$' ||
+    [ "$(diff "$work/rendered/app-central-hub-app-oidc.yaml" "$work/rendered/app-central-hub-app-services-web.yaml" | grep -c '^>')" != 2 ] ||
+    [ "$(diff "$work/rendered/app-central-hub-app-oidc.yaml" "$work/rendered/app-central-hub-app-services-web.yaml" | grep -c '^<')" != 0 ]; then
+    echo "central-hub-app: source.path services/web should add only SRC_PATH and one cd before npm ci; the default neither" >&2; return 1
+  fi
+  local chabad
+  for chabad in ../web /services/web services/../web . services/web/ "services web"; do
+    if helm template central-hub-app "$app" --namespace central-hub-app --set "source.path=$chabad" > /dev/null 2>&1; then
+      echo "central-hub-app: should not render with source.path $chabad" >&2; return 1
+    fi
+  done
+  # hub-mcp (services/mcp of jonhill90/central-hub-app): off by default twice. The root makes its Application, project namespace
+  # and gateway route only with hubMcpEnabled true, and the chart renders only the namespace and ServiceAccount until
+  # auth.confirmed is a real true; with it, an https issuer and a full source.commit, the workloads render and are
+  # schema-checked below. The ClusterRole must equal the allowlist below, the same kinds as the server's own
+  # c1.INCLUSTER_RESOURCES (clusterrole_rules()) in that repository: get and list only, never Secrets or ConfigMaps.
   local hm=hosts/kubernetes/home/c1/apps/hub-mcp hmsha=0123456789abcdef0123456789abcdef01234567
   helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
     --set hubMcpEnabled=true > "$work/rendered/root-c1-hub-mcp.yaml"
@@ -364,24 +382,36 @@ PY
     ! grep -q 'name: HUB_MCP_OIDC_ISSUER, value: "https://sso.example.com/realms/lab"' "$hon" ||
     ! grep -q 'name: HUB_MCP_OIDC_AUDIENCE, value: "hub-mcp"' "$hon" ||
     ! grep -q 'fsGroup: 1000$' "$hon" || ! grep -q 'example.invalid/notebook.git' "$hon" ||
+    ! grep -q 'name: REPO_URL, value: "https://github.com/jonhill90/central-hub-app.git"' "$hon" ||
+    ! grep -q 'name: SRC_PATH, value: "services/mcp"' "$hon" ||
     ! grep -q -- '- fromEntities: \[ingress\]' "$hon" || ! grep -q -- '- toEntities: \[kube-apiserver\]' "$hon" ||
     ! grep -q 'except: \[10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10\]' "$hon" ||
     [ "$(grep -o 'library/python:[^ ]*' "$hm/values.yaml")" != "$(grep -o 'library/python:[^ ]*' hosts/kubernetes/home/c1/apps/hill90-app/values.yaml)" ]; then
-    echo "hub-mcp: with auth.confirmed true, expected the c1/hub-feed token, the Deployment, Service and binding, the issuer and audience, fsGroup, the notebook URL, ingress from the Gateway only, the API server, no lab ranges, and hill90-app's Python image" >&2; return 1
+    echo "hub-mcp: with auth.confirmed true, expected the c1/hub-feed token, the Deployment, Service and binding, the issuer and audience, fsGroup, the notebook URL, services/mcp of central-hub-app as the source, ingress from the Gateway only, the API server, no lab ranges, and hill90-app's Python image" >&2; return 1
   fi
   if grep -qE '^kind: (ClusterRole|ClusterRoleBinding|ExternalSecret)$|toEntities|notebook-sync' "$work/rendered/app-c1-hub-mcp-on-disabled.yaml" ||
     ! grep -q 'automountServiceAccountToken: false' "$work/rendered/app-c1-hub-mcp-on-disabled.yaml"; then
     echo "hub-mcp: with c1Mode disabled and no feed, expected no ClusterRole, token, API egress or notebook sync" >&2; return 1
   fi
-  python3 -I -B - "$hon" hosts/hub-mcp/src <<'EOF' || { echo "hub-mcp: ClusterRole hub-mcp-read differs from c1.clusterrole_rules()" >&2; return 1; }
+  python3 -I -B - "$hon" <<'EOF' || { echo "hub-mcp: ClusterRole hub-mcp-read differs from its allowlist" >&2; return 1; }
 import sys
 import yaml
-sys.path.insert(0, sys.argv[2])
-from hub_mcp import c1
-role = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "ClusterRole")
-rules = role["rules"]
-assert rules == c1.clusterrole_rules(), rules
-assert all(r["verbs"] == ["get", "list"] for r in rules)
+# The kinds c1_read may ask for, by API group: services/mcp/src/hub_mcp/c1.py INCLUSTER_RESOURCES in jonhill90/central-hub-app.
+# A new kind there is added here and to the chart's ClusterRole in the same pull request.
+ALLOW = {
+    "": ["endpoints", "events", "namespaces", "nodes", "persistentvolumeclaims", "persistentvolumes", "pods", "services"],
+    "apps": ["daemonsets", "deployments", "replicasets", "statefulsets"],
+    "argoproj.io": ["applications"],
+    "batch": ["cronjobs", "jobs"],
+    "external-secrets.io": ["externalsecrets"],
+    "gateway.networking.k8s.io": ["gateways", "httproutes"],
+    "networking.k8s.io": ["ingresses"],
+    "storage.k8s.io": ["storageclasses"],
+}
+roles = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "ClusterRole"]
+assert len(roles) == 1, [r["metadata"]["name"] for r in roles]
+rules = roles[0]["rules"]
+assert rules == [{"apiGroups": [g], "resources": r, "verbs": ["get", "list"]} for g, r in ALLOW.items()], rules
 assert not {x for r in rules for x in r["resources"]} & {"secrets", "configmaps", "serviceaccounts", "*"}
 EOF
   local hmbad
@@ -787,20 +817,6 @@ check_plugin_pin() {
   bash "$here/opnsense-plugin-pin.sh"
 }
 
-check_hub_mcp() {
-  # hub-mcp's own tests (hosts/hub-mcp/tests), on the packages its lock pins. Needs python3 3.11 or later with
-  # hosts/hub-mcp/requirements.txt and this folder's requirements-hub-mcp.txt installed, not this folder's requirements.txt; job hub-mcp does that.
-  python3 -I -B - hosts/hub-mcp/uv.lock "$here/requirements-hub-mcp.txt" <<'EOF' || { echo "hub-mcp: requirements-hub-mcp.txt differs from hosts/hub-mcp/uv.lock; export it again" >&2; return 1; }
-import re, sys, tomllib
-lock = {p["name"]: p["version"] for p in tomllib.load(open(sys.argv[1], "rb"))["package"] if "version" in p}
-pins = re.findall(r"^([A-Za-z0-9._-]+)==(\S+)", open(sys.argv[2]).read(), re.M)
-bad = [f"{n}=={v} (lock {lock.get(n)})" for n, v in pins if lock.get(n) != v]
-print("\n".join(bad), file=sys.stderr)
-sys.exit(1 if bad or not any(n == "pytest" for n, _ in pins) else 0)
-EOF
-  (cd hosts/hub-mcp && PYTHONPATH=src python3 -B -m pytest -q -p no:cacheprovider)
-}
-
 case "${1:-all}" in
   terraform) check_terraform ;;
   ansible) check_ansible ;;
@@ -810,9 +826,8 @@ case "${1:-all}" in
   backup) check_backup ;;
   proxy) check_proxy ;;
   plugin-pin) check_plugin_pin ;;
-  hub-mcp) check_hub_mcp ;;
   all) check_terraform; check_ansible; check_manifests; check_identity; check_scripts; check_backup; check_proxy ;;
-  *) echo "usage: $0 [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|hub-mcp|all] [K/N]" >&2; exit 2 ;;
+  *) echo "usage: $0 [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|all] [K/N]" >&2; exit 2 ;;
 esac
 if (( shard_n > 1 )); then
   shard_report

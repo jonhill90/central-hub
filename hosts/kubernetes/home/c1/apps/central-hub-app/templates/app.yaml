@@ -21,6 +21,19 @@ default: a SQLite file in the notebook checkout (feed.factsFile), or the read-on
 {{- if not (kindIs "bool" $v.vpsEgress.enabled) }}
 {{- fail "vpsEgress.enabled must be a real boolean (true or false), not a quoted string" }}
 {{- end }}
+{{- /* source.path "": build.sh exactly as in files/, building at the repository root. Set: the build steps run in that folder
+of the checkout, one cd before npm ci, and nothing else in the pod changes. */ -}}
+{{- $build := .Files.Get "files/build.sh" }}
+{{- with $v.source.path }}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$" .) }}
+{{- fail (printf "source.path must be a relative folder of the repository, like services/web, not %q" .) }}
+{{- end }}
+{{- $at := "npm ci --no-audit --no-fund\n" }}
+{{- if ne 1 (len (regexFindAll (regexQuoteMeta $at) $build -1)) }}
+{{- fail "files/build.sh must run npm ci exactly once, where source.path's cd goes" }}
+{{- end }}
+{{- $build = replace $at (printf "cd \"$SRC_PATH\"\n%s" $at) $build }}
+{{- end }}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -42,7 +55,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
 data:
   build.sh: |
-{{ .Files.Get "files/build.sh" | indent 4 }}
+{{ $build | indent 4 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -73,6 +86,9 @@ spec:
           env:
             - {name: REPO_URL, value: {{ $v.source.repoURL | quote }}}
             - {name: COMMIT, value: {{ required "source.commit: the full sha to build" $v.source.commit | quote }}}
+{{- with $v.source.path }}
+            - {name: SRC_PATH, value: {{ . | quote }}}
+{{- end }}
             - {name: HOME, value: /work/home}
             - {name: npm_config_cache, value: /work/npm-cache}
             - {name: NEXT_TELEMETRY_DISABLED, value: "1"}

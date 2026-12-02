@@ -120,7 +120,7 @@ No new component. SQLite reaches the server inside CPython's own `sqlite3` modul
 - **The HTTP contract.** A read-only `GET /api/v1/facts` in `central-hub-app`'s OpenAPI file, with the same filters and answer shape, belongs to that repository and a later change.
 - **Writing the graph.** No tool will add, supersede or delete a fact; the loader stays outside this repository.
 - **Turning anything on.** No change to the c1 chart, its values, its root, or any host; no apply of any kind.
-- **A CI job for `hub-mcp`'s tests.** Not part of this spec's change. A separate change added it after: job `hub-mcp` in workflow `hosts` runs `pytest` for `hosts/hub-mcp` (`.github/hosts-check/run.sh hub-mcp`).
+- **A CI job for `hub-mcp`'s tests.** Not part of this spec's change. A separate change added it after: job `hub-mcp` in workflow `hosts` runs `pytest` for `hosts/hub-mcp` (`.github/hosts-check/run.sh hub-mcp`). On 2026-12-01 the server and that job moved to `services/mcp` and workflow `ci` of `jonhill90/central-hub-app`.
 
 ## Acceptance criteria
 
@@ -155,7 +155,7 @@ No new component. SQLite reaches the server inside CPython's own `sqlite3` modul
 
 ## Points to (read when)
 
-- [`hosts/hub-mcp/README.md`](../../hosts/hub-mcp/README.md): read for the server's tools and settings.
+- [`services/mcp/README.md`](https://github.com/jonhill90/central-hub-app/blob/main/services/mcp/README.md) in `jonhill90/central-hub-app`, where the server moved from `hosts/hub-mcp` on 2026-12-01: read for the server's tools and settings.
 - [D-0046](../decisions/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md) rule 21: read for why `hub-mcp` stays read-only.
 - [STD-0006](../standards/0006-free-and-open-source-components.md): read before adding a database driver in Phase 6.3b.
 - SQLite's URI file names, <https://www.sqlite.org/uri.html>, and `PRAGMA query_only`, <https://www.sqlite.org/pragma.html#pragma_query_only>: read for the read-only open.
