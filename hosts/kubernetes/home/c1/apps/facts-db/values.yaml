@@ -3,9 +3,9 @@
 name: facts-db
 
 # true (a real boolean) since c1's worker root grew (c1-ansible apply grow-root, 2026-12-02) and the key below holds its three
-# passwords: the StatefulSet, Service, Certificate, ExternalSecret and NetworkPolicy render. false: only the namespace and the
-# ServiceAccount render, so nothing waits on an empty OpenBao key and Argo CD stays Healthy. CI renders both cases
-# (.github/hosts-check/run.sh, tests/test_facts_db_charts.sh).
+# passwords: the StatefulSet, Service, Certificate, ExternalSecret and NetworkPolicy render. false (with load.enabled false): only
+# the namespace and the ServiceAccount render, so nothing waits on an empty OpenBao key and Argo CD stays Healthy. CI renders
+# both cases (.github/hosts-check/run.sh, tests/test_facts_db_charts.sh).
 confirmed: true
 
 # The digest hill90-app already runs on c1 (apps/hill90-app/values.yaml), under the PostgreSQL register row: no new image source.
@@ -46,13 +46,14 @@ resources:
 # The load Job (the spec's "Loading"): on each Argo CD sync, a Job clones the notebook at notebookRepo with the one-hour read-only
 # token at c1/hub-feed (property notebook-token, the one hub-mcp and central-hub-app read) and runs
 # psql --single-transaction -v ON_ERROR_STOP=1 as facts_loader on `file`, the plain-SQL export (TRUNCATE then INSERT) the agents'
-# loader writes into the notebook, so readers see the old graph or the new one. enabled false, as now: no Job, no token, and the
-# namespace's egress stays DNS only. Set it true (a real boolean, with confirmed) only in a later pull request that also names
-# notebookRepo and file; only the Job's own pods then get egress to public HTTPS (the clone) and to this database on 5432.
+# loader writes into the notebook, so readers see the old graph or the new one. true (a real boolean, with confirmed) since the
+# notebook holds that export at `file` (agent-notebook pull request 1295); only the Job's own pods get egress to public HTTPS (the
+# clone) and to this database on 5432. false: no Job, no token, and the namespace's egress stays DNS only; set it false too
+# before confirmed goes false. CI renders both cases (tests/test_facts_db_charts.sh).
 load:
-  enabled: false
-  notebookRepo: ""
-  file: ""
+  enabled: true
+  notebookRepo: "https://github.com/jonhill90/agent-notebook.git"
+  file: "04-resources/04a-assets/04ad-data/facts-graph.sql"
   feedStore: openbao
   feedKey: c1/hub-feed
   # Clones the notebook: the same image and digest as hub-mcp's gitImage and central-hub-app's image, already on the nodes.
