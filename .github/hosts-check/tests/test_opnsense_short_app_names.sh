@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# The opnsense_lab role's app short aliases (opnsense_lab_short_app_names, tasks/dns.yml), offline:
+#   1. The role's default list and the argument spec's default are the same list, with no name twice.
+#   2. It has hub and mcp (the hub MCP server, app hub-mcp), and no name is also in the retired list.
+#   3. The runbook set-up-short-app-names.md names every alias in the list.
+# Usage: .github/hosts-check/tests/test_opnsense_short_app_names.sh   (needs python3 with PyYAML)
+set -uo pipefail
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+role=$root/hosts/ansible/roles/opnsense_lab
+python3 -I - "$role/defaults/main.yml" "$role/meta/argument_specs.yml" "$root/docs/runbooks/set-up-short-app-names.md" <<'PY'
+import sys, yaml
+defaults = yaml.safe_load(open(sys.argv[1]))
+opts = yaml.safe_load(open(sys.argv[2]))["argument_specs"]["main"]["options"]
+runbook = open(sys.argv[3]).read()
+names, retired = defaults["opnsense_lab_short_app_names"], defaults["opnsense_lab_short_app_names_retired"]
+fail = 0
+def check(cond, msg):
+    global fail
+    print(("ok   " if cond else "FAIL ") + msg)
+    fail |= not cond
+check(names == opts["opnsense_lab_short_app_names"]["default"] and len(set(names)) == len(names),
+      "1. the default list and the argument spec's default match, with no name twice")
+check({"hub", "mcp"} <= set(names) and not set(names) & set(retired),
+      "2. hub and mcp are listed, and no listed name is retired")
+check(all(f"`{n}`" in runbook for n in names), "3. the runbook names every alias")
+sys.exit(fail)
+PY
