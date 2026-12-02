@@ -1,6 +1,6 @@
 {{- /*
-The read-only hub MCP server (hosts/hub-mcp) as one pod: an init container fetches this repository's pinned commit (only the
-server's folder), a second installs the hashed requirements into an emptyDir, and the server runs from there with a read-only
+The read-only hub MCP server (services/mcp in jonhill90/central-hub-app) as one pod: an init container fetches that
+repository's pinned commit (only the server's folder), a second installs the hashed requirements into an emptyDir, and the server runs from there with a read-only
 root filesystem. Streamable HTTP on `path`, every request but /healthz behind a Keycloak bearer token (the server refuses to
 start without its issuer). Restricted pod security; ingress only from the Gateway; egress to DNS, Keycloak's Service, the
 Kubernetes API (c1Mode incluster) and public HTTPS only. Until auth.confirmed is a real true, only the namespace and the
@@ -48,9 +48,9 @@ automountServiceAccountToken: false
 {{- if $on }}
 {{- if $incluster }}
 ---
-# Read-only, and only what c1_read can ask for: the same kinds as hosts/hub-mcp/src/hub_mcp/c1.py INCLUSTER_RESOURCES
-# (clusterrole_rules(); CI compares the two). get for one object, list for a collection; no watch, no write verb, and never
-# Secrets, ConfigMaps, ServiceAccounts or the review APIs.
+# Read-only, and only what c1_read can ask for: the same kinds as services/mcp/src/hub_mcp/c1.py INCLUSTER_RESOURCES in the
+# app repository (clusterrole_rules()); CI compares this role with its own copy of that allowlist (run.sh, "hub-mcp"). get for
+# one object, list for a collection; no watch, no write verb, and never Secrets, ConfigMaps, ServiceAccounts or the review APIs.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -150,7 +150,7 @@ spec:
             - {name: work, mountPath: /work}
             - {name: app, mountPath: /app}
             - {name: tmp, mountPath: /tmp}
-        # Every package pinned by version and sha256 (uv export of hosts/hub-mcp/uv.lock), wheels only, no dependency resolution.
+        # Every package pinned by version and sha256 (uv export of services/mcp/uv.lock), wheels only, no dependency resolution.
         - name: install
           image: {{ $v.image }}
           command: [python, -m, pip, install, --quiet, --no-cache-dir, --disable-pip-version-check, --require-hashes,
@@ -326,7 +326,7 @@ spec:
   ports:
     - {name: http, port: {{ $v.port }}, targetPort: http}
 ---
-# Sends out only DNS, Keycloak's Service (the token keys) and public HTTPS (this repository, PyPI, GitHub's API, the notebook),
+# Sends out only DNS, Keycloak's Service (the token keys) and public HTTPS (the app repository, PyPI, GitHub's API, the notebook),
 # so the pod has no path to a lab address. The Kubernetes API is in the CiliumNetworkPolicy below.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

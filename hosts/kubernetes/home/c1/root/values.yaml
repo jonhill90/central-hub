@@ -86,7 +86,7 @@ notebookRunner: false
 # false, as now: no Application, no namespace in the project. Set true only with the tailnet policy's vps_egress_enabled applied
 # and c1/vps-egress-authkey in OpenBao; the chart then waits for its own authKey.confirmed too.
 vpsEgressEnabled: false
-# The read-only hub MCP server (app hub-mcp, source hosts/hub-mcp) and its route mcp.<zone> in the gateway app. false, as now: no
+# The read-only hub MCP server (app hub-mcp, source services/mcp in jonhill90/central-hub-app) and its route mcp.<zone> in the gateway app. false, as now: no
 # Application, no namespace in the project, no route. Set true only in the PR that also names its source.commit; the chart then
 # waits for its own auth.confirmed too.
 hubMcpEnabled: false
@@ -278,8 +278,8 @@ apps:
     local: true
     autoSync: true
     prune: false
-  # The read-only hub MCP server (hosts/hub-mcp): notebook, c1 and GitHub reads over streamable HTTP behind Keycloak, run from a
-  # pinned commit of this repository on a stock Python image. Made only with hubMcpEnabled true; its route is in the gateway
+  # The read-only hub MCP server (services/mcp in jonhill90/central-hub-app): notebook, c1 and GitHub reads over streamable HTTP
+  # behind Keycloak, run from a pinned commit of that repository on a stock Python image. Made only with hubMcpEnabled true; its route is in the gateway
   # app (routes: mcp), on with the same switch.
   hub-mcp:
     namespace: hub-mcp

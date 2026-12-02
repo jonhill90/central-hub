@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-# Fetch one commit of this repository by its full sha, only the server's folder (sparse, blobs on demand), check it, then
+# Fetch one commit of REPO_URL by its full sha, only the server's folder (sparse, blobs on demand), check it, then
 # copy the code and the hashed requirements into /app for the install step.
 export HOME=/tmp GIT_TERMINAL_PROMPT=0
 cd /work

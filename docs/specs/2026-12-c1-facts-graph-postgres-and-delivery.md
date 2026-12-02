@@ -13,7 +13,7 @@ superseded-by:
 
 ## What and why
 
-`hub-mcp` reads the agents' bi-temporal fact graph from one SQLite file named in `HUB_MCP_GRAPH_DB` ([the graph read spec](2026-12-hub-mcp-bitemporal-graph-read.md), built in `hosts/hub-mcp/src/hub_mcp/graph.py`), and `central-hub-app` reads the same file through `HUB_FACTS_DB` (that repository's spec 0014). Neither has a graph on c1: the `hub-mcp` chart sets no `HUB_MCP_GRAPH_DB` and stays off (`hubMcpEnabled: false` in `hosts/kubernetes/home/c1/root/values.yaml`), and the `central-hub-app` chart sets no `HUB_FACTS_DB`. The graph read spec left two things for later under Out of scope: a read-only PostgreSQL reader behind the same tool contracts, and a database on c1 of its own.
+`hub-mcp` reads the agents' bi-temporal fact graph from one SQLite file named in `HUB_MCP_GRAPH_DB` ([the graph read spec](2026-12-hub-mcp-bitemporal-graph-read.md), built in `hosts/hub-mcp/src/hub_mcp/graph.py`, which moved with the whole server to `services/mcp` of `jonhill90/central-hub-app` on 2026-12-01), and `central-hub-app` reads the same file through `HUB_FACTS_DB` (that repository's spec 0014). Neither has a graph on c1: the `hub-mcp` chart sets no `HUB_MCP_GRAPH_DB` and stays off (`hubMcpEnabled: false` in `hosts/kubernetes/home/c1/root/values.yaml`), and the `central-hub-app` chart sets no `HUB_FACTS_DB`. The graph read spec left two things for later under Out of scope: a read-only PostgreSQL reader behind the same tool contracts, and a database on c1 of its own.
 
 This spec proposes both, in two tracks, and changes no code, chart or host:
 
