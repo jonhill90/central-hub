@@ -229,13 +229,16 @@ check_manifests() {
     fi
   done
   # Charts kept in this repository (root values `local: true`), rendered the same way.
-  local chart
+  local chart chartextra
   for chart in hosts/kubernetes/*/*/apps/*/Chart.yaml; do
     [ -f "$chart" ] || continue
     chart=$(dirname "$chart")
-    helm lint --quiet "$chart" --set zone=example.com --set address=192.0.2.10
+    # hub-mcp's live values have auth.confirmed true, which needs the issuer the root passes it (zoneParameters): pass it the same way.
+    chartextra=()
+    [ "$(basename "$chart")" != hub-mcp ] || chartextra=(--set auth.issuer=https://sso.example.com/realms/lab)
+    helm lint --quiet "$chart" --set zone=example.com --set address=192.0.2.10 "${chartextra[@]}"
     helm template "$(basename "$chart")" "$chart" --namespace "$(basename "$chart")" --set zone=example.com --set address=192.0.2.10 \
-      > "$work/rendered/app-$(basename "$(dirname "$(dirname "$chart")")")-$(basename "$chart").yaml"
+      "${chartextra[@]}" > "$work/rendered/app-$(basename "$(dirname "$(dirname "$chart")")")-$(basename "$chart").yaml"
   done
   # central-hub-app: sign-in guard. The live values have sign-in on; every off case below sets it off explicitly. oidc without
   # secretsConfirmed must fail to render (a pod that starts
@@ -332,16 +335,16 @@ PY
   if helm template central-hub-app "$app" --namespace central-hub-app --set-string vpsEgress.enabled=true > /dev/null 2>&1; then
     echo "central-hub-app: a quoted vpsEgress.enabled string should not render" >&2; return 1
   fi
-  # central-hub-app's source.path: "" (the default) builds at the repository root with no SRC_PATH; services/web adds SRC_PATH
+  # central-hub-app's source.path: "" builds at the repository root with no SRC_PATH; services/web (the live value) adds SRC_PATH
   # and one cd before npm ci, and nothing else; a path that leaves the checkout does not render.
-  helm template central-hub-app "$app" --namespace central-hub-app --set source.path=services/web \
-    > "$work/rendered/app-central-hub-app-services-web.yaml"
-  if grep -q 'SRC_PATH' "$work/rendered/app-central-hub-app-oidc.yaml" ||
-    ! grep -q 'name: SRC_PATH, value: "services/web"' "$work/rendered/app-central-hub-app-services-web.yaml" ||
-    ! grep -A1 '^    cd "\$SRC_PATH"$' "$work/rendered/app-central-hub-app-services-web.yaml" | grep -q '^    npm ci --no-audit --no-fund$' ||
-    [ "$(diff "$work/rendered/app-central-hub-app-oidc.yaml" "$work/rendered/app-central-hub-app-services-web.yaml" | grep -c '^>')" != 2 ] ||
-    [ "$(diff "$work/rendered/app-central-hub-app-oidc.yaml" "$work/rendered/app-central-hub-app-services-web.yaml" | grep -c '^<')" != 0 ]; then
-    echo "central-hub-app: source.path services/web should add only SRC_PATH and one cd before npm ci; the default neither" >&2; return 1
+  helm template central-hub-app "$app" --namespace central-hub-app --set source.path= \
+    > "$work/rendered/app-central-hub-app-root-path.yaml"
+  if grep -q 'SRC_PATH' "$work/rendered/app-central-hub-app-root-path.yaml" ||
+    ! grep -q 'name: SRC_PATH, value: "services/web"' "$work/rendered/app-central-hub-app-oidc.yaml" ||
+    ! grep -A1 '^    cd "\$SRC_PATH"$' "$work/rendered/app-central-hub-app-oidc.yaml" | grep -q '^    npm ci --no-audit --no-fund$' ||
+    [ "$(diff "$work/rendered/app-central-hub-app-root-path.yaml" "$work/rendered/app-central-hub-app-oidc.yaml" | grep -c '^>')" != 2 ] ||
+    [ "$(diff "$work/rendered/app-central-hub-app-root-path.yaml" "$work/rendered/app-central-hub-app-oidc.yaml" | grep -c '^<')" != 0 ]; then
+    echo "central-hub-app: source.path services/web (the live value) should add only SRC_PATH and one cd before npm ci; \"\" neither" >&2; return 1
   fi
   local chabad
   for chabad in ../web /services/web services/../web . services/web/ "services web"; do
@@ -349,15 +352,18 @@ PY
       echo "central-hub-app: should not render with source.path $chabad" >&2; return 1
     fi
   done
-  # hub-mcp (services/mcp of jonhill90/central-hub-app): off by default twice. The root makes its Application, project namespace
-  # and gateway route only with hubMcpEnabled true, and the chart renders only the namespace and ServiceAccount until
-  # auth.confirmed is a real true; with it, an https issuer and a full source.commit, the workloads render and are
-  # schema-checked below. The ClusterRole must equal the allowlist below, the same kinds as the server's own
-  # c1.INCLUSTER_RESOURCES (clusterrole_rules()) in that repository: get and list only, never Secrets or ConfigMaps.
+  # hub-mcp (services/mcp of jonhill90/central-hub-app): on in the live values (hubMcpEnabled, auth.confirmed), and off twice when
+  # asked. The root makes its Application, project namespace and gateway route only with hubMcpEnabled true, and the chart renders
+  # only the namespace and ServiceAccount while auth.confirmed is false; with it true, an https issuer and a full source.commit,
+  # the workloads render and are schema-checked below. The ClusterRole must equal the allowlist below, the same kinds as the
+  # server's own c1.INCLUSTER_RESOURCES (clusterrole_rules()) in that repository: get and list only, never Secrets or ConfigMaps.
   local hm=hosts/kubernetes/home/c1/apps/hub-mcp hmsha=0123456789abcdef0123456789abcdef01234567
   helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
+    --set hubMcpEnabled=false > "$work/rendered/root-c1-hub-mcp-off.yaml"
+  helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
     --set hubMcpEnabled=true > "$work/rendered/root-c1-hub-mcp.yaml"
-  if grep -qE '^  name: hub-mcp$|namespace: hub-mcp$|routes\.mcp\.enabled' "$work/rendered/root-c1.yaml" ||
+  if grep -qE '^  name: hub-mcp$|namespace: hub-mcp$|routes\.mcp\.enabled' "$work/rendered/root-c1-hub-mcp-off.yaml" ||
+    ! cmp -s "$work/rendered/root-c1.yaml" "$work/rendered/root-c1-hub-mcp.yaml" ||
     ! grep -qE '^  name: hub-mcp$' "$work/rendered/root-c1-hub-mcp.yaml" ||
     ! grep -qE '^      namespace: hub-mcp$' "$work/rendered/root-c1-hub-mcp.yaml" ||
     ! grep -A1 'name: "auth.issuer"' "$work/rendered/root-c1-hub-mcp.yaml" | grep -q 'value: "https://sso.example.com/realms/lab"' ||
@@ -369,14 +375,18 @@ PY
       --set routes.mcp.enabled=true | grep -qE '^    - mcp\.apps\.c1\.prod\.example\.com$'; then
     echo "hub-mcp: the gateway should route mcp.<zone> only with routes.mcp.enabled true" >&2; return 1
   fi
-  if grep -qE '^kind: (Deployment|ExternalSecret|Service|ClusterRole|ClusterRoleBinding|NetworkPolicy)$' "$work/rendered/app-c1-hub-mcp.yaml"; then
-    echo "hub-mcp: with auth.confirmed false, only the namespace and ServiceAccount should render" >&2; return 1
+  helm template hub-mcp "$hm" --namespace hub-mcp --set auth.confirmed=false > "$work/rendered/app-c1-hub-mcp-off.yaml"
+  if grep -qE '^kind: (Deployment|ExternalSecret|Service|ClusterRole|ClusterRoleBinding|NetworkPolicy)$' "$work/rendered/app-c1-hub-mcp-off.yaml" ||
+    ! grep -q '^kind: Deployment$' "$work/rendered/app-c1-hub-mcp.yaml" ||
+    ! grep -q "name: COMMIT, value: \"$(sed -n 's/^  commit: "\([0-9a-f]\{40\}\)"$/\1/p' "$hm/values.yaml")\"" "$work/rendered/app-c1-hub-mcp.yaml"; then
+    echo "hub-mcp: with auth.confirmed false, only the namespace and ServiceAccount should render; the live values should render the server at source.commit" >&2; return 1
   fi
   local hmon=(--set auth.confirmed=true --set auth.issuer=https://sso.example.com/realms/lab --set "source.commit=$hmsha"
     --set feed.notebookRepo=https://example.invalid/notebook.git)
   helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" > "$work/rendered/app-c1-hub-mcp-on.yaml"
+  # No facts-db connection here, so the ExternalSecret check below is about the feed only.
   helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" --set c1Mode=disabled --set feed.enabled=false \
-    > "$work/rendered/app-c1-hub-mcp-on-disabled.yaml"
+    --set factsDb.enabled=false --set factsDb.confirmed=false > "$work/rendered/app-c1-hub-mcp-on-disabled.yaml"
   local hon=$work/rendered/app-c1-hub-mcp-on.yaml
   if [ "$(grep -c 'remoteRef: {key: c1/hub-feed, property: ' "$hon")" != 1 ] ||
     ! grep -q '^kind: Deployment$' "$hon" || ! grep -q '^kind: Service$' "$hon" || ! grep -q '^kind: ClusterRoleBinding$' "$hon" ||
@@ -417,7 +427,7 @@ assert not {x for r in rules for x in r["resources"]} & {"secrets", "configmaps"
 EOF
   local hmbad
   for hmbad in "--set-string auth.confirmed=true" "--set auth.confirmed=true --set source.commit=$hmsha" \
-    "--set auth.confirmed=true --set auth.issuer=https://sso.example.com/realms/lab" "${hmon[*]} --set c1Mode=jumpbox" \
+    "--set auth.confirmed=true --set auth.issuer=https://sso.example.com/realms/lab --set source.commit=" "${hmon[*]} --set c1Mode=jumpbox" \
     "${hmon[*]} --set feed.notebookRepo=" "${hmon[*]} --set feed.notebookRepo=http://example.invalid/notebook.git"; do
     # shellcheck disable=SC2086 # $hmbad is a list of words on purpose
     if helm template hub-mcp "$hm" --namespace hub-mcp $hmbad > /dev/null 2>&1; then

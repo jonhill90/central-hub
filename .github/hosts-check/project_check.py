@@ -59,12 +59,13 @@ def render(top, name, app, values):
         private += ["--set", f"{path}={ROOT_VALUE}"]
     for path in app.get("switchParameters") or {}:
         private += ["--set", f"{path}=true"]
+    # The root passes these to a local chart too (hub-mcp's auth.issuer, which its auth.confirmed needs).
+    for path, text in (app.get("zoneParameters") or {}).items():
+        private += ["--set", f"{path}={text.replace('{zone}', ZONE).replace('{gatewayAddress}', GATEWAY)}"]
     if app.get("local"):
         return run(["helm", "template", release, str(top / "apps" / name), "-n", ns, "--set",
                     f"zone={ZONE}", "--set", f"address={GATEWAY}", *private, "--include-crds", *kube])
     sets = list(zone) + private
-    for path, text in (app.get("zoneParameters") or {}).items():
-        sets += ["--set", f"{path}={text.replace('{zone}', ZONE).replace('{gatewayAddress}', GATEWAY)}"]
     vals = []
     for f in app.get("valueFiles") or ["values.yaml"]:
         vals += ["-f", str(top / "apps" / name / f)]
