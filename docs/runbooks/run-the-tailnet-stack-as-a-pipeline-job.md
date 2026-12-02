@@ -48,10 +48,10 @@ The run prints only the commit, the plan's hash, the counts of changes (`N to ad
 A session on the box can also apply a saved plan with no workflow and no card, through the box's own ledger (the same shape as the policy job, [run-the-tailnet-policy-as-a-pipeline-job.md](run-the-tailnet-policy-as-a-pipeline-job.md)). The wrapper still runs as the `keys` user with the controller's OAuth client.
 
 1. `sudo -n -u keys /usr/local/libexec/agent-box/tailnet-stack.sh plan`, run from `/tmp` (the keys user cannot read a session's home).
-2. The reviewer records its pass: `tailnet-stack.sh pass <commit> <hash> <pass message ID> <ISO time> reviewer`. The orchestrator records the go: `tailnet-stack.sh go <commit> <go message ID> <ISO time> orchestrator`, with the owner's standing go (D-0061 rule 3).
+2. The reviewer records its pass: `tailnet-stack.sh pass <commit> <hash> <pass ID> <ISO time> reviewer`. The orchestrator records the go: `tailnet-stack.sh go <commit> <go ID> <ISO time> orchestrator`, with the owner's standing go (D-0061 rule 3). Each ID is `pr-<PR number>-<commit SHA>` (7 to 40 lowercase hex digits, for example `pr-1078-0bde6ef7`) for a GitHub PR review of that commit, or a legacy `cmsg_` message ID; any other form exits 2 and writes nothing.
 3. `tailnet-stack.sh apply-recorded <hash>`. It applies the saved plan only if its hash is the one named, main has not moved since, and the ledger holds the pass and an unused go; otherwise it names what is missing and applies nothing.
 
-expect: `applied plan <hash> (...), reviewer pass <ID>, go <ID>`, then `plan` again shows `0 to add, 0 to change, 0 to destroy`. A ledger line proves a recorder's word and its message ID, not the owner's; a reviewing agent checks the IDs. The card-ID `apply` stays the workflow's.
+expect: `applied plan <hash> (...), reviewer pass <ID>, go <ID>`, then `plan` again shows `0 to add, 0 to change, 0 to destroy`. A ledger line proves a recorder's word and its message ID, not the owner's; a reviewing agent checks the IDs. The card-ID `apply` stays the workflow's, and its card ID stays a `cmsg_` message ID.
 
 ## What it refuses
 

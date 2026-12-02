@@ -4,8 +4,8 @@
 # /etc/agent-keys-guard/. It runs as user `guardops` through sudo, so no session and no keys-user wrapper can read that
 # key. Installed by the agent_box role; root owns it. The same shape as proxmox-host.sh (D-0041 rules 4 and 6):
 #   sudo -n -u guardops /usr/local/libexec/agent-box/opnsense-prod.sh check
-#   sudo -n -u guardops .../opnsense-prod.sh pass <commit, 40 hex> <check hash> <pass message ID> <ISO time> reviewer
-#   sudo -n -u guardops .../opnsense-prod.sh go <commit, 40 hex> <go message ID> <ISO time> orchestrator
+#   sudo -n -u guardops .../opnsense-prod.sh pass <commit, 40 hex> <check hash> <pass ID> <ISO time> reviewer
+#   sudo -n -u guardops .../opnsense-prod.sh go <commit, 40 hex> <go ID> <ISO time> orchestrator
 #   sudo -n -u guardops .../opnsense-prod.sh apply-recorded <check hash, 12 hex>
 #   sudo -n -u guardops .../opnsense-prod.sh ledger|log
 # check: `--check --diff` on the code at origin/main; saves a result file (the commit, the SHA-256 of every diff's before
@@ -17,6 +17,8 @@
 #   it runs the playbook and fails the run if a task changed that the check showed neither changed nor skipped.
 # The ledger is this user's own folder. Any session can name itself the reviewer or the orchestrator, so a ledger line proves
 #   a recorder's word and the message ID it gave, not the owner's; a reviewing agent checks the IDs (D-0063, Confirmation).
+#   A pass or go ID is pr-<PR number>-<commit SHA, 7 to 40 lowercase hex> for a GitHub PR review of that commit, or a
+#   legacy cmsg_ message ID; any other form exits 2 and writes nothing.
 # What is printed: the commit, the hash, counts of tasks, the pass ID, pass or fail. Never a task's diff, a name or an
 #   address. The full output stays in {work}/logs/. The API key and secret go to the playbook in a vars file of this
 #   user's own, mode 0600, deleted when the run ends; never on a command line.
@@ -45,7 +47,7 @@ summary=$logs/summary.jsonl
 result=$work/state/check.json
 ledger=$work/ledger
 usage() {
-  echo "usage: opnsense-prod check|apply-recorded <check hash, 12 hex>|pass <commit> <check hash> <cmsg_...> <ISO time> reviewer|go <commit> <cmsg_...> <ISO time> orchestrator|ledger|log" >&2
+  echo "usage: opnsense-prod check|apply-recorded <check hash, 12 hex>|pass <commit> <check hash> <pr-<PR>-<SHA> or cmsg_...> <ISO time> reviewer|go <commit> <pr-<PR>-<SHA> or cmsg_...> <ISO time> orchestrator|ledger|log" >&2
   exit 2
 }
 
@@ -56,7 +58,7 @@ if [[ ${1:-} == log ]]; then
   exit 0
 fi
 action=${1:-}
-ref_ok() { [[ $1 =~ ^cmsg_[A-Za-z0-9]{10,80}$ ]]; }
+ref_ok() { [[ $1 =~ ^pr-[1-9][0-9]*-[0-9a-f]{7,40}$ || $1 =~ ^cmsg_[A-Za-z0-9]{10,80}$ ]]; }
 case $action in
   check) [[ $# -eq 1 ]] || usage ;;
   apply-recorded)

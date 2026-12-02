@@ -207,7 +207,7 @@ Built by D-0063, a proposed record retired on 2026-11-30 (its line is in [the de
 
 1. Merge the change to `main` (reviewed, green).
 2. `sudo -n -u guardops /usr/local/libexec/agent-box/opnsense-prod.sh check`. It prints `check <hash>: N changed, N skipped, N tasks` and the commit, then one line `changed: <task name> (<host label>)` for each changed task (names from the reviewed playbook, never a diff or a value), so each change can be tied to its PR before the pass.
-3. The reviewer records its pass: `opnsense-prod.sh pass <commit> <hash> <pass message ID> <ISO time> reviewer`. The orchestrator records the go: `opnsense-prod.sh go <commit> <go message ID> <ISO time> orchestrator`, where the message ID is the owner's standing go (D-0061 rule 3).
+3. The reviewer records its pass: `opnsense-prod.sh pass <commit> <hash> <pass ID> <ISO time> reviewer`. The orchestrator records the go: `opnsense-prod.sh go <commit> <go ID> <ISO time> orchestrator`, where the go ID names the owner's standing go (D-0061 rule 3). Each ID is `pr-<PR number>-<commit SHA>` (7 to 40 lowercase hex digits, for example `pr-1078-0bde6ef7`) for a GitHub PR review of that commit, or a legacy `cmsg_` message ID; any other form exits 2 and writes nothing.
 4. `opnsense-prod.sh apply-recorded <hash>`. It re-checks main's head and refuses, naming what is missing, unless the hash matches and the ledger holds the pass and an unused go. Then it arms the way back, runs the playbook, and confirms or rolls back (below).
 
 Every run of the box's job skips the tag `dns_proof`: that proof runs `dig` on the controller against the mgmt gateway, and the box has neither `dig` nor that path. Prove DNS from the controller or from a tailnet device instead ([Set up lab DNS](set-up-lab-dns.md)).

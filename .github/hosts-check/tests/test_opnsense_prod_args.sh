@@ -15,6 +15,9 @@
 #   7. The way back (D-0063 rule 4): the apply arms the host's guard before the playbook runs and confirms it after a check
 #      that works; a failed apply is rolled back at once; a guard that can't be armed stops the run before the playbook; a confirm
 #      the host refuses (its timer fired during a slow run) makes the apply a failure.
+#  12. pass and go take a GitHub PR+SHA clearance ID, pr-<PR number>-<7 to 40 lowercase hex>, as well as a legacy cmsg_ one:
+#      apply-recorded matches them, applies once and spends the go, and ledger lists them; a malformed one (PR 0, a non-hex
+#      or uppercase SHA, too short or long, a leading zero, a space, none) exits 2 and writes nothing.
 # Usage: .github/hosts-check/tests/test_opnsense_prod_args.sh   (needs git and python3)
 set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
@@ -238,5 +241,31 @@ job apply-recorded "$h11" > "$t/11c.out" 2>&1; rc=$?
 
 grep -q 'applied_group=devaddr' "$root/hosts/ansible/roles/agent_box/files/opnsense-prod.sh" && grep -q 'mode: "2750"' "$root/hosts/ansible/roles/agent_box/tasks/guard_job.yml" \
   && ok "11d the marker's real group is devaddr and the role makes its folder setgid (2750)" || bad "11d the marker's group or its folder's mode is not as expected"
+
+# 12 (on a new commit on main, so the earlier cmsg_ passes and goes of this test are not this commit's)
+git -C "$t/src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two && git -C "$t/src" push -q "$t/main.git" main
+job check > "$t/12.out" 2>&1
+c12=$(git -C "$t/main.git" rev-parse main); h12=$(sed -n 's/^opnsense-prod: check \([0-9a-f]\{12\}\):.*/\1/p' "$t/12.out")
+before=$(cat "$t/work/ledger"/* | sha256sum); n0=$(grep -vc -- '--check' "$t/calls")
+r12=""
+for id in pr-0-abc1234 pr-1078-short pr-1078-UPPER123 foo pr-1078-0bde6e pr-1078-0bde6ef7f2a7eae6fd470baf2f68bf30d9ccf7090 \
+          pr-01078-0bde6ef7 pr--0bde6ef7 "pr-1078-0bde6ef7 " " pr-1078-0bde6ef7" "pr-1078 0bde6ef7" cmsg_short ""; do
+  job pass "$c12" "$h12" "$id" "$tm" reviewer > /dev/null 2>&1; a=$?
+  job go "$c12" "$id" "$tm" orchestrator > /dev/null 2>&1; b=$?
+  [ $a = 2 ] && [ $b = 2 ] || r12+="[$id]:$a/$b "
+done
+[ -z "$r12" ] && [ "$(cat "$t/work/ledger"/* | sha256sum)" = "$before" ] && [ "$(grep -vc -- '--check' "$t/calls")" = "$n0" ] \
+  && ok "12 malformed pass and go IDs exit 2 and write nothing" || bad "12 malformed: $r12"
+job pass "$c12" "$h12" pr-1078-0bde6ef7 "$tm" reviewer > /dev/null; a=$?
+job go "$c12" pr-1078-0bde6ef7f2a7eae6fd470baf2f68bf30d9ccf709 "$tm" orchestrator > /dev/null; b=$?
+job apply-recorded "$h12" > "$t/12a.out" 2>&1; rc=$?
+[ $a = 0 ] && [ $b = 0 ] && [ $rc = 0 ] && grep -q "applied check $h12 .*, pass pr-1078-0bde6ef7$" "$t/12a.out" && [ "$(grep -vc -- '--check' "$t/calls")" = $((n0 + 1)) ] \
+  && tail -n 1 "$t/work/logs/summary.jsonl" | grep -q '"pass": "pr-1078-0bde6ef7"' \
+  && ok "12 pr-<PR>-<SHA> pass and go IDs: apply-recorded matches them and applies once" || bad "12 $a $b rc=$rc $(cat "$t/12a.out")"
+job ledger > "$t/12l.out" 2>&1
+grep -q '"relay_ref": "pr-1078-0bde6ef7"' "$t/12l.out" && grep -q "(used: .* $h12 pr-1078-0bde6ef7f2a7eae6fd470baf2f68bf30d9ccf709)" "$t/12l.out" \
+  && ok "12 ledger lists the pr- pass and the spent pr- go" || bad "12 ledger $(cat "$t/12l.out")"
+job apply-recorded "$h12" > "$t/12b.out" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "was used already" "$t/12b.out" && ok "12 the pr- go is spent: a second apply is refused" || bad "12b rc=$rc $(cat "$t/12b.out")"
 
 exit $fail
