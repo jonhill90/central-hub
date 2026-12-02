@@ -234,9 +234,11 @@ check_manifests() {
   for chart in hosts/kubernetes/*/*/apps/*/Chart.yaml; do
     [ -f "$chart" ] || continue
     chart=$(dirname "$chart")
-    # hub-mcp's live values have auth.confirmed true, which needs the issuer the root passes it (zoneParameters): pass it the same way.
+    # hub-mcp's live values have auth.confirmed true, which needs the issuer the root passes it (zoneParameters): pass it and the
+    # public origin the same way.
     chartextra=()
-    [ "$(basename "$chart")" != hub-mcp ] || chartextra=(--set auth.issuer=https://sso.example.com/realms/lab)
+    [ "$(basename "$chart")" != hub-mcp ] || chartextra=(--set auth.issuer=https://sso.example.com/realms/lab
+      --set auth.publicURL=https://mcp.example.com)
     helm lint --quiet "$chart" --set zone=example.com --set address=192.0.2.10 "${chartextra[@]}"
     helm template "$(basename "$chart")" "$chart" --namespace "$(basename "$chart")" --set zone=example.com --set address=192.0.2.10 \
       "${chartextra[@]}" > "$work/rendered/app-$(basename "$(dirname "$(dirname "$chart")")")-$(basename "$chart").yaml"
@@ -368,8 +370,9 @@ PY
     ! grep -qE '^  name: hub-mcp$' "$work/rendered/root-c1-hub-mcp.yaml" ||
     ! grep -qE '^      namespace: hub-mcp$' "$work/rendered/root-c1-hub-mcp.yaml" ||
     ! grep -A1 'name: "auth.issuer"' "$work/rendered/root-c1-hub-mcp.yaml" | grep -q 'value: "https://sso.example.com/realms/lab"' ||
+    ! grep -A1 'name: "auth.publicURL"' "$work/rendered/root-c1-hub-mcp.yaml" | grep -q 'value: "https://mcp.example.com"' ||
     ! grep -A1 'name: "routes.mcp.enabled"' "$work/rendered/root-c1-hub-mcp.yaml" | grep -q 'value: "true"'; then
-    echo "hub-mcp: the root should make its Application, project namespace, issuer and route switch only with hubMcpEnabled true" >&2; return 1
+    echo "hub-mcp: the root should make its Application, project namespace, issuer, public origin and route switch only with hubMcpEnabled true" >&2; return 1
   fi
   if grep -qE '^  name: mcp$|namespace: hub-mcp$' "$work/rendered/app-c1-gateway.yaml" ||
     ! helm template gateway hosts/kubernetes/home/c1/apps/gateway --namespace gateway --set zone=example.com --set address=192.0.2.10 \
@@ -379,8 +382,9 @@ PY
   helm template hub-mcp "$hm" --namespace hub-mcp --set auth.confirmed=false > "$work/rendered/app-c1-hub-mcp-off.yaml"
   if grep -qE '^kind: (Deployment|ExternalSecret|Service|ClusterRole|ClusterRoleBinding|NetworkPolicy)$' "$work/rendered/app-c1-hub-mcp-off.yaml" ||
     ! grep -q '^kind: Deployment$' "$work/rendered/app-c1-hub-mcp.yaml" ||
-    ! grep -q "name: COMMIT, value: \"$(sed -n 's/^  commit: "\([0-9a-f]\{40\}\)"$/\1/p' "$hm/values.yaml")\"" "$work/rendered/app-c1-hub-mcp.yaml"; then
-    echo "hub-mcp: with auth.confirmed false, only the namespace and ServiceAccount should render; the live values should render the server at source.commit" >&2; return 1
+    ! grep -q "name: COMMIT, value: \"$(sed -n 's/^  commit: "\([0-9a-f]\{40\}\)"$/\1/p' "$hm/values.yaml")\"" "$work/rendered/app-c1-hub-mcp.yaml" ||
+    ! grep -q 'name: HUB_MCP_PUBLIC_URL, value: "https://mcp.example.com"' "$work/rendered/app-c1-hub-mcp.yaml"; then
+    echo "hub-mcp: with auth.confirmed false, only the namespace and ServiceAccount should render; the live values should render the server at source.commit with its public origin" >&2; return 1
   fi
   local hmon=(--set auth.confirmed=true --set auth.issuer=https://sso.example.com/realms/lab --set "source.commit=$hmsha"
     --set feed.notebookRepo=https://example.invalid/notebook.git)
@@ -392,14 +396,14 @@ PY
   if [ "$(grep -c 'remoteRef: {key: c1/hub-feed, property: ' "$hon")" != 1 ] ||
     ! grep -q '^kind: Deployment$' "$hon" || ! grep -q '^kind: Service$' "$hon" || ! grep -q '^kind: ClusterRoleBinding$' "$hon" ||
     ! grep -q 'name: HUB_MCP_OIDC_ISSUER, value: "https://sso.example.com/realms/lab"' "$hon" ||
-    ! grep -q 'name: HUB_MCP_OIDC_AUDIENCE, value: "hub-mcp"' "$hon" ||
+    ! grep -q 'name: HUB_MCP_OIDC_AUDIENCE, value: "hub-mcp"' "$hon" || grep -q HUB_MCP_PUBLIC_URL "$hon" ||
     ! grep -q 'fsGroup: 1000$' "$hon" || ! grep -q 'example.invalid/notebook.git' "$hon" ||
     ! grep -q 'name: REPO_URL, value: "https://github.com/jonhill90/central-hub-app.git"' "$hon" ||
     ! grep -q 'name: SRC_PATH, value: "services/mcp"' "$hon" ||
     ! grep -q -- '- fromEntities: \[ingress\]' "$hon" || ! grep -q -- '- toEntities: \[kube-apiserver\]' "$hon" ||
     ! grep -q 'except: \[10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10\]' "$hon" ||
     [ "$(grep -o 'library/python:[^ ]*' "$hm/values.yaml")" != "$(grep -o 'library/python:[^ ]*' hosts/kubernetes/home/c1/apps/hill90-app/values.yaml)" ]; then
-    echo "hub-mcp: with auth.confirmed true, expected the c1/hub-feed token, the Deployment, Service and binding, the issuer and audience, fsGroup, the notebook URL, services/mcp of central-hub-app as the source, ingress from the Gateway only, the API server, no lab ranges, and hill90-app's Python image" >&2; return 1
+    echo "hub-mcp: with auth.confirmed true, expected the c1/hub-feed token, the Deployment, Service and binding, the issuer and audience, no public origin unless set, fsGroup, the notebook URL, services/mcp of central-hub-app as the source, ingress from the Gateway only, the API server, no lab ranges, and hill90-app's Python image" >&2; return 1
   fi
   if grep -qE '^kind: (ClusterRole|ClusterRoleBinding|ExternalSecret)$|toEntities|notebook-sync' "$work/rendered/app-c1-hub-mcp-on-disabled.yaml" ||
     ! grep -q 'automountServiceAccountToken: false' "$work/rendered/app-c1-hub-mcp-on-disabled.yaml"; then
@@ -438,7 +442,10 @@ EOF
   local hmbad
   for hmbad in "--set-string auth.confirmed=true" "--set auth.confirmed=true --set source.commit=$hmsha" \
     "--set auth.confirmed=true --set auth.issuer=https://sso.example.com/realms/lab --set source.commit=" "${hmon[*]} --set c1Mode=jumpbox" \
-    "${hmon[*]} --set feed.notebookRepo=" "${hmon[*]} --set feed.notebookRepo=http://example.invalid/notebook.git"; do
+    "${hmon[*]} --set feed.notebookRepo=" "${hmon[*]} --set feed.notebookRepo=http://example.invalid/notebook.git" \
+    "${hmon[*]} --set auth.publicURL=https://mcp.example.com/" "${hmon[*]} --set auth.publicURL=https://mcp.example.com/mcp" \
+    "${hmon[*]} --set auth.publicURL=http://mcp.example.com" "${hmon[*]} --set auth.publicURL=mcp.example.com" \
+    "${hmon[*]} --set auth.publicURL=https://user@mcp.example.com" "${hmon[*]} --set auth.publicURL=https://mcp.example.com?a=b"; do
     # shellcheck disable=SC2086 # $hmbad is a list of words on purpose
     if helm template hub-mcp "$hm" --namespace hub-mcp $hmbad > /dev/null 2>&1; then
       echo "hub-mcp: should not render with $hmbad" >&2; return 1

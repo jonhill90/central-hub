@@ -287,6 +287,8 @@ apps:
     enabledBy: hubMcpEnabled
     zoneParameters:
       auth.issuer: "https://sso.{zone}/realms/lab"
+      # The public origin of its OAuth metadata (spec 0018 of the app repository): the gateway's route mcp.
+      auth.publicURL: "https://mcp.{zone}"
     # No feed on a cluster the box's timer does not write for (dev, hubFeed false), as central-hub-app.
     switchOffParameters:
       feed.enabled: hubFeed
