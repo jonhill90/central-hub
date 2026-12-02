@@ -72,6 +72,12 @@ argument_specs:
         description: >-
           Home Assistant's client id and the first label of its hostnames (homeassistant.<zone>,
           homeassistant.apps.c1.prod.<zone>). A public client with PKCE, so it has no secret.
+      k8s_identity_hub_mcp_name:
+        type: str
+        default: hub-mcp
+        description: >-
+          The hub MCP server's client id, the audience its tokens carry (apps/hub-mcp auth.audience). A public
+          client with PKCE and loopback redirects, so it has no secret.
       k8s_identity_argocd_name: {type: str, default: argocd, description: "First label of Argo CD's hostname (k8s_gitops_ui_name)."}
       k8s_identity_argocd_namespace: {type: str, default: argocd, description: "Argo CD's namespace; gets Secret argocd-sso."}
       k8s_identity_jellyfin_name: {type: str, default: jellyfin, description: "First label of Jellyfin's hostname (k8s_jellyfin_name)."}

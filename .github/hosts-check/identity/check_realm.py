@@ -8,7 +8,11 @@ Keycloak's own admin tool (kcadm.sh) in the container test_realm.sh started.
   a user with an OTP credential (an admin) is refused without a code and signs in with the TOTP code
   from the imported seed;
 - for every user and every client, Keycloak's example ID token carries the realm's issuer, a
-  `groups` claim with the user's groups and a `roles` claim with each group's realm role.
+  `groups` claim with the user's groups and a `roles` claim with each group's realm role;
+- a client with an audience mapper (hub-mcp) puts that audience in the example access token's `aud`, with the
+  user's groups, for every user, as the resource server that checks it needs;
+- a public client that allows loopback IP redirects (hub-mcp) takes a code-flow request with PKCE that names any
+  port on 127.0.0.1, and refuses one to localhost or to another host.
 
 Usage: check_realm.py <lab.json>   (environment: name = the container's name)
 """
@@ -55,10 +59,29 @@ def totp(seed, period=30, digits=6):
     return str((struct.unpack(">I", mac[off:off + 4])[0] & 0x7FFFFFFF) % 10 ** digits).zfill(digits)
 
 
+def container_ip():
+    return subprocess.run(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+                           CONTAINER], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def authorize_status(client_id, redirect_uri):
+    """The HTTP status of realm lab's authorization endpoint for a code-flow request with PKCE S256: 200 (the
+    sign-in page) when Keycloak takes the redirect, 400 when it refuses it."""
+    query = urllib.parse.urlencode({
+        "client_id": client_id, "redirect_uri": redirect_uri, "response_type": "code", "scope": "openid",
+        "state": "check-realm", "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "code_challenge_method": "S256"})
+    try:
+        with urllib.request.urlopen(f"http://{container_ip()}:8080/realms/lab/protocol/openid-connect/auth?{query}",
+                                    timeout=10) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
 def sign_in(name, password, code=None):
     """The password grant on realm lab's token endpoint, as admin-cli; True when a token comes back."""
-    ip = subprocess.run(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
-                         CONTAINER], capture_output=True, text=True, check=True).stdout.strip()
+    ip = container_ip()
     form = {"grant_type": "password", "client_id": "admin-cli", "username": name, "password": password}
     if code:
         form["totp"] = code
@@ -147,9 +170,20 @@ def main(src):
               f"client {want['clientId']} redirects only to {want['redirectUris']}")
         check(have.get("publicClient") == want["publicClient"],
               f"client {want['clientId']} publicClient={want['publicClient']}")
+        if want["publicClient"] and "http://127.0.0.1/*" in want["redirectUris"]:
+            check(authorize_status(want["clientId"], "http://127.0.0.1:53682/callback") == 200,
+                  f"client {want['clientId']} takes a loopback redirect on any port of 127.0.0.1")
+            for other in ("http://localhost:53682/callback", "http://127.0.0.1.example.com/callback", "https://example.com/"):
+                check(authorize_status(want["clientId"], other) == 400, f"client {want['clientId']} refuses redirect {other}")
         if "pkce.code.challenge.method" in want.get("attributes", {}):
             check(have.get("attributes", {}).get("pkce.code.challenge.method") == want["attributes"]["pkce.code.challenge.method"],
                   f"client {want['clientId']} requires PKCE {want['attributes']['pkce.code.challenge.method']}")
+
+    # Clients whose access tokens must carry an audience (an oidc-audience-mapper): client id -> audience.
+    audiences = {c["clientId"]: m["config"]["included.client.audience"] for c in realm["clients"]
+                 for m in c.get("protocolMappers", []) if m.get("protocolMapper") == "oidc-audience-mapper"
+                 and c["clientId"] in clients}
+    check("hub-mcp" in audiences, "client hub-mcp has an audience mapper")
 
     for user in realm["users"]:
         name = user["username"]
@@ -174,6 +208,13 @@ def main(src):
             check(sorted(token.get("groups", [])) == groups, f"{client_id} token for {name}: groups {token.get('groups')}")
             check(sorted(r for r in token.get("roles", []) if r in ("admin", "viewer")) == roles,
                   f"{client_id} token for {name}: roles {token.get('roles')}")
+        for client_id, audience in audiences.items():
+            token = get(f"clients/{clients[client_id]}/evaluate-scopes/generate-example-access-token",
+                        f"userId={found[0]['id']}", "scope=openid")
+            aud = token.get("aud")
+            aud = [aud] if isinstance(aud, str) else list(aud or [])
+            check(audience in aud, f"{client_id} access token for {name}: aud {aud} holds {audience}")
+            check(sorted(token.get("groups", [])) == groups, f"{client_id} access token for {name}: groups {token.get('groups')}")
 
     if failures:
         print(f"{len(failures)} check(s) failed", file=sys.stderr)

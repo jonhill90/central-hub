@@ -144,6 +144,10 @@ k8s_identity_jellyfin_root_ca_file: ""
 # client with PKCE, so no secret and no Secret copy. The first label of its hostnames, which is also the gateway route name.
 k8s_identity_homeassistant_name: homeassistant
 
+# The hub MCP server's client (hosts/kubernetes/home/c1/apps/hub-mcp): the audience its tokens must carry (the chart's
+# auth.audience). A public client with PKCE and loopback redirects for agents' MCP clients, so no secret and no Secret copy.
+k8s_identity_hub_mcp_name: hub-mcp
+
 # Proxmox VE's web UI (role proxmox_sso): its DNS names, the same as proxmox_cert_names. Private, from the
 # inventory. The client allows https://<name> for each, because the UI sends its own origin as the redirect
 # (pve-manager www/manager6/window/LoginWindow.js). Empty: realm lab has no proxmox client. Its secret,

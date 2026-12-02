@@ -1,0 +1,31 @@
+---
+# Grow each node's root file system into free space on its disk, in place, after the node's disk was made bigger: no reboot,
+# no restart, no install, no delete. It is what `c1-ansible check|apply grow-root` runs on prod. files/grow-root.sh does the work
+# with the tools the node already has (growpart, and lvm2 when the root is on LVM, then xfs_growfs or resize2fs); it handles a
+# root on a plain partition and on a logical volume, and grows only what has space to take, so a second run changes nothing.
+# Under --check only its read-only plan runs (growpart --dry-run): it prints the sizes and what apply would grow.
+#   ansible-playbook -i inventories/home/ playbooks/k8s-grow-root.yml --check --diff
+- name: Grow the root file system into free disk space
+  hosts: k8s_nodes
+  become: true
+  gather_facts: false
+  tasks:
+    - name: What could grow (reads only)
+      ansible.builtin.command:
+        argv: [bash, -c, "{{ lookup('ansible.builtin.file', 'files/grow-root.sh') }}", grow-root, plan]
+      register: k8s_grow_root_plan
+      changed_when: false
+      check_mode: false
+
+    - name: Grow it
+      ansible.builtin.command:
+        argv: [bash, -c, "{{ lookup('ansible.builtin.file', 'files/grow-root.sh') }}", grow-root, apply]
+      register: k8s_grow_root_apply
+      changed_when: "'grow-root: changed' in k8s_grow_root_apply.stdout"
+      when:
+        - not ansible_check_mode
+        - "'grow-root: apply would grow it' in k8s_grow_root_plan.stdout"
+
+    - name: Sizes before and after
+      ansible.builtin.debug:
+        msg: "{{ k8s_grow_root_plan.stdout_lines + (k8s_grow_root_apply.stdout_lines | default([])) }}"

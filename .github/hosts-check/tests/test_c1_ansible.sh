@@ -23,6 +23,8 @@
 #      read-only transaction.
 #  19. identity-admin-recover runs its playbook with no tags, no extra variables and no values file, for check and for apply (with a
 #      clearance id); apply without one is refused.
+#  20. grow-root runs its playbook with no tags, no extra variables and no values file; its output shows nodes as cp-N and wk-N and
+#      masks every address, in the screen and in the log; apply needs a clearance id.
 #   5. log prints the run's own lines.
 #   9. users runs the identity playbook with tags secrets,users, the values file, no realm replace and one fixed user; apply is its
 #      own verb; it never runs the keycloak tag.
@@ -52,7 +54,7 @@ cat > "$t/bin/git" <<'S'
 #!/bin/bash
 case "$*" in
   *"remote get-url"*) echo https://example.invalid/central-hub.git ;;
-  clone*) mkdir -p "${@: -1}/.git" "${@: -1}/hosts/ansible/playbooks"; for pb in identity-admin-check identity-admin-recover identity gateway gitops observability certs backup-status backup-restore-test backup restore-inspect node-ports ntfy-restart; do : > "${@: -1}/hosts/ansible/playbooks/k8s-$pb.yml"; done ;;
+  clone*) mkdir -p "${@: -1}/.git" "${@: -1}/hosts/ansible/playbooks"; for pb in identity-admin-check identity-admin-recover identity gateway gitops observability certs backup-status backup-restore-test backup restore-inspect node-ports ntfy-restart grow-root; do : > "${@: -1}/hosts/ansible/playbooks/k8s-$pb.yml"; done ;;
   *rev-parse*) echo abc1234 ;;
 esac
 exit 0
@@ -95,11 +97,11 @@ if [[ $r1 == "2:none 2:none 2:none 2:none 2:none 2:none 2:none 2:none " ]]; then
 
 run list; l=$out
 run check identity
-if [[ $l == $'backup-check\nbackup-restore-test\nbackup-status\ncerts\nclients\ngateway\ngitops\nidentity\nidentity-admin-check\nidentity-admin-recover\nidentity-values\nnode-ports\nntfy-restart\nobservability\nrestore-inspect\nusers' && $rc -ne 0 && $out == *"identity.env is missing"* && -z $calls ]]; then ok "2. list; a missing values file stops the run"; else bad "2. $l $rc $out"; fi
+if [[ $l == $'backup-check\nbackup-restore-test\nbackup-status\ncerts\nclients\ngateway\ngitops\ngrow-root\nidentity\nidentity-admin-check\nidentity-admin-recover\nidentity-values\nnode-ports\nntfy-restart\nobservability\nrestore-inspect\nusers' && $rc -ne 0 && $out == *"identity.env is missing"* && -z $calls ]]; then ok "2. list; a missing values file stops the run"; else bad "2. $l $rc $out"; fi
 
 echo "X=1" > "$t/keys/prod/identity.env"
 ens='{"k8s_identity_ensure_clients":["proxmox"]}'
-ens_c='{"k8s_identity_ensure_clients":["proxmox","openbao","opnsense","central-hub-app","homeassistant","mealie","headlamp","hill90-app"]}'   # the clients name also makes the store's, the firewall's, the Central Hub app's, Home Assistant's and Mealie's sign-in clients
+ens_c='{"k8s_identity_ensure_clients":["proxmox","openbao","opnsense","central-hub-app","homeassistant","mealie","headlamp","hill90-app","hub-mcp"]}'   # the clients name also makes the store's, the firewall's, the Central Hub app's, Home Assistant's, Mealie's, Headlamp's, hill90-app's and hub-mcp's sign-in clients
 run check identity
 seen=$(cat "$t/seen-inventory.yml" 2>/dev/null)
 if [[ $rc -eq 0 && $calls == *"playbooks/k8s-identity.yml -e k8s_identity_values_file=$t/keys/prod/identity.env -e k8s_identity_realm_replace=false k8s_identity_secrets_store=openbao --tags all,clients -e $ens --check --diff" &&
@@ -326,6 +328,23 @@ if ! grep -qiE 'helm|kubectl|ansible.builtin.(command|shell|raw|script)|delete|s
    [[ $(grep -c "^    - name:\|^  - name:" "$pb") -eq 1 ]]; then
   ok "17b. the node-ports playbook and its task file hold no Helm, kubectl, command, shell or delete task: one include of the firewalld task file"
 else bad "17b. the node-ports play holds more than the firewalld task"; fi
+# 20: grow-root (the node-ports inventory and output masking)
+inventory "${np_inv[@]}"
+cat > "$venv/ansible-playbook" <<S
+#!/bin/bash
+echo "playbook \$*" >> $t/calls
+echo "ok: [cp-zz.lab.example] => {\"msg\": [\"grow-root: BEFORE / (xfs on /dev/sda4) file system 20GiB, device 20GiB, disk /dev/sda 40GiB\"]}"
+echo "changed: [wk-aa.lab.example] (192.0.2.11, 198.51.100.7)"
+S
+run check grow-root; gr1rc=$rc gr1=$calls gr1o=$out; gr1log=$(cat "$(find "$t/work/c1-ansible/logs" -name 'run-*.log' | sort | tail -n 1)")
+run apply grow-root "$clr"; gr2rc=$rc gr2=$calls
+run apply grow-root; gr3rc=$rc gr3=$calls
+if [[ $gr1rc -eq 0 && $gr1 == *"playbooks/k8s-grow-root.yml --check --diff" && $gr1 != *" -e "* && $gr1 != *--tags* &&
+      $gr1o == *"ok: [cp-1] => "*"BEFORE / (xfs on /dev/sda4)"* && $gr1o == *"changed: [wk-1] (wk-1, <ip>)"* &&
+      $gr1o != *"192.0.2."* && $gr1o != *"198.51"* && $gr1o != *"lab.example"* && $gr1log != *"192.0.2."* && $gr1log != *"lab.example"* &&
+      $gr2rc -eq 0 && $gr2 == *"playbooks/k8s-grow-root.yml" && $gr2 != *--check* && $gr2 != *" -e "* && $gr3rc -eq 2 && -z $gr3 ]]; then
+  ok "20. grow-root: its own playbook, no tags or variables; cp-N and wk-N for the nodes, addresses masked, in the screen and the log; apply needs a clearance id"
+else bad "20. $gr1rc [$gr1] [$gr1o] [$gr1log] $gr2rc [$gr2] $gr3rc"; fi
 run check ntfy-restart; n1=$calls; n1rc=$rc
 if [[ $n1rc -eq 0 && $n1 == *"playbooks/k8s-ntfy-restart.yml --check --diff" && $n1 != *" -e "* && $n1 != *--tags* ]]; then
   ok "18. ntfy-restart: its own playbook, no tags, no extra variables"
