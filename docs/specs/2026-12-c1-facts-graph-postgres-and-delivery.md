@@ -195,3 +195,4 @@ These name the tests the implementing changes will add. None exists yet.
 - 2026-12-01: both variables set is an error, not a precedence rule, so a deploy never reads a store its operator did not mean.
 - 2026-12-01: read-only is enforced by the grant first, and by the role's settings and the reader's `BEGIN READ ONLY` as well, because a session can turn the setting off and a grant it cannot.
 - 2026-12-01: Stage 1 (the file through the notebook) is optional and needs no secret; Stage 2 waits for Phase 4B's disk and the owner's go for the OpenBao key.
+- 2026-12-02: the load `Job` is on (`load.enabled: true`), loading `04-resources/04a-assets/04ad-data/facts-graph.sql` from the notebook, because the notebook now holds the loader's plain-SQL export.

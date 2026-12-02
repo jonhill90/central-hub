@@ -2,9 +2,10 @@
 # The fact graph's delivery on c1 (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B): app facts-db and the two client
 # charts, hub-mcp and central-hub-app, rendered with every new flag off and on.
 # Off (each flag set false): no facts-db Application or project namespace, nothing but the namespace and ServiceAccount in
-# facts-db (and with confirmed, no load Job, its token or its egress),
+# facts-db (and with confirmed but load.enabled false, no load Job, its token or its egress),
 # and in either client no HUB_MCP_GRAPH_DSN, HUB_FACTS_DSN, HUB_MCP_GRAPH_DB, HUB_FACTS_DB or PGPASSFILE, no egress to 5432
-# and no facts-db Certificate or ExternalSecret. On (the live values): the exact objects, and invalid combinations refused.
+# and no facts-db Certificate or ExternalSecret. On (the live values, load Job included): the exact objects, and invalid
+# combinations refused.
 # Usage: test_facts_db_charts.sh [dir]   writes the "on" renders into dir (run.sh passes its rendered folder, so kubeconform
 # checks them too); a temp folder otherwise.
 set -euo pipefail
@@ -22,10 +23,12 @@ factsoff=(--set factsDb.enabled=false --set factsDb.confirmed=false)
 
 helm template root "$c1/root" "${root[@]}" --set factsDbEnabled=false > "$tmp/root-off.yaml"
 helm template root "$c1/root" "${root[@]}" > "$out/root-c1-facts-db.yaml"
-helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=false > "$tmp/db-off.yaml"
-helm template facts-db "$c1/apps/facts-db" --namespace facts-db > "$out/app-c1-facts-db-on.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=false --set load.enabled=false > "$tmp/db-off.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set load.enabled=false > "$out/app-c1-facts-db-on.yaml"
 load=(--set load.enabled=true --set load.notebookRepo=https://example.invalid/notebook.git --set load.file=graph/facts.sql)
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true "${load[@]}" > "$out/app-c1-facts-db-load.yaml"
+# The live values: the load Job on, at the notebook's export.
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db > "$out/app-c1-facts-db-live.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp --set auth.confirmed=false > "$tmp/hm-default.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${factsoff[@]}" > "$tmp/hm-off.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${facts[@]}" > "$out/app-c1-hub-mcp-facts-db.yaml"
@@ -174,6 +177,18 @@ assert lpol["podSelector"] == {"matchLabels": {"app.kubernetes.io/name": "facts-
 assert [p["port"] for r in lpol["egress"] for p in r["ports"]] == [5432, 443], lpol
 assert "ingress" not in lpol
 
+# The live values: the same objects as the load render, cloning the notebook and loading its export.
+live = docs(out / "app-c1-facts-db-live.yaml")
+assert sorted((d["kind"], d["metadata"]["name"]) for d in live) == sorted((d["kind"], d["metadata"]["name"]) for d in ld)
+lv = yaml.safe_load((c1 / "apps/facts-db/values.yaml").read_text())["load"]
+assert lv["enabled"] is True and lv["notebookRepo"] == "https://github.com/jonhill90/agent-notebook.git", lv
+assert lv["file"] == "04-resources/04a-assets/04ad-data/facts-graph.sql", lv
+ljob = one(live, "Job")["spec"]["template"]["spec"]
+(clone,) = ljob["initContainers"]
+cenv = {e["name"]: e["value"] for e in clone["env"]}
+assert cenv == {"REPO_URL": lv["notebookRepo"], "LOAD_FILE": lv["file"]}, cenv
+assert {e["name"]: e["value"] for e in ljob["containers"][0]["env"]}["LOAD_FILE"] == lv["file"]
+
 # On: the two clients.
 EGRESS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "facts-db"}},
                   "podSelector": {"matchLabels": {"app.kubernetes.io/name": "facts-db"}}}],
@@ -233,7 +248,8 @@ fi
 if helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true --set 'clients=null' > /dev/null 2>&1; then
   echo "facts-db: confirmed true with no clients should not render" >&2; exit 1
 fi
-for b in "--set-string load.enabled=true" "--set confirmed=false ${load[*]}" "--set confirmed=true ${load[*]} --set load.file=" \
+for b in "--set-string load.enabled=true" "--set confirmed=false" "--set confirmed=false ${load[*]}" \
+  "--set confirmed=true ${load[*]} --set load.file=" \
   "--set confirmed=true ${load[*]} --set load.file=../x.sql" "--set confirmed=true ${load[*]} --set load.notebookRepo=" \
   "--set confirmed=true ${load[*]} --set load.notebookRepo=http://example.invalid/notebook.git"; do
   # shellcheck disable=SC2086 # $b is a list of words on purpose
