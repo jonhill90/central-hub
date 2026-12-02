@@ -15,7 +15,9 @@ import re, sys, yaml
 defaults = yaml.safe_load(open(sys.argv[1]))
 opts = yaml.safe_load(open(sys.argv[2]))["argument_specs"]["main"]["options"]
 runbook = open(sys.argv[3]).read()
-tf = re.search(r'variable "app_split_dns_names" \{.*?default\s*=\s*\[(.*?)\]', open(sys.argv[4]).read(), re.S)
+# The variable's own block, then its live default line: a commented-out "# default = [...]" doesn't match.
+block = re.search(r'^variable "app_split_dns_names" \{\n(.*?)^\}', open(sys.argv[4]).read(), re.S | re.M)
+tf = block and re.search(r'^[ \t]*default[ \t]*=[ \t]*\[(.*?)\]', block.group(1), re.S | re.M)
 tailnet = re.findall(r'"([^"]*)"', tf.group(1)) if tf else None
 names, retired = defaults["opnsense_lab_short_app_names"], defaults["opnsense_lab_short_app_names_retired"]
 fail = 0
