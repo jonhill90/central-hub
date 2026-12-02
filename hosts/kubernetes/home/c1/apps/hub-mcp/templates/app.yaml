@@ -3,7 +3,8 @@ The read-only hub MCP server (services/mcp in jonhill90/central-hub-app) as one 
 repository's pinned commit (only the server's folder), a second installs the hashed requirements into an emptyDir, and the server runs from there with a read-only
 root filesystem. Streamable HTTP on `path`, every request but /healthz behind a Keycloak bearer token (the server refuses to
 start without its issuer). Restricted pod security; ingress only from the Gateway; egress to DNS, Keycloak's Service, the
-Kubernetes API (c1Mode incluster) and public HTTPS only. Until auth.confirmed is a real true, only the namespace and the
+Kubernetes API (c1Mode incluster) and public HTTPS only. auth.publicURL, when set, is the public origin of its RFC 9728
+metadata (HUB_MCP_PUBLIC_URL). Until auth.confirmed is a real true, only the namespace and the
 ServiceAccount render. The fact graph (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B) is off by default: a SQLite
 file in the notebook checkout (feed.graphFile), or the read-only facts-db connection (factsDb.enabled), never both.
 */ -}}
@@ -27,6 +28,11 @@ file in the notebook checkout (feed.graphFile), or the read-only facts-db connec
 {{- end }}
 {{- if not (regexMatch "^[0-9a-f]{40}$" (toString $v.source.commit)) }}
 {{- fail "auth.confirmed true needs source.commit, the full sha of a main commit that holds source.path" }}
+{{- end }}
+{{- with $v.auth.publicURL }}
+{{- if not (regexMatch "^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?$" (toString .)) }}
+{{- fail "auth.publicURL must be a bare https origin, https://mcp.<zone>, with no path, query or trailing slash (or \"\")" }}
+{{- end }}
 {{- end }}
 {{- if and $v.feed.enabled (not (hasPrefix "https://" (toString $v.feed.notebookRepo))) }}
 {{- fail "auth.confirmed true with feed.enabled needs feed.notebookRepo, the notebook's https clone URL (set in the PR that turns the server on), or feed.enabled false" }}
@@ -238,6 +244,9 @@ spec:
             - {name: HUB_MCP_OIDC_JWKS_URL, value: {{ $v.auth.jwksUrl | quote }}}
             - {name: HUB_MCP_OIDC_AUDIENCE, value: {{ $v.auth.audience | quote }}}
             - {name: HUB_MCP_ALLOWED_GROUPS, value: {{ $v.auth.allowedGroups | quote }}}
+{{- with $v.auth.publicURL }}
+            - {name: HUB_MCP_PUBLIC_URL, value: {{ . | quote }}}
+{{- end }}
             - {name: HUB_MCP_C1_MODE, value: {{ $v.c1Mode | quote }}}
             - {name: HUB_MCP_GITHUB_MODE, value: http}
             - {name: HUB_MCP_GITHUB_REPOS, value: {{ $v.github.repos | quote }}}

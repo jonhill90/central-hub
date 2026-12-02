@@ -6,7 +6,7 @@ name: hub-mcp
 # repository's main that holds `path`; the chart refuses auth.confirmed without it.
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "1bc83bcf813964660239089d082edbbddd4368d5"
+  commit: "5b5e830c752062487f7211b39299eb61516a09d9"
   path: services/mcp
 
 # Runs the server: the same stock Python image and digest as hill90-app's knowledge manager (no new image on the nodes). An init
@@ -32,12 +32,19 @@ github:
 # allowedGroups. The issuer names the zone, so it is not here: the root Application passes https://sso.<zone>/realms/lab
 # (zoneParameters). The keys are fetched from Keycloak's Service inside the cluster.
 #
+# publicURL is the server's public origin, HUB_MCP_PUBLIC_URL (spec 0018 of the app repository): the RFC 9728 metadata at
+# /.well-known/oauth-protected-resource and the resource_metadata of every 401 and 403 name it. It names the zone too, so the root
+# passes https://mcp.<zone>, the gateway's route mcp. A bare origin, https://host[:port], with no path, query or trailing slash
+# (the server stops at start on anything else, so the chart refuses it first). "": no HUB_MCP_PUBLIC_URL, and the server builds
+# the origin from X-Forwarded-Proto and Host.
+#
 # confirmed true (a real boolean) since the clients apply of 2026-12-02 put client hub-mcp, whose tokens carry aud hub-mcp, in the
 # realm; c1/hub-feed is in the store (central-hub-app reads it). confirmed false: only the namespace and the ServiceAccount render,
 # so nothing waits on a missing client or Secret and Argo CD stays Healthy. CI renders both cases (.github/hosts-check/run.sh,
 # "hub-mcp").
 auth:
   issuer: ""
+  publicURL: ""
   jwksUrl: http://sso-service.identity.svc:8080/realms/lab/protocol/openid-connect/certs
   audience: hub-mcp
   allowedGroups: lab-admins,lab-viewers
