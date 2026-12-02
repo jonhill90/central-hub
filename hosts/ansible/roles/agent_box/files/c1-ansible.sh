@@ -5,8 +5,9 @@
 #   sudo -n -u keys /usr/local/libexec/agent-box/c1-ansible.sh list|check <name>|apply <name> <clearance id>|log
 # list    the names this wrapper runs.
 # check   read-only: the playbook with --check --diff. It changes nothing on c1.
-# apply   the playbook for real. <clearance id> is the cmsg_ id of the reviewer's clearance of the head that is on main
-#         (D-0042 rule 1); it goes into the log, and the wrapper cannot read the chat to check it.
+# apply   the playbook for real. <clearance id> names the reviewer's clearance of the head that is on main (D-0042 rule 1):
+#         pr-<PR number>-<commit SHA, 7 to 40 lowercase hex> for a GitHub PR review of that commit, or a legacy cmsg_ message
+#         id. It goes into the log; the wrapper cannot read GitHub or the chat to check it.
 # log     the newest run's lines: the action, the commit, the clearance id, and the PASS, FAIL, task and recap lines, and the
 #         "delete would remove:" lines of the observability role (what each of its deletes would remove).
 # Names are fixed in the table below, each one playbook with no extra argument from the session. Only code on main runs,
@@ -114,7 +115,8 @@ case $action in
     name=$2 clearance=$3
     [[ $name != backup-check ]] || { echo "c1-ansible: backup-check is check only; it never takes a backup" >&2; exit 2; }
     [[ $name != identity-admin-check ]] || { echo "c1-ansible: identity-admin-check is check only; it only reads" >&2; exit 2; }
-    [[ $clearance =~ ^cmsg_[A-Za-z0-9]{20,60}$ ]] || { echo "c1-ansible: the clearance id is the reviewer's message id, cmsg_<letters and digits>" >&2; exit 2; }
+    [[ $clearance =~ ^pr-[1-9][0-9]*-[0-9a-f]{7,40}$ || $clearance =~ ^cmsg_[A-Za-z0-9]{20,60}$ ]] ||
+      { echo "c1-ansible: the clearance id is pr-<PR number>-<commit SHA, 7 to 40 lowercase hex> or a legacy cmsg_<letters and digits>" >&2; exit 2; }
     ;;
   *) usage ;;
 esac
