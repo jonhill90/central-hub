@@ -72,6 +72,19 @@ When apps on the worker cannot be scheduled for lack of CPU (a pod stays `Pendin
 
 A second worker is not the way to add CPU here: the 200 GB data disk, the local-path volumes and Keycloak's database sit on the first worker.
 
+## Grow a node's OS disk
+
+When a node's `ephemeral-storage` runs low (`DiskPressure`, or the kubelet evicting pods), give its OS disk more room in two parts: the VM's disk, then the guest's partition and filesystem. Neither part reboots the node.
+
+1. Raise `disk_gb` for the node in the private `home.tfvars`, then `tofu plan -var-file=home.tfvars`.
+   why: the provider resizes `scsi0` in place while the VM runs. Proxmox only grows a disk, so never lower the number.
+   expect: one in-place update whose only change is the node's `disk[0].size`. Any other change (a key, cores, memory, a replace) means the private file has drifted from the live VM: fix that first.
+2. `tofu apply` that plan.
+   expect: the Proxmox config shows the new `scsi0` size and the node's uptime keeps counting. The guest now sees a bigger disk with the new room unallocated.
+3. From the agent box: `c1-ansible check grow-root`, then `c1-ansible apply grow-root <clearance id>` ([set-up-the-agent-box.md](set-up-the-agent-box.md), "The `grow-root` name").
+   why: it runs on every node, one at a time, and grows only where there is room: the partition with `growpart`, the LVM physical and logical volume when `/` is on LVM, then the filesystem with `xfs_growfs` or `resize2fs`.
+   expect: `check` prints each node's `grow-root: before:` line and what would grow, and changes nothing. `apply` ends each node with `grow-root: PASS: / fills the disk's room`, and `kubectl describe node` then shows the larger `ephemeral-storage` with `DiskPressure=False`.
+
 ## If it fails
 
 - The image download fails its checksum: the pinned build was removed upstream. Pin a newer build and its sha256 in `variables.tf` by STD-0003, in a PR.

@@ -151,6 +151,7 @@ check_ansible() {
   suite bash "$here/tests/test_opnsense_prod_args.sh"
   suite bash "$here/tests/test_opnsense_guard_playbook.sh"
   suite bash "$here/tests/test_c1_ansible.sh"
+  suite bash "$here/tests/test_k8s_grow_root.sh"
   suite bash "$here/tests/test_kubelet_reservations.sh"
   suite bash "$here/tests/test_node_probes.sh"
   suite bash "$here/tests/test_rebuild_failure_lines.sh"

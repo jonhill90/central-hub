@@ -1,0 +1,256 @@
+---
+# Grow each node's root filesystem into the room its disk has after the VM's disk was made bigger (OpenTofu's disk_gb), in place, with
+# no reboot. It is what `c1-ansible check|apply grow-root` runs on prod, one node at a time. It reads the layout under / first and stops
+# on anything but one partition of one disk, or one LVM logical volume on one partition of one disk, with XFS or ext4 on it; it stops
+# when a tool it needs is missing, and installs nothing. Then, only where there is room: growpart for the partition, pvresize and
+# lvextend for LVM (the root volume takes all of the group's free space), xfs_growfs or resize2fs for the filesystem. A node with no
+# room changes nothing, so it is safe to run on every node and to run again. --check runs only the reads (growpart --dry-run among them)
+# and prints what would grow. It prints the disk, the device under / and the filesystem's size before and after, in GiB, and no address.
+#   ansible-playbook -i inventories/home/ playbooks/k8s-grow-root.yml --check --diff
+- name: Grow the root filesystem into the disk's free room
+  hosts: k8s_nodes
+  become: true
+  gather_facts: false
+  serial: 1
+  vars:
+    grow_root_mount: /
+    # Room below this many bytes is left: an XFS or ext4 filesystem never fills its device to the byte.
+    grow_root_slack_bytes: 134217728
+    grow_root_gib: 1073741824
+    grow_root_mnt: "{{ (grow_root_findmnt.stdout | from_json).filesystems | first }}"
+    grow_root_top: "{{ ((grow_root_lsblk.stdout | from_json).blockdevices | default([{}], true)) | first }}"
+    grow_root_lvm: "{{ grow_root_top.type | default('') == 'lvm' }}"
+    grow_root_part: "{{ (grow_root_top.children | default([{}], true)) | first if grow_root_lvm else grow_root_top }}"
+    grow_root_disk: "{{ (grow_root_part.children | default([{}], true)) | first }}"
+    grow_root_partn: "{{ grow_root_part.partn | default('') | string }}"
+    # What a run grows: each step is needed when the step below it grows, or when its own room is already there (a run that
+    # stopped part way). In check mode the writers do not run, so these, not their results, say what would grow.
+    grow_root_part_needed: "{{ grow_root_part_dry.rc == 0 }}"
+    grow_root_pv_needed: >-
+      {{ grow_root_lvm and (grow_root_part_needed or
+         (grow_root_pv.stdout | trim).split(',')[1] | int - (grow_root_pv.stdout | trim).split(',')[0] | int > grow_root_slack_bytes) }}
+    grow_root_lv_needed: "{{ grow_root_lvm and (grow_root_pv_needed or grow_root_vg.stdout | trim | int > grow_root_slack_bytes) }}"
+    grow_root_steps: >-
+      {{ (['partition'] if grow_root_part_needed else []) + (['pv'] if grow_root_pv_needed else []) +
+         (['lv'] if grow_root_lv_needed else []) + (['filesystem'] if grow_root_fs_needed else []) or ['nothing'] }}
+    grow_root_fs_needed: >-
+      {{ (grow_root_lv_needed if grow_root_lvm else grow_root_part_needed) or
+         grow_root_dev_now.stdout | trim | int - grow_root_fs_bytes | int > grow_root_slack_bytes }}
+  tasks:
+    - name: Grow root | The filesystem mounted on /
+      ansible.builtin.command:
+        cmd: findmnt -J -b -n -o SOURCE,FSTYPE,SIZE,USED,AVAIL --mountpoint {{ grow_root_mount | quote }}
+      register: grow_root_findmnt
+      changed_when: false
+      check_mode: false
+
+    - name: Grow root | The devices under it, from the filesystem's device down to the disk
+      ansible.builtin.command:
+        cmd: lsblk -J -b -s -o NAME,PATH,TYPE,SIZE,PARTN {{ grow_root_mnt.source | quote }}
+      register: grow_root_lsblk
+      changed_when: false
+      check_mode: false
+
+    - name: Grow root | The layout is one this playbook grows
+      ansible.builtin.assert:
+        that:
+          - (grow_root_lsblk.stdout | from_json).blockdevices | length == 1
+          - grow_root_mnt.fstype in ['xfs', 'ext4']
+          - grow_root_top.type | default('') in ['part', 'lvm']
+          - grow_root_top.children | default([]) | length == 1
+          - grow_root_part.type | default('') == 'part'
+          - grow_root_part.children | default([]) | length == 1
+          - grow_root_partn is match('^[1-9][0-9]*$')
+          - grow_root_disk.type | default('') == 'disk'
+          - grow_root_disk.children | default([]) | length == 0
+        fail_msg: >-
+          grow-root: FAIL: the layout under {{ grow_root_mount }} is not one partition of one disk (or one LVM volume on one partition of
+          one disk) with XFS or ext4 on it; nothing was changed. lsblk: {{ grow_root_lsblk.stdout | from_json | to_json }}
+          filesystem: {{ grow_root_mnt.fstype }}
+        quiet: true
+
+    - name: Grow root | The tools it needs are installed (it installs none)
+      ansible.builtin.shell:
+        cmd: |
+          need=growpart
+          case $GROW_ROOT_FS in xfs) need="$need xfs_info xfs_growfs" ;; ext4) need="$need tune2fs resize2fs" ;; esac
+          [ "$GROW_ROOT_LVM" = True ] && need="$need pvs pvresize lvs lvextend"
+          for t in $need; do command -v "$t" > /dev/null 2>&1 || printf '%s\n' "$t"; done
+      environment:
+        GROW_ROOT_FS: "{{ grow_root_mnt.fstype }}"
+        GROW_ROOT_LVM: "{{ grow_root_lvm | string }}"
+      register: grow_root_missing
+      changed_when: false
+      failed_when: grow_root_missing.rc != 0 or grow_root_missing.stdout | length > 0
+      check_mode: false
+
+    - name: Grow root | Before
+      ansible.builtin.debug:
+        msg: >-
+          grow-root: before: disk {{ grow_root_disk.name }} {{ (grow_root_disk.size / grow_root_gib) | round(2) }} GiB,
+          {{ grow_root_top.type }} {{ grow_root_top.name }} {{ (grow_root_top.size / grow_root_gib) | round(2) }} GiB,
+          {{ grow_root_mnt.fstype }} on {{ grow_root_mount }} {{ (grow_root_mnt.size / grow_root_gib) | round(2) }} GiB
+          ({{ (grow_root_mnt.avail / grow_root_gib) | round(2) }} GiB free)
+
+    - name: Grow root | Would growpart grow the partition (a dry run, it writes nothing)
+      ansible.builtin.command:
+        cmd: growpart --dry-run {{ grow_root_disk.path | quote }} {{ grow_root_partn | quote }}
+      register: grow_root_part_dry
+      changed_when: false
+      failed_when: grow_root_part_dry.rc not in [0, 1]
+      check_mode: false
+
+    - name: Grow root | Grow the partition
+      ansible.builtin.command:
+        argv: [growpart, "{{ grow_root_disk.path }}", "{{ grow_root_partn }}"]
+      when: grow_root_part_needed
+      changed_when: true
+
+    - name: Grow root | LVM
+      when: grow_root_lvm
+      block:
+        - name: Grow root | The physical volume's size and its partition's size
+          ansible.builtin.command:
+            cmd: pvs --noheadings --units b --nosuffix --separator , -o pv_size,dev_size {{ grow_root_part.path | quote }}
+          register: grow_root_pv
+          changed_when: false
+          check_mode: false
+
+        - name: Grow root | Grow the physical volume
+          ansible.builtin.command:
+            argv: [pvresize, "{{ grow_root_part.path }}"]
+          when: grow_root_pv_needed
+          changed_when: true
+
+        - name: Grow root | The volume group's free room
+          ansible.builtin.command:
+            cmd: lvs --noheadings --units b --nosuffix -o vg_free {{ grow_root_top.path | quote }}
+          register: grow_root_vg
+          changed_when: false
+          check_mode: false
+
+        - name: Grow root | Grow the root volume into all of the group's free room
+          ansible.builtin.command:
+            argv: [lvextend, -l, +100%FREE, "{{ grow_root_top.path }}"]
+          when: grow_root_lv_needed
+          changed_when: true
+
+    - name: Grow root | The size of the device under / now
+      ansible.builtin.command:
+        cmd: lsblk -b -n -d -o SIZE {{ grow_root_top.path | quote }}
+      register: grow_root_dev_now
+      changed_when: false
+      check_mode: false
+
+    - name: Grow root | The filesystem's own size (XFS)
+      ansible.builtin.command:
+        cmd: xfs_info {{ grow_root_mount | quote }}
+      register: grow_root_xfs
+      when: grow_root_mnt.fstype == 'xfs'
+      changed_when: false
+      check_mode: false
+
+    - name: Grow root | The filesystem's own size (ext4)
+      ansible.builtin.command:
+        cmd: tune2fs -l {{ grow_root_top.path | quote }}
+      register: grow_root_ext4
+      when: grow_root_mnt.fstype == 'ext4'
+      changed_when: false
+      check_mode: false
+
+    - name: Grow root | The filesystem's size in bytes
+      ansible.builtin.set_fact:
+        grow_root_fs_bytes: >-
+          {%- if grow_root_mnt.fstype == 'xfs' -%}
+          {%- set m = grow_root_xfs.stdout | regex_findall('^data +=[ \t]+bsize=([0-9]+)[ \t]+blocks=([0-9]+)', multiline=True) | first -%}
+          {%- else -%}
+          {%- set m = [grow_root_ext4.stdout | regex_findall('^Block size:[ \t]+([0-9]+)', multiline=True) | first,
+                       grow_root_ext4.stdout | regex_findall('^Block count:[ \t]+([0-9]+)', multiline=True) | first] -%}
+          {%- endif -%}
+          {{ (m[0] | int) * (m[1] | int) }}
+
+    - name: Grow root | Grow the filesystem
+      ansible.builtin.command:
+        argv: "{{ ['xfs_growfs', grow_root_mount] if grow_root_mnt.fstype == 'xfs' else ['resize2fs', grow_root_top.path] }}"
+      when: grow_root_fs_bytes | int > 0 and grow_root_fs_needed
+      changed_when: true
+
+    - name: Grow root | The filesystem after
+      ansible.builtin.command:
+        cmd: findmnt -J -b -n -o SOURCE,FSTYPE,SIZE,USED,AVAIL --mountpoint {{ grow_root_mount | quote }}
+      register: grow_root_after
+      changed_when: false
+      check_mode: false
+
+    - name: Grow root | Would growpart still grow the partition (a dry run, it writes nothing)
+      ansible.builtin.command:
+        cmd: growpart --dry-run {{ grow_root_disk.path | quote }} {{ grow_root_partn | quote }}
+      register: grow_root_part_after
+      changed_when: false
+      failed_when: grow_root_part_after.rc not in [0, 1]
+      check_mode: false
+
+    - name: Grow root | After
+      ansible.builtin.debug:
+        msg: >-
+          grow-root: {{ 'check, nothing changed' if ansible_check_mode else 'after' }}:
+          {{ grow_root_steps | join(', ') }}
+          {{ 'would grow' if ansible_check_mode else 'grown' }};
+          disk {{ grow_root_disk.name }} {{ (grow_root_disk.size / grow_root_gib) | round(2) }} GiB,
+          {{ grow_root_top.type }} {{ grow_root_top.name }} {{ ((grow_root_dev_now.stdout | trim | int) / grow_root_gib) | round(2) }} GiB,
+          {{ grow_root_mnt.fstype }} on {{ grow_root_mount }}
+          {{ (((grow_root_after.stdout | from_json).filesystems | first).size / grow_root_gib) | round(2) }} GiB
+          ({{ (((grow_root_after.stdout | from_json).filesystems | first).avail / grow_root_gib) | round(2) }} GiB free)
+
+    - name: Grow root | The volume group's free room after
+      ansible.builtin.command:
+        cmd: lvs --noheadings --units b --nosuffix -o vg_free {{ grow_root_top.path | quote }}
+      register: grow_root_vg_after
+      when: grow_root_lvm
+      changed_when: false
+      check_mode: false
+
+    - name: Grow root | The device under / after
+      ansible.builtin.command:
+        cmd: lsblk -b -n -d -o SIZE {{ grow_root_top.path | quote }}
+      register: grow_root_dev_after
+      changed_when: false
+      check_mode: false
+
+    - name: Grow root | The filesystem's own size after (XFS)
+      ansible.builtin.command:
+        cmd: xfs_info {{ grow_root_mount | quote }}
+      register: grow_root_xfs_after
+      when: grow_root_mnt.fstype == 'xfs' and not ansible_check_mode
+      changed_when: false
+      check_mode: false
+
+    - name: Grow root | The filesystem's own size after (ext4)
+      ansible.builtin.command:
+        cmd: tune2fs -l {{ grow_root_top.path | quote }}
+      register: grow_root_ext4_after
+      when: grow_root_mnt.fstype == 'ext4' and not ansible_check_mode
+      changed_when: false
+      check_mode: false
+
+    - name: Grow root | The partition, the volume and the filesystem fill the disk's room
+      vars:
+        grow_root_fs_after: >-
+          {%- if grow_root_mnt.fstype == 'xfs' -%}
+          {%- set m = grow_root_xfs_after.stdout | regex_findall('^data +=[ \t]+bsize=([0-9]+)[ \t]+blocks=([0-9]+)', multiline=True) | first -%}
+          {%- else -%}
+          {%- set m = [grow_root_ext4_after.stdout | regex_findall('^Block size:[ \t]+([0-9]+)', multiline=True) | first,
+                       grow_root_ext4_after.stdout | regex_findall('^Block count:[ \t]+([0-9]+)', multiline=True) | first] -%}
+          {%- endif -%}
+          {{ (m[0] | int) * (m[1] | int) }}
+      ansible.builtin.assert:
+        that:
+          - grow_root_part_after.rc == 1
+          - not grow_root_lvm or (grow_root_vg_after.stdout | trim | int) <= grow_root_slack_bytes
+          - grow_root_fs_after | int > 0
+          - grow_root_dev_after.stdout | trim | int - grow_root_fs_after | int <= grow_root_slack_bytes
+        fail_msg: >-
+          grow-root: FAIL: the disk still has room after the run (growpart: {{ grow_root_part_after.stdout | trim }};
+          device {{ grow_root_dev_after.stdout | trim }} B, filesystem {{ grow_root_fs_after }} B)
+        success_msg: "grow-root: PASS: {{ grow_root_mount }} fills the disk's room"
+      when: not ansible_check_mode

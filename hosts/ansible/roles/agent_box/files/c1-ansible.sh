@@ -7,8 +7,9 @@
 # check   read-only: the playbook with --check --diff. It changes nothing on c1.
 # apply   the playbook for real. <clearance id> is the cmsg_ id of the reviewer's clearance of the head that is on main
 #         (D-0042 rule 1); it goes into the log, and the wrapper cannot read the chat to check it.
-# log     the newest run's lines: the action, the commit, the clearance id, and the PASS, FAIL, task and recap lines, and the
-#         "delete would remove:" lines of the observability role (what each of its deletes would remove).
+# log     the newest run's lines: the action, the commit, the clearance id, and the PASS, FAIL, task and recap lines, the
+#         "delete would remove:" lines of the observability role (what each of its deletes would remove), and grow-root's
+#         before and after lines.
 # Names are fixed in the table below, each one playbook with no extra argument from the session. Only code on main runs,
 # in this wrapper's own checkout. The inventory is the box's copy from the controller (<keys>/prod/inventory-hosts.yml); this
 # wrapper builds its own copy with the box's node key and plain ssh, and refuses any host that sets a proxy, another
@@ -84,7 +85,12 @@ export ANSIBLE_COLLECTIONS_PATH=$libexec/collections ANSIBLE_HOME=$work/ansible-
 # ntfy-restart: restarts deploy/ntfy in namespace alerts so it re-reads its user and token list, which it reads only at start (playbooks/k8s-ntfy-restart.yml:
 # one fixed kubectl rollout restart, then a wait for the new pod; check lists the pod and the ntfy-auth ExternalSecret's condition and restarts nothing). It
 # needs no tags, no variable and no file, prints no Secret value and never deletes.
-declare -A playbook=([identity-admin-recover]=playbooks/k8s-identity-admin-recover.yml [identity-admin-check]=playbooks/k8s-identity-admin-check.yml [node-ports]=playbooks/k8s-node-ports.yml [identity]=playbooks/k8s-identity.yml [gateway]=playbooks/k8s-gateway.yml [gitops]=playbooks/k8s-gitops.yml [observability]=playbooks/k8s-observability.yml [users]=playbooks/k8s-identity.yml [clients]=playbooks/k8s-identity.yml [identity-values]=playbooks/k8s-identity.yml [backup-status]=playbooks/k8s-backup-status.yml [backup-restore-test]=playbooks/k8s-backup-restore-test.yml [backup-check]=playbooks/k8s-backup.yml [restore-inspect]=playbooks/k8s-restore-inspect.yml [certs]=playbooks/k8s-certs.yml [ntfy-restart]=playbooks/k8s-ntfy-restart.yml)
+# grow-root: grows each node's root filesystem into the room its disk gained when the VM's disk was made bigger (playbooks/k8s-grow-root.yml,
+# one node at a time, in place, no reboot): growpart, then pvresize and lvextend when / is on LVM, then xfs_growfs or resize2fs, each only
+# where there is room, so a node with none changes nothing. It stops on a layout other than one partition (or one LVM volume on one
+# partition) of one disk with XFS or ext4, and on a missing tool, before any change. check runs only the reads (growpart --dry-run) and
+# prints what would grow. No tags, no variable, no file; like node-ports, the output shows nodes as cp-N or wk-N and masks every IPv4 address.
+declare -A playbook=([grow-root]=playbooks/k8s-grow-root.yml [identity-admin-recover]=playbooks/k8s-identity-admin-recover.yml [identity-admin-check]=playbooks/k8s-identity-admin-check.yml [node-ports]=playbooks/k8s-node-ports.yml [identity]=playbooks/k8s-identity.yml [gateway]=playbooks/k8s-gateway.yml [gitops]=playbooks/k8s-gitops.yml [observability]=playbooks/k8s-observability.yml [users]=playbooks/k8s-identity.yml [clients]=playbooks/k8s-identity.yml [identity-values]=playbooks/k8s-identity.yml [backup-status]=playbooks/k8s-backup-status.yml [backup-restore-test]=playbooks/k8s-backup-restore-test.yml [backup-check]=playbooks/k8s-backup.yml [restore-inspect]=playbooks/k8s-restore-inspect.yml [certs]=playbooks/k8s-certs.yml [ntfy-restart]=playbooks/k8s-ntfy-restart.yml)
 declare -A needs_file=([identity]="$keys/prod/identity.env" [users]="$keys/prod/identity.env" [clients]="$keys/prod/identity.env" [identity-values]="$keys/prod/identity.env")
 declare -A needs_var=([identity]=k8s_identity_values_file [users]=k8s_identity_values_file [clients]=k8s_identity_values_file [identity-values]=k8s_identity_values_file)
 # Fixed extra variables per name. identity, users and clients also set k8s_identity_secrets_store=openbao, so the realm's Secrets
@@ -122,7 +128,7 @@ if [[ $action == log ]]; then
   newest=$(find "$logs" -maxdepth 1 -name 'run-*.log' 2>/dev/null | sort | tail -n 1)
   [[ -n $newest ]] || { echo "c1-ansible: no run has been logged yet" >&2; exit 1; }
   echo "run: ${newest##*/}"
-  sed -E 's/\x1b\[[0-9;]*m//g' -- "$newest" | grep -E '^(c1-ansible:|PLAY RECAP|TASK \[|.*(PASS|FAIL|SKIP):|.*delete would remove:|fatal:|[^ ]+ +: ok=)' | cut -c1-200 | tail -n 60 || true
+  sed -E 's/\x1b\[[0-9;]*m//g' -- "$newest" | grep -E '^(c1-ansible:|PLAY RECAP|TASK \[|.*(PASS|FAIL|SKIP):|.*delete would remove:|.*grow-root:|fatal:|[^ ]+ +: ok=)' | cut -c1-200 | tail -n 60 || true
   exit 0
 fi
 
@@ -367,7 +373,7 @@ exec > >(tee -a "$log") 2>&1
 echo "c1-ansible: $action $name at central-hub $commit${clearance:+, clearance $clearance}"
 mode=(--check --diff)
 [[ $action == apply ]] && mode=()
-if [[ $name == node-ports ]]; then
+if [[ $name == node-ports || $name == grow-root ]]; then
   amap=$(ansible-inventory -i "$inventory/" --list | python3 -I -c '
 import json, sys
 inv = json.load(sys.stdin); hv = inv["_meta"]["hostvars"]

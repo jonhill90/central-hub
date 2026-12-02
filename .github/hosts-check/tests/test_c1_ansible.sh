@@ -18,6 +18,10 @@
 #      (k8s_certs_smoke_client), a group the box's inventory copy drops. A failed play also makes the wrapper return non-zero.
 #  17. node-ports runs its one-task playbook with no tags and no extra variables; its output shows nodes as cp-N and wk-N and masks every
 #      address, in the screen and in the log; the playbook and the task file it includes hold no Helm, kubectl, command, shell or delete task.
+#  20. grow-root runs its playbook with no tags, no extra variables and no values file; its output shows nodes as cp-N and wk-N and masks
+#      every address, in the screen and in the log, and `log` keeps its grow-root lines; apply needs a clearance id. The playbook's
+#      check_mode: false tasks only read (check-check-mode.py), and its only writers are growpart, pvresize, lvextend, xfs_growfs and
+#      resize2fs, each with a when (test_k8s_grow_root.sh runs the playbook itself).
 #  18. identity-admin-check runs its read-only playbook with no tags, no extra variables and no values file; apply is refused with no
 #      run; the playbook asks for no Secret data (custom-columns over metadata only), has no write verb, and runs its one SELECT in a
 #      read-only transaction.
@@ -52,7 +56,7 @@ cat > "$t/bin/git" <<'S'
 #!/bin/bash
 case "$*" in
   *"remote get-url"*) echo https://example.invalid/central-hub.git ;;
-  clone*) mkdir -p "${@: -1}/.git" "${@: -1}/hosts/ansible/playbooks"; for pb in identity-admin-check identity-admin-recover identity gateway gitops observability certs backup-status backup-restore-test backup restore-inspect node-ports ntfy-restart; do : > "${@: -1}/hosts/ansible/playbooks/k8s-$pb.yml"; done ;;
+  clone*) mkdir -p "${@: -1}/.git" "${@: -1}/hosts/ansible/playbooks"; for pb in grow-root identity-admin-check identity-admin-recover identity gateway gitops observability certs backup-status backup-restore-test backup restore-inspect node-ports ntfy-restart; do : > "${@: -1}/hosts/ansible/playbooks/k8s-$pb.yml"; done ;;
   *rev-parse*) echo abc1234 ;;
 esac
 exit 0
@@ -95,7 +99,7 @@ if [[ $r1 == "2:none 2:none 2:none 2:none 2:none 2:none 2:none 2:none " ]]; then
 
 run list; l=$out
 run check identity
-if [[ $l == $'backup-check\nbackup-restore-test\nbackup-status\ncerts\nclients\ngateway\ngitops\nidentity\nidentity-admin-check\nidentity-admin-recover\nidentity-values\nnode-ports\nntfy-restart\nobservability\nrestore-inspect\nusers' && $rc -ne 0 && $out == *"identity.env is missing"* && -z $calls ]]; then ok "2. list; a missing values file stops the run"; else bad "2. $l $rc $out"; fi
+if [[ $l == $'backup-check\nbackup-restore-test\nbackup-status\ncerts\nclients\ngateway\ngitops\ngrow-root\nidentity\nidentity-admin-check\nidentity-admin-recover\nidentity-values\nnode-ports\nntfy-restart\nobservability\nrestore-inspect\nusers' && $rc -ne 0 && $out == *"identity.env is missing"* && -z $calls ]]; then ok "2. list; a missing values file stops the run"; else bad "2. $l $rc $out"; fi
 
 echo "X=1" > "$t/keys/prod/identity.env"
 ens='{"k8s_identity_ensure_clients":["proxmox"]}'
@@ -335,4 +339,56 @@ nc=$(grep -v '^ *#' "$nr")
 if [[ $(grep -c "'rollout', 'restart'" <<< "$nc") -eq 1 ]] && ! grep -qiE "delete|state: absent|'get', 'secret|-o', '(yaml|json)|jsonpath" <<< "$nc"; then
   ok "18b. the ntfy-restart playbook has one restart, no delete, and no read of a Secret's data"
 else bad "18b. the ntfy-restart playbook does more than restart or reads data"; fi
+# 20: grow-root. Runs in the same second share one log file, so the case starts from no log.
+inventory "${np_inv[@]}"
+rm -f "$t/work/c1-ansible/logs/"run-*.log
+cat > "$venv/ansible-playbook" <<S
+#!/bin/bash
+echo "playbook \$*" >> $t/calls
+echo "ok: [wk-aa.lab.example] => {"
+echo "    \"msg\": \"grow-root: before: disk sda 60.0 GiB, part sda4 39.0 GiB, xfs on / 38.9 GiB (20.0 GiB free) 192.0.2.11 198.51.100.7\""
+echo "fatal: [cp-zz.lab.example]: UNREACHABLE (192.0.2.10)"
+S
+run check grow-root; g1rc=$rc g1=$calls g1o=$out; g1log=$(cat "$(find "$t/work/c1-ansible/logs" -name 'run-*.log' | sort | tail -n 1)")
+run log; g1l=$out
+run apply grow-root "$clr"; g2rc=$rc g2=$calls g2o=$out
+run apply grow-root; g3rc=$rc g3=$calls
+if [[ $g1rc -eq 0 && $g1 == *"playbooks/k8s-grow-root.yml --check --diff" && $g1 != *" -e "* && $g1 != *--tags* &&
+      $g1o == *"ok: [wk-1] =>"* && $g1o == *"grow-root: before: disk sda 60.0 GiB"*"free) wk-1 <ip>"* && $g1o == *"fatal: [cp-1]: UNREACHABLE (cp-1)"* &&
+      $g1o != *"192.0.2."* && $g1o != *"198.51"* && $g1o != *"lab.example"* && $g1log != *"192.0.2."* && $g1log != *"198.51"* && $g1log != *"lab.example"* &&
+      $g1l == *"grow-root: before: disk sda"* &&
+      $g2rc -eq 0 && $g2 == *"playbooks/k8s-grow-root.yml" && $g2 != *--check* && $g2 != *" -e "* && $g2o == *"clearance $clr"* &&
+      $g3rc -eq 2 && -z $g3 ]]; then
+  ok "20. grow-root: its own playbook, no tags or variables; cp-N and wk-N, addresses masked in the screen and the log; log keeps its lines; apply needs a clearance id"
+else bad "20. $g1rc [$g1] [$g1o] [$g1l] $g2rc [$g2] $g3rc"; fi
+cat > "$t/gr-shape.py" <<'PY'
+import sys, yaml
+plays = yaml.safe_load(open(sys.argv[1]))
+assert len(plays) == 1 and plays[0]["hosts"] == "k8s_nodes" and plays[0]["serial"] == 1 and not plays[0].get("roles")
+writers = {"growpart", "pvresize", "lvextend", "xfs_growfs", "resize2fs"}
+seen = set()
+def walk(ts):
+    for t in ts:
+        if "block" in t:
+            walk(t["block"])
+            continue
+        mod = next(k for k in t if k.startswith("ansible.builtin."))
+        assert mod in ("ansible.builtin.command", "ansible.builtin.shell", "ansible.builtin.assert", "ansible.builtin.debug", "ansible.builtin.set_fact"), mod
+        if t.get("check_mode") is False or mod not in ("ansible.builtin.command", "ansible.builtin.shell"):
+            continue
+        a = t[mod]
+        first = a["argv"][0] if isinstance(a.get("argv"), list) else str(a.get("argv", a.get("cmd", "")))
+        hit = [w for w in writers if w in first]
+        assert len(hit) >= 1 and "when" in t, t["name"]
+        seen.update(hit)
+walk(plays[0]["tasks"])
+assert seen == writers, seen
+text = "".join(l for l in open(sys.argv[1]) if not l.lstrip().startswith("#"))
+for word in ("kubectl", "helm", "reboot", "mkfs", "wipefs", "state: absent", "mklabel", "dnf", "package"):
+    assert word not in text, word
+PY
+gr=hosts/ansible/playbooks/k8s-grow-root.yml
+if python3 -I .github/hosts-check/check-check-mode.py . playbooks/k8s-grow-root.yml > "$t/gr-cm" 2>&1 && python3 -I "$t/gr-shape.py" "$gr" >> "$t/gr-cm" 2>&1; then
+  ok "20b. the grow-root playbook: k8s_nodes one at a time, its check_mode: false tasks only read, its only writers are the five grow tools, each with a when"
+else bad "20b. the grow-root playbook: $(cat "$t/gr-cm")"; fi
 exit "$fail"
