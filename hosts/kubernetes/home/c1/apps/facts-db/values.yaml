@@ -2,11 +2,11 @@
 # Track B Stage 2). Every value here is public. The root makes this app only with factsDbEnabled true.
 name: facts-db
 
-# false, as now: only the namespace and the ServiceAccount render, so nothing waits on an empty OpenBao key and Argo CD stays
-# Healthy. Set it true (a real boolean) only in the pull request that follows c1's worker disk grow (Phase 4B in the agents'
-# plan) and the owner's typed go for the key below (rule 1 of AGENTS.md); CI renders both cases (.github/hosts-check/run.sh,
-# tests/test_facts_db_charts.sh).
-confirmed: false
+# true (a real boolean) since c1's worker root grew (c1-ansible apply grow-root, 2026-12-02) and the key below holds its three
+# passwords: the StatefulSet, Service, Certificate, ExternalSecret and NetworkPolicy render. false: only the namespace and the
+# ServiceAccount render, so nothing waits on an empty OpenBao key and Argo CD stays Healthy. CI renders both cases
+# (.github/hosts-check/run.sh, tests/test_facts_db_charts.sh).
+confirmed: true
 
 # The digest hill90-app already runs on c1 (apps/hill90-app/values.yaml), under the PostgreSQL register row: no new image source.
 image: docker.io/library/postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74

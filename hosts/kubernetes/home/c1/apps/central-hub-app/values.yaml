@@ -5,10 +5,10 @@ name: central-hub-app
 # (Activation gate items 3 and 6: no token, no image automation; a new commit is a reviewed pull request).
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "3aca43b5057154fdb399f82b17e932abbb8395f2"
-  # The app's folder in that repository. "", as now: the pinned commit is built at the repository root, its layout before
-  # services/. services/web: the commits from the services/ layout on; set it in the same PR that moves commit to one of them.
-  path: ""
+  commit: "2d06286f61101f51995ad77be29a9808ae73a262"
+  # The app's folder in that repository: services/web, as now, for the commits from the services/ layout on. "": the pinned
+  # commit is built at the repository root, the layout before services/.
+  path: services/web
 
 # One stock image builds and runs the app: it has git and npm. Node 22.21.1 on Debian bookworm, tag last
 # pushed 2026-01-13 (Docker Hub tag API), multi-arch index digest. D-0054: Docker Hub by digest, no account.
@@ -81,16 +81,16 @@ vpsEgress:
   port: 1056
 
 # Stage 2 of the same spec: the read-only connection to the fact graph's PostgreSQL 16 database (apps/facts-db), read by the
-# app's own reader (app spec 0015). enabled false, as now: no HUB_FACTS_DSN, no new volume, no egress to 5432, no Certificate
+# app's own reader (app spec 0015). On, with confirmed, since the root's factsDbEnabled. enabled false: no HUB_FACTS_DSN, no new volume, no egress to 5432, no Certificate
 # or ExternalSecret. enabled true (a real boolean, with sign-in on): HUB_FACTS_DSN as a postgresql:// URI with no password,
 # options or statement_timeout in it (the app refuses all three), sslmode=verify-full against the lab CA's ca.crt (from a small
 # Certificate on the same ClusterIssuer), PGPASSFILE naming a password file with facts_reader's password only, and one egress
 # rule, TCP 5432 to the facts-db pods. confirmed true (only with enabled) adds the ExternalSecret that reads that password from
-# c1/facts-db; set it only after the owner's go for the key, so Argo CD stays Healthy until then. The app's PostgreSQL reader is
-# in its repository from commit 92eff4a5 on; the pull request that turns this on also moves source.commit to such a commit.
+# c1/facts-db; the key holds it, so Argo CD stays Healthy. The app's PostgreSQL reader is in its repository from commit 92eff4a5
+# on, and source.commit is such a commit.
 factsDb:
-  enabled: false
-  confirmed: false
+  enabled: true
+  confirmed: true
   namespace: facts-db
   name: facts-db
   host: facts-db.facts-db.svc

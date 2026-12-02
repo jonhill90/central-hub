@@ -2,12 +2,11 @@
 name: hub-mcp
 
 # Where the server's code comes from: the app repository, read anonymously over HTTPS, at one commit by its full sha
-# (Activation gate items 3 and 6: no token, no image automation; a new commit is a reviewed pull request). Empty until the
-# pull request that turns the server on names a commit of that repository's main that holds `path`; the chart refuses
-# auth.confirmed without it.
+# (Activation gate items 3 and 6: no token, no image automation; a new commit is a reviewed pull request). A commit of that
+# repository's main that holds `path`; the chart refuses auth.confirmed without it.
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: ""
+  commit: "2d06286f61101f51995ad77be29a9808ae73a262"
   path: services/mcp
 
 # Runs the server: the same stock Python image and digest as hill90-app's knowledge manager (no new image on the nodes). An init
@@ -33,9 +32,10 @@ github:
 # allowedGroups. The issuer names the zone, so it is not here: the root Application passes https://sso.<zone>/realms/lab
 # (zoneParameters). The keys are fetched from Keycloak's Service inside the cluster.
 #
-# confirmed false: only the namespace and the ServiceAccount render, so nothing waits on a missing client or Secret and Argo CD
-# stays Healthy. Set it true (a real boolean) only after reading from the box that the realm has a client whose tokens carry
-# aud hub-mcp and that c1/hub-feed is in the store; CI renders both cases (.github/hosts-check/run.sh, "hub-mcp").
+# confirmed true (a real boolean) since the clients apply of 2026-12-02 put client hub-mcp, whose tokens carry aud hub-mcp, in the
+# realm; c1/hub-feed is in the store (central-hub-app reads it). confirmed false: only the namespace and the ServiceAccount render,
+# so nothing waits on a missing client or Secret and Argo CD stays Healthy. CI renders both cases (.github/hosts-check/run.sh,
+# "hub-mcp").
 auth:
   issuer: ""
   jwksUrl: http://sso-service.identity.svc:8080/realms/lab/protocol/openid-connect/certs
@@ -43,18 +43,18 @@ auth:
   allowedGroups: lab-admins,lab-viewers
   identityNamespace: identity
   identityPort: 8080
-  confirmed: false
+  confirmed: true
 
 # The notebook the notebook tools read: the one-hour read-only token the agent box writes to c1/hub-feed (property
 # notebook-token) for central-hub-app, reused here, so no new secret. An init container clones with it and a sidecar pulls again
 # every syncSeconds; the server container never gets the token, only the checkout. Off on a cluster whose box writes no feed (dev).
-# notebookRepo, the notebook's https clone URL, is empty here and set in the PR that turns the server on; with auth.confirmed and
-# feed.enabled the chart refuses to render without it.
+# notebookRepo is the notebook's https clone URL, the same as central-hub-app's; with auth.confirmed and feed.enabled the chart
+# refuses to render without it.
 feed:
   enabled: true
   store: openbao
   key: c1/hub-feed
-  notebookRepo: ""
+  notebookRepo: https://github.com/jonhill90/agent-notebook.git
   syncSeconds: 300
   notebookSize: 1Gi
   # Stage 1 of the fact graph spec (2026-12-c1-facts-graph-postgres-and-delivery): the graph's SQLite file, a path inside the
@@ -62,15 +62,15 @@ feed:
   # factsDb.enabled: the server refuses both stores at once, so the chart does too.
   graphFile: ""
 
-# Stage 2 of the same spec: the read-only connection to the fact graph's PostgreSQL 16 database (apps/facts-db). enabled false,
-# as now: no HUB_MCP_GRAPH_DSN, no new volume, no egress to 5432, no Certificate or ExternalSecret. enabled true (a real boolean,
+# Stage 2 of the same spec: the read-only connection to the fact graph's PostgreSQL 16 database (apps/facts-db). On, with
+# confirmed, since the root's factsDbEnabled. enabled false: no HUB_MCP_GRAPH_DSN, no new volume, no egress to 5432, no Certificate or ExternalSecret. enabled true (a real boolean,
 # with auth.confirmed): HUB_MCP_GRAPH_DSN as a libpq connection string with no password in it, sslmode=verify-full against the
 # lab CA's ca.crt (from a small Certificate on the same ClusterIssuer), PGPASSFILE naming a password file with facts_reader's
 # password only, and one egress rule, TCP 5432 to the facts-db pods. confirmed true (only with enabled) adds the ExternalSecret
-# that reads that password from c1/facts-db; set it only after the owner's go for the key, so Argo CD stays Healthy until then.
+# that reads that password from c1/facts-db; the key holds it, so Argo CD stays Healthy.
 factsDb:
-  enabled: false
-  confirmed: false
+  enabled: true
+  confirmed: true
   namespace: facts-db
   name: facts-db
   host: facts-db.facts-db.svc

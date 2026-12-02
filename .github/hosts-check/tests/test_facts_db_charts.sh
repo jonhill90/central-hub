@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The fact graph's delivery on c1 (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B): app facts-db and the two client
 # charts, hub-mcp and central-hub-app, rendered with every new flag off and on.
-# Off (the defaults): no facts-db Application or project namespace, nothing but the namespace and ServiceAccount in facts-db
-# (and with confirmed, no load Job, its token or its egress),
+# Off (each flag set false): no facts-db Application or project namespace, nothing but the namespace and ServiceAccount in
+# facts-db (and with confirmed, no load Job, its token or its egress),
 # and in either client no HUB_MCP_GRAPH_DSN, HUB_FACTS_DSN, HUB_MCP_GRAPH_DB, HUB_FACTS_DB or PGPASSFILE, no egress to 5432
-# and no facts-db Certificate or ExternalSecret. On: the exact objects, and invalid combinations refused.
+# and no facts-db Certificate or ExternalSecret. On (the live values): the exact objects, and invalid combinations refused.
 # Usage: test_facts_db_charts.sh [dir]   writes the "on" renders into dir (run.sh passes its rendered folder, so kubeconform
 # checks them too); a temp folder otherwise.
 set -euo pipefail
@@ -18,24 +18,28 @@ root=(--set zone=example.com --set gatewayAddress=192.0.2.10)
 hmon=(--set auth.confirmed=true --set auth.issuer=https://sso.example.com/realms/lab
   --set source.commit=0123456789abcdef0123456789abcdef01234567 --set feed.notebookRepo=https://example.invalid/notebook.git)
 facts=(--set factsDb.enabled=true --set factsDb.confirmed=true)
+factsoff=(--set factsDb.enabled=false --set factsDb.confirmed=false)
 
-helm template root "$c1/root" "${root[@]}" > "$tmp/root-off.yaml"
-helm template root "$c1/root" "${root[@]}" --set factsDbEnabled=true > "$out/root-c1-facts-db.yaml"
-helm template facts-db "$c1/apps/facts-db" --namespace facts-db > "$tmp/db-off.yaml"
-helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true > "$out/app-c1-facts-db-on.yaml"
+helm template root "$c1/root" "${root[@]}" --set factsDbEnabled=false > "$tmp/root-off.yaml"
+helm template root "$c1/root" "${root[@]}" > "$out/root-c1-facts-db.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=false > "$tmp/db-off.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db > "$out/app-c1-facts-db-on.yaml"
 load=(--set load.enabled=true --set load.notebookRepo=https://example.invalid/notebook.git --set load.file=graph/facts.sql)
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true "${load[@]}" > "$out/app-c1-facts-db-load.yaml"
-helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp > "$tmp/hm-default.yaml"
-helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" > "$tmp/hm-off.yaml"
+helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp --set auth.confirmed=false > "$tmp/hm-default.yaml"
+helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${factsoff[@]}" > "$tmp/hm-off.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${facts[@]}" > "$out/app-c1-hub-mcp-facts-db.yaml"
-helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" --set factsDb.enabled=true > "$tmp/hm-unconfirmed.yaml"
-helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" --set feed.graphFile=graph/facts.sqlite > "$tmp/hm-file.yaml"
-helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app > "$tmp/app-off.yaml"
-helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app "${facts[@]}" \
-  > "$out/app-c1-central-hub-app-facts-db.yaml"
-helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app --set factsDb.enabled=true > "$tmp/app-unconfirmed.yaml"
-helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app --set feed.factsFile=graph/facts.sqlite \
-  > "$tmp/app-file.yaml"
+# The live values with only the issuer the root passes: the same as the "on" render but for the commit and notebook URL.
+helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp --set auth.issuer=https://sso.example.com/realms/lab > "$tmp/hm-live.yaml"
+helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" --set factsDb.confirmed=false > "$tmp/hm-unconfirmed.yaml"
+helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${factsoff[@]}" --set feed.graphFile=graph/facts.sqlite \
+  > "$tmp/hm-file.yaml"
+helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app "${factsoff[@]}" > "$tmp/app-off.yaml"
+helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app > "$out/app-c1-central-hub-app-facts-db.yaml"
+helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app --set factsDb.confirmed=false \
+  > "$tmp/app-unconfirmed.yaml"
+helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app "${factsoff[@]}" \
+  --set feed.factsFile=graph/facts.sqlite > "$tmp/app-file.yaml"
 
 python3 -I - "$tmp" "$out" "$c1" <<'EOF'
 import pathlib
@@ -197,6 +201,12 @@ for name, container, var, dsn in (
     pod = one(ds, "Deployment")["spec"]["template"]["spec"]
     mounts = {m["mountPath"]: m for c in pod["containers"] if c["name"] == container for m in c["volumeMounts"]}
     assert mounts["/var/run/hub/facts-db"]["readOnly"] and mounts["/var/run/hub/facts-db-ca"]["readOnly"], mounts
+# The live hub-mcp values render the same facts-db objects as the "on" render, at the pinned commit and the notebook URL.
+live, on = docs(tmp / "hm-live.yaml"), docs(out / "app-c1-hub-mcp-facts-db.yaml")
+assert sorted((d["kind"], d["metadata"]["name"]) for d in live) == sorted((d["kind"], d["metadata"]["name"]) for d in on)
+hmv = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
+assert (tmp / "hm-live.yaml").read_text().count(hmv["source"]["commit"]) == 1 and hmv["feed"]["notebookRepo"].startswith("https://")
+assert env(live, "hub-mcp")["HUB_MCP_GRAPH_DSN"] == env(on, "hub-mcp")["HUB_MCP_GRAPH_DSN"]
 # hub-mcp: libpq reads a 0600 copy made at start, since fsGroup makes Secret files group-readable.
 pod = one(docs(out / "app-c1-hub-mcp-facts-db.yaml"), "Deployment")["spec"]["template"]["spec"]
 (copy,) = [c for c in pod["initContainers"] if c["name"] == "facts-pgpass"]
@@ -223,7 +233,7 @@ fi
 if helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true --set 'clients=null' > /dev/null 2>&1; then
   echo "facts-db: confirmed true with no clients should not render" >&2; exit 1
 fi
-for b in "--set-string load.enabled=true" "${load[*]}" "--set confirmed=true ${load[*]} --set load.file=" \
+for b in "--set-string load.enabled=true" "--set confirmed=false ${load[*]}" "--set confirmed=true ${load[*]} --set load.file=" \
   "--set confirmed=true ${load[*]} --set load.file=../x.sql" "--set confirmed=true ${load[*]} --set load.notebookRepo=" \
   "--set confirmed=true ${load[*]} --set load.notebookRepo=http://example.invalid/notebook.git"; do
   # shellcheck disable=SC2086 # $b is a list of words on purpose
@@ -232,18 +242,18 @@ for b in "--set-string load.enabled=true" "${load[*]}" "--set confirmed=true ${l
   fi
 done
 bad=("--set-string factsDb.enabled=true" "--set factsDb.enabled=true --set-string factsDb.confirmed=true"
-  "--set factsDb.confirmed=true" "--set factsDb.enabled=true --set factsDb.host=" "--set factsDb.enabled=true --set factsDb.key="
+  "--set factsDb.enabled=false --set factsDb.confirmed=true" "--set factsDb.enabled=true --set factsDb.host=" "--set factsDb.enabled=true --set factsDb.key="
   "--set factsDb.enabled=true --set factsDb.port=0" "--set factsDb.enabled=true --set-string factsDb.port=5432"
   "--set factsDb.enabled=true --set factsDb.user=a:b")
-for b in "${bad[@]}" "--set factsDb.enabled=true --set feed.graphFile=graph/facts.sqlite" "--set feed.graphFile=../x.sqlite" \
-  "--set feed.graphFile=/etc/x.sqlite"; do
+for b in "${bad[@]}" "--set factsDb.enabled=true --set feed.graphFile=graph/facts.sqlite" \
+  "${factsoff[*]} --set feed.graphFile=../x.sqlite" "${factsoff[*]} --set feed.graphFile=/etc/x.sqlite"; do
   # shellcheck disable=SC2086 # $b is a list of words on purpose
   if helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" $b > /dev/null 2>&1; then
     echo "hub-mcp: should not render with $b" >&2; exit 1
   fi
 done
-for b in "${bad[@]}" "--set factsDb.enabled=true --set feed.factsFile=graph/facts.sqlite" "--set feed.factsFile=a/../../x" \
-  "--set feed.factsFile=/etc/x.sqlite"; do
+for b in "${bad[@]}" "--set factsDb.enabled=true --set feed.factsFile=graph/facts.sqlite" \
+  "${factsoff[*]} --set feed.factsFile=a/../../x" "${factsoff[*]} --set feed.factsFile=/etc/x.sqlite"; do
   # shellcheck disable=SC2086
   if helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app $b > /dev/null 2>&1; then
     echo "central-hub-app: should not render with $b" >&2; exit 1
