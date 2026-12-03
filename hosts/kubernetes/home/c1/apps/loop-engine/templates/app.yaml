@@ -236,7 +236,10 @@ spec:
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
-            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+            # Every range that is not a public unicast address: private, CGNAT, link-local, loopback, "this network", multicast
+            # and reserved.
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8, 0.0.0.0/8,
+                     224.0.0.0/4, 240.0.0.0/4]
       ports:
         - {protocol: TCP, port: 443}
 ---

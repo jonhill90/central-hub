@@ -145,7 +145,8 @@ assert eg[1] == {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/me
 assert eg[2]["ports"] == [{"protocol": "TCP", "port": 443}]
 block = eg[2]["to"][0]["ipBlock"]
 assert block["cidr"] == "0.0.0.0/0"
-assert set(block["except"]) == {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10"}
+assert set(block["except"]) == {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16",
+                                "127.0.0.0/8", "0.0.0.0/8", "224.0.0.0/4", "240.0.0.0/4"}, block["except"]
 
 tok = one(d, "ExternalSecret", "loop-engine-api-token")["spec"]
 assert tok["secretStoreRef"] == {"kind": "ClusterSecretStore", "name": "openbao"}
