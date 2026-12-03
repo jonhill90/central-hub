@@ -286,8 +286,11 @@ spec:
       # The hub MCP server (apps/hub-mcp, services/mcp of central-hub-app) checks each bearer token for this client id in
       # `aud` (or as `azp`) and a group of its allowedGroups in `groups`. Its callers are agents' MCP clients on a
       # workstation, which sign in with the code flow in a browser and listen for the redirect on a loopback port they
-      # pick: a public client (no secret on a laptop) with PKCE S256, as argocd-cli. Keycloak ignores the port of a
-      # loopback IP redirect (RFC 8252 section 7.3), so 127.0.0.1 and [::1] are allowed on any port, and no name is.
+      # pick: a public client (no secret on a laptop) with PKCE S256, as argocd-cli. For an http redirect to localhost,
+      # 127.0.0.1 or [::1] that matches no pattern, Keycloak tries it again on port 80 (RFC 8252 section 7.3;
+      # RedirectUtils LOOPBACK_INTERFACES), so each pattern below takes that host on any port. Claude Code, the MCP SDK
+      # and mcp-remote send http://localhost:<port>/callback, so localhost is allowed beside the two loopback IPs; no
+      # other name is. A "localhost:*" port in a pattern with a path is not a wildcard there, so none is used.
       # The audience mapper puts the client id in the access token's `aud`, which the server's audience check reads.
       - clientId: {{ k8s_identity_hub_mcp_name }}
         name: Hub MCP server
@@ -297,7 +300,7 @@ spec:
         directAccessGrantsEnabled: false
         implicitFlowEnabled: false
         serviceAccountsEnabled: false
-        redirectUris: ["http://127.0.0.1/*", "http://[::1]/*"]
+        redirectUris: ["http://127.0.0.1/*", "http://[::1]/*", "http://localhost/*"]
         webOrigins: []
         attributes:
           pkce.code.challenge.method: S256

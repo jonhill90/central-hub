@@ -11,8 +11,9 @@ Keycloak's own admin tool (kcadm.sh) in the container test_realm.sh started.
   `groups` claim with the user's groups and a `roles` claim with each group's realm role;
 - a client with an audience mapper (hub-mcp) puts that audience in the example access token's `aud`, with the
   user's groups, for every user, as the resource server that checks it needs;
-- a public client that allows loopback IP redirects (hub-mcp) takes a code-flow request with PKCE that names any
-  port on 127.0.0.1, and refuses one to localhost or to another host.
+- a public client that allows loopback redirects (hub-mcp) takes a code-flow request with PKCE that names any
+  port on 127.0.0.1, [::1] or localhost, or localhost with no port, and refuses one to another host, even one
+  whose name starts with a loopback name.
 
 Usage: check_realm.py <lab.json>   (environment: name = the container's name)
 """
@@ -171,10 +172,18 @@ def main(src):
         check(have.get("publicClient") == want["publicClient"],
               f"client {want['clientId']} publicClient={want['publicClient']}")
         if want["publicClient"] and "http://127.0.0.1/*" in want["redirectUris"]:
-            check(authorize_status(want["clientId"], "http://127.0.0.1:53682/callback") == 200,
-                  f"client {want['clientId']} takes a loopback redirect on any port of 127.0.0.1")
-            for other in ("http://localhost:53682/callback", "http://127.0.0.1.example.com/callback", "https://example.com/"):
+            loopback = ["http://127.0.0.1:54321/callback", "http://[::1]:54321/callback"]
+            if "http://localhost/*" in want["redirectUris"]:
+                loopback += ["http://localhost:54321/callback", "http://localhost/callback"]
+            for uri in loopback:
+                check(authorize_status(want["clientId"], uri) == 200,
+                      f"client {want['clientId']} takes loopback redirect {uri}")
+            for other in ("http://127.0.0.1.example.com/callback", "http://localhost.evil.example/callback",
+                          "https://localhost:54321/callback", "https://evil.example/callback", "https://example.com/"):
                 check(authorize_status(want["clientId"], other) == 400, f"client {want['clientId']} refuses redirect {other}")
+        if want["clientId"] == "hub-mcp":
+            check("http://localhost/*" in want["redirectUris"],
+                  "client hub-mcp allows localhost, where Claude Code and the MCP SDK take the redirect")
         if "pkce.code.challenge.method" in want.get("attributes", {}):
             check(have.get("attributes", {}).get("pkce.code.challenge.method") == want["attributes"]["pkce.code.challenge.method"],
                   f"client {want['clientId']} requires PKCE {want['attributes']['pkce.code.challenge.method']}")
