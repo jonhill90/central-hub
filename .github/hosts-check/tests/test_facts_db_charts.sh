@@ -44,6 +44,27 @@ helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db > "$out/app-c1-facts-db-live.yaml"
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set loopSchema.enabled=false > "$tmp/db-loop-off.yaml"
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set loopSchema.enabled=true > "$out/app-c1-facts-db-loop.yaml"
+# The chart with every loopSchema piece cut out (its template, and each block under the switch in app.yaml and _helpers.tpl):
+# the default render must be this one, byte for byte, so loopSchema false adds or changes nothing.
+cp -R "$c1/apps/facts-db" "$tmp/facts-db-noloop"
+rm "$tmp/facts-db-noloop/templates/loop-schema.yaml"
+python3 -I - "$tmp/facts-db-noloop/templates" <<'EOF'
+import pathlib
+import re
+import sys
+
+block = re.compile(r'\{\{- if (\$loop|and \(kindIs "bool" \$v\.loopSchema\.enabled\) \$v\.loopSchema\.enabled) \}\}.*?\{\{- end \}\}\n', re.S)
+cut = 0
+for f in pathlib.Path(sys.argv[1]).iterdir():
+    text, n = block.subn("", f.read_text())
+    cut += n
+    left = [x for x in re.findall(r"\{\{.*?\}\}", text) if ("$loop" in x or "loopSchema" in x) and "$loop :=" not in x]
+    assert not left, (f, left)
+    f.write_text(text)
+assert cut == 3, cut  # pg_hba.conf's owner lines, the pod template's checksum, the database's ingress from the Job
+EOF
+helm template facts-db "$tmp/facts-db-noloop" --namespace facts-db > "$tmp/db-noloop.yaml"
+cmp "$tmp/db-noloop.yaml" "$out/app-c1-facts-db-live.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp --set auth.confirmed=false > "$tmp/hm-default.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${factsoff[@]}" > "$tmp/hm-off.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${facts[@]}" > "$out/app-c1-hub-mcp-facts-db.yaml"
@@ -494,6 +515,9 @@ else
     INSERT INTO loop.steer_inbox (run_id, message, created_at) VALUES ('r1', 'm', now());
     UPDATE loop.runs SET status = 'DELIVERED', updated_at = now() WHERE run_id = 'r1';
     UPDATE loop.steer_inbox SET consumed_step_index = 0, consumed_at = now();"
+  # Stray grants a third run must take back: it sets every privilege on `loop` again from nothing.
+  q postgres -c "GRANT USAGE ON SCHEMA loop TO PUBLIC; GRANT DELETE, TRUNCATE ON loop.steps TO facts_loader;
+    GRANT INSERT ON loop.runs TO facts_reader; GRANT SELECT ON loop.events TO PUBLIC;"
   run_sql
   for t in runs steps events steer_inbox; do
     [[ $(q facts_reader -c "SELECT count(*) FROM loop.$t") == 1 ]] || { echo "loop-schema: loop.$t lost its row" >&2; exit 1; }
@@ -519,6 +543,40 @@ else
     { echo "loop-schema: not the ten triggers" >&2; exit 1; }
   [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 4 ]] ||
     { echo "loop-schema: not the four tables" >&2; exit 1; }
+  # Exactly these privileges, read from the catalog (facts_reader's read-only default would hide a write grant).
+  grants=$(q postgres -c "SELECT string_agg(format('%s:%s:%s', grantee, table_name, privs), ' ' ORDER BY grantee, table_name)
+    FROM (SELECT grantee, table_name, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privs
+          FROM information_schema.table_privileges WHERE table_schema = 'loop' AND grantee <> 'postgres' GROUP BY 1, 2) s")
+  want="facts_loader:events:INSERT,SELECT facts_loader:runs:INSERT,SELECT,UPDATE facts_loader:steer_inbox:INSERT,SELECT,UPDATE"
+  want+=" facts_loader:steps:INSERT,SELECT facts_reader:events:SELECT facts_reader:runs:SELECT facts_reader:steer_inbox:SELECT"
+  want+=" facts_reader:steps:SELECT"
+  [[ $grants == "$want" ]] || { echo "loop-schema: table privileges are $grants" >&2; exit 1; }
+  acl=$(q postgres -c "SELECT nspacl FROM pg_namespace WHERE nspname = 'loop'")
+  [[ $acl == "{postgres=UC/postgres,facts_reader=U/postgres,facts_loader=U/postgres}" ]] ||
+    { echo "loop-schema: schema loop's privileges are $acl" >&2; exit 1; }
+  acl=$(q postgres -c "SELECT string_agg(DISTINCT proacl::text, ' ') FROM pg_proc WHERE pronamespace = 'loop'::regnamespace")
+  [[ $acl == "{postgres=X/postgres}" ]] || { echo "loop-schema: loop's functions' privileges are $acl" >&2; exit 1; }
+  # Columns, types, defaults, identities, constraints, indexes, triggers and functions, as one digest. The value is that of
+  # central-hub-app's services/loop-engine/sql/loop_schema.sql (spec 0019) loaded on its own, so the two stay the same; a
+  # change there changes it here too.
+  fp=$(q postgres <<'EOF'
+SELECT md5(string_agg(x, E'\n' ORDER BY x)) FROM (
+  SELECT format('col %s.%s %s %s %s %s', c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,
+                a.attidentity, pg_get_expr(d.adbin, d.adrelid)) AS x
+    FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+    LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+   WHERE c.relnamespace = 'loop'::regnamespace AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
+  UNION ALL SELECT format('con %s %s %s', conrelid::regclass, conname, pg_get_constraintdef(oid))
+    FROM pg_constraint WHERE connamespace = 'loop'::regnamespace
+  UNION ALL SELECT format('idx %s', pg_get_indexdef(indexrelid))
+    FROM pg_index WHERE indrelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'loop'::regnamespace)
+  UNION ALL SELECT format('trg %s', pg_get_triggerdef(oid))
+    FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'loop'::regnamespace)
+  UNION ALL SELECT format('fn %s', pg_get_functiondef(oid)) FROM pg_proc WHERE pronamespace = 'loop'::regnamespace
+) s
+EOF
+)
+  [[ $fp == 01a8c4a019c4bd4a9cfa4c10169bfb80 ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
   echo "test_facts_db_charts: loop-schema.sql ran three times on PostgreSQL $(q postgres -c 'SHOW server_version')"
 fi
 echo "test_facts_db_charts: ok"
