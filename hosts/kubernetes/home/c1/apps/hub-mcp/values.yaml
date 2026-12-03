@@ -90,16 +90,17 @@ factsDb:
   issuer: lab-ca
 
 # Spec 0024 of the app repository: the four admin-only loop control tools (loop_start, loop_steer, loop_approve, loop_resume),
-# one call each to apps/loop-engine's API. Off by default: enabled false renders no HUB_MCP_LOOP_API_* variable, no new volume,
-# no egress to `port` and no ExternalSecret, so the server's mode stays read-only. enabled true (a real boolean, with
-# auth.confirmed): HUB_MCP_LOOP_API_URL (url, which must be http://<appName>.<namespace>.svc:<port>), HUB_MCP_ADMIN_GROUPS
-# (callers in none of them are refused), HUB_MCP_LOOP_API_TOKEN_FILE naming the token mounted read-only at
-# /run/secrets/loop-engine, and one egress rule, TCP `port` to the loop-engine pods. confirmed true (only with enabled) adds the
-# ExternalSecret that reads the token from `key`; set it only once the key holds it and loop-engine's own chart is confirmed.
-# Until the token is there, each tool answers loop_control_misconfigured and calls nothing.
+# one call each to apps/loop-engine's API. On, with confirmed, since c1/loop-engine holds api-token (the owner's go,
+# 2026-12-03). enabled false renders no HUB_MCP_LOOP_API_* variable, no new volume, no egress to `port` and no ExternalSecret,
+# so the server's mode stays read-only. enabled true (a real boolean, with auth.confirmed): HUB_MCP_LOOP_API_URL (url, which
+# must be http://<appName>.<namespace>.svc:<port>), HUB_MCP_ADMIN_GROUPS (callers in none of them are refused),
+# HUB_MCP_LOOP_API_TOKEN_FILE naming the token mounted read-only at /run/secrets/loop-engine, and one egress rule, TCP `port` to
+# the loop-engine pods. confirmed true (only with enabled) adds the ExternalSecret that reads the token from `key`; set it only
+# once the key holds it and loop-engine's own chart is confirmed. Until the token is there, each tool answers
+# loop_control_misconfigured and calls nothing.
 loopControl:
-  enabled: false
-  confirmed: false
+  enabled: true
+  confirmed: true
   url: "http://loop-engine.loop-engine.svc:8090"
   namespace: loop-engine
   appName: loop-engine

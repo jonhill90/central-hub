@@ -95,9 +95,10 @@ hubMcpEnabled: true
 # holds its three passwords; the chart's own confirmed is true with it. false: no Application, no namespace in the project.
 factsDbEnabled: true
 # loop-engine's read and control API (app loop-engine, source services/loop-engine in jonhill90/central-hub-app), with its
-# checkpoints in facts-db's schema loop. false (a real boolean), as now: no Application, no namespace in the project. true: the
-# Application, whose own chart renders only its namespace and ServiceAccount until its confirmed is true too.
-loopEngineEnabled: false
+# checkpoints in facts-db's schema loop. true (a real boolean) since c1/loop-engine holds api-token (the owner's go,
+# 2026-12-03): the Application, whose own chart renders only its namespace and ServiceAccount until its confirmed is true too.
+# false: no Application, no namespace in the project.
+loopEngineEnabled: true
 
 # The VPS's tailnet name the proxy's clients aim at. Private; set by Ansible. Empty, as now: the app renders its namespace only.
 vpsEgressHost: ""
@@ -306,7 +307,8 @@ apps:
     enabledBy: factsDbEnabled
     autoSync: true
     prune: true
-  # loop-engine's read and control API (apps/loop-engine): a ClusterIP Service reached by hub-mcp only, checkpoints in facts-db.
+  # loop-engine's read and control API (apps/loop-engine): a ClusterIP Service reached by hub-mcp and central-hub-app only,
+  # checkpoints in facts-db.
   # Made only with loopEngineEnabled true.
   loop-engine:
     namespace: loop-engine

@@ -2,12 +2,12 @@
 # 0023 of that repository). Every value here is public. The root makes this app only with loopEngineEnabled true.
 name: loop-engine
 
-# false (a real boolean), as now: only the namespace and the ServiceAccount render, so nothing waits on the missing OpenBao key
-# c1/loop-engine and Argo CD stays Healthy. true: the Deployment, Service, NetworkPolicy, Certificate and both ExternalSecrets
-# render. Set it true only once c1/loop-engine holds api-token (the owner's go: a secret) and apps/facts-db/values.yaml lists
-# {namespace: loop-engine, name: loop-engine} in its clients, or the database refuses the pod's connection. CI renders both cases
+# true (a real boolean) since c1/loop-engine holds api-token (the owner's go, 2026-12-03) and apps/facts-db/values.yaml lists
+# {namespace: loop-engine, name: loop-engine} in its clients: the Deployment, Service, NetworkPolicy, Certificate and both
+# ExternalSecrets render. false: only the namespace and the ServiceAccount render, so nothing waits on the OpenBao key
+# c1/loop-engine and Argo CD stays Healthy; set hub-mcp's and central-hub-app's loopControl false first. CI renders both cases
 # (.github/hosts-check/tests/test_loop_engine_chart.sh).
-confirmed: false
+confirmed: true
 
 # Where the code comes from: the app repository, read anonymously over HTTPS, at one commit by its full sha (Activation gate
 # items 3 and 6: no token, no image automation; a new commit is a reviewed pull request). A commit of that repository's main
@@ -37,10 +37,11 @@ token:
   property: api-token
 
 # Who may reach `port`: each client's own pods in its own namespace, nothing else. No Gateway route, no LoadBalancer.
-# A client still needs its own egress rule to this namespace on `port` (hub-mcp's comes with its loopControl.enabled). One
-# more caller is one more line here, such as {namespace: central-hub-app, name: central-hub-app}.
+# A client still needs its own egress rule to this namespace on `port` (hub-mcp's and central-hub-app's come with their
+# loopControl.enabled). One more caller is one more line here.
 clients:
   - {namespace: hub-mcp, name: hub-mcp}
+  - {namespace: central-hub-app, name: central-hub-app}
 
 # The checkpoint store: PostgreSQL schema `loop` in apps/facts-db (made by its loop-schema Job), as facts_loader, the role
 # that may write it (INSERT on steps and events, never UPDATE or DELETE). LOOP_ENGINE_PG_DSN is a libpq connection string with

@@ -103,17 +103,18 @@ factsDb:
   issuer: lab-ca
 
 # Spec 0025 of the app repository: the four admin-only loop control routes of /runs (start, steer, approve, resume), one call
-# each to apps/loop-engine's API, as hub-mcp's loopControl. Off by default: enabled false renders no LOOP_ENGINE_* variable, no
-# new volume, no egress to `port` and no ExternalSecret, so the routes answer 503 loop_control_not_configured and the runs pages
-# stay read-only. enabled true (a real boolean, with sign-in on): LOOP_ENGINE_API_URL (url, which must be
-# http://<appName>.<namespace>.svc:<port>), LOOP_ENGINE_ADMIN_GROUPS (callers in none of them are refused),
-# LOOP_ENGINE_API_TOKEN_FILE naming the token mounted read-only at /run/secrets/loop-engine in the app container only, and one
-# egress rule, TCP `port` to the loop-engine pods. confirmed true (only with enabled) adds the ExternalSecret that reads the token
-# from `key`; set it only once the key holds it, loop-engine's own chart is confirmed and its `clients` lists this app. Until the
-# token is there, each route answers loop_control_misconfigured and calls nothing.
+# each to apps/loop-engine's API, as hub-mcp's loopControl. On, with confirmed, since c1/loop-engine holds api-token (the
+# owner's go, 2026-12-03). enabled false renders no LOOP_ENGINE_* variable, no new volume, no egress to `port` and no
+# ExternalSecret, so the routes answer 503 loop_control_not_configured and the runs pages stay read-only. enabled true (a real
+# boolean, with sign-in on): LOOP_ENGINE_API_URL (url, which must be http://<appName>.<namespace>.svc:<port>),
+# LOOP_ENGINE_ADMIN_GROUPS (callers in none of them are refused), LOOP_ENGINE_API_TOKEN_FILE naming the token mounted read-only
+# at /run/secrets/loop-engine in the app container only, and one egress rule, TCP `port` to the loop-engine pods. confirmed true
+# (only with enabled) adds the ExternalSecret that reads the token from `key`; set it only once the key holds it, loop-engine's
+# own chart is confirmed and its `clients` lists this app. Until the token is there, each route answers
+# loop_control_misconfigured and calls nothing.
 loopControl:
-  enabled: false
-  confirmed: false
+  enabled: true
+  confirmed: true
   url: "http://loop-engine.loop-engine.svc:8090"
   namespace: loop-engine
   appName: loop-engine
