@@ -32,6 +32,12 @@ refresh.enabled, all real booleans.
 {{- if not (regexMatch (printf "^%s$" (join " " $cron)) (toString $r.schedule)) }}
 {{- fail "refresh.enabled true needs refresh.schedule, a five-field numeric cron schedule, each field in its range" }}
 {{- end }}
+{{- range $span := regexFindAll "[0-9]+-[0-9]+" (toString $r.schedule) -1 }}
+{{- $ends := splitList "-" $span }}
+{{- if gt (atoi (first $ends)) (atoi (last $ends)) }}
+{{- fail (printf "refresh.enabled true needs refresh.schedule, a five-field numeric cron schedule: range %s runs backwards" $span) }}
+{{- end }}
+{{- end }}
 {{- if not (contains "@sha256:" (toString $r.pythonImage)) }}
 {{- fail "refresh.enabled true needs refresh.pythonImage, pinned by digest" }}
 {{- end }}

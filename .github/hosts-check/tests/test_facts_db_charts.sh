@@ -349,12 +349,13 @@ for c in "--set-string refresh.enabled=true|refresh.enabled must be a real boole
   fi
 done
 # Schedules hold spaces, so each goes in a values file: numeric fields in range render, anything else is refused.
-for sched in "15 */6 * * *" "0 0 * * *" "0,30 1-5/2 1-31 1-12 0-7" "59 23 31 12 7"; do
+for sched in "15 */6 * * *" "0 0 * * *" "0,30 1-5/2 1-31 1-12 0-7" "59 23 31 12 7" "5-5 0 * * *"; do
   printf 'refresh: {schedule: "%s"}\n' "$sched" > "$tmp/sched.yaml"
   helm template facts-db "$c1/apps/facts-db" --namespace facts-db -f "$tmp/sched.yaml" > /dev/null
 done
 for sched in "hourly" "99 99 * * *" "15 */6 * * * *" "15 */6 * *" "60 * * * *" "0 24 * * *" "0 0 0 * *" "0 0 * 13 *" \
-  "0 0 * * 8" "*/0 * * * *" "0 0 * * MON" "@daily" "0  0 * * *"; do
+  "0 0 * * 8" "*/0 * * * *" "0 0 * * MON" "@daily" "0  0 * * *" "5-1 * * * *" "0 0 * * 6-0" "0 0 10-9/2 * *" \
+  "0 0,23-1 * * *"; do
   printf 'refresh: {schedule: "%s"}\n' "$sched" > "$tmp/sched.yaml"
   if err=$(helm template facts-db "$c1/apps/facts-db" --namespace facts-db -f "$tmp/sched.yaml" 2>&1 > /dev/null); then
     echo "facts-db: should not render with refresh.schedule '$sched'" >&2; exit 1
