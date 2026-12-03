@@ -213,7 +213,14 @@ def refresh(path, script, repo):
     assert load["image"] == hill90, load["image"]
     assert {e["name"]: e["value"] for e in clone["env"]} == {"REPO_URL": repo, "EXPORT_SCRIPT": script}, clone["env"]
     assert "git clone --quiet --depth 1 --branch main" in clone["args"][0]
-    assert "rev-parse HEAD > /notebook/head.sha" in clone["args"][0] and "$tok" not in clone["args"][0].split("git clone")[1]
+    assert "rev-parse HEAD > /notebook/head.sha" in clone["args"][0]
+    # The token is read from its file and reaches git only through GIT_CONFIG_VALUE_0: no other line names it, nothing echoes.
+    script_lines = clone["args"][0].splitlines()
+    assert [x for x in script_lines if "$tok" in x] == [
+        "GIT_CONFIG_VALUE_0=\"AUTHORIZATION: basic $(printf 'x-access-token:%s' \"$tok\" | base64 | tr -d '\\n')\""], script_lines
+    for c in pod["initContainers"] + pod["containers"]:
+        assert not {"echo", "set -x", "set -eux", "printenv", "env"} & set(c["args"][0].split()), c["name"]
+        assert "notebook-token" not in str(c.get("env")), c["name"]
     assert {e["name"]: e["value"] for e in export["env"]}["EXPORT_SCRIPT"] == script, export["env"]
     assert ('python3 -I -B "/notebook/repo/$EXPORT_SCRIPT" dump --notebook-sha "$(cat /notebook/head.sha)"'
             " > /notebook/facts-live.sql") in export["args"][0], export["args"]
@@ -310,15 +317,28 @@ for b in "--set-string load.enabled=true ${noref[*]}" "--set confirmed=false ${n
   "--set confirmed=false ${load[*]} ${noref[*]}" "--set confirmed=true ${load[*]} ${noref[*]} --set load.file=" \
   "--set confirmed=true ${load[*]} ${noref[*]} --set load.file=../x.sql" \
   "--set confirmed=true ${load[*]} ${noref[*]} --set load.notebookRepo=" \
-  "--set confirmed=true ${load[*]} ${noref[*]} --set load.notebookRepo=http://example.invalid/notebook.git" \
-  "--set-string refresh.enabled=true" "--set-string refresh.enabled=false" \
-  "--set confirmed=false --set load.enabled=false --set refresh.enabled=true" \
-  "--set load.enabled=false --set refresh.enabled=true" "--set refresh.script=" "--set refresh.script=../x.py" \
-  "--set refresh.script=a/../../x.py" "--set refresh.script=/etc/x.py" "--set refresh.schedule=hourly" \
-  "--set refresh.pythonImage=docker.io/library/python:3.12"; do
+  "--set confirmed=true ${load[*]} ${noref[*]} --set load.notebookRepo=http://example.invalid/notebook.git"; do
   # shellcheck disable=SC2086 # $b is a list of words on purpose
   if helm template facts-db "$c1/apps/facts-db" --namespace facts-db $b > /dev/null 2>&1; then
     echo "facts-db: should not render with $b" >&2; exit 1
+  fi
+done
+# The refresh CronJob refused, each for its own reason: case|the refusal's words.
+for c in "--set-string refresh.enabled=true|refresh.enabled must be a real boolean" \
+  "--set-string refresh.enabled=false|refresh.enabled must be a real boolean" \
+  "--set confirmed=false --set load.enabled=false --set refresh.enabled=true|refresh.enabled true needs confirmed true" \
+  "--set load.enabled=false --set refresh.enabled=true|refresh.enabled true needs load.enabled true" \
+  "--set refresh.script=|needs refresh.script" "--set refresh.script=../x.py|needs refresh.script" \
+  "--set refresh.script=a/../../x.py|needs refresh.script" "--set refresh.script=/etc/x.py|needs refresh.script" \
+  "--set refresh.schedule=hourly|needs refresh.schedule" \
+  "--set refresh.pythonImage=docker.io/library/python:3.12|needs refresh.pythonImage"; do
+  b=${c%%|*} want=${c#*|}
+  # shellcheck disable=SC2086 # $b is a list of words on purpose
+  if err=$(helm template facts-db "$c1/apps/facts-db" --namespace facts-db $b 2>&1 > /dev/null); then
+    echo "facts-db: should not render with $b" >&2; exit 1
+  fi
+  if [[ $err != *"$want"* ]]; then
+    echo "facts-db: $b refused for another reason: $err" >&2; exit 1
   fi
 done
 bad=("--set-string factsDb.enabled=true" "--set factsDb.enabled=true --set-string factsDb.confirmed=true"
