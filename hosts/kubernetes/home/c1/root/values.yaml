@@ -94,6 +94,10 @@ hubMcpEnabled: true
 # Track B Stage 2). true since c1's worker root grew to 59 GiB (c1-ansible apply grow-root, 2026-12-02) and the c1/facts-db key
 # holds its three passwords; the chart's own confirmed is true with it. false: no Application, no namespace in the project.
 factsDbEnabled: true
+# loop-engine's read and control API (app loop-engine, source services/loop-engine in jonhill90/central-hub-app), with its
+# checkpoints in facts-db's schema loop. false (a real boolean), as now: no Application, no namespace in the project. true: the
+# Application, whose own chart renders only its namespace and ServiceAccount until its confirmed is true too.
+loopEngineEnabled: false
 
 # The VPS's tailnet name the proxy's clients aim at. Private; set by Ansible. Empty, as now: the app renders its namespace only.
 vpsEgressHost: ""
@@ -300,6 +304,14 @@ apps:
     namespace: facts-db
     local: true
     enabledBy: factsDbEnabled
+    autoSync: true
+    prune: true
+  # loop-engine's read and control API (apps/loop-engine): a ClusterIP Service reached by hub-mcp only, checkpoints in facts-db.
+  # Made only with loopEngineEnabled true.
+  loop-engine:
+    namespace: loop-engine
+    local: true
+    enabledBy: loopEngineEnabled
     autoSync: true
     prune: true
   # The VPS egress proxy (D-0066 rule 2): a small pod with its own tailnet identity (tag:c1-vps-egress) whose HTTP proxy lets

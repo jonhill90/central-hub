@@ -1,0 +1,305 @@
+{{- /*
+loop-engine's read and control API (services/loop-engine in jonhill90/central-hub-app, `serve`) as one pod: an init container
+fetches that repository's pinned commit (only the service's folder), a second installs the hashed requirements into an
+emptyDir, a third copies facts_loader's password file 0600, and the server runs from there with a read-only root filesystem.
+Checkpoints in facts-db's schema `loop` over TLS (verify-full); every path but /healthz behind a bearer token from OpenBao;
+POST /runs takes dry runs of the fetched graphs only. A ClusterIP Service, no route. Restricted pod security; ingress on `port`
+only from `clients`; egress to DNS, the facts-db pods on their port and public HTTPS (the fetch and PyPI) only. Until
+confirmed is a real true, only the namespace and the ServiceAccount render.
+*/ -}}
+{{- include "loopengine.checks" . }}
+{{- $v := .Values }}
+{{- $ns := .Release.Namespace }}
+{{- $f := $v.factsDb }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+automountServiceAccountToken: false
+{{- if $v.confirmed }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $v.name }}-fetch
+  namespace: {{ $ns }}
+data:
+  fetch.sh: |
+{{ .Files.Get "files/fetch.sh" | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+  labels: {app.kubernetes.io/name: {{ $v.name }}}
+spec:
+  replicas: 1
+  # One controller per run is the advisory lock's job, but one pod keeps the run limit a real limit.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: {{ $v.name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: {{ $v.name }}}
+    spec:
+      serviceAccountName: {{ $v.name }}
+      automountServiceAccountToken: false
+      # No legacy service env: the Service loop-engine would add LOOP_ENGINE_PORT=tcp://... and the like.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $v.uid }}
+        runAsGroup: {{ $v.uid }}
+        fsGroup: {{ $v.uid }}
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: fetch
+          image: {{ $v.gitImage }}
+          command: [/bin/sh, /fetch/fetch.sh]
+          env:
+            - {name: REPO_URL, value: {{ $v.source.repoURL | quote }}}
+            - {name: COMMIT, value: {{ $v.source.commit | quote }}}
+            - {name: SRC_PATH, value: {{ $v.source.path | quote }}}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: fetch-script, mountPath: /fetch, readOnly: true}
+            - {name: work, mountPath: /work}
+            - {name: app, mountPath: /app}
+            - {name: tmp, mountPath: /tmp}
+        # Every package pinned by version and sha256 (uv export of services/loop-engine/uv.lock with the `pg` extra), wheels
+        # only, no dependency resolution. loop_engine itself is not installed: it runs from /app/src on PYTHONPATH, as hub-mcp.
+        - name: deps
+          image: {{ $v.image }}
+          command: [python, -m, pip, install, --quiet, --no-cache-dir, --disable-pip-version-check, --require-hashes,
+                    "--only-binary=:all:", --no-deps, --target, /app/lib, -r, /app/requirements.txt]
+          env:
+            - {name: HOME, value: /tmp}
+          resources:
+            requests: {cpu: {{ $v.resources.install.requests.cpu }}, memory: {{ $v.resources.install.requests.memory }}}
+            limits: {memory: {{ $v.resources.install.limits.memory }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: app, mountPath: /app}
+            - {name: tmp, mountPath: /tmp}
+        # libpq ignores a password file its group can read, and fsGroup makes every Secret file group-readable, so the file is
+        # copied, 0600, into a memory emptyDir. The Secret volume is not optional: the pod waits for it, since serve stops at
+        # start when it cannot reach the store, and a restarted container would not copy the file again.
+        - name: facts-pgpass
+          image: {{ $v.image }}
+          command: [/bin/sh, -c, "umask 077; cat /var/run/loop-engine/facts-db-secret/pgpass > /var/run/loop-engine/facts-db/pgpass"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: facts-db-secret, mountPath: /var/run/loop-engine/facts-db-secret, readOnly: true}
+            - {name: facts-pgpass, mountPath: /var/run/loop-engine/facts-db}
+      containers:
+        - name: {{ $v.name }}
+          image: {{ $v.image }}
+          # The token and the DSN are given by their variables' names only; neither is in an argument.
+          command: [python, -m, loop_engine, serve, --pg-dsn-env, LOOP_ENGINE_PG_DSN, --host, 0.0.0.0, --port, {{ $v.port | quote }},
+                    --bearer-token-env, LOOP_ENGINE_API_TOKEN, --graphs-dir, /app/graphs, --max-concurrent-runs, {{ $v.maxConcurrentRuns | quote }}]
+          workingDir: /tmp
+          env:
+            - {name: PYTHONPATH, value: /app/lib:/app/src}
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            - {name: PYTHONUNBUFFERED, value: "1"}
+            - {name: HOME, value: /tmp}
+            # A libpq connection string with no password: the password is in the file PGPASSFILE names.
+            - {name: LOOP_ENGINE_PG_DSN, value: {{ printf "host=%s port=%d dbname=%s user=%s sslmode=verify-full sslrootcert=/var/run/loop-engine/facts-db-ca/ca.crt" $f.host (int $f.port) $f.database $f.user | quote }}}
+            - {name: PGPASSFILE, value: /var/run/loop-engine/facts-db/pgpass}
+            - name: LOOP_ENGINE_API_TOKEN
+              valueFrom:
+                secretKeyRef: {name: {{ $v.name }}-api-token, key: api-token}
+          ports:
+            - {name: http, containerPort: {{ $v.port }}}
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: {{ $v.resources.run.requests.cpu }}, memory: {{ $v.resources.run.requests.memory }}}
+            limits: {memory: {{ $v.resources.run.limits.memory }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: app, mountPath: /app, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: facts-pgpass, mountPath: /var/run/loop-engine/facts-db, readOnly: true}
+            - {name: facts-db-ca, mountPath: /var/run/loop-engine/facts-db-ca, readOnly: true}
+      volumes:
+        - name: fetch-script
+          configMap: {name: {{ $v.name }}-fetch}
+        - name: work
+          emptyDir: {sizeLimit: 256Mi}
+        - name: app
+          emptyDir: {sizeLimit: {{ $v.appSize }}}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+        - name: facts-pgpass
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: facts-db-secret
+          secret:
+            secretName: {{ $v.name }}-facts-db
+            items: [{key: pgpass, path: pgpass}]
+        - name: facts-db-ca
+          secret:
+            secretName: {{ $v.name }}-facts-db-ca
+            items: [{key: ca.crt, path: ca.crt}]
+---
+# Inside the cluster only: no Gateway route, no LoadBalancer, no NodePort.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: {{ $v.name }}}
+  ports:
+    - {name: http, port: {{ $v.port }}, targetPort: http}
+---
+# In: `port` from each client's own pods only. Out: DNS, the facts-db pods on their port, and public HTTPS (the app repository
+# and PyPI, for the init containers), so the pod has no path to a lab address.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+{{- range $v.clients }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .name }}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: {{ $v.port }}}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $f.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $f.name }}
+      ports:
+        - {protocol: TCP, port: {{ $f.port }}}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            # Every IPv4 block that is not public unicast (IANA's special-purpose registry, RFC 6890): "this network", private,
+            # CGNAT, loopback, link-local, IETF protocol assignments, the three documentation nets, 6to4 relay, benchmarking,
+            # multicast and reserved (with broadcast). IPv6 has no rule, so none is allowed.
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+                     192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24,
+                     224.0.0.0/4, 240.0.0.0/4]
+      ports:
+        - {protocol: TCP, port: 443}
+---
+# The bearer token, property {{ $v.token.property }} of {{ $v.token.key }} only.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.name }}-api-token
+  namespace: {{ $ns }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $v.token.store }}
+  target:
+    name: {{ $v.name }}-api-token
+    creationPolicy: Owner
+  data:
+    - secretKey: api-token
+      remoteRef: {key: {{ $v.token.key }}, property: {{ $v.token.property }}}
+---
+# The lab CA as ca.crt, from a small Certificate on the lab's ClusterIssuer (the leaf is never used), as hub-mcp's.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $v.name }}-facts-db-ca
+  namespace: {{ $ns }}
+spec:
+  secretName: {{ $v.name }}-facts-db-ca
+  dnsNames:
+    - {{ $v.name }}.{{ $ns }}.svc
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: {{ $f.issuer }}
+    kind: ClusterIssuer
+---
+# facts_loader's password as a libpq password file (host:port:database:user:password, with \ and : escaped as libpq reads
+# them). Only that one property of {{ $f.key }}: never the reader's or the owner's.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.name }}-facts-db
+  namespace: {{ $ns }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $f.store }}
+  target:
+    name: {{ $v.name }}-facts-db
+    creationPolicy: Owner
+    template:
+      data:
+        pgpass: |
+          {{ $f.host }}:{{ int $f.port }}:{{ $f.database }}:{{ $f.user }}:{{ "{{" }} .password | replace `\` `\\` | replace `:` `\:` {{ "}}" }}
+  data:
+    - secretKey: password
+      remoteRef: {key: {{ $f.key }}, property: {{ $f.property }}}
+{{- end }}
