@@ -5,6 +5,8 @@ restart needs github.com and the npm registry; a registry holding our image is t
 Restricted pod security, no ServiceAccount token, egress to DNS and public addresses only (as the notebook
 runner), ingress only from the Gateway. The fact graph (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B) is off by
 default: a SQLite file in the notebook checkout (feed.factsFile), or the read-only facts-db connection (factsDb.enabled), never both.
+The admin-only loop control routes (spec 0025 of the app repository) are off by default too: loopControl.enabled adds the
+loop-engine API's URL, its token file and one egress rule to it.
 */ -}}
 {{- $v := .Values }}
 {{- if not (has $v.auth.mode (list "off" "oidc")) }}
@@ -18,6 +20,9 @@ default: a SQLite file in the notebook checkout (feed.factsFile), or the read-on
 {{- include "hub.factsDbChecks" (dict "v" $v "file" $v.feed.factsFile "fileKey" "feed.factsFile") }}
 {{- $factsFile := and $feed $v.feed.factsFile }}
 {{- $facts := and (eq $v.auth.mode "oidc") $v.factsDb.enabled }}
+{{- include "hub.loopControlChecks" (dict "v" $v) }}
+{{- /* Not $loop, the pickup loop: the routes need a session, so loop control is on only with sign-in on (app spec 0025). */ -}}
+{{- $loopControl := and (eq $v.auth.mode "oidc") $v.loopControl.enabled }}
 {{- if not (kindIs "bool" $v.vpsEgress.enabled) }}
 {{- fail "vpsEgress.enabled must be a real boolean (true or false), not a quoted string" }}
 {{- end }}
@@ -175,6 +180,12 @@ spec:
             - {name: HUB_LOOP_DIR, value: /var/run/hub/loop}
             - {name: HUB_LOOP_TASK_DIR, value: {{ $v.loop.taskDir | quote }}}
 {{- end }}
+{{- if $loopControl }}
+            # The loop control routes: the app reads the token from the file each request, never from the environment.
+            - {name: LOOP_ENGINE_API_URL, value: {{ $v.loopControl.url | quote }}}
+            - {name: LOOP_ENGINE_API_TOKEN_FILE, value: /run/secrets/loop-engine/api-token}
+            - {name: LOOP_ENGINE_ADMIN_GROUPS, value: {{ $v.loopControl.adminGroups | quote }}}
+{{- end }}
           ports:
             - {name: http, containerPort: {{ $v.port }}}
           startupProbe:
@@ -211,6 +222,9 @@ spec:
 {{- if $facts }}
             - {name: facts-db, mountPath: /var/run/hub/facts-db, readOnly: true}
             - {name: facts-db-ca, mountPath: /var/run/hub/facts-db-ca, readOnly: true}
+{{- end }}
+{{- if $loopControl }}
+            - {name: loop-engine-token, mountPath: /run/secrets/loop-engine, readOnly: true}
 {{- end }}
       volumes:
         - name: build-script
@@ -260,6 +274,18 @@ spec:
             secretName: {{ $v.name }}-facts-db-ca
             optional: true
             items: [{key: ca.crt, path: ca.crt}]
+{{- end }}
+{{- if $loopControl }}
+        # optional: no Secret yet (loopControl.confirmed false) leaves the file missing, and the routes answer
+        # loop_control_misconfigured until it appears; the kubelet updates the file in place, so no restart is needed. The pod
+        # has no fsGroup, so the file is root's and must be world-readable for uid {{ $v.uid }} (as facts-db's above); only the
+        # app container mounts it, and it runs that one uid.
+        - name: loop-engine-token
+          secret:
+            secretName: {{ $v.name }}-loop-engine-token
+            optional: true
+            defaultMode: 0444
+            items: [{key: api-token, path: api-token}]
 {{- end }}
 {{- if eq $v.auth.mode "oidc" }}
         # optional: a rebuild starts this pod before the identity stage makes the Secrets; the kubelet fills the
@@ -336,6 +362,18 @@ spec:
               app.kubernetes.io/name: {{ $v.factsDb.name }}
       ports:
         - {protocol: TCP, port: {{ $v.factsDb.port }}}
+{{- end }}
+{{- if $loopControl }}
+    # The loop control routes' one call, to the loop-engine pods on their port only.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $v.loopControl.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $v.loopControl.appName }}
+      ports:
+        - {protocol: TCP, port: {{ $v.loopControl.port }}}
 {{- end }}
     - to:
         - ipBlock:
@@ -426,4 +464,7 @@ spec:
 {{- end }}
 {{- if $facts }}
 {{ include "hub.factsDbObjects" (dict "v" $v "ns" .Release.Namespace) }}
+{{- end }}
+{{- if and $loopControl $v.loopControl.confirmed }}
+{{ include "hub.loopControlObjects" (dict "v" $v "ns" .Release.Namespace) }}
 {{- end }}
