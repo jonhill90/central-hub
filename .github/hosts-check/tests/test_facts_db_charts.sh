@@ -218,9 +218,16 @@ def refresh(path, script, repo):
     script_lines = clone["args"][0].splitlines()
     assert [x for x in script_lines if "$tok" in x] == [
         "GIT_CONFIG_VALUE_0=\"AUTHORIZATION: basic $(printf 'x-access-token:%s' \"$tok\" | base64 | tr -d '\\n')\""], script_lines
+    assert [x for x in script_lines if "tok=" in x] == [
+        "tok=$(cat /var/run/facts-db/feed-token/notebook-token)"], script_lines
     for c in pod["initContainers"] + pod["containers"]:
         assert not {"echo", "set -x", "set -eux", "printenv", "env"} & set(c["args"][0].split()), c["name"]
-        assert "notebook-token" not in str(c.get("env")), c["name"]
+        assert c["command"] == ["/bin/sh", "-c"] and len(c["args"]) == 1, c["name"]
+        assert "valueFrom" not in str(c["env"]) and "envFrom" not in c, c["name"]
+        assert "token" not in str(c["env"]) and "GIT_CONFIG" not in str(c["env"]), c["name"]
+        mounts = {m["name"] for m in c["volumeMounts"]}
+        assert ("feed-token" in mounts) == (c["name"] == "clone") and ("loader" in mounts) == (c["name"] == "load"), c["name"]
+        assert ("notebook-token" in c["args"][0]) == (c["name"] == "clone"), c["name"]
     assert {e["name"]: e["value"] for e in export["env"]}["EXPORT_SCRIPT"] == script, export["env"]
     assert ('python3 -I -B "/notebook/repo/$EXPORT_SCRIPT" dump --notebook-sha "$(cat /notebook/head.sha)"'
             " > /notebook/facts-live.sql") in export["args"][0], export["args"]
@@ -339,6 +346,21 @@ for c in "--set-string refresh.enabled=true|refresh.enabled must be a real boole
   fi
   if [[ $err != *"$want"* ]]; then
     echo "facts-db: $b refused for another reason: $err" >&2; exit 1
+  fi
+done
+# Schedules hold spaces, so each goes in a values file: numeric fields in range render, anything else is refused.
+for sched in "15 */6 * * *" "0 0 * * *" "0,30 1-5/2 1-31 1-12 0-7" "59 23 31 12 7"; do
+  printf 'refresh: {schedule: "%s"}\n' "$sched" > "$tmp/sched.yaml"
+  helm template facts-db "$c1/apps/facts-db" --namespace facts-db -f "$tmp/sched.yaml" > /dev/null
+done
+for sched in "hourly" "99 99 * * *" "15 */6 * * * *" "15 */6 * *" "60 * * * *" "0 24 * * *" "0 0 0 * *" "0 0 * 13 *" \
+  "0 0 * * 8" "*/0 * * * *" "0 0 * * MON" "@daily" "0  0 * * *"; do
+  printf 'refresh: {schedule: "%s"}\n' "$sched" > "$tmp/sched.yaml"
+  if err=$(helm template facts-db "$c1/apps/facts-db" --namespace facts-db -f "$tmp/sched.yaml" 2>&1 > /dev/null); then
+    echo "facts-db: should not render with refresh.schedule '$sched'" >&2; exit 1
+  fi
+  if [[ $err != *"needs refresh.schedule"* ]]; then
+    echo "facts-db: refresh.schedule '$sched' refused for another reason: $err" >&2; exit 1
   fi
 done
 bad=("--set-string factsDb.enabled=true" "--set factsDb.enabled=true --set-string factsDb.confirmed=true"
