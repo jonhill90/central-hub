@@ -6,7 +6,9 @@ start without its issuer). Restricted pod security; ingress only from the Gatewa
 Kubernetes API (c1Mode incluster) and public HTTPS only. auth.publicURL, when set, is the public origin of its RFC 9728
 metadata (HUB_MCP_PUBLIC_URL). Until auth.confirmed is a real true, only the namespace and the
 ServiceAccount render. The fact graph (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B) is off by default: a SQLite
-file in the notebook checkout (feed.graphFile), or the read-only facts-db connection (factsDb.enabled), never both.
+file in the notebook checkout (feed.graphFile), or the read-only facts-db connection (factsDb.enabled), never both. The
+admin-only loop control tools (spec 0024 of the app repository) are off by default too: loopControl.enabled adds the loop-engine
+API's URL, its token file and one egress rule to it.
 */ -}}
 {{- $v := .Values }}
 {{- $ns := .Release.Namespace }}
@@ -17,11 +19,13 @@ file in the notebook checkout (feed.graphFile), or the read-only facts-db connec
 {{- fail (printf "c1Mode must be exactly \"incluster\" or \"disabled\", not %v" $v.c1Mode) }}
 {{- end }}
 {{- include "hubmcp.factsDbChecks" (dict "v" $v "file" $v.feed.graphFile "fileKey" "feed.graphFile") }}
+{{- include "hubmcp.loopControlChecks" (dict "v" $v) }}
 {{- $on := $v.auth.confirmed }}
 {{- $incluster := and $on (eq $v.c1Mode "incluster") }}
 {{- $feed := and $on $v.feed.enabled }}
 {{- $graphFile := and $feed $v.feed.graphFile }}
 {{- $facts := and $on $v.factsDb.enabled }}
+{{- $loop := and $on $v.loopControl.enabled }}
 {{- if $on }}
 {{- if not (hasPrefix "https://" (toString $v.auth.issuer)) }}
 {{- fail "auth.confirmed true needs auth.issuer, https://sso.<zone>/realms/lab (the root Application passes it)" }}
@@ -261,6 +265,12 @@ spec:
             - {name: HUB_MCP_GRAPH_DSN, value: {{ printf "host=%s port=%d dbname=%s user=%s sslmode=verify-full sslrootcert=/var/run/hub/facts-db-ca/ca.crt" $v.factsDb.host (int $v.factsDb.port) $v.factsDb.database $v.factsDb.user | quote }}}
             - {name: PGPASSFILE, value: /var/run/hub/facts-db/pgpass}
 {{- end }}
+{{- if $loop }}
+            # The loop control tools: the server reads the token from the file each call, never from the environment.
+            - {name: HUB_MCP_LOOP_API_URL, value: {{ $v.loopControl.url | quote }}}
+            - {name: HUB_MCP_LOOP_API_TOKEN_FILE, value: /run/secrets/loop-engine/api-token}
+            - {name: HUB_MCP_ADMIN_GROUPS, value: {{ $v.loopControl.adminGroups | quote }}}
+{{- end }}
           ports:
             - {name: http, containerPort: {{ $v.port }}}
           startupProbe:
@@ -290,6 +300,9 @@ spec:
 {{- if $facts }}
             - {name: facts-pgpass, mountPath: /var/run/hub/facts-db, readOnly: true}
             - {name: facts-db-ca, mountPath: /var/run/hub/facts-db-ca, readOnly: true}
+{{- end }}
+{{- if $loop }}
+            - {name: loop-engine-token, mountPath: /run/secrets/loop-engine, readOnly: true}
 {{- end }}
       volumes:
         - name: fetch-script
@@ -324,6 +337,16 @@ spec:
             secretName: {{ $v.name }}-facts-db-ca
             optional: true
             items: [{key: ca.crt, path: ca.crt}]
+{{- end }}
+{{- if $loop }}
+        # optional: no Secret yet (loopControl.confirmed false) leaves the file missing, and the tools answer
+        # loop_control_misconfigured until it appears; the kubelet updates the file in place, so no restart is needed.
+        - name: loop-engine-token
+          secret:
+            secretName: {{ $v.name }}-loop-engine-token
+            optional: true
+            defaultMode: 0400
+            items: [{key: api-token, path: api-token}]
 {{- end }}
 ---
 apiVersion: v1
@@ -382,6 +405,18 @@ spec:
       ports:
         - {protocol: TCP, port: {{ $v.factsDb.port }}}
 {{- end }}
+{{- if $loop }}
+    # The loop control tools' one call, to the loop-engine pods on their port only.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $v.loopControl.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $v.loopControl.appName }}
+      ports:
+        - {protocol: TCP, port: {{ $v.loopControl.port }}}
+{{- end }}
 ---
 # Cilium's Gateway API traffic reaches a pod as the reserved "ingress" identity, which a Kubernetes NetworkPolicy namespace rule
 # can't select; nothing else may open the server's port. The API server is the reserved "kube-apiserver" entity, for the same reason.
@@ -428,5 +463,8 @@ spec:
 {{- end }}
 {{- if $facts }}
 {{ include "hubmcp.factsDbObjects" (dict "v" $v "ns" $ns) }}
+{{- end }}
+{{- if and $loop $v.loopControl.confirmed }}
+{{ include "hubmcp.loopControlObjects" (dict "v" $v "ns" $ns) }}
 {{- end }}
 {{- end }}

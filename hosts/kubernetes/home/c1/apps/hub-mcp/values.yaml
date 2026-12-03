@@ -6,7 +6,7 @@ name: hub-mcp
 # repository's main that holds `path`; the chart refuses auth.confirmed without it.
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "8248e18ea4b85d459c9ef590910794a3a72f9091"
+  commit: "2dddc2b4f9a325db56fe84596eca966e63d40965"
   path: services/mcp
 
 # Runs the server: the same stock Python image and digest as hill90-app's knowledge manager (no new image on the nodes). An init
@@ -88,6 +88,26 @@ factsDb:
   key: c1/facts-db
   property: reader-password
   issuer: lab-ca
+
+# Spec 0024 of the app repository: the four admin-only loop control tools (loop_start, loop_steer, loop_approve, loop_resume),
+# one call each to apps/loop-engine's API. Off by default: enabled false renders no HUB_MCP_LOOP_API_* variable, no new volume,
+# no egress to `port` and no ExternalSecret, so the server's mode stays read-only. enabled true (a real boolean, with
+# auth.confirmed): HUB_MCP_LOOP_API_URL (url, which must be http://<appName>.<namespace>.svc:<port>), HUB_MCP_ADMIN_GROUPS
+# (callers in none of them are refused), HUB_MCP_LOOP_API_TOKEN_FILE naming the token mounted read-only at
+# /run/secrets/loop-engine, and one egress rule, TCP `port` to the loop-engine pods. confirmed true (only with enabled) adds the
+# ExternalSecret that reads the token from `key`; set it only once the key holds it and loop-engine's own chart is confirmed.
+# Until the token is there, each tool answers loop_control_misconfigured and calls nothing.
+loopControl:
+  enabled: false
+  confirmed: false
+  url: "http://loop-engine.loop-engine.svc:8090"
+  namespace: loop-engine
+  appName: loop-engine
+  port: 8090
+  adminGroups: "lab-admins"
+  secretStore: openbao
+  key: c1/loop-engine
+  property: api-token
 
 resources:
   install:

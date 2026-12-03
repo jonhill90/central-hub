@@ -5,7 +5,8 @@
 # Namespace and the ServiceAccount; confirmed true renders the exact Deployment (no service links, restricted, the token and
 # DSN by variable name only), a ClusterIP-only Service, the NetworkPolicy (8090 from hub-mcp only; DNS, facts-db on 5432 and
 # public HTTPS out), the Certificate and the two ExternalSecrets, each reading one property. Bad values are refused. facts-db's
-# clients stay as they are.
+# clients stay as they are. Its client hub-mcp: loopControl off (the default) adds nothing; on, the token ExternalSecret, the
+# read-only mount, the three HUB_MCP_* variables and one egress rule to the loop-engine pods on 8090; both charts pin one commit.
 # Usage: test_loop_engine_chart.sh [dir]   writes the "on" renders into dir (run.sh passes its rendered folder, so kubeconform
 # checks them too); a temp folder otherwise.
 set -euo pipefail
@@ -24,6 +25,18 @@ helm template root "$c1/root" "${root[@]}" --set loopEngineEnabled=true > "$out/
 helm template loop-engine "$chart" --namespace loop-engine > "$tmp/le-default.yaml"
 helm template loop-engine "$chart" --namespace loop-engine --set confirmed=true > "$out/app-c1-loop-engine-on.yaml"
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db > "$tmp/db-live.yaml"
+helm template loop-engine "$chart" --namespace loop-engine --set confirmed=true \
+  --set-json 'clients=[{"namespace":"hub-mcp","name":"hub-mcp"},{"namespace":"central-hub-app","name":"central-hub-app"}]' \
+  > "$out/app-c1-loop-engine-two-clients.yaml"
+hm=$c1/apps/hub-mcp
+hmon=(--set auth.issuer=https://sso.example.com/realms/lab)
+helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" > "$tmp/hm-default.yaml"
+helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" --set loopControl.enabled=false --set loopControl.confirmed=false \
+  > "$tmp/hm-off.yaml"
+helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" --set loopControl.enabled=true \
+  > "$out/app-c1-hub-mcp-loop-enabled.yaml"
+helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" --set loopControl.enabled=true --set loopControl.confirmed=true \
+  > "$out/app-c1-hub-mcp-loop-on.yaml"
 
 python3 -I - "$tmp" "$out" "$c1" <<'EOF'
 import ipaddress
@@ -96,7 +109,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "8853173fa43d33715a35ed27fad6811cb1d7ee57", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "2dddc2b4f9a325db56fe84596eca966e63d40965", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -169,6 +182,80 @@ assert cert["secretName"] == "loop-engine-facts-db-ca" and cert["issuerRef"] == 
 # facts-db's live clients are unchanged: loop-engine is added there in the PR that turns it on.
 fdb = [x for x in docs(tmp / "db-live.yaml") if x["kind"] == "NetworkPolicy"]
 assert fdb and "kubernetes.io/metadata.name: loop-engine" not in yaml.safe_dump(fdb)
+
+# A longer clients list is one ingress source per entry, all on 8090 and nothing else.
+np = one(docs(out / "app-c1-loop-engine-two-clients.yaml"), "NetworkPolicy")["spec"]
+assert np["ingress"] == [{
+    "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": ns}},
+              "podSelector": {"matchLabels": {"app.kubernetes.io/name": ns}}} for ns in ("hub-mcp", "central-hub-app")],
+    "ports": [{"protocol": "TCP", "port": 8090}]}], np["ingress"]
+
+
+# hub-mcp, the loop-engine API's client. Both charts run one commit of the app repository.
+def hm_parts(path):
+    ds = docs(path)
+    pod = one(ds, "Deployment")["spec"]["template"]["spec"]
+    (srv,) = [c for c in pod["containers"] if c["name"] == "hub-mcp"]
+    env = {e["name"]: e.get("value") for e in srv["env"]}
+    egress = one(ds, "NetworkPolicy", "hub-mcp-egress")["spec"]["egress"]
+    return ds, pod, srv, env, egress
+
+
+pin = "2dddc2b4f9a325db56fe84596eca966e63d40965"
+le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
+hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
+assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
+assert hm_values["loopControl"]["enabled"] is False and hm_values["loopControl"]["confirmed"] is False
+# The chart only checks that url, namespace, appName and port agree with each other; this ties them to the real loop-engine:
+# its chart's name and port, and the namespace the root's loop-engine Application deploys to. Pointing hub-mcp's token and
+# egress anywhere else fails here.
+lc = hm_values["loopControl"]
+assert lc["appName"] == le_values["name"] == "loop-engine", lc
+assert lc["port"] == le_values["port"] == 8090, lc
+assert lc["namespace"] == app["destination"]["namespace"] == "loop-engine", lc
+assert lc["url"] == "http://loop-engine.loop-engine.svc:8090", lc
+assert (lc["secretStore"], lc["key"], lc["property"]) == (
+    le_values["token"]["store"], le_values["token"]["key"], le_values["token"]["property"]), lc
+
+# loopControl off (the default): the off render byte for byte, and nothing of loop control in it.
+assert (tmp / "hm-default.yaml").read_text() == (tmp / "hm-off.yaml").read_text()
+ds, pod, srv, env, egress = hm_parts(tmp / "hm-default.yaml")
+fetch = {e["name"]: e["value"] for e in [c for c in pod["initContainers"] if c["name"] == "fetch"][0]["env"]}
+assert fetch["COMMIT"] == pin, fetch
+text = (tmp / "hm-default.yaml").read_text()
+for word in ("HUB_MCP_LOOP_API", "HUB_MCP_ADMIN_GROUPS", "loop-engine-token", "/run/secrets/loop-engine", "c1/loop-engine"):
+    assert word not in text, word
+assert not any(p["port"] == 8090 for r in egress for p in r.get("ports", [])), egress
+assert not any(t.get("namespaceSelector", {}).get("matchLabels", {}).get("kubernetes.io/metadata.name") == "loop-engine"
+               for r in egress for t in r.get("to", []))
+
+want_rule = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "loop-engine"}},
+                     "podSelector": {"matchLabels": {"app.kubernetes.io/name": "loop-engine"}}}],
+             "ports": [{"protocol": "TCP", "port": 8090}]}
+for name, confirmed in (("app-c1-hub-mcp-loop-enabled.yaml", False), ("app-c1-hub-mcp-loop-on.yaml", True)):
+    ds, pod, srv, env, egress = hm_parts(out / name)
+    assert env["HUB_MCP_LOOP_API_URL"] == "http://loop-engine.loop-engine.svc:8090", env
+    assert env["HUB_MCP_LOOP_API_TOKEN_FILE"] == "/run/secrets/loop-engine/api-token", env
+    assert env["HUB_MCP_ADMIN_GROUPS"] == "lab-admins", env
+    mounts = [m for m in srv["volumeMounts"] if m["name"] == "loop-engine-token"]
+    assert mounts == [{"name": "loop-engine-token", "mountPath": "/run/secrets/loop-engine", "readOnly": True}], mounts
+    # Only the server container gets the token: never the init containers or the notebook sidecar.
+    others = [c for c in pod["initContainers"] + pod["containers"] if c is not srv]
+    assert not any(m["name"] == "loop-engine-token" for c in others for m in c.get("volumeMounts", []))
+    vol = [v for v in pod["volumes"] if v["name"] == "loop-engine-token"]
+    assert vol == [{"name": "loop-engine-token", "secret": {
+        "secretName": "hub-mcp-loop-engine-token", "optional": True, "defaultMode": 0o400,
+        "items": [{"key": "api-token", "path": "api-token"}]}}], vol
+    assert [r for r in egress if r == want_rule] == [want_rule], egress
+    assert sum(1 for r in egress for p in r.get("ports", []) if p["port"] == 8090) == 1, egress
+    es = [x for x in ds if x["kind"] == "ExternalSecret" and x["metadata"]["name"] == "hub-mcp-loop-engine-token"]
+    assert len(es) == (1 if confirmed else 0), (name, len(es))
+    if confirmed:
+        spec = es[0]["spec"]
+        assert spec["secretStoreRef"] == {"kind": "ClusterSecretStore", "name": "openbao"}
+        assert spec["target"]["name"] == "hub-mcp-loop-engine-token"
+        assert spec["data"] == [{"secretKey": "api-token",
+                                 "remoteRef": {"key": "c1/loop-engine", "property": "api-token"}}], spec["data"]
 print("test_loop_engine_chart: renders ok")
 EOF
 
@@ -177,8 +264,8 @@ if helm template root "$c1/root" "${root[@]}" --set-string loopEngineEnabled=tru
   echo "loop-engine: the root should refuse a quoted loopEngineEnabled" >&2; exit 1
 fi
 for bad in "--set-string confirmed=true" "--set-string confirmed=false" \
-  "--set confirmed=true --set source.commit=" "--set confirmed=true --set source.commit=8853173f" \
-  "--set confirmed=true --set source.commit=8853173FA43D33715A35ED27FAD6811CB1D7EE57" \
+  "--set confirmed=true --set source.commit=" "--set confirmed=true --set source.commit=2dddc2b4" \
+  "--set confirmed=true --set source.commit=2DDDC2B4F9A325DB56FE84596ECA966E63D40965" \
   "--set confirmed=true --set source.repoURL=http://example.invalid/app.git" \
   "--set confirmed=true --set source.path=../x" \
   "--set confirmed=true --set port=0" "--set confirmed=true --set port=65536" "--set confirmed=true --set-string port=8090" \
@@ -189,6 +276,21 @@ for bad in "--set-string confirmed=true" "--set-string confirmed=false" \
   # shellcheck disable=SC2086 # $bad is a list of words on purpose
   if helm template loop-engine "$chart" --namespace loop-engine $bad > /dev/null 2>&1; then
     echo "loop-engine: should not render with $bad" >&2; exit 1
+  fi
+done
+# hub-mcp refuses: quoted switches, confirmed without enabled, a URL that is not the loop-engine Service on `port`, a bad port,
+# no admin group, and a store value that is not a plain name.
+for bad in "--set-string loopControl.enabled=true" "--set-string loopControl.confirmed=false" \
+  "--set loopControl.enabled=true --set-string loopControl.confirmed=true" "--set loopControl.confirmed=true" \
+  "--set loopControl.enabled=true --set loopControl.url=http://loop-engine.loop-engine.svc:8091" \
+  "--set loopControl.enabled=true --set loopControl.url=http://example.invalid:8090" \
+  "--set loopControl.enabled=true --set loopControl.namespace=other" \
+  "--set loopControl.enabled=true --set loopControl.port=0" "--set loopControl.enabled=true --set-string loopControl.port=8090" \
+  "--set loopControl.enabled=true --set loopControl.adminGroups=" "--set loopControl.enabled=true --set loopControl.adminGroups=lab-admins;x" \
+  "--set loopControl.enabled=true --set loopControl.key=a;b"; do
+  # shellcheck disable=SC2086 # $bad is a list of words on purpose
+  if helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" $bad > /dev/null 2>&1; then
+    echo "hub-mcp: should not render with $bad" >&2; exit 1
   fi
 done
 echo "test_loop_engine_chart: ok"
