@@ -26,6 +26,7 @@ helm template loop-engine "$chart" --namespace loop-engine --set confirmed=true 
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db > "$tmp/db-live.yaml"
 
 python3 -I - "$tmp" "$out" "$c1" <<'EOF'
+import ipaddress
 import pathlib
 import sys
 
@@ -145,8 +146,16 @@ assert eg[1] == {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/me
 assert eg[2]["ports"] == [{"protocol": "TCP", "port": 443}]
 block = eg[2]["to"][0]["ipBlock"]
 assert block["cidr"] == "0.0.0.0/0"
-assert set(block["except"]) == {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16",
-                                "127.0.0.0/8", "0.0.0.0/8", "224.0.0.0/4", "240.0.0.0/4"}, block["except"]
+# Public unicast only: every special-purpose IPv4 block (RFC 6890) is excepted, and a public address is not.
+special = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
+           "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
+           "224.0.0.0/4", "240.0.0.0/4"]
+assert set(block["except"]) == set(special), block["except"]
+nets = [ipaddress.ip_network(n) for n in block["except"]]
+for addr in ("127.0.0.1", "192.0.2.10", "198.18.0.1", "203.0.113.5", "255.255.255.255", "100.100.100.100", "10.1.2.3"):
+    assert any(ipaddress.ip_address(addr) in n for n in nets), addr
+for addr in ("140.82.112.3", "151.101.0.223", "1.1.1.1"):
+    assert not any(ipaddress.ip_address(addr) in n for n in nets), addr
 
 tok = one(d, "ExternalSecret", "loop-engine-api-token")["spec"]
 assert tok["secretStoreRef"] == {"kind": "ClusterSecretStore", "name": "openbao"}
