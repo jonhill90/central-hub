@@ -3,11 +3,11 @@
 # charts, hub-mcp and central-hub-app, rendered with every new flag off and on.
 # Off (each flag set false): no facts-db Application or project namespace, nothing but the namespace and ServiceAccount in
 # facts-db (and with confirmed but load.enabled false, no load Job, its token or its egress; with refresh.enabled false, no
-# refresh CronJob; with loopSchema.enabled false, the default, not one object differs),
+# refresh CronJob; with loopSchema.enabled false, not one object differs from the chart without it),
 # and in either client no HUB_MCP_GRAPH_DSN, HUB_FACTS_DSN, HUB_MCP_GRAPH_DB, HUB_FACTS_DB or PGPASSFILE, no egress to 5432
-# and no facts-db Certificate or ExternalSecret. On (the live values, load Job and refresh CronJob included): the exact objects, and invalid
-# combinations refused. With loopSchema.enabled, the loop-schema Job, its SQL and its 5432-only egress, and files/loop-schema.sql run
-# twice on a throwaway PostgreSQL 16 when one is installed.
+# and no facts-db Certificate or ExternalSecret. On (the live values, load Job, refresh CronJob and loop-schema Job included):
+# the exact objects, and invalid combinations refused. With loopSchema.enabled, the loop-schema Job, its SQL and its 5432-only
+# egress, and files/loop-schema.sql run twice on a throwaway PostgreSQL 16 when one is installed.
 # Usage: test_facts_db_charts.sh [dir]   writes the "on" renders into dir (run.sh passes its rendered folder, so kubeconform
 # checks them too); a temp folder otherwise.
 set -euo pipefail
@@ -30,22 +30,23 @@ factsoff=(--set factsDb.enabled=false --set factsDb.confirmed=false)
 
 helm template root "$c1/root" "${root[@]}" --set factsDbEnabled=false > "$tmp/root-off.yaml"
 helm template root "$c1/root" "${root[@]}" > "$out/root-c1-facts-db.yaml"
+noloop=(--set loopSchema.enabled=false)
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=false --set load.enabled=false \
-  --set refresh.enabled=false > "$tmp/db-off.yaml"
+  --set refresh.enabled=false "${noloop[@]}" > "$tmp/db-off.yaml"
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set load.enabled=false --set refresh.enabled=false \
-  > "$out/app-c1-facts-db-on.yaml"
+  "${noloop[@]}" > "$out/app-c1-facts-db-on.yaml"
 load=(--set load.enabled=true --set load.notebookRepo=https://example.invalid/notebook.git --set load.file=graph/facts.sql)
 noref=(--set refresh.enabled=false)
-helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true "${load[@]}" "${noref[@]}" \
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true "${load[@]}" "${noref[@]}" "${noloop[@]}" \
   > "$out/app-c1-facts-db-load.yaml"
-helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true "${load[@]}" \
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true "${load[@]}" "${noloop[@]}" \
   --set refresh.script=tools/export.py > "$out/app-c1-facts-db-refresh.yaml"
-# The live values: the load Job and the refresh CronJob on, at the notebook's export and exporter.
+# The live values: the load Job, the refresh CronJob and the loop-schema Job on, at the notebook's export and exporter.
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db > "$out/app-c1-facts-db-live.yaml"
-helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set loopSchema.enabled=false > "$tmp/db-loop-off.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db "${noloop[@]}" > "$tmp/db-loop-off.yaml"
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set loopSchema.enabled=true > "$out/app-c1-facts-db-loop.yaml"
 # The chart with every loopSchema piece cut out (its template, and each block under the switch in app.yaml and _helpers.tpl):
-# the default render must be this one, byte for byte, so loopSchema false adds or changes nothing.
+# the loopSchema false render must be this one, byte for byte, so loopSchema false adds or changes nothing.
 cp -R "$c1/apps/facts-db" "$tmp/facts-db-noloop"
 rm "$tmp/facts-db-noloop/templates/loop-schema.yaml"
 python3 -I - "$tmp/facts-db-noloop/templates" <<'EOF'
@@ -64,7 +65,7 @@ for f in pathlib.Path(sys.argv[1]).iterdir():
 assert cut == 3, cut  # pg_hba.conf's owner lines, the pod template's checksum, the database's ingress from the Job
 EOF
 helm template facts-db "$tmp/facts-db-noloop" --namespace facts-db > "$tmp/db-noloop.yaml"
-cmp "$tmp/db-noloop.yaml" "$out/app-c1-facts-db-live.yaml"
+cmp "$tmp/db-noloop.yaml" "$tmp/db-loop-off.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp --set auth.confirmed=false > "$tmp/hm-default.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${factsoff[@]}" > "$tmp/hm-off.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${facts[@]}" > "$out/app-c1-hub-mcp-facts-db.yaml"
@@ -276,13 +277,13 @@ rf = refresh(out / "app-c1-facts-db-refresh.yaml", "tools/export.py", "https://e
 assert sorted((d["kind"], d["metadata"]["name"]) for d in rf) == sorted(
     [(d["kind"], d["metadata"]["name"]) for d in ld] + [("CronJob", "facts-db-refresh")])
 
-# The live values: the load render's objects and the refresh CronJob, cloning the notebook, loading its export and
-# refreshing it with its exporter.
-live = docs(out / "app-c1-facts-db-live.yaml")
+# The live values with loopSchema set false: the load render's objects and the refresh CronJob, cloning the notebook,
+# loading its export and refreshing it with its exporter.
+live = docs(tmp / "db-loop-off.yaml")
 assert sorted((d["kind"], d["metadata"]["name"]) for d in live) == sorted((d["kind"], d["metadata"]["name"]) for d in rf)
 assert rv == {"enabled": True, "schedule": "15 */6 * * *", "script": "99-meta/tools/vocabulary/facts_export.py",
               "pythonImage": hmv["image"]}, rv
-refresh(out / "app-c1-facts-db-live.yaml", rv["script"], lv["notebookRepo"])
+refresh(tmp / "db-loop-off.yaml", rv["script"], lv["notebookRepo"])
 assert lv["enabled"] is True and lv["notebookRepo"] == "https://github.com/jonhill90/agent-notebook.git", lv
 assert lv["file"] == "04-resources/04a-assets/04ad-data/facts-graph.sql", lv
 ljob = one(live, "Job")["spec"]["template"]["spec"]
@@ -291,19 +292,19 @@ cenv = {e["name"]: e["value"] for e in clone["env"]}
 assert cenv == {"REPO_URL": lv["notebookRepo"], "LOAD_FILE": lv["file"]}, cenv
 assert {e["name"]: e["value"] for e in ljob["containers"][0]["env"]}["LOAD_FILE"] == lv["file"]
 
-# loopSchema off (the default): the same render, byte for byte, with no loop-schema object, owner hba line or checksum.
-sv = yaml.safe_load((c1 / "apps/facts-db/values.yaml").read_text())["loopSchema"]
-assert sv == {"enabled": False}, sv
-livetext = (out / "app-c1-facts-db-live.yaml").read_text()
-assert (tmp / "db-loop-off.yaml").read_text() == livetext
-assert "loop-schema" not in livetext and "postgres  0.0.0.0/0" not in livetext and "checksum/" not in livetext
+# loopSchema off: no loop-schema object, owner hba line or checksum.
+offtext = (tmp / "db-loop-off.yaml").read_text()
+assert "loop-schema" not in offtext and "postgres  0.0.0.0/0" not in offtext and "checksum/" not in offtext
 
-# loopSchema on: the live render plus the ConfigMap, Job and NetworkPolicy; pg_hba.conf lets the owner in over TLS, the
-# database admits the Job's pods, and its pod template carries pg_hba.conf's checksum so it restarts to read it.
+# loopSchema on (the live values): the off render plus the ConfigMap, Job and NetworkPolicy; pg_hba.conf lets the owner in
+# over TLS, the database admits the Job's pods, and its pod template carries pg_hba.conf's checksum so it restarts to read it.
+sv = yaml.safe_load((c1 / "apps/facts-db/values.yaml").read_text())["loopSchema"]
+assert sv == {"enabled": True}, sv
+assert (out / "app-c1-facts-db-loop.yaml").read_text() == (out / "app-c1-facts-db-live.yaml").read_text()
 lp = docs(out / "app-c1-facts-db-loop.yaml")
 LOOP = [("ConfigMap", "facts-db-loop-schema"), ("Job", "facts-db-loop-schema"), ("NetworkPolicy", "facts-db-loop-schema")]
 assert sorted((d["kind"], d["metadata"]["name"]) for d in lp) == sorted(
-    [(d["kind"], d["metadata"]["name"]) for d in docs(out / "app-c1-facts-db-live.yaml")] + LOOP)
+    [(d["kind"], d["metadata"]["name"]) for d in live] + LOOP)
 sql = (c1 / "apps/facts-db/files/loop-schema.sql").read_text()
 (lcm,) = [d for d in kinds(lp, "ConfigMap") if d["metadata"]["name"] == "facts-db-loop-schema"]
 assert lcm["data"] == {"loop-schema.sql": sql}
@@ -412,8 +413,8 @@ fi
 if helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true --set 'clients=null' > /dev/null 2>&1; then
   echo "facts-db: confirmed true with no clients should not render" >&2; exit 1
 fi
-for b in "--set-string load.enabled=true ${noref[*]}" "--set confirmed=false ${noref[*]}" \
-  "--set confirmed=false ${load[*]} ${noref[*]}" "--set confirmed=true ${load[*]} ${noref[*]} --set load.file=" \
+for b in "--set-string load.enabled=true ${noref[*]}" "--set confirmed=false ${noref[*]} ${noloop[*]}" \
+  "--set confirmed=false ${load[*]} ${noref[*]} ${noloop[*]}" "--set confirmed=true ${load[*]} ${noref[*]} --set load.file=" \
   "--set confirmed=true ${load[*]} ${noref[*]} --set load.file=../x.sql" \
   "--set confirmed=true ${load[*]} ${noref[*]} --set load.notebookRepo=" \
   "--set confirmed=true ${load[*]} ${noref[*]} --set load.notebookRepo=http://example.invalid/notebook.git"; do
@@ -427,8 +428,9 @@ for c in "--set-string refresh.enabled=true|refresh.enabled must be a real boole
   "--set-string loopSchema.enabled=true|loopSchema.enabled must be a real boolean" \
   "--set-string loopSchema.enabled=false|loopSchema.enabled must be a real boolean" \
   "--set confirmed=false --set load.enabled=false --set refresh.enabled=false --set loopSchema.enabled=true|loopSchema.enabled true needs confirmed true" \
+  "--set confirmed=false --set load.enabled=false --set refresh.enabled=false|loopSchema.enabled true needs confirmed true" \
   "--set-string refresh.enabled=false|refresh.enabled must be a real boolean" \
-  "--set confirmed=false --set load.enabled=false --set refresh.enabled=true|refresh.enabled true needs confirmed true" \
+  "--set confirmed=false --set load.enabled=false --set refresh.enabled=true ${noloop[*]}|refresh.enabled true needs confirmed true" \
   "--set load.enabled=false --set refresh.enabled=true|refresh.enabled true needs load.enabled true" \
   "--set refresh.script=|needs refresh.script" "--set refresh.script=../x.py|needs refresh.script" \
   "--set refresh.script=a/../../x.py|needs refresh.script" "--set refresh.script=/etc/x.py|needs refresh.script" \
