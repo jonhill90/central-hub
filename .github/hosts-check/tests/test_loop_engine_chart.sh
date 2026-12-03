@@ -7,6 +7,7 @@
 # public HTTPS out), the Certificate and the two ExternalSecrets, each reading one property. Bad values are refused. facts-db's
 # clients stay as they are. Its client hub-mcp: loopControl off (the default) adds nothing; on, the token ExternalSecret, the
 # read-only mount, the three HUB_MCP_* variables and one egress rule to the loop-engine pods on 8090; both charts pin one commit.
+# Its client central-hub-app (app spec 0025): the same, with the three LOOP_ENGINE_* variables, in the app container only.
 # Usage: test_loop_engine_chart.sh [dir]   writes the "on" renders into dir (run.sh passes its rendered folder, so kubeconform
 # checks them too); a temp folder otherwise.
 set -euo pipefail
@@ -37,6 +38,14 @@ helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" --set loopControl.e
   > "$out/app-c1-hub-mcp-loop-enabled.yaml"
 helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" --set loopControl.enabled=true --set loopControl.confirmed=true \
   > "$out/app-c1-hub-mcp-loop-on.yaml"
+ca=$c1/apps/central-hub-app
+helm template central-hub-app "$ca" --namespace central-hub-app > "$tmp/ca-default.yaml"
+helm template central-hub-app "$ca" --namespace central-hub-app --set loopControl.enabled=false --set loopControl.confirmed=false \
+  > "$tmp/ca-off.yaml"
+helm template central-hub-app "$ca" --namespace central-hub-app --set loopControl.enabled=true \
+  > "$out/app-c1-central-hub-app-loop-enabled.yaml"
+helm template central-hub-app "$ca" --namespace central-hub-app --set loopControl.enabled=true --set loopControl.confirmed=true \
+  > "$out/app-c1-central-hub-app-loop-on.yaml"
 
 python3 -I - "$tmp" "$out" "$c1" <<'EOF'
 import ipaddress
@@ -256,6 +265,73 @@ for name, confirmed in (("app-c1-hub-mcp-loop-enabled.yaml", False), ("app-c1-hu
         assert spec["target"]["name"] == "hub-mcp-loop-engine-token"
         assert spec["data"] == [{"secretKey": "api-token",
                                  "remoteRef": {"key": "c1/loop-engine", "property": "api-token"}}], spec["data"]
+
+
+# central-hub-app, the web app's runs pages (app spec 0025): the same client, with its own variable names. It pins its own
+# commit (only it needs spec 0025); its loopControl is tied to the real loop-engine as hub-mcp's is.
+def ca_parts(path):
+    ds = docs(path)
+    pod = one(ds, "Deployment")["spec"]["template"]["spec"]
+    (srv,) = [c for c in pod["containers"] if c["name"] == "app"]
+    env = {e["name"]: e.get("value") for e in srv["env"]}
+    egress = one(ds, "NetworkPolicy", "central-hub-app-egress")["spec"]["egress"]
+    return ds, pod, srv, env, egress
+
+
+ca_pin = "57d39a521a88d771bfe023b31c1af00fbec5edde"
+ca_values = yaml.safe_load((c1 / "apps/central-hub-app/values.yaml").read_text())
+assert ca_values["source"]["commit"] == ca_pin
+assert ca_values["loopControl"]["enabled"] is False and ca_values["loopControl"]["confirmed"] is False
+lc = ca_values["loopControl"]
+assert lc["appName"] == le_values["name"] == "loop-engine", lc
+assert lc["port"] == le_values["port"] == 8090, lc
+assert lc["namespace"] == app["destination"]["namespace"] == "loop-engine", lc
+assert lc["url"] == "http://loop-engine.loop-engine.svc:8090", lc
+assert (lc["secretStore"], lc["key"], lc["property"]) == (
+    le_values["token"]["store"], le_values["token"]["key"], le_values["token"]["property"]), lc
+assert lc == hm_values["loopControl"], (lc, hm_values["loopControl"])
+
+assert (tmp / "ca-default.yaml").read_text() == (tmp / "ca-off.yaml").read_text()
+ds, pod, srv, env, egress = ca_parts(tmp / "ca-default.yaml")
+build = {e["name"]: e["value"] for e in [c for c in pod["initContainers"] if c["name"] == "build"][0]["env"]}
+assert build["COMMIT"] == ca_pin, build
+text = (tmp / "ca-default.yaml").read_text()
+for word in ("LOOP_ENGINE_", "loop-engine-token", "/run/secrets/loop-engine", "c1/loop-engine"):
+    assert word not in text, word
+assert not any(p["port"] == 8090 for r in egress for p in r.get("ports", [])), egress
+assert not any(t.get("namespaceSelector", {}).get("matchLabels", {}).get("kubernetes.io/metadata.name") == "loop-engine"
+               for r in egress for t in r.get("to", []))
+
+for name, confirmed in (("app-c1-central-hub-app-loop-enabled.yaml", False), ("app-c1-central-hub-app-loop-on.yaml", True)):
+    ds, pod, srv, env, egress = ca_parts(out / name)
+    assert env["LOOP_ENGINE_API_URL"] == "http://loop-engine.loop-engine.svc:8090", env
+    assert env["LOOP_ENGINE_API_TOKEN_FILE"] == "/run/secrets/loop-engine/api-token", env
+    assert env["LOOP_ENGINE_ADMIN_GROUPS"] == "lab-admins", env
+    mounts = [m for m in srv["volumeMounts"] if m["name"] == "loop-engine-token"]
+    assert mounts == [{"name": "loop-engine-token", "mountPath": "/run/secrets/loop-engine", "readOnly": True}], mounts
+    # Only the app container gets the token: never the build or notebook init containers or the notebook sidecar.
+    others = [c for c in pod["initContainers"] + pod["containers"] if c is not srv]
+    assert not any(m["name"] == "loop-engine-token" for c in others for m in c.get("volumeMounts", []))
+    assert not any(e["name"].startswith("LOOP_ENGINE_") for c in others for e in c.get("env", []))
+    # 0444, not hub-mcp's 0400: this pod has no fsGroup, so a 0400 file would be root's alone and the app's uid could not read it.
+    assert "fsGroup" not in pod["securityContext"], pod["securityContext"]
+    vol = [v for v in pod["volumes"] if v["name"] == "loop-engine-token"]
+    assert vol == [{"name": "loop-engine-token", "secret": {
+        "secretName": "central-hub-app-loop-engine-token", "optional": True, "defaultMode": 0o444,
+        "items": [{"key": "api-token", "path": "api-token"}]}}], vol
+    assert [r for r in egress if r == want_rule] == [want_rule], egress
+    assert sum(1 for r in egress for p in r.get("ports", []) if p["port"] == 8090) == 1, egress
+    es = [x for x in ds if x["kind"] == "ExternalSecret" and x["metadata"]["name"] == "central-hub-app-loop-engine-token"]
+    assert len(es) == (1 if confirmed else 0), (name, len(es))
+    if confirmed:
+        spec = es[0]["spec"]
+        assert spec["secretStoreRef"] == {"kind": "ClusterSecretStore", "name": "openbao"}
+        assert spec["target"]["name"] == "central-hub-app-loop-engine-token"
+        assert spec["data"] == [{"secretKey": "api-token",
+                                 "remoteRef": {"key": "c1/loop-engine", "property": "api-token"}}], spec["data"]
+    # Everything else is the default render: loop control adds, never changes.
+    base = {(x["kind"], x["metadata"]["name"]) for x in docs(tmp / "ca-default.yaml")}
+    assert base <= {(x["kind"], x["metadata"]["name"]) for x in ds}
 print("test_loop_engine_chart: renders ok")
 EOF
 
@@ -291,6 +367,21 @@ for bad in "--set-string loopControl.enabled=true" "--set-string loopControl.con
   # shellcheck disable=SC2086 # $bad is a list of words on purpose
   if helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" $bad > /dev/null 2>&1; then
     echo "hub-mcp: should not render with $bad" >&2; exit 1
+  fi
+done
+# central-hub-app refuses the same.
+for bad in "--set-string loopControl.enabled=true" "--set-string loopControl.confirmed=false" \
+  "--set loopControl.enabled=true --set-string loopControl.confirmed=true" "--set loopControl.confirmed=true" \
+  "--set loopControl.enabled=true --set loopControl.url=http://loop-engine.loop-engine.svc:8091" \
+  "--set loopControl.enabled=true --set loopControl.url=http://example.invalid:8090" \
+  "--set loopControl.enabled=true --set loopControl.namespace=other" \
+  "--set loopControl.enabled=true --set loopControl.port=0" "--set loopControl.enabled=true --set-string loopControl.port=8090" \
+  "--set loopControl.enabled=true --set loopControl.port=8090.5" \
+  "--set loopControl.enabled=true --set loopControl.adminGroups=" "--set loopControl.enabled=true --set loopControl.adminGroups=lab-admins;x" \
+  "--set loopControl.enabled=true --set loopControl.key=a;b"; do
+  # shellcheck disable=SC2086 # $bad is a list of words on purpose
+  if helm template central-hub-app "$ca" --namespace central-hub-app $bad > /dev/null 2>&1; then
+    echo "central-hub-app: should not render with $bad" >&2; exit 1
   fi
 done
 echo "test_loop_engine_chart: ok"
