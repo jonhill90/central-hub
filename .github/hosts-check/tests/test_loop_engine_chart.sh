@@ -121,7 +121,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "bd10198dfe36db0fe306f81da44e18dc86140870", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "0b3adab8796acdc7a413e25fb8043c0d3199c29d", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -203,7 +203,7 @@ assert np["ingress"] == [{
     "ports": [{"protocol": "TCP", "port": 8090}]}], np["ingress"]
 
 
-# hub-mcp, the loop-engine API's client. Both charts run one commit of the app repository.
+# hub-mcp, the loop-engine API's client. Both charts (and central-hub-app's, below) run one commit of the app repository.
 def hm_parts(path):
     ds = docs(path)
     pod = one(ds, "Deployment")["spec"]["template"]["spec"]
@@ -213,7 +213,7 @@ def hm_parts(path):
     return ds, pod, srv, env, egress
 
 
-pin = "bd10198dfe36db0fe306f81da44e18dc86140870"
+pin = "0b3adab8796acdc7a413e25fb8043c0d3199c29d"
 le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
@@ -270,8 +270,9 @@ for name, confirmed in (("app-c1-hub-mcp-loop-enabled.yaml", False), ("app-c1-hu
                                  "remoteRef": {"key": "c1/loop-engine", "property": "api-token"}}], spec["data"]
 
 
-# central-hub-app, the web app's runs pages (app spec 0025): the same client, with its own variable names. It pins its own
-# commit (only it needs spec 0025); its loopControl is tied to the real loop-engine as hub-mcp's is.
+# central-hub-app, the web app's runs pages (app specs 0025 and 0026): the same client, with its own variable names. It pins
+# the same commit as loop-engine and hub-mcp (spec 0026 changes all three); its loopControl is tied to the real loop-engine as
+# hub-mcp's is.
 def ca_parts(path):
     ds = docs(path)
     pod = one(ds, "Deployment")["spec"]["template"]["spec"]
@@ -281,9 +282,9 @@ def ca_parts(path):
     return ds, pod, srv, env, egress
 
 
-ca_pin = "57d39a521a88d771bfe023b31c1af00fbec5edde"
+ca_pin = pin
 ca_values = yaml.safe_load((c1 / "apps/central-hub-app/values.yaml").read_text())
-assert ca_values["source"]["commit"] == ca_pin
+assert ca_values["source"]["commit"] == le_values["source"]["commit"] == hm_values["source"]["commit"] == ca_pin
 assert ca_values["loopControl"]["enabled"] is False and ca_values["loopControl"]["confirmed"] is False
 lc = ca_values["loopControl"]
 assert lc["appName"] == le_values["name"] == "loop-engine", lc
