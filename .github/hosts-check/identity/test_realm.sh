@@ -111,8 +111,25 @@ others_after=$(kc get clients -r lab --fields clientId --format csv --noquotes |
 if echo '{"clientId":"other"}' | ensure "$client" /dev/stdin 2>/dev/null; then
   echo "FAIL: ensure-client.sh took JSON for another client" >&2; exit 1
 fi
+# The offline_access path the role takes on a live realm (tasks/clients.yml): take the role from both groups and the
+# client scope from hub-mcp, as a realm imported before them has it, then files/ensure-offline-access.sh puts both
+# back, and a second run changes nothing. The check after it signs in to hub-mcp as Claude Code does, with offline_access.
+ensure_offline() {
+  docker exec -i "$name" bash -c "$(cat "$roledir/ensure-offline-access.sh")" ensure-offline-access lab hub-mcp lab-admins,lab-viewers
+}
+kc remove-roles -r lab --gname lab-admins --rolename offline_access
+kc remove-roles -r lab --gname lab-viewers --rolename offline_access
+mcp=$(kc get clients -r lab -q clientId=hub-mcp --fields id --format csv --noquotes)
+scope=$(kc get client-scopes -r lab --fields id,name --format csv --noquotes | sed -n 's/^\([^,]*\),offline_access$/\1/p')
+kc delete "clients/$mcp/optional-client-scopes/$scope" -r lab
+out=$(ensure_offline)
+[ "$out" = "offline ok: 2 group(s) given the role, client scope added" ] \
+  || { echo "FAIL: ensure-offline-access.sh printed '$out' with the role and scope gone" >&2; exit 1; }
+out=$(ensure_offline)
+[ "$out" = "offline ok: 0 group(s) given the role, client scope present" ] \
+  || { echo "FAIL: ensure-offline-access.sh printed '$out' on a second run, not a no-change line" >&2; exit 1; }
 python3 -I "$here/check_realm.py" "$work/lab.json"
-echo "identity: a client deleted, added and updated through ensure-client.sh; users and other clients untouched; realm checked again"
+echo "identity: a client deleted, added and updated through ensure-client.sh; users and other clients untouched; offline_access taken away and put back through ensure-offline-access.sh; realm checked again"
 
 # The add-a-user path the role takes to put a user in the live realm without the replace (role
 # tasks/users.yml): files/user-json.py fills the user's password and seed from the environment and

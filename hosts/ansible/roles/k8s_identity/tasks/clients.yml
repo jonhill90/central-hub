@@ -149,6 +149,34 @@
   loop: "{{ k8s_identity_ensure_clients }}"
   loop_control: {loop_var: __client}
 
+# A client that asks for scope offline_access (hub-mcp: Claude Code does) needs that client scope, and its users need realm
+# role offline_access. The realm import gives the role to the groups whose realmRoles name it; on a live realm this does the
+# same in place, from the same rendered template, and gives the client the scope. Already there is left alone.
+- name: clients | Each offline client has scope offline_access and its groups hold the role
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - -n
+      - "{{ k8s_identity_namespace }}"
+      - exec
+      - "{{ k8s_identity_name }}-0"
+      - --
+      - bash
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'ensure-offline-access.sh') }}"
+      - ensure-offline-access
+      - "{{ k8s_identity_realm }}"
+      - "{{ __client }}"
+      - >-
+        {{ k8s_identity_clients_realm.spec.realm.groups | selectattr('realmRoles', 'contains', 'offline_access')
+        | map(attribute='name') | join(',') }}
+  register: k8s_identity_offline_access
+  changed_when: "'0 group(s) given the role, client scope present' not in k8s_identity_offline_access.stdout"
+  failed_when: k8s_identity_offline_access.rc != 0
+  when: not ansible_check_mode
+  loop: "{{ k8s_identity_ensure_clients | intersect(k8s_identity_offline_clients) }}"
+  loop_control: {loop_var: __client}
+
 # ensure-client.sh prints one line, "ensure-client: <step> failed: <reason>", with a fixed phrase for the reason, never
 # kcadm's text; only that line is shown. A failure with no such line (kubectl itself) shows its exit code. One task
 # with no loop, because a failed loop item is printed in full, and its result holds the JSON, with its secrets.

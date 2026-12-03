@@ -13,15 +13,23 @@ Keycloak's own admin tool (kcadm.sh) in the container test_realm.sh started.
   user's groups, for every user, as the resource server that checks it needs;
 - a public client that allows loopback redirects (hub-mcp) takes a code-flow request with PKCE that names any
   port on 127.0.0.1, [::1] or localhost, or localhost with no port, and refuses one to another host, even one
-  whose name starts with a loopback name.
+  whose name starts with a loopback name;
+- every group holds realm role offline_access, and hub-mcp has client scope offline_access;
+- every user signs in to hub-mcp the way Claude Code does (the code flow in a browser with PKCE S256, scope
+  `openid profile email offline_access`, prompt=consent, a resource, redirect http://localhost:52379/callback; an
+  admin gives a TOTP code), gets a code on that redirect with no error, and trades it at the token endpoint for an
+  access token with hub-mcp in `aud` and the user's groups, and an offline refresh token.
 
 Usage: check_realm.py <lab.json>   (environment: name = the container's name)
 """
 import base64
 import hashlib
 import hmac
+import html
 import json
 import os
+import re
+import secrets
 import struct
 import subprocess
 import sys
@@ -31,6 +39,8 @@ import urllib.parse
 import urllib.request
 
 HOST = "https://sso.example.com"
+# The redirect Claude Code sends: its own listener on a loopback port it picks.
+CALLBACK = "http://localhost:52379/callback"
 CONTAINER = os.environ["name"]
 failures = []
 
@@ -123,17 +133,22 @@ def remember_step(step):
             f.write(str(step))
 
 
+def fresh_step(period):
+    """Wait for a TOTP time step after the last one used, and not in its last two seconds; return it."""
+    now = time.time()
+    if int(now) // period <= last_step() or now % period > period - 2:
+        time.sleep(period - now % period + 1)
+    return int(time.time()) // period
+
+
 def sign_in_with_code(name, password, seed, period=30, attempts=3):
     """Sign in with a TOTP code that Keycloak has not seen. Keycloak refuses a code it already accepted, and
-    test_realm.sh runs this file three times, so a code is sent only in a time step after the last one a run used
+    test_realm.sh runs this file several times, so a code is sent only in a time step after the last one a run used
     (the step is kept in the file OTP_STEP_FILE, which test_realm.sh sets), and never in the last two seconds of a
     step, when the code can turn over before Keycloak reads it. Failed sign-ins are cleared before each try."""
     uid = user_id(name)
     for _ in range(attempts):
-        now = time.time()
-        if int(now) // period <= last_step() or now % period > period - 2:
-            time.sleep(period - now % period + 1)
-        step = int(time.time()) // period
+        step = fresh_step(period)
         if uid:
             clear_lockout(uid)
         ok = sign_in(name, password, totp(seed, period))
@@ -141,6 +156,89 @@ def sign_in_with_code(name, password, seed, period=30, attempts=3):
         if ok:
             return True
     return False
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def jwt_payload(token):
+    part = token.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+
+
+def claude_code_sign_in(client_id, name, password, seed=None, period=30):
+    """Claude Code's MCP sign-in, end to end, against the container: the authorization request it sends, the sign-in
+    form (and the TOTP form for a user with a seed, and the consent form if Keycloak shows one), the redirect to its
+    loopback listener, then the code traded at the token endpoint with the PKCE verifier. Returns (None, the token
+    endpoint's JSON) or (why it failed, None). Pages name https://sso.example.com (the realm's hostname); each is
+    asked of the container itself, and its cookies are sent back by hand, as the cookie jar keeps Secure ones off http."""
+    base = f"http://{container_ip()}:8080"
+    opener = urllib.request.build_opener(NoRedirect)
+    cookies = {}
+
+    def call(url, data=None):
+        req = urllib.request.Request(url.replace(HOST, base, 1),
+                                     data=urllib.parse.urlencode(data).encode() if data is not None else None)
+        if cookies:
+            req.add_header("Cookie", "; ".join(f"{k}={v}" for k, v in cookies.items()))
+        try:
+            r = opener.open(req, timeout=10)
+        except urllib.error.HTTPError as e:
+            r = e
+        for c in r.headers.get_all("Set-Cookie") or []:
+            k, _, rest = c.partition("=")
+            v = rest.split(";", 1)[0]
+            if v:
+                cookies[k.strip()] = v
+            else:
+                cookies.pop(k.strip(), None)
+        return r.getcode(), r.headers.get("Location", ""), r.read().decode("utf-8", "replace")
+
+    def action(body):
+        m = re.search(r'<form[^>]*\baction="([^"]+)"', body)
+        return html.unescape(m.group(1)) if m else None
+
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    uid = user_id(name)
+    if uid:
+        clear_lockout(uid)
+    status, loc, body = call(f"{base}/realms/lab/protocol/openid-connect/auth?" + urllib.parse.urlencode({
+        "client_id": client_id, "response_type": "code", "redirect_uri": CALLBACK,
+        "scope": "openid profile email offline_access", "prompt": "consent",
+        "resource": "https://mcp.example.com/mcp", "state": secrets.token_hex(8),
+        "code_challenge": challenge, "code_challenge_method": "S256"}))
+    if status != 200 or 'name="password"' not in body or not action(body):
+        return f"no sign-in page (HTTP {status})", None
+    status, loc, body = call(action(body), {"username": name, "password": password, "credentialId": ""})
+    for _ in range(3 if seed else 0):
+        if status != 200 or 'name="otp"' not in body:
+            break
+        form = action(body)
+        step = fresh_step(period)
+        if uid:
+            clear_lockout(uid)
+        status, loc, body = call(form, {"otp": totp(seed, period), "credentialId": ""})
+        remember_step(step)
+    if status == 200 and 'name="accept"' in body:
+        hidden = dict(re.findall(r'<input[^>]*type="hidden"[^>]*name="([^"]+)"[^>]*value="([^"]*)"', body))
+        status, loc, body = call(action(body), {**hidden, "accept": "Yes"})
+    if status != 302 or not loc.startswith(CALLBACK + "?"):
+        return f"no redirect to {CALLBACK} (HTTP {status})", None
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(loc).query)
+    if "error" in query or "code" not in query:
+        return f"the redirect has error {query.get('error')}: {query.get('error_description')}", None
+    req = urllib.request.Request(f"{base}/realms/lab/protocol/openid-connect/token", data=urllib.parse.urlencode({
+        "grant_type": "authorization_code", "client_id": client_id, "code": query["code"][0],
+        "redirect_uri": CALLBACK, "code_verifier": verifier}).encode())
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return None, json.load(r)
+    except urllib.error.HTTPError as e:
+        answer = json.loads(e.read() or b"{}")
+        return f"token endpoint HTTP {e.code}: {answer.get('error')}: {answer.get('error_description')}", None
 
 
 def check(ok, message):
@@ -184,6 +282,8 @@ def main(src):
         if want["clientId"] == "hub-mcp":
             check("http://localhost/*" in want["redirectUris"],
                   "client hub-mcp allows localhost, where Claude Code and the MCP SDK take the redirect")
+            scopes = [s["name"] for kind in ("default", "optional") for s in get(f"clients/{have['id']}/{kind}-client-scopes")]
+            check("offline_access" in scopes, "client hub-mcp has client scope offline_access (Claude Code asks for it)")
         if "pkce.code.challenge.method" in want.get("attributes", {}):
             check(have.get("attributes", {}).get("pkce.code.challenge.method") == want["attributes"]["pkce.code.challenge.method"],
                   f"client {want['clientId']} requires PKCE {want['attributes']['pkce.code.challenge.method']}")
@@ -193,6 +293,13 @@ def main(src):
                  for m in c.get("protocolMappers", []) if m.get("protocolMapper") == "oidc-audience-mapper"
                  and c["clientId"] in clients}
     check("hub-mcp" in audiences, "client hub-mcp has an audience mapper")
+
+    group_ids = {g["name"]: g["id"] for g in get("groups")}
+    for group in realm["groups"]:
+        check("offline_access" in group["realmRoles"], f"group {group['name']} gets realm role offline_access in the import")
+        held = [r["name"] for r in get(f"groups/{group_ids.get(group['name'])}/role-mappings/realm")] \
+            if group["name"] in group_ids else []
+        check("offline_access" in held, f"group {group['name']} holds realm role offline_access")
 
     for user in realm["users"]:
         name = user["username"]
@@ -209,7 +316,7 @@ def main(src):
             check(False, f"user {name} exists")
             continue
         groups = sorted(g.lstrip("/") for g in user["groups"])
-        roles = sorted(r for g in groups for r in role_of[g])
+        roles = sorted(r for g in groups for r in role_of[g] if r in ("admin", "viewer"))
         for client_id, cid in clients.items():
             token = get(f"clients/{cid}/evaluate-scopes/generate-example-id-token",
                         f"userId={found[0]['id']}", "scope=openid")
@@ -224,6 +331,21 @@ def main(src):
             aud = [aud] if isinstance(aud, str) else list(aud or [])
             check(audience in aud, f"{client_id} access token for {name}: aud {aud} holds {audience}")
             check(sorted(token.get("groups", [])) == groups, f"{client_id} access token for {name}: groups {token.get('groups')}")
+        if "hub-mcp" in clients:
+            error, tokens = claude_code_sign_in("hub-mcp", name, password, seed if otp else None)
+            check(error is None, f"hub-mcp: {name} signs in as Claude Code does (PKCE S256, scope offline_access, prompt=consent)"
+                  f" and trades the code at the token endpoint{': ' + error if error else ''}")
+            if tokens:
+                access = jwt_payload(tokens.get("access_token", "x.e30."))
+                aud = access.get("aud")
+                aud = [aud] if isinstance(aud, str) else list(aud or [])
+                check("hub-mcp" in aud, f"hub-mcp: {name}'s access token from the code has aud {aud}")
+                check(sorted(access.get("groups", [])) == groups,
+                      f"hub-mcp: {name}'s access token from the code has groups {access.get('groups')}")
+                refresh = jwt_payload(tokens["refresh_token"]).get("typ") if tokens.get("refresh_token") else None
+                check(refresh == "Offline", f"hub-mcp: {name} gets an offline refresh token (typ {refresh})")
+                check("offline_access" in tokens.get("scope", "").split(),
+                      f"hub-mcp: {name}'s granted scope holds offline_access ({tokens.get('scope')})")
 
     if failures:
         print(f"{len(failures)} check(s) failed", file=sys.stderr)

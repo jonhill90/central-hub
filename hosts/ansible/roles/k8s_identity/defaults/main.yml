@@ -147,6 +147,9 @@ k8s_identity_homeassistant_name: homeassistant
 # The hub MCP server's client (hosts/kubernetes/home/c1/apps/hub-mcp): the audience its tokens must carry (the chart's
 # auth.audience). A public client with PKCE and loopback redirects for agents' MCP clients, so no secret and no Secret copy.
 k8s_identity_hub_mcp_name: hub-mcp
+# Clients whose callers ask for scope offline_access (Claude Code's MCP sign-in does): `--tags secrets,clients` gives each
+# the offline_access client scope and the groups that hold realm role offline_access in realm.yaml.j2 that role (tasks/clients.yml).
+k8s_identity_offline_clients: ["{{ k8s_identity_hub_mcp_name }}"]
 
 # Proxmox VE's web UI (role proxmox_sso): its DNS names, the same as proxmox_cert_names. Private, from the
 # inventory. The client allows https://<name> for each, because the UI sends its own origin as the redirect
