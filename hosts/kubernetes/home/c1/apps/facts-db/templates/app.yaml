@@ -4,9 +4,12 @@ one local-path volume, a ClusterIP Service on 5432 with TLS from the lab's Clust
 three tables, facts_loader (their owner) and facts_reader (read-only) on the first start of an empty volume. Restricted pod
 security; ingress on 5432 only from the client charts' own pods (and this namespace's load Job), only over TLS with a
 password (pg_hba); egress to DNS only. Until confirmed is a real true, only the namespace and the ServiceAccount render.
+With loopSchema.enabled (templates/loop-schema.yaml), the owner may also connect over TLS and the loop-schema Job's pods reach
+5432; the pod template carries pg_hba.conf's checksum, so the database restarts to read it.
 */ -}}
 {{- $v := .Values }}
 {{- $ns := .Release.Namespace }}
+{{- $loop := and (kindIs "bool" $v.loopSchema.enabled) $v.loopSchema.enabled }}
 {{- if not (kindIs "bool" $v.confirmed) }}
 {{- fail "confirmed must be a real boolean (true or false), not a quoted string" }}
 {{- end }}
@@ -84,9 +87,7 @@ data:
 {{ .Files.Get "files/init.sql" | indent 4 }}
   # Sockets inside the pod for the owner; from the network only the two roles, only over TLS, only to this database.
   pg_hba.conf: |
-    local   all  all  scram-sha-256
-    hostssl {{ $v.database }}  facts_loader,facts_reader  0.0.0.0/0  scram-sha-256
-    hostssl {{ $v.database }}  facts_loader,facts_reader  ::/0  scram-sha-256
+{{- include "facts-db.pgHba" . | nindent 4 }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -102,6 +103,10 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: {{ $v.name }}}
+{{- if $loop }}
+      annotations:
+        checksum/pg-hba: {{ include "facts-db.pgHba" . | sha256sum }}
+{{- end }}
     spec:
       serviceAccountName: {{ $v.name }}
       automountServiceAccountToken: false
@@ -197,6 +202,11 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: {{ $v.name }}-load
+{{- if $loop }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $v.name }}-loop-schema
+{{- end }}
       ports:
         - {protocol: TCP, port: {{ $v.port }}}
   egress:

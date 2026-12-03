@@ -3,10 +3,11 @@
 # charts, hub-mcp and central-hub-app, rendered with every new flag off and on.
 # Off (each flag set false): no facts-db Application or project namespace, nothing but the namespace and ServiceAccount in
 # facts-db (and with confirmed but load.enabled false, no load Job, its token or its egress; with refresh.enabled false, no
-# refresh CronJob),
+# refresh CronJob; with loopSchema.enabled false, the default, not one object differs),
 # and in either client no HUB_MCP_GRAPH_DSN, HUB_FACTS_DSN, HUB_MCP_GRAPH_DB, HUB_FACTS_DB or PGPASSFILE, no egress to 5432
 # and no facts-db Certificate or ExternalSecret. On (the live values, load Job and refresh CronJob included): the exact objects, and invalid
-# combinations refused.
+# combinations refused. With loopSchema.enabled, the loop-schema Job, its SQL and its 5432-only egress, and files/loop-schema.sql run
+# twice on a throwaway PostgreSQL 16 when one is installed.
 # Usage: test_facts_db_charts.sh [dir]   writes the "on" renders into dir (run.sh passes its rendered folder, so kubeconform
 # checks them too); a temp folder otherwise.
 set -euo pipefail
@@ -15,7 +16,12 @@ c1=$top/hosts/kubernetes/home/c1
 out=${1:-$(mktemp -d)}
 mkdir -p "$out"
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+pgdata=
+cleanup() {
+  if [[ -n $pgdata ]]; then pg_ctl -D "$pgdata" -m immediate stop > /dev/null 2>&1 || true; fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
 root=(--set zone=example.com --set gatewayAddress=192.0.2.10)
 hmon=(--set auth.confirmed=true --set auth.issuer=https://sso.example.com/realms/lab
   --set source.commit=0123456789abcdef0123456789abcdef01234567 --set feed.notebookRepo=https://example.invalid/notebook.git)
@@ -36,6 +42,29 @@ helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=
   --set refresh.script=tools/export.py > "$out/app-c1-facts-db-refresh.yaml"
 # The live values: the load Job and the refresh CronJob on, at the notebook's export and exporter.
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db > "$out/app-c1-facts-db-live.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set loopSchema.enabled=false > "$tmp/db-loop-off.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set loopSchema.enabled=true > "$out/app-c1-facts-db-loop.yaml"
+# The chart with every loopSchema piece cut out (its template, and each block under the switch in app.yaml and _helpers.tpl):
+# the default render must be this one, byte for byte, so loopSchema false adds or changes nothing.
+cp -R "$c1/apps/facts-db" "$tmp/facts-db-noloop"
+rm "$tmp/facts-db-noloop/templates/loop-schema.yaml"
+python3 -I - "$tmp/facts-db-noloop/templates" <<'EOF'
+import pathlib
+import re
+import sys
+
+block = re.compile(r'\{\{- if (\$loop|and \(kindIs "bool" \$v\.loopSchema\.enabled\) \$v\.loopSchema\.enabled) \}\}.*?\{\{- end \}\}\n', re.S)
+cut = 0
+for f in pathlib.Path(sys.argv[1]).iterdir():
+    text, n = block.subn("", f.read_text())
+    cut += n
+    left = [x for x in re.findall(r"\{\{.*?\}\}", text) if ("$loop" in x or "loopSchema" in x) and "$loop :=" not in x]
+    assert not left, (f, left)
+    f.write_text(text)
+assert cut == 3, cut  # pg_hba.conf's owner lines, the pod template's checksum, the database's ingress from the Job
+EOF
+helm template facts-db "$tmp/facts-db-noloop" --namespace facts-db > "$tmp/db-noloop.yaml"
+cmp "$tmp/db-noloop.yaml" "$out/app-c1-facts-db-live.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp --set auth.confirmed=false > "$tmp/hm-default.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${factsoff[@]}" > "$tmp/hm-off.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${facts[@]}" > "$out/app-c1-hub-mcp-facts-db.yaml"
@@ -262,6 +291,69 @@ cenv = {e["name"]: e["value"] for e in clone["env"]}
 assert cenv == {"REPO_URL": lv["notebookRepo"], "LOAD_FILE": lv["file"]}, cenv
 assert {e["name"]: e["value"] for e in ljob["containers"][0]["env"]}["LOAD_FILE"] == lv["file"]
 
+# loopSchema off (the default): the same render, byte for byte, with no loop-schema object, owner hba line or checksum.
+sv = yaml.safe_load((c1 / "apps/facts-db/values.yaml").read_text())["loopSchema"]
+assert sv == {"enabled": False}, sv
+livetext = (out / "app-c1-facts-db-live.yaml").read_text()
+assert (tmp / "db-loop-off.yaml").read_text() == livetext
+assert "loop-schema" not in livetext and "postgres  0.0.0.0/0" not in livetext and "checksum/" not in livetext
+
+# loopSchema on: the live render plus the ConfigMap, Job and NetworkPolicy; pg_hba.conf lets the owner in over TLS, the
+# database admits the Job's pods, and its pod template carries pg_hba.conf's checksum so it restarts to read it.
+lp = docs(out / "app-c1-facts-db-loop.yaml")
+LOOP = [("ConfigMap", "facts-db-loop-schema"), ("Job", "facts-db-loop-schema"), ("NetworkPolicy", "facts-db-loop-schema")]
+assert sorted((d["kind"], d["metadata"]["name"]) for d in lp) == sorted(
+    [(d["kind"], d["metadata"]["name"]) for d in docs(out / "app-c1-facts-db-live.yaml")] + LOOP)
+sql = (c1 / "apps/facts-db/files/loop-schema.sql").read_text()
+(lcm,) = [d for d in kinds(lp, "ConfigMap") if d["metadata"]["name"] == "facts-db-loop-schema"]
+assert lcm["data"] == {"loop-schema.sql": sql}
+# It only adds: no statement drops or alters anything, and nothing touches schema public.
+stmts = "\n".join(x for x in sql.splitlines() if not x.lstrip().startswith("--"))
+for word in ("DROP", "ALTER", "public."):
+    assert word not in stmts, word
+(icm,) = [d for d in kinds(lp, "ConfigMap") if d["metadata"]["name"] == "facts-db-init"]
+hba = [x.split() for x in icm["data"]["pg_hba.conf"].splitlines() if x.strip()]
+assert hba[3:] == [["hostssl", "facts", "postgres", "0.0.0.0/0", "scram-sha-256"],
+                   ["hostssl", "facts", "postgres", "::/0", "scram-sha-256"]], hba
+import hashlib
+annot = one(lp, "StatefulSet")["spec"]["template"]["metadata"]["annotations"]
+assert annot == {"checksum/pg-hba": hashlib.sha256(icm["data"]["pg_hba.conf"].rstrip("\n").encode()).hexdigest()}, annot
+(dbpol,) = [d["spec"] for d in kinds(lp, "NetworkPolicy") if d["metadata"]["name"] == "facts-db"]
+assert dbpol["ingress"][0]["from"][-1] == {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "facts-db-loop-schema"}}}
+(spol,) = [d["spec"] for d in kinds(lp, "NetworkPolicy") if d["metadata"]["name"] == "facts-db-loop-schema"]
+assert spol == {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "facts-db-loop-schema"}}, "policyTypes": ["Egress"],
+                "egress": [{"to": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "facts-db"}}}],
+                            "ports": [{"protocol": "TCP", "port": 5432}]}]}, spol
+(mj,) = [d for d in kinds(lp, "Job") if d["metadata"]["name"] == "facts-db-loop-schema"]
+assert mj["metadata"]["annotations"] == {"argocd.argoproj.io/hook": "Sync",
+                                         "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation",
+                                         "argocd.argoproj.io/sync-wave": "0"}, mj["metadata"]
+mpod = mj["spec"]["template"]["spec"]
+assert mj["spec"]["template"]["metadata"]["labels"] == {"app.kubernetes.io/name": "facts-db-loop-schema"}
+assert mpod["automountServiceAccountToken"] is False and mpod["restartPolicy"] == "Never" and "initContainers" not in mpod
+assert mpod["securityContext"] == {"runAsNonRoot": True, "runAsUser": 999, "runAsGroup": 999, "fsGroup": 999,
+                                   "seccompProfile": {"type": "RuntimeDefault"}}, mpod["securityContext"]
+(mig,) = mpod["containers"]
+assert mig["image"] == hill90 and mig["command"] == ["/bin/sh", "-c"] and len(mig["args"]) == 1, mig
+assert mig["securityContext"] == {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
+                                  "capabilities": {"drop": ["ALL"]}}
+assert mig["env"] == [{"name": "LOOP_DSN", "value": "host=facts-db.facts-db.svc port=5432 dbname=facts user=postgres"
+                       " sslmode=verify-full sslrootcert=/var/run/facts-db/tls/ca.crt"}], mig["env"]
+assert ("exec psql -X --single-transaction -v ON_ERROR_STOP=1 -d \"$LOOP_DSN\" -f /var/run/facts-db/loop-schema/loop-schema.sql"
+        in mig["args"][0]), mig["args"]
+assert not {"echo", "set -x", "set -eux", "printenv", "env"} & set(mig["args"][0].split())
+# Only the owner's password and the CA: no loader or reader password, no notebook token.
+mvols = {v["name"]: v for v in mpod["volumes"]}
+assert mvols["owner"]["secret"] == {"secretName": "facts-db-credentials", "defaultMode": 0o440,
+                                    "items": [{"key": "owner-password", "path": "owner-password"}]}, mvols["owner"]
+assert mvols["ca"]["secret"]["items"] == [{"key": "ca.crt", "path": "ca.crt"}], mvols["ca"]
+assert mvols["sql"]["configMap"]["name"] == "facts-db-loop-schema", mvols["sql"]
+assert sorted(mvols) == ["ca", "owner", "sql", "tmp"], sorted(mvols)
+assert {m["name"] for m in mig["volumeMounts"]} == set(mvols) and all(
+    m.get("readOnly") for m in mig["volumeMounts"] if m["name"] != "tmp"), mig["volumeMounts"]
+for secret in ("loader-password", "reader-password", "notebook-token", "hub-feed", "valueFrom", "envFrom"):
+    assert secret not in yaml.safe_dump(mj), secret
+
 # On: the two clients.
 EGRESS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "facts-db"}},
                   "podSelector": {"matchLabels": {"app.kubernetes.io/name": "facts-db"}}}],
@@ -330,8 +422,11 @@ for b in "--set-string load.enabled=true ${noref[*]}" "--set confirmed=false ${n
     echo "facts-db: should not render with $b" >&2; exit 1
   fi
 done
-# The refresh CronJob refused, each for its own reason: case|the refusal's words.
+# The refresh CronJob and the loop-schema Job refused, each for its own reason: case|the refusal's words.
 for c in "--set-string refresh.enabled=true|refresh.enabled must be a real boolean" \
+  "--set-string loopSchema.enabled=true|loopSchema.enabled must be a real boolean" \
+  "--set-string loopSchema.enabled=false|loopSchema.enabled must be a real boolean" \
+  "--set confirmed=false --set load.enabled=false --set refresh.enabled=false --set loopSchema.enabled=true|loopSchema.enabled true needs confirmed true" \
   "--set-string refresh.enabled=false|refresh.enabled must be a real boolean" \
   "--set confirmed=false --set load.enabled=false --set refresh.enabled=true|refresh.enabled true needs confirmed true" \
   "--set load.enabled=false --set refresh.enabled=true|refresh.enabled true needs load.enabled true" \
@@ -382,4 +477,117 @@ for b in "${bad[@]}" "--set factsDb.enabled=true --set feed.factsFile=graph/fact
     echo "central-hub-app: should not render with $b" >&2; exit 1
   fi
 done
+
+# files/loop-schema.sql on a throwaway PostgreSQL 16 (on PATH, or where Ubuntu puts it), as the owner the way the Job runs it,
+# twice, then a third time over rows: facts_reader reads, facts_loader adds, and steps and events refuse UPDATE, DELETE and
+# TRUNCATE by privilege and, for the owner too, by trigger. Skipped, and said so, where no PostgreSQL 16 is installed.
+pgbin=
+for d in "$(dirname "$(command -v initdb 2> /dev/null || echo /nonexistent/initdb)")" /usr/lib/postgresql/16/bin; do
+  if [[ -x $d/initdb && -x $d/pg_ctl && -x $d/psql ]] && [[ $("$d/initdb" --version) == *" 16."* ]]; then pgbin=$d; break; fi
+done
+if [[ -z $pgbin ]]; then
+  echo "test_facts_db_charts: no PostgreSQL 16 initdb, loop-schema.sql not run" >&2
+else
+  export PATH="$pgbin:$PATH"
+  pgdata=$tmp/pg
+  initdb -D "$pgdata" -U postgres --auth=trust --locale=C --encoding=UTF8 > /dev/null
+  LC_ALL=C pg_ctl -D "$pgdata" -l "$tmp/pg.log" -w -o "-c listen_addresses='' -k $tmp" start > /dev/null
+  export PGHOST=$tmp PGOPTIONS='-c client_min_messages=warning'
+  q() { psql -X -q -v ON_ERROR_STOP=1 -At -d facts -U "$@"; }
+  refused() {  # refused <role> <sql> <words>: the statement fails, with those words
+    local err
+    if err=$(q "$1" -c "$2" 2>&1); then echo "loop-schema: $1 should not run: $2" >&2; exit 1; fi
+    if [[ $err != *"$3"* ]]; then echo "loop-schema: $1 $2 refused for another reason: $err" >&2; exit 1; fi
+  }
+  psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'CREATE DATABASE facts'
+  q postgres -c "REVOKE CONNECT, TEMPORARY ON DATABASE facts FROM PUBLIC; REVOKE ALL ON SCHEMA public FROM PUBLIC;
+    CREATE ROLE facts_loader LOGIN; CREATE ROLE facts_reader LOGIN; CREATE ROLE stranger LOGIN;
+    GRANT CONNECT ON DATABASE facts TO facts_loader, facts_reader, stranger;
+    ALTER ROLE facts_reader SET default_transaction_read_only = on;"
+  run_sql() { psql -X -q --single-transaction -v ON_ERROR_STOP=1 -U postgres -d facts -f "$c1/apps/facts-db/files/loop-schema.sql"; }
+  run_sql
+  run_sql
+  h=$(printf 'a%.0s' {1..64})
+  q facts_loader -c "INSERT INTO loop.runs VALUES ('r1', 'g', '$h', '{}', 'RUNNING', NULL, NULL, NULL, now(), now());
+    INSERT INTO loop.steps (run_id, step_index, node_id, round_num, status, output, receipt_sha256, created_at)
+      VALUES ('r1', 0, 'n', 1, 'ok', '{}', '$h', now());
+    INSERT INTO loop.events (run_id, kind, body, created_at) VALUES ('r1', 'created', '{}', now());
+    INSERT INTO loop.steer_inbox (run_id, message, created_at) VALUES ('r1', 'm', now());
+    UPDATE loop.runs SET status = 'DELIVERED', updated_at = now() WHERE run_id = 'r1';
+    UPDATE loop.steer_inbox SET consumed_step_index = 0, consumed_at = now();"
+  # Stray grants, to PUBLIC, the two roles and any other, that a third run must take back: it sets every privilege on
+  # `loop` again from nothing.
+  q postgres -c "GRANT USAGE ON SCHEMA loop TO PUBLIC; GRANT DELETE, TRUNCATE ON loop.steps TO facts_loader;
+    GRANT INSERT ON loop.runs TO facts_reader; GRANT SELECT ON loop.events TO PUBLIC;
+    GRANT USAGE, CREATE ON SCHEMA loop TO stranger; GRANT SELECT ON loop.runs TO stranger;
+    GRANT SELECT (run_id) ON loop.steps TO stranger; GRANT UPDATE (message) ON loop.steer_inbox TO facts_loader;
+    GRANT USAGE ON ALL SEQUENCES IN SCHEMA loop TO stranger, PUBLIC;
+    GRANT EXECUTE ON FUNCTION loop.refuse_change() TO stranger;"
+  run_sql
+  for t in runs steps events steer_inbox; do
+    [[ $(q facts_reader -c "SELECT count(*) FROM loop.$t") == 1 ]] || { echo "loop-schema: loop.$t lost its row" >&2; exit 1; }
+    refused facts_reader "DELETE FROM loop.$t" "read-only transaction"
+    refused stranger "SELECT * FROM loop.$t" "permission denied for schema loop"
+  done
+  refused facts_reader "INSERT INTO loop.events (run_id, kind, body, created_at) VALUES ('r1', 'ask', '{}', now())" \
+    "read-only transaction"
+  for t in steps events; do
+    refused facts_loader "UPDATE loop.$t SET created_at = now()" "permission denied for table $t"
+    refused facts_loader "DELETE FROM loop.$t" "permission denied for table $t"
+    refused facts_loader "TRUNCATE loop.$t" "permission denied for table $t"
+    refused postgres "UPDATE loop.$t SET created_at = now()" "loop.$t is append-only"
+    refused postgres "DELETE FROM loop.$t" "loop.$t is append-only"
+    refused postgres "TRUNCATE loop.$t CASCADE" "is append-only"
+  done
+  refused facts_loader "DELETE FROM loop.runs" "permission denied for table runs"
+  refused facts_loader "UPDATE loop.runs SET status = 'RUNNING'" "a DELIVERED run is final"
+  refused facts_loader "UPDATE loop.steer_inbox SET message = 'x'" "consumed once"
+  refused facts_loader "ALTER TABLE loop.steps DISABLE TRIGGER steps_append_only" "must be owner of table steps"
+  refused facts_loader "CREATE TABLE loop.x (a int)" "permission denied for schema loop"
+  [[ $(q postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 10 ]] ||
+    { echo "loop-schema: not the ten triggers" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 4 ]] ||
+    { echo "loop-schema: not the four tables" >&2; exit 1; }
+  # Exactly these privileges, read from the catalog (facts_reader's read-only default would hide a write grant).
+  grants=$(q postgres -c "SELECT string_agg(format('%s:%s:%s', grantee, table_name, privs), ' ' ORDER BY grantee, table_name)
+    FROM (SELECT grantee, table_name, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privs
+          FROM information_schema.table_privileges WHERE table_schema = 'loop' AND grantee <> 'postgres' GROUP BY 1, 2) s")
+  want="facts_loader:events:INSERT,SELECT facts_loader:runs:INSERT,SELECT,UPDATE facts_loader:steer_inbox:INSERT,SELECT,UPDATE"
+  want+=" facts_loader:steps:INSERT,SELECT facts_reader:events:SELECT facts_reader:runs:SELECT facts_reader:steer_inbox:SELECT"
+  want+=" facts_reader:steps:SELECT"
+  [[ $grants == "$want" ]] || { echo "loop-schema: table privileges are $grants" >&2; exit 1; }
+  acl=$(q postgres -c "SELECT nspacl FROM pg_namespace WHERE nspname = 'loop'")
+  [[ $acl == "{postgres=UC/postgres,facts_reader=U/postgres,facts_loader=U/postgres}" ]] ||
+    { echo "loop-schema: schema loop's privileges are $acl" >&2; exit 1; }
+  acl=$(q postgres -c "SELECT string_agg(DISTINCT proacl::text, ' ') FROM pg_proc WHERE pronamespace = 'loop'::regnamespace")
+  [[ $acl == "{postgres=X/postgres}" ]] || { echo "loop-schema: loop's functions' privileges are $acl" >&2; exit 1; }
+  acl=$(q postgres -c "SELECT count(*) FROM pg_class c, aclexplode(c.relacl) a
+    WHERE c.relnamespace = 'loop'::regnamespace AND c.relkind = 'S' AND a.grantee <> c.relowner")
+  [[ $acl == 0 ]] || { echo "loop-schema: $acl grants left on loop's sequences" >&2; exit 1; }
+  acl=$(q postgres -c "SELECT count(*) FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+    WHERE c.relnamespace = 'loop'::regnamespace AND a.attacl IS NOT NULL")
+  [[ $acl == 0 ]] || { echo "loop-schema: $acl column grants left in loop" >&2; exit 1; }
+  # Columns, types, defaults, identities, constraints, indexes, triggers and functions, as one digest. The value is that of
+  # central-hub-app's services/loop-engine/sql/loop_schema.sql (spec 0019) loaded on its own, so the two stay the same; a
+  # change there changes it here too.
+  fp=$(q postgres <<'EOF'
+SELECT md5(string_agg(x, E'\n' ORDER BY x)) FROM (
+  SELECT format('col %s.%s %s %s %s %s', c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,
+                a.attidentity, pg_get_expr(d.adbin, d.adrelid)) AS x
+    FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+    LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+   WHERE c.relnamespace = 'loop'::regnamespace AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
+  UNION ALL SELECT format('con %s %s %s', conrelid::regclass, conname, pg_get_constraintdef(oid))
+    FROM pg_constraint WHERE connamespace = 'loop'::regnamespace
+  UNION ALL SELECT format('idx %s', pg_get_indexdef(indexrelid))
+    FROM pg_index WHERE indrelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'loop'::regnamespace)
+  UNION ALL SELECT format('trg %s', pg_get_triggerdef(oid))
+    FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'loop'::regnamespace)
+  UNION ALL SELECT format('fn %s', pg_get_functiondef(oid)) FROM pg_proc WHERE pronamespace = 'loop'::regnamespace
+) s
+EOF
+)
+  [[ $fp == 01a8c4a019c4bd4a9cfa4c10169bfb80 ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
+  echo "test_facts_db_charts: loop-schema.sql ran three times on PostgreSQL $(q postgres -c 'SHOW server_version')"
+fi
 echo "test_facts_db_charts: ok"

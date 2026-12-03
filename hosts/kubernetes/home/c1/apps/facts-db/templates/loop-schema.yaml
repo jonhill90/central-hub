@@ -1,0 +1,120 @@
+{{- /*
+The loop-schema Job (spec 2026-12-c1-facts-graph-postgres-and-delivery, decision log 2026-12-03), off by default: on each
+Argo CD sync, in wave 0 before the load Job, it runs files/loop-schema.sql, loop-engine's checkpoint schema `loop`, with
+psql -X --single-transaction -v ON_ERROR_STOP=1 as the database owner, over TLS (verify-full). The SQL only adds and can run
+again. The Job mounts only the owner's password; its pods reach this database on 5432 and nothing else (DNS comes from the
+namespace's policy in templates/app.yaml). Only with confirmed and loopSchema.enabled, both real booleans.
+*/ -}}
+{{- $v := .Values }}
+{{- $ns := .Release.Namespace }}
+{{- $s := $v.loopSchema }}
+{{- if not (kindIs "bool" $s.enabled) }}
+{{- fail "loopSchema.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if $s.enabled }}
+{{- if not (and (kindIs "bool" $v.confirmed) $v.confirmed) }}
+{{- fail "loopSchema.enabled true needs confirmed true: there is no database to migrate until then" }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $v.name }}-loop-schema
+  namespace: {{ $ns }}
+data:
+  loop-schema.sql: |
+{{ .Files.Get "files/loop-schema.sql" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $v.name }}-loop-schema
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: {{ $v.name }}-loop-schema}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $v.name }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $v.uid }}
+        runAsGroup: {{ $v.uid }}
+        fsGroup: {{ $v.uid }}
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        # Only the owner's password, read from its file into psql's environment. The database may still be restarting to
+        # read pg_hba.conf, so it waits up to five minutes for the owner to connect before it migrates.
+        - name: migrate
+          image: {{ $v.image }}
+          command: [/bin/sh, -c]
+          args:
+            - |
+              set -eu
+              PGPASSWORD=$(cat /var/run/facts-db/credentials/owner-password)
+              export PGPASSWORD
+              n=0
+              until psql -X -q -d "$LOOP_DSN" -c 'SELECT 1' > /dev/null; do
+                n=$((n + 1))
+                [ "$n" -lt 60 ] || exit 1
+                sleep 5
+              done
+              exec psql -X --single-transaction -v ON_ERROR_STOP=1 -d "$LOOP_DSN" -f /var/run/facts-db/loop-schema/loop-schema.sql
+          env:
+            - {name: LOOP_DSN, value: {{ printf "host=%s.%s.svc port=%d dbname=%s user=postgres sslmode=verify-full sslrootcert=/var/run/facts-db/tls/ca.crt" $v.name $ns (int $v.port) $v.database | quote }}}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: sql, mountPath: /var/run/facts-db/loop-schema, readOnly: true}
+            - {name: owner, mountPath: /var/run/facts-db/credentials, readOnly: true}
+            - {name: ca, mountPath: /var/run/facts-db/tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: sql
+          configMap:
+            name: {{ $v.name }}-loop-schema
+            items: [{key: loop-schema.sql, path: loop-schema.sql}]
+        - name: owner
+          secret:
+            secretName: {{ $v.name }}-credentials
+            defaultMode: 0440
+            items: [{key: owner-password, path: owner-password}]
+        - name: ca
+          secret:
+            secretName: {{ $v.name }}-tls
+            items: [{key: ca.crt, path: ca.crt}]
+        - name: tmp
+          emptyDir: {sizeLimit: 16Mi}
+---
+# Only the loop-schema Job's pods: this namespace's database on 5432, no internet. Ingress to the database from them is in
+# templates/app.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}-loop-schema
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: {{ $v.name }}-loop-schema}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ $v.name }}}
+      ports:
+        - {protocol: TCP, port: {{ $v.port }}}
+{{- end }}
