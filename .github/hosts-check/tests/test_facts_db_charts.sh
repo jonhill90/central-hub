@@ -2,9 +2,10 @@
 # The fact graph's delivery on c1 (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B): app facts-db and the two client
 # charts, hub-mcp and central-hub-app, rendered with every new flag off and on.
 # Off (each flag set false): no facts-db Application or project namespace, nothing but the namespace and ServiceAccount in
-# facts-db (and with confirmed but load.enabled false, no load Job, its token or its egress),
+# facts-db (and with confirmed but load.enabled false, no load Job, its token or its egress; with refresh.enabled false, no
+# refresh CronJob),
 # and in either client no HUB_MCP_GRAPH_DSN, HUB_FACTS_DSN, HUB_MCP_GRAPH_DB, HUB_FACTS_DB or PGPASSFILE, no egress to 5432
-# and no facts-db Certificate or ExternalSecret. On (the live values, load Job included): the exact objects, and invalid
+# and no facts-db Certificate or ExternalSecret. On (the live values, load Job and refresh CronJob included): the exact objects, and invalid
 # combinations refused.
 # Usage: test_facts_db_charts.sh [dir]   writes the "on" renders into dir (run.sh passes its rendered folder, so kubeconform
 # checks them too); a temp folder otherwise.
@@ -23,11 +24,17 @@ factsoff=(--set factsDb.enabled=false --set factsDb.confirmed=false)
 
 helm template root "$c1/root" "${root[@]}" --set factsDbEnabled=false > "$tmp/root-off.yaml"
 helm template root "$c1/root" "${root[@]}" > "$out/root-c1-facts-db.yaml"
-helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=false --set load.enabled=false > "$tmp/db-off.yaml"
-helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set load.enabled=false > "$out/app-c1-facts-db-on.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=false --set load.enabled=false \
+  --set refresh.enabled=false > "$tmp/db-off.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set load.enabled=false --set refresh.enabled=false \
+  > "$out/app-c1-facts-db-on.yaml"
 load=(--set load.enabled=true --set load.notebookRepo=https://example.invalid/notebook.git --set load.file=graph/facts.sql)
-helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true "${load[@]}" > "$out/app-c1-facts-db-load.yaml"
-# The live values: the load Job on, at the notebook's export.
+noref=(--set refresh.enabled=false)
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true "${load[@]}" "${noref[@]}" \
+  > "$out/app-c1-facts-db-load.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true "${load[@]}" \
+  --set refresh.script=tools/export.py > "$out/app-c1-facts-db-refresh.yaml"
+# The live values: the load Job and the refresh CronJob on, at the notebook's export and exporter.
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db > "$out/app-c1-facts-db-live.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp --set auth.confirmed=false > "$tmp/hm-default.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${factsoff[@]}" > "$tmp/hm-off.yaml"
@@ -152,7 +159,7 @@ assert rule["from"] == [
 ], rule["from"]
 (dns,) = pol["egress"]
 assert {p["port"] for p in dns["ports"]} == {53}, dns
-assert not kinds(db, "Job") and "c1/hub-feed" not in (out / "app-c1-facts-db-on.yaml").read_text()
+assert not kinds(db, "Job") and not kinds(db, "CronJob") and "c1/hub-feed" not in (out / "app-c1-facts-db-on.yaml").read_text()
 
 # On, with load.enabled: the Job, its token and its egress, and nothing else changes.
 ld = docs(out / "app-c1-facts-db-load.yaml")
@@ -177,10 +184,62 @@ assert lpol["podSelector"] == {"matchLabels": {"app.kubernetes.io/name": "facts-
 assert [p["port"] for r in lpol["egress"] for p in r["ports"]] == [5432, 443], lpol
 assert "ingress" not in lpol
 
-# The live values: the same objects as the load render, cloning the notebook and loading its export.
-live = docs(out / "app-c1-facts-db-live.yaml")
-assert sorted((d["kind"], d["metadata"]["name"]) for d in live) == sorted((d["kind"], d["metadata"]["name"]) for d in ld)
+assert not kinds(ld, "CronJob")
+
+
+# On, with refresh.enabled: only the CronJob more, under the load Job's label, so its token and egress are the load Job's.
+def refresh(path, script, repo):
+    rf = docs(path)
+    cj = one(rf, "CronJob")
+    assert cj["metadata"]["name"] == "facts-db-refresh", cj["metadata"]
+    spec = cj["spec"]
+    assert spec["schedule"] == "15 */6 * * *" and spec["concurrencyPolicy"] == "Forbid", spec
+    assert (spec["startingDeadlineSeconds"], spec["successfulJobsHistoryLimit"], spec["failedJobsHistoryLimit"]) == (600, 2, 2)
+    tpl = spec["jobTemplate"]["spec"]["template"]
+    assert tpl["metadata"]["labels"] == {"app.kubernetes.io/name": "facts-db-load"}, tpl["metadata"]
+    pod = tpl["spec"]
+    assert pod["automountServiceAccountToken"] is False and pod["restartPolicy"] == "Never"
+    assert pod["securityContext"] == {"runAsNonRoot": True, "runAsUser": 999, "runAsGroup": 999, "fsGroup": 999,
+                                      "seccompProfile": {"type": "RuntimeDefault"}}, pod["securityContext"]
+    assert [c["name"] for c in pod["initContainers"]] == ["clone", "export"]
+    assert [c["name"] for c in pod["containers"]] == ["load"]
+    for c in pod["initContainers"] + pod["containers"]:
+        assert c["securityContext"] == {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
+                                        "capabilities": {"drop": ["ALL"]}}, c["name"]
+    clone, export = pod["initContainers"]
+    (load,) = pod["containers"]
+    assert clone["image"] == lv["gitImage"], clone["image"]
+    assert export["image"] == hmv["image"] and "/python:3.12.12-slim-bookworm@sha256:" in export["image"], export["image"]
+    assert load["image"] == hill90, load["image"]
+    assert {e["name"]: e["value"] for e in clone["env"]} == {"REPO_URL": repo, "EXPORT_SCRIPT": script}, clone["env"]
+    assert "git clone --quiet --depth 1 --branch main" in clone["args"][0]
+    assert "rev-parse HEAD > /notebook/head.sha" in clone["args"][0] and "$tok" not in clone["args"][0].split("git clone")[1]
+    assert {e["name"]: e["value"] for e in export["env"]}["EXPORT_SCRIPT"] == script, export["env"]
+    assert ('python3 -I -B "/notebook/repo/$EXPORT_SCRIPT" dump --notebook-sha "$(cat /notebook/head.sha)"'
+            " > /notebook/facts-live.sql") in export["args"][0], export["args"]
+    assert "test -s /notebook/facts-live.sql" in export["args"][0]
+    assert not [m for m in export["volumeMounts"] if m["name"] in ("feed-token", "loader")], export["volumeMounts"]
+    assert ("exec psql -X --single-transaction -v ON_ERROR_STOP=1 -d \"$LOAD_DSN\" -f /notebook/facts-live.sql"
+            in load["args"][0]), load["args"]
+    assert {e["name"]: e["value"] for e in load["env"]} == {"LOAD_DSN": lenv["LOAD_DSN"]}, load["env"]
+    assert {v["name"]: v for v in pod["volumes"]} == jvols, pod["volumes"]
+    return rf
+
+
 lv = yaml.safe_load((c1 / "apps/facts-db/values.yaml").read_text())["load"]
+rv = yaml.safe_load((c1 / "apps/facts-db/values.yaml").read_text())["refresh"]
+hmv = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
+rf = refresh(out / "app-c1-facts-db-refresh.yaml", "tools/export.py", "https://example.invalid/notebook.git")
+assert sorted((d["kind"], d["metadata"]["name"]) for d in rf) == sorted(
+    [(d["kind"], d["metadata"]["name"]) for d in ld] + [("CronJob", "facts-db-refresh")])
+
+# The live values: the load render's objects and the refresh CronJob, cloning the notebook, loading its export and
+# refreshing it with its exporter.
+live = docs(out / "app-c1-facts-db-live.yaml")
+assert sorted((d["kind"], d["metadata"]["name"]) for d in live) == sorted((d["kind"], d["metadata"]["name"]) for d in rf)
+assert rv == {"enabled": True, "schedule": "15 */6 * * *", "script": "99-meta/tools/vocabulary/facts_export.py",
+              "pythonImage": hmv["image"]}, rv
+refresh(out / "app-c1-facts-db-live.yaml", rv["script"], lv["notebookRepo"])
 assert lv["enabled"] is True and lv["notebookRepo"] == "https://github.com/jonhill90/agent-notebook.git", lv
 assert lv["file"] == "04-resources/04a-assets/04ad-data/facts-graph.sql", lv
 ljob = one(live, "Job")["spec"]["template"]["spec"]
@@ -219,7 +278,6 @@ for name, container, var, dsn in (
 # The live hub-mcp values render the same facts-db objects as the "on" render, at the pinned commit and the notebook URL.
 live, on = docs(tmp / "hm-live.yaml"), docs(out / "app-c1-hub-mcp-facts-db.yaml")
 assert sorted((d["kind"], d["metadata"]["name"]) for d in live) == sorted((d["kind"], d["metadata"]["name"]) for d in on)
-hmv = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert (tmp / "hm-live.yaml").read_text().count(hmv["source"]["commit"]) == 1 and hmv["feed"]["notebookRepo"].startswith("https://")
 assert env(live, "hub-mcp")["HUB_MCP_GRAPH_DSN"] == env(on, "hub-mcp")["HUB_MCP_GRAPH_DSN"]
 # hub-mcp: libpq reads a 0600 copy made at start, since fsGroup makes Secret files group-readable.
@@ -248,10 +306,16 @@ fi
 if helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true --set 'clients=null' > /dev/null 2>&1; then
   echo "facts-db: confirmed true with no clients should not render" >&2; exit 1
 fi
-for b in "--set-string load.enabled=true" "--set confirmed=false" "--set confirmed=false ${load[*]}" \
-  "--set confirmed=true ${load[*]} --set load.file=" \
-  "--set confirmed=true ${load[*]} --set load.file=../x.sql" "--set confirmed=true ${load[*]} --set load.notebookRepo=" \
-  "--set confirmed=true ${load[*]} --set load.notebookRepo=http://example.invalid/notebook.git"; do
+for b in "--set-string load.enabled=true ${noref[*]}" "--set confirmed=false ${noref[*]}" \
+  "--set confirmed=false ${load[*]} ${noref[*]}" "--set confirmed=true ${load[*]} ${noref[*]} --set load.file=" \
+  "--set confirmed=true ${load[*]} ${noref[*]} --set load.file=../x.sql" \
+  "--set confirmed=true ${load[*]} ${noref[*]} --set load.notebookRepo=" \
+  "--set confirmed=true ${load[*]} ${noref[*]} --set load.notebookRepo=http://example.invalid/notebook.git" \
+  "--set-string refresh.enabled=true" "--set-string refresh.enabled=false" \
+  "--set confirmed=false --set load.enabled=false --set refresh.enabled=true" \
+  "--set load.enabled=false --set refresh.enabled=true" "--set refresh.script=" "--set refresh.script=../x.py" \
+  "--set refresh.script=a/../../x.py" "--set refresh.script=/etc/x.py" "--set refresh.schedule=hourly" \
+  "--set refresh.pythonImage=docker.io/library/python:3.12"; do
   # shellcheck disable=SC2086 # $b is a list of words on purpose
   if helm template facts-db "$c1/apps/facts-db" --namespace facts-db $b > /dev/null 2>&1; then
     echo "facts-db: should not render with $b" >&2; exit 1
