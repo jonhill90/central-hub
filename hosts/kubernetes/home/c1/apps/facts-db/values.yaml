@@ -71,3 +71,15 @@ refresh:
   script: "99-meta/tools/vocabulary/facts_export.py"
   # Runs the exporter: the image and digest hub-mcp already runs on c1 (apps/hub-mcp/values.yaml), so no new pull.
   pythonImage: docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
+
+# The loop-schema Job (templates/loop-schema.yaml): on each Argo CD sync, before the load Job, it runs files/loop-schema.sql,
+# loop-engine's checkpoint schema `loop` (runs, steps, events, steer_inbox, with their append-only triggers), as the database
+# owner in one transaction, over TLS (verify-full). It only adds, and can run any number of times. facts_reader reads `loop`
+# with the password hub-mcp and central-hub-app already have; facts_loader writes it, never UPDATE or DELETE on steps or
+# events. No new image, secret or OpenBao key: the owner's password is the one facts-db-credentials already holds. Its pods
+# get egress to this database on 5432 only. true (a real boolean) needs confirmed true, and adds the owner to pg_hba.conf
+# for TLS connections and the Job's pods to the database's ingress, so the database pod restarts once to read pg_hba.conf;
+# false (the default) renders exactly what it did before. CI renders both cases and runs the SQL twice on a real
+# PostgreSQL 16 (tests/test_facts_db_charts.sh).
+loopSchema:
+  enabled: false
