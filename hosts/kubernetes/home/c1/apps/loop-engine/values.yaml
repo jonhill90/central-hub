@@ -1,0 +1,67 @@
+# loop-engine's read and control API on c1 (source: services/loop-engine in jonhill90/central-hub-app, `serve`, spec 0021 and
+# 0023 of that repository). Every value here is public. The root makes this app only with loopEngineEnabled true.
+name: loop-engine
+
+# false (a real boolean), as now: only the namespace and the ServiceAccount render, so nothing waits on the missing OpenBao key
+# c1/loop-engine and Argo CD stays Healthy. true: the Deployment, Service, NetworkPolicy, Certificate and both ExternalSecrets
+# render. Set it true only once c1/loop-engine holds api-token (the owner's go: a secret) and apps/facts-db/values.yaml lists
+# {namespace: loop-engine, name: loop-engine} in its clients, or the database refuses the pod's connection. CI renders both cases
+# (.github/hosts-check/tests/test_loop_engine_chart.sh).
+confirmed: false
+
+# Where the code comes from: the app repository, read anonymously over HTTPS, at one commit by its full sha (Activation gate
+# items 3 and 6: no token, no image automation; a new commit is a reviewed pull request). A commit of that repository's main
+# that holds `path`; the chart refuses confirmed without it.
+source:
+  repoURL: https://github.com/jonhill90/central-hub-app.git
+  commit: "8853173fa43d33715a35ed27fad6811cb1d7ee57"
+  path: services/loop-engine
+
+# Runs the server: the same stock Python image and digest as hub-mcp (no new image on the nodes). An init container installs
+# services/loop-engine/requirements.txt (the `pg` extra: psycopg) into an emptyDir with pip --require-hashes, wheels only.
+image: docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
+# Fetches the code: it has git. The same image and digest as hub-mcp's gitImage, already on the nodes.
+gitImage: docker.io/library/node:22.21.1-bookworm@sha256:b84d52cd45bfe261096ccbf886955d431b8b9ed01b72eaef588e8886bda09e78
+uid: 1000
+port: 8090
+# serve --graphs-dir takes POST /runs, dry runs only (stub executors, no model token), of the graph files fetched with the code;
+# at most this many at once (1 to the server's own ceiling).
+maxConcurrentRuns: 2
+
+# The bearer token every path but /healthz needs (serve refuses a host other than loopback without one, and one shorter than
+# 16 characters). Property api-token of key c1/loop-engine, read by store openbao into Secret <name>-api-token and given to
+# the server as LOOP_ENGINE_API_TOKEN; serve gets only that variable's name. No token is in this repository.
+token:
+  store: openbao
+  key: c1/loop-engine
+  property: api-token
+
+# Who may reach `port`: each client's own pods in its own namespace, nothing else. No Gateway route, no LoadBalancer.
+# A client still needs its own egress rule to this namespace on `port` (hub-mcp's NetworkPolicy has none yet).
+clients:
+  - {namespace: hub-mcp, name: hub-mcp}
+
+# The checkpoint store: PostgreSQL schema `loop` in apps/facts-db (made by its loop-schema Job), as facts_loader, the role
+# that may write it (INSERT on steps and events, never UPDATE or DELETE). LOOP_ENGINE_PG_DSN is a libpq connection string with
+# no password, sslmode=verify-full against the lab CA's ca.crt (from a small Certificate on the same ClusterIssuer, as
+# hub-mcp's); PGPASSFILE names a password file with facts_loader's password only, from property loader-password of c1/facts-db.
+factsDb:
+  namespace: facts-db
+  name: facts-db
+  host: facts-db.facts-db.svc
+  port: 5432
+  database: facts
+  user: facts_loader
+  store: openbao
+  key: c1/facts-db
+  property: loader-password
+  issuer: lab-ca
+
+resources:
+  install:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
+  run:
+    requests: {cpu: 20m, memory: 96Mi}
+    limits: {memory: 384Mi}
+appSize: 256Mi

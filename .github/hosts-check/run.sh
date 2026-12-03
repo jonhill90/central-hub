@@ -454,6 +454,8 @@ EOF
   # The fact graph's delivery (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B): app facts-db and the facts-db
   # connection of hub-mcp and central-hub-app, every new flag off and on; its "on" renders land in rendered/ for kubeconform.
   bash "$here/tests/test_facts_db_charts.sh" "$work/rendered"
+  # App loop-engine (services/loop-engine's serve), off by default at the root and in its chart, and on; bad values refused.
+  bash "$here/tests/test_loop_engine_chart.sh" "$work/rendered"
   # The secret-store app with OpenBao in the cluster turned on (dev first, D-0058), so its `openbao`
   # store and test ExternalSecret are schema-checked too.
   helm template secret-store hosts/kubernetes/home/c1/apps/secret-store --namespace external-secrets \

@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# App loop-engine (services/loop-engine of jonhill90/central-hub-app, `serve`), rendered off and on.
+# Root: loopEngineEnabled false (the default) makes no loop-engine Application or project namespace, and renders exactly what
+# the root renders today; true makes both; a quoted "true" is refused. Chart: confirmed false (the default) renders only the
+# Namespace and the ServiceAccount; confirmed true renders the exact Deployment (no service links, restricted, the token and
+# DSN by variable name only), a ClusterIP-only Service, the NetworkPolicy (8090 from hub-mcp only; DNS, facts-db on 5432 and
+# public HTTPS out), the Certificate and the two ExternalSecrets, each reading one property. Bad values are refused. facts-db's
+# clients stay as they are.
+# Usage: test_loop_engine_chart.sh [dir]   writes the "on" renders into dir (run.sh passes its rendered folder, so kubeconform
+# checks them too); a temp folder otherwise.
+set -euo pipefail
+top=$(cd "$(dirname "$0")/../../.." && pwd)
+c1=$top/hosts/kubernetes/home/c1
+chart=$c1/apps/loop-engine
+out=${1:-$(mktemp -d)}
+mkdir -p "$out"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+root=(--set zone=example.com --set gatewayAddress=192.0.2.10)
+
+helm template root "$c1/root" "${root[@]}" > "$tmp/root-default.yaml"
+helm template root "$c1/root" "${root[@]}" --set loopEngineEnabled=false > "$tmp/root-off.yaml"
+helm template root "$c1/root" "${root[@]}" --set loopEngineEnabled=true > "$out/root-c1-loop-engine.yaml"
+helm template loop-engine "$chart" --namespace loop-engine > "$tmp/le-default.yaml"
+helm template loop-engine "$chart" --namespace loop-engine --set confirmed=true > "$out/app-c1-loop-engine-on.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db > "$tmp/db-live.yaml"
+
+python3 -I - "$tmp" "$out" "$c1" <<'EOF'
+import pathlib
+import sys
+
+import yaml
+
+tmp, out, c1 = (pathlib.Path(p) for p in sys.argv[1:4])
+
+
+def docs(path):
+    return [d for d in yaml.safe_load_all(path.read_text()) if d]
+
+
+def one(ds, kind, name=None):
+    found = [d for d in ds if d["kind"] == kind and (name is None or d["metadata"]["name"] == name)]
+    assert len(found) == 1, (kind, name, len(found))
+    return found[0]
+
+
+def apps(ds):
+    return {d["metadata"]["name"] for d in ds if d["kind"] == "Application"}
+
+
+def destinations(ds):
+    return {x["namespace"] for x in one(ds, "AppProject")["spec"]["destinations"]}
+
+
+# Root: off by default, and the default is the off render byte for byte.
+assert (tmp / "root-default.yaml").read_text() == (tmp / "root-off.yaml").read_text()
+off, on = docs(tmp / "root-off.yaml"), docs(out / "root-c1-loop-engine.yaml")
+assert "loop-engine" not in apps(off) and "loop-engine" not in destinations(off)
+assert "loop-engine" not in (tmp / "root-off.yaml").read_text()
+assert apps(on) - apps(off) == {"loop-engine"}, apps(on) - apps(off)
+assert destinations(on) - destinations(off) == {"loop-engine"}
+app = one(on, "Application", "loop-engine")["spec"]
+assert app["destination"]["namespace"] == "loop-engine"
+assert app["source"]["path"].endswith("/loop-engine"), app["source"]
+assert app["syncPolicy"]["automated"]["prune"] is True
+
+# Chart, confirmed false: the namespace (restricted) and the ServiceAccount, nothing else.
+d = docs(tmp / "le-default.yaml")
+assert sorted(x["kind"] for x in d) == ["Namespace", "ServiceAccount"], [x["kind"] for x in d]
+assert one(d, "Namespace")["metadata"]["labels"]["pod-security.kubernetes.io/enforce"] == "restricted"
+assert one(d, "ServiceAccount")["automountServiceAccountToken"] is False
+
+# Chart, confirmed true: every object, exactly.
+d = docs(out / "app-c1-loop-engine-on.yaml")
+kinds = sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in d)
+assert kinds == sorted([
+    "Namespace/loop-engine", "ServiceAccount/loop-engine", "ConfigMap/loop-engine-fetch", "Deployment/loop-engine",
+    "Service/loop-engine", "NetworkPolicy/loop-engine", "ExternalSecret/loop-engine-api-token",
+    "Certificate/loop-engine-facts-db-ca", "ExternalSecret/loop-engine-facts-db",
+]), kinds
+assert all(x["metadata"].get("namespace", "loop-engine") == "loop-engine" for x in d)
+
+dep = one(d, "Deployment")["spec"]
+assert dep["replicas"] == 1
+pod = dep["template"]["spec"]
+assert pod["enableServiceLinks"] is False
+assert pod["automountServiceAccountToken"] is False
+sc = pod["securityContext"]
+assert sc["runAsNonRoot"] is True and sc["seccompProfile"] == {"type": "RuntimeDefault"}
+py = "docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c"
+node = "docker.io/library/node:22.21.1-bookworm@sha256:b84d52cd45bfe261096ccbf886955d431b8b9ed01b72eaef588e8886bda09e78"
+inits = {c["name"]: c for c in pod["initContainers"]}
+assert list(inits) == ["fetch", "deps", "facts-pgpass"], list(inits)
+assert inits["fetch"]["image"] == node
+assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
+fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
+assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
+                "COMMIT": "8853173fa43d33715a35ed27fad6811cb1d7ee57", "SRC_PATH": "services/loop-engine"}, fenv
+deps = inits["deps"]["command"]
+assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
+assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
+(srv,) = pod["containers"]
+assert srv["image"] == py
+assert srv["command"] == ["python", "-m", "loop_engine", "serve", "--pg-dsn-env", "LOOP_ENGINE_PG_DSN", "--host", "0.0.0.0",
+                          "--port", "8090", "--bearer-token-env", "LOOP_ENGINE_API_TOKEN", "--graphs-dir", "/app/graphs",
+                          "--max-concurrent-runs", "2"], srv["command"]
+env = {e["name"]: e for e in srv["env"]}
+assert env["LOOP_ENGINE_PG_DSN"]["value"] == (
+    "host=facts-db.facts-db.svc port=5432 dbname=facts user=facts_loader sslmode=verify-full"
+    " sslrootcert=/var/run/loop-engine/facts-db-ca/ca.crt")
+assert "password" not in env["LOOP_ENGINE_PG_DSN"]["value"]
+assert env["PGPASSFILE"]["value"] == "/var/run/loop-engine/facts-db/pgpass"
+assert env["LOOP_ENGINE_API_TOKEN"] == {"name": "LOOP_ENGINE_API_TOKEN",
+                                        "valueFrom": {"secretKeyRef": {"name": "loop-engine-api-token", "key": "api-token"}}}
+for probe in ("startupProbe", "readinessProbe", "livenessProbe"):
+    assert srv[probe]["httpGet"] == {"path": "/healthz", "port": "http"}, probe
+for c in pod["initContainers"] + pod["containers"]:
+    c_sc = c["securityContext"]
+    assert c_sc == {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}}, c["name"]
+mounts = {m["name"]: m for m in srv["volumeMounts"]}
+assert mounts["app"]["readOnly"] is True
+vols = {v["name"]: v for v in pod["volumes"]}
+assert vols["facts-pgpass"]["emptyDir"]["medium"] == "Memory"
+assert vols["facts-db-secret"]["secret"]["secretName"] == "loop-engine-facts-db"
+assert not vols["facts-db-secret"]["secret"].get("optional")
+
+svc = one(d, "Service")["spec"]
+assert svc["type"] == "ClusterIP" and svc["ports"] == [{"name": "http", "port": 8090, "targetPort": "http"}], svc
+assert not any(x["kind"] in ("HTTPRoute", "Ingress", "Gateway") for x in d)
+assert not any(x["kind"] == "Service" and x["spec"].get("type") in ("LoadBalancer", "NodePort") for x in d)
+
+np = one(d, "NetworkPolicy")["spec"]
+assert np["podSelector"] == {} and np["policyTypes"] == ["Ingress", "Egress"]
+assert np["ingress"] == [{
+    "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "hub-mcp"}},
+              "podSelector": {"matchLabels": {"app.kubernetes.io/name": "hub-mcp"}}}],
+    "ports": [{"protocol": "TCP", "port": 8090}]}], np["ingress"]
+eg = np["egress"]
+assert len(eg) == 3, eg
+assert eg[0]["ports"] == [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]
+assert eg[0]["to"][0]["podSelector"] == {"matchLabels": {"k8s-app": "kube-dns"}}
+assert eg[1] == {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "facts-db"}},
+                         "podSelector": {"matchLabels": {"app.kubernetes.io/name": "facts-db"}}}],
+                 "ports": [{"protocol": "TCP", "port": 5432}]}, eg[1]
+assert eg[2]["ports"] == [{"protocol": "TCP", "port": 443}]
+block = eg[2]["to"][0]["ipBlock"]
+assert block["cidr"] == "0.0.0.0/0"
+assert set(block["except"]) == {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10"}
+
+tok = one(d, "ExternalSecret", "loop-engine-api-token")["spec"]
+assert tok["secretStoreRef"] == {"kind": "ClusterSecretStore", "name": "openbao"}
+assert tok["data"] == [{"secretKey": "api-token", "remoteRef": {"key": "c1/loop-engine", "property": "api-token"}}], tok["data"]
+pg = one(d, "ExternalSecret", "loop-engine-facts-db")["spec"]
+assert pg["data"] == [{"secretKey": "password", "remoteRef": {"key": "c1/facts-db", "property": "loader-password"}}], pg["data"]
+assert pg["target"]["template"]["data"]["pgpass"].startswith("facts-db.facts-db.svc:5432:facts:facts_loader:{{ .password")
+cert = one(d, "Certificate")["spec"]
+assert cert["secretName"] == "loop-engine-facts-db-ca" and cert["issuerRef"] == {"name": "lab-ca", "kind": "ClusterIssuer"}
+
+# facts-db's live clients are unchanged: loop-engine is added there in the PR that turns it on.
+fdb = [x for x in docs(tmp / "db-live.yaml") if x["kind"] == "NetworkPolicy"]
+assert fdb and "kubernetes.io/metadata.name: loop-engine" not in yaml.safe_dump(fdb)
+print("test_loop_engine_chart: renders ok")
+EOF
+
+# Refused: quoted booleans, a missing or short commit, bad ports and run limits, no clients, a non-https source.
+if helm template root "$c1/root" "${root[@]}" --set-string loopEngineEnabled=true > /dev/null 2>&1; then
+  echo "loop-engine: the root should refuse a quoted loopEngineEnabled" >&2; exit 1
+fi
+for bad in "--set-string confirmed=true" "--set-string confirmed=false" \
+  "--set confirmed=true --set source.commit=" "--set confirmed=true --set source.commit=8853173f" \
+  "--set confirmed=true --set source.commit=8853173FA43D33715A35ED27FAD6811CB1D7EE57" \
+  "--set confirmed=true --set source.repoURL=http://example.invalid/app.git" \
+  "--set confirmed=true --set source.path=../x" \
+  "--set confirmed=true --set port=0" "--set confirmed=true --set port=65536" "--set confirmed=true --set-string port=8090" \
+  "--set confirmed=true --set port=80.5" "--set confirmed=true --set factsDb.port=0" \
+  "--set confirmed=true --set maxConcurrentRuns=0" "--set confirmed=true --set maxConcurrentRuns=65" \
+  "--set confirmed=true --set clients=null" "--set confirmed=true --set factsDb.host=a;b" \
+  "--set confirmed=true --set token.key="; do
+  # shellcheck disable=SC2086 # $bad is a list of words on purpose
+  if helm template loop-engine "$chart" --namespace loop-engine $bad > /dev/null 2>&1; then
+    echo "loop-engine: should not render with $bad" >&2; exit 1
+  fi
+done
+echo "test_loop_engine_chart: ok"

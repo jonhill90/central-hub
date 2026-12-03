@@ -14,6 +14,9 @@ run on dev's cluster first while c1, which leaves the value false, renders as be
 {{- if and (eq $secretsStore "openbao") (ne (toString .Values.openbaoInCluster) "true") }}
 {{- fail "appSecretsStore openbao needs openbaoInCluster true: store openbao exists only then" }}
 {{- end }}
+{{- if not (kindIs "bool" .Values.loopEngineEnabled) }}
+{{- fail "loopEngineEnabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
 {{- range $name, $app := .Values.apps }}
 {{- if or (not $app.enabledBy) (eq (toString (index $.Values $app.enabledBy)) "true") }}
 ---
