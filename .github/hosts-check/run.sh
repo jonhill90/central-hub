@@ -401,7 +401,7 @@ PY
     ! grep -q 'name: REPO_URL, value: "https://github.com/jonhill90/central-hub-app.git"' "$hon" ||
     ! grep -q 'name: SRC_PATH, value: "services/mcp"' "$hon" ||
     ! grep -q -- '- fromEntities: \[ingress\]' "$hon" || ! grep -q -- '- toEntities: \[kube-apiserver\]' "$hon" ||
-    ! grep -q 'except: \[10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10\]' "$hon" ||
+    ! grep -q 'except: \[0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,$' "$hon" ||
     [ "$(grep -o 'library/python:[^ ]*' "$hm/values.yaml")" != "$(grep -o 'library/python:[^ ]*' hosts/kubernetes/home/c1/apps/hill90-app/values.yaml)" ]; then
     echo "hub-mcp: with auth.confirmed true, expected the c1/hub-feed token, the Deployment, Service and binding, the issuer and audience, no public origin unless set, fsGroup, the notebook URL, services/mcp of central-hub-app as the source, ingress from the Gateway only, the API server, no lab ranges, and hill90-app's Python image" >&2; return 1
   fi
