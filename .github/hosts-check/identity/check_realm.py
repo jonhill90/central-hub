@@ -178,8 +178,8 @@ def main(src):
             for uri in loopback:
                 check(authorize_status(want["clientId"], uri) == 200,
                       f"client {want['clientId']} takes loopback redirect {uri}")
-            for other in ("http://127.0.0.1.example.com/callback", "http://localhost.evil.example/callback",
-                          "https://localhost:54321/callback", "https://evil.example/callback", "https://example.com/"):
+            for other in ("http://127.0.0.1.example.com/callback", "http://localhost.evil.example.com/callback",
+                          "https://localhost:54321/callback", "https://evil.example.com/callback", "https://example.com/"):
                 check(authorize_status(want["clientId"], other) == 400, f"client {want['clientId']} refuses redirect {other}")
         if want["clientId"] == "hub-mcp":
             check("http://localhost/*" in want["redirectUris"],
