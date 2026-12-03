@@ -8,6 +8,7 @@
 # clients stay as they are. Its client hub-mcp: loopControl off (the default) adds nothing; on, the token ExternalSecret, the
 # read-only mount, the three HUB_MCP_* variables and one egress rule to the loop-engine pods on 8090; both charts pin one commit.
 # Its client central-hub-app (app spec 0025): the same, with the three LOOP_ENGINE_* variables, in the app container only.
+# Every 0.0.0.0/0 egress block in loop-engine, hub-mcp, central-hub-app and facts-db excepts the same RFC 6890 list.
 # Usage: test_loop_engine_chart.sh [dir]   writes the "on" renders into dir (run.sh passes its rendered folder, so kubeconform
 # checks them too); a temp folder otherwise.
 set -euo pipefail
@@ -26,6 +27,8 @@ helm template root "$c1/root" "${root[@]}" --set loopEngineEnabled=true > "$out/
 helm template loop-engine "$chart" --namespace loop-engine > "$tmp/le-default.yaml"
 helm template loop-engine "$chart" --namespace loop-engine --set confirmed=true > "$out/app-c1-loop-engine-on.yaml"
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db > "$tmp/db-live.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true --set load.enabled=true \
+  --set load.notebookRepo=https://example.invalid/notebook.git --set load.file=graph/facts.sql > "$tmp/db-load.yaml"
 helm template loop-engine "$chart" --namespace loop-engine --set confirmed=true \
   --set-json 'clients=[{"namespace":"hub-mcp","name":"hub-mcp"},{"namespace":"central-hub-app","name":"central-hub-app"}]' \
   > "$out/app-c1-loop-engine-two-clients.yaml"
@@ -118,7 +121,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "2dddc2b4f9a325db56fe84596eca966e63d40965", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "bd10198dfe36db0fe306f81da44e18dc86140870", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -210,7 +213,7 @@ def hm_parts(path):
     return ds, pod, srv, env, egress
 
 
-pin = "2dddc2b4f9a325db56fe84596eca966e63d40965"
+pin = "bd10198dfe36db0fe306f81da44e18dc86140870"
 le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
@@ -332,6 +335,27 @@ for name, confirmed in (("app-c1-central-hub-app-loop-enabled.yaml", False), ("a
     # Everything else is the default render: loop control adds, never changes.
     base = {(x["kind"], x["metadata"]["name"]) for x in docs(tmp / "ca-default.yaml")}
     assert base <= {(x["kind"], x["metadata"]["name"]) for x in ds}
+
+
+# One list everywhere: every 0.0.0.0/0 ipBlock in the four charts (loop-engine, hub-mcp, central-hub-app and facts-db's
+# load Job, whose policy the refresh CronJob shares) excepts exactly the special-purpose blocks above, each once.
+def all_blocks(node):
+    if isinstance(node, dict):
+        if "ipBlock" in node:
+            yield node["ipBlock"]
+        for x in node.values():
+            yield from all_blocks(x)
+    elif isinstance(node, list):
+        for x in node:
+            yield from all_blocks(x)
+
+
+for path in (out / "app-c1-loop-engine-on.yaml", tmp / "hm-default.yaml", out / "app-c1-hub-mcp-loop-on.yaml",
+             tmp / "ca-default.yaml", out / "app-c1-central-hub-app-loop-on.yaml", tmp / "db-live.yaml", tmp / "db-load.yaml"):
+    blocks = [b for b in all_blocks(docs(path)) if b.get("cidr") == "0.0.0.0/0"]
+    assert blocks, path.name
+    for b in blocks:
+        assert sorted(b["except"]) == sorted(special), (path.name, b["except"])
 print("test_loop_engine_chart: renders ok")
 EOF
 
