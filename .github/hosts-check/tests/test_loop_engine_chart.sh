@@ -206,6 +206,16 @@ le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
 assert hm_values["loopControl"]["enabled"] is False and hm_values["loopControl"]["confirmed"] is False
+# The chart only checks that url, namespace, appName and port agree with each other; this ties them to the real loop-engine:
+# its chart's name and port, and the namespace the root's loop-engine Application deploys to. Pointing hub-mcp's token and
+# egress anywhere else fails here.
+lc = hm_values["loopControl"]
+assert lc["appName"] == le_values["name"] == "loop-engine", lc
+assert lc["port"] == le_values["port"] == 8090, lc
+assert lc["namespace"] == app["destination"]["namespace"] == "loop-engine", lc
+assert lc["url"] == "http://loop-engine.loop-engine.svc:8090", lc
+assert (lc["secretStore"], lc["key"], lc["property"]) == (
+    le_values["token"]["store"], le_values["token"]["key"], le_values["token"]["property"]), lc
 
 # loopControl off (the default): the off render byte for byte, and nothing of loop control in it.
 assert (tmp / "hm-default.yaml").read_text() == (tmp / "hm-off.yaml").read_text()
