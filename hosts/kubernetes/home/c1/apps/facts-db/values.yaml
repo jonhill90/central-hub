@@ -77,9 +77,10 @@ refresh:
 # owner in one transaction, over TLS (verify-full). It only adds, and can run any number of times. facts_reader reads `loop`
 # with the password hub-mcp and central-hub-app already have; facts_loader writes it, never UPDATE or DELETE on steps or
 # events. No new image, secret or OpenBao key: the owner's password is the one facts-db-credentials already holds. Its pods
-# get egress to this database on 5432 only. true (a real boolean) needs confirmed true, and adds the owner to pg_hba.conf
-# for TLS connections and the Job's pods to the database's ingress, so the database pod restarts once to read pg_hba.conf;
-# false (the default) renders exactly what it did before. CI renders both cases and runs the SQL twice on a real
+# get egress to this database on 5432 only. true (a real boolean) since central-hub-app's hub-mcp and web app read `loop`
+# (both at the commit their values.yaml pin); it needs confirmed true, and adds the owner to pg_hba.conf for TLS connections
+# and the Job's pods to the database's ingress, so the database pod restarts once to read pg_hba.conf. false renders exactly
+# what it did before; set it false before confirmed goes false. CI renders both cases and runs the SQL twice on a real
 # PostgreSQL 16 (tests/test_facts_db_charts.sh).
 loopSchema:
-  enabled: false
+  enabled: true
