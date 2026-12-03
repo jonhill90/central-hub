@@ -27,6 +27,8 @@ hmon=(--set auth.confirmed=true --set auth.issuer=https://sso.example.com/realms
   --set source.commit=0123456789abcdef0123456789abcdef01234567 --set feed.notebookRepo=https://example.invalid/notebook.git)
 facts=(--set factsDb.enabled=true --set factsDb.confirmed=true)
 factsoff=(--set factsDb.enabled=false --set factsDb.confirmed=false)
+# loop control is on in the live values (test_loop_engine_chart.sh); the "off" client renders set it off too.
+loopoff=(--set loopControl.enabled=false --set loopControl.confirmed=false)
 
 helm template root "$c1/root" "${root[@]}" --set factsDbEnabled=false > "$tmp/root-off.yaml"
 helm template root "$c1/root" "${root[@]}" > "$out/root-c1-facts-db.yaml"
@@ -67,14 +69,14 @@ EOF
 helm template facts-db "$tmp/facts-db-noloop" --namespace facts-db > "$tmp/db-noloop.yaml"
 cmp "$tmp/db-noloop.yaml" "$tmp/db-loop-off.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp --set auth.confirmed=false > "$tmp/hm-default.yaml"
-helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${factsoff[@]}" > "$tmp/hm-off.yaml"
+helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${factsoff[@]}" "${loopoff[@]}" > "$tmp/hm-off.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${facts[@]}" > "$out/app-c1-hub-mcp-facts-db.yaml"
 # The live values with only the issuer the root passes: the same as the "on" render but for the commit and notebook URL.
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp --set auth.issuer=https://sso.example.com/realms/lab > "$tmp/hm-live.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" --set factsDb.confirmed=false > "$tmp/hm-unconfirmed.yaml"
 helm template hub-mcp "$c1/apps/hub-mcp" --namespace hub-mcp "${hmon[@]}" "${factsoff[@]}" --set feed.graphFile=graph/facts.sqlite \
   > "$tmp/hm-file.yaml"
-helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app "${factsoff[@]}" > "$tmp/app-off.yaml"
+helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app "${factsoff[@]}" "${loopoff[@]}" > "$tmp/app-off.yaml"
 helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app > "$out/app-c1-central-hub-app-facts-db.yaml"
 helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub-app --set factsDb.confirmed=false \
   > "$tmp/app-unconfirmed.yaml"
@@ -185,6 +187,9 @@ assert rule["from"] == [
      "podSelector": {"matchLabels": {"app.kubernetes.io/name": "hub-mcp"}}},
     {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "central-hub-app"}},
      "podSelector": {"matchLabels": {"app.kubernetes.io/name": "central-hub-app"}}},
+    # loop-engine's checkpoints (schema loop, as facts_loader), since the owner's go of 2026-12-03.
+    {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "loop-engine"}},
+     "podSelector": {"matchLabels": {"app.kubernetes.io/name": "loop-engine"}}},
     {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "facts-db-load"}}},
 ], rule["from"]
 (dns,) = pol["egress"]

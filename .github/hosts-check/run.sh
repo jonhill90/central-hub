@@ -389,9 +389,10 @@ PY
   local hmon=(--set auth.confirmed=true --set auth.issuer=https://sso.example.com/realms/lab --set "source.commit=$hmsha"
     --set feed.notebookRepo=https://example.invalid/notebook.git)
   helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" > "$work/rendered/app-c1-hub-mcp-on.yaml"
-  # No facts-db connection here, so the ExternalSecret check below is about the feed only.
+  # No facts-db connection or loop control here, so the ExternalSecret check below is about the feed only.
   helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" --set c1Mode=disabled --set feed.enabled=false \
-    --set factsDb.enabled=false --set factsDb.confirmed=false > "$work/rendered/app-c1-hub-mcp-on-disabled.yaml"
+    --set factsDb.enabled=false --set factsDb.confirmed=false --set loopControl.enabled=false --set loopControl.confirmed=false \
+    > "$work/rendered/app-c1-hub-mcp-on-disabled.yaml"
   local hon=$work/rendered/app-c1-hub-mcp-on.yaml
   if [ "$(grep -c 'remoteRef: {key: c1/hub-feed, property: ' "$hon")" != 1 ] ||
     ! grep -q '^kind: Deployment$' "$hon" || ! grep -q '^kind: Service$' "$hon" || ! grep -q '^kind: ClusterRoleBinding$' "$hon" ||
@@ -454,7 +455,8 @@ EOF
   # The fact graph's delivery (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B): app facts-db and the facts-db
   # connection of hub-mcp and central-hub-app, every new flag off and on; its "on" renders land in rendered/ for kubeconform.
   bash "$here/tests/test_facts_db_charts.sh" "$work/rendered"
-  # App loop-engine (services/loop-engine's serve), off by default at the root and in its chart, and on; bad values refused.
+  # App loop-engine (services/loop-engine's serve) and its two callers' loopControl, on in the live values and off when asked;
+  # bad values refused.
   bash "$here/tests/test_loop_engine_chart.sh" "$work/rendered"
   # The secret-store app with OpenBao in the cluster turned on (dev first, D-0058), so its `openbao`
   # store and test ExternalSecret are schema-checked too.

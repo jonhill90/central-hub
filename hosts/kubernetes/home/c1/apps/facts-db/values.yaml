@@ -28,11 +28,12 @@ tls:
   issuer: lab-ca
 
 # Who may reach port 5432: each client's own pods in its own namespace, and this namespace's load Job (label
-# app.kubernetes.io/name: <name>-load), nothing else. The two client charts add the matching egress rule with their own
-# factsDb.enabled.
+# app.kubernetes.io/name: <name>-load), nothing else. The two reader charts add the matching egress rule with their own
+# factsDb.enabled; loop-engine (checkpoints in schema loop, as facts_loader) has its own in its chart.
 clients:
   - {namespace: hub-mcp, name: hub-mcp}
   - {namespace: central-hub-app, name: central-hub-app}
+  - {namespace: loop-engine, name: loop-engine}
 
 # One local-path volume on c1's worker. Its size and the limits below are estimates (the spec's Footprint). The worker's node, read
 # again on 2026-12-01 at 21:56 UTC (kubectl describe, read-only): 12140168Ki allocatable memory with 7302Mi (61%) requested, and
