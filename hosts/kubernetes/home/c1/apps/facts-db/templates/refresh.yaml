@@ -1,0 +1,171 @@
+{{- /*
+The refresh CronJob (spec 2026-12-c1-facts-graph-postgres-and-delivery, decision log 2026-12-03): on refresh.schedule, an init
+container clones the notebook with the read-only c1/hub-feed token, a second runs the agents' exporter at refresh.script
+(`dump --notebook-sha <HEAD>`) into a fresh plain-SQL export, and the Job runs psql --single-transaction -v ON_ERROR_STOP=1 as
+facts_loader, over TLS (verify-full), on it. Its pods carry the load Job's label, so the load NetworkPolicy and the
+facts-db ingress rule cover them, and the token is the load Job's ExternalSecret. Only with confirmed, load.enabled and
+refresh.enabled, all real booleans.
+*/ -}}
+{{- $v := .Values }}
+{{- $ns := .Release.Namespace }}
+{{- $l := $v.load }}
+{{- $r := $v.refresh }}
+{{- if not (kindIs "bool" $r.enabled) }}
+{{- fail "refresh.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if $r.enabled }}
+{{- if not (and (kindIs "bool" $v.confirmed) $v.confirmed) }}
+{{- fail "refresh.enabled true needs confirmed true: there is no database to load until then" }}
+{{- end }}
+{{- if not (and (kindIs "bool" $l.enabled) $l.enabled) }}
+{{- fail "refresh.enabled true needs load.enabled true: it uses the load Job's token and egress" }}
+{{- end }}
+{{- if or (not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_./-]*$" (toString $r.script))) (contains ".." (toString $r.script)) }}
+{{- fail "refresh.enabled true needs refresh.script, a relative path inside the notebook checkout, with no .." }}
+{{- end }}
+{{- /* Each field numeric, in its range: *, n, n-m, each with an optional /step, comma-separated. */ -}}
+{{- $cron := list }}
+{{- range $n := list "[0-5]?[0-9]" "([01]?[0-9]|2[0-3])" "([1-9]|[12][0-9]|3[01])" "([1-9]|1[0-2])" "[0-7]" }}
+{{- $item := printf "(\\*|%s(-%s)?)(/[1-9][0-9]*)?" $n $n }}
+{{- $cron = append $cron (printf "%s(,%s)*" $item $item) }}
+{{- end }}
+{{- if not (regexMatch (printf "^%s$" (join " " $cron)) (toString $r.schedule)) }}
+{{- fail "refresh.enabled true needs refresh.schedule, a five-field numeric cron schedule, each field in its range" }}
+{{- end }}
+{{- range $span := regexFindAll "[0-9]+-[0-9]+" (toString $r.schedule) -1 }}
+{{- $ends := splitList "-" $span }}
+{{- if gt (atoi (first $ends)) (atoi (last $ends)) }}
+{{- fail (printf "refresh.enabled true needs refresh.schedule, a five-field numeric cron schedule: range %s runs backwards" $span) }}
+{{- end }}
+{{- end }}
+{{- if not (contains "@sha256:" (toString $r.pythonImage)) }}
+{{- fail "refresh.enabled true needs refresh.pythonImage, pinned by digest" }}
+{{- end }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $v.name }}-refresh
+  namespace: {{ $ns }}
+spec:
+  schedule: {{ $r.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: {{ $v.name }}-load}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ $v.name }}
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ $v.uid }}
+            runAsGroup: {{ $v.uid }}
+            fsGroup: {{ $v.uid }}
+            seccompProfile: {type: RuntimeDefault}
+          initContainers:
+            # The token goes to git in the environment, never in an argument or a log line. No token or no exporter: the Job
+            # fails.
+            - name: clone
+              image: {{ $l.gitImage }}
+              command: [/bin/sh, -c]
+              args:
+                - |
+                  set -eu
+                  export HOME=/tmp GIT_TERMINAL_PROMPT=0
+                  tok=$(cat /var/run/facts-db/feed-token/notebook-token)
+                  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader
+                  GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$tok" | base64 | tr -d '\n')"
+                  export GIT_CONFIG_VALUE_0
+                  git clone --quiet --depth 1 --branch main "$REPO_URL" /notebook/repo
+                  git -C /notebook/repo rev-parse HEAD > /notebook/head.sha
+                  test -f "/notebook/repo/$EXPORT_SCRIPT"
+              env:
+                - {name: REPO_URL, value: {{ $l.notebookRepo | quote }}}
+                - {name: EXPORT_SCRIPT, value: {{ $r.script | quote }}}
+              resources:
+                requests: {cpu: 20m, memory: 64Mi}
+                limits: {memory: 512Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: notebook, mountPath: /notebook}
+                - {name: feed-token, mountPath: /var/run/facts-db/feed-token, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+            # No token and no network use: the exporter reads the checkout and writes the export. An empty export fails the Job,
+            # so psql never runs on nothing.
+            - name: export
+              image: {{ $r.pythonImage }}
+              command: [/bin/sh, -c]
+              args:
+                - |
+                  set -eu
+                  cd /notebook/repo
+                  python3 -I -B "/notebook/repo/$EXPORT_SCRIPT" dump --notebook-sha "$(cat /notebook/head.sha)" > /notebook/facts-live.sql
+                  test -s /notebook/facts-live.sql
+              env:
+                - {name: HOME, value: /tmp}
+                - {name: EXPORT_SCRIPT, value: {{ $r.script | quote }}}
+              resources:
+                requests: {cpu: 20m, memory: 64Mi}
+                limits: {memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: notebook, mountPath: /notebook}
+                - {name: tmp, mountPath: /tmp}
+          containers:
+            # Only facts_loader's password, read from its file into psql's environment.
+            - name: load
+              image: {{ $v.image }}
+              command: [/bin/sh, -c]
+              args:
+                - |
+                  set -eu
+                  PGPASSWORD=$(cat /var/run/facts-db/credentials/loader-password)
+                  export PGPASSWORD
+                  exec psql -X --single-transaction -v ON_ERROR_STOP=1 -d "$LOAD_DSN" -f /notebook/facts-live.sql
+              env:
+                - {name: LOAD_DSN, value: {{ printf "host=%s.%s.svc port=%d dbname=%s user=facts_loader sslmode=verify-full sslrootcert=/var/run/facts-db/tls/ca.crt" $v.name $ns (int $v.port) $v.database | quote }}}
+              resources:
+                requests: {cpu: 20m, memory: 64Mi}
+                limits: {memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: notebook, mountPath: /notebook, readOnly: true}
+                - {name: loader, mountPath: /var/run/facts-db/credentials, readOnly: true}
+                - {name: ca, mountPath: /var/run/facts-db/tls, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: notebook
+              emptyDir: {sizeLimit: {{ $l.notebookSize }}}
+            - name: tmp
+              emptyDir: {sizeLimit: 64Mi}
+            - name: feed-token
+              secret:
+                secretName: {{ $v.name }}-feed-token
+                items: [{key: notebook-token, path: notebook-token}]
+            - name: loader
+              secret:
+                secretName: {{ $v.name }}-credentials
+                defaultMode: 0440
+                items: [{key: loader-password, path: loader-password}]
+            - name: ca
+              secret:
+                secretName: {{ $v.name }}-tls
+                items: [{key: ca.crt, path: ca.crt}]
+{{- end }}
