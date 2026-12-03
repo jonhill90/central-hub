@@ -113,12 +113,26 @@ $$;
 CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
   FOR EACH ROW EXECUTE FUNCTION loop.run_identity_fixed();
 
--- Who may do what, set again from nothing on each run so a stray grant does not survive it. Nobody gets the schema by
--- default; facts_reader (hub-mcp and central-hub-app, with the password they already have) reads every table;
--- facts_loader (until loop-engine has a role of its own) writes runs and the steer inbox, and only adds steps and events.
--- No role here gets DELETE or TRUNCATE, or UPDATE on steps and events.
+-- Who may do what, set again from nothing on each run so a stray grant does not survive it: every role but the owner, and
+-- PUBLIC, loses everything on the schema, its tables (and so their columns), sequences and functions. Then nobody gets
+-- the schema by default; facts_reader (hub-mcp and central-hub-app, with the password they already have) reads every
+-- table; facts_loader (until loop-engine has a role of its own) writes runs and the steer inbox, and only adds steps and
+-- events. No role here gets DELETE or TRUNCATE, or UPDATE on steps and events.
+DO $$
+DECLARE
+  who TEXT;
+BEGIN
+  FOR who IN SELECT rolname FROM pg_roles WHERE rolname <> current_user LOOP
+    EXECUTE format('REVOKE ALL ON SCHEMA loop FROM %I', who);
+    EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA loop FROM %I', who);
+    EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA loop FROM %I', who);
+    EXECUTE format('REVOKE ALL ON ALL FUNCTIONS IN SCHEMA loop FROM %I', who);
+  END LOOP;
+END
+$$;
 REVOKE ALL ON SCHEMA loop FROM PUBLIC;
-REVOKE ALL ON ALL TABLES IN SCHEMA loop FROM PUBLIC, facts_loader, facts_reader;
+REVOKE ALL ON ALL TABLES IN SCHEMA loop FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA loop FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA loop FROM PUBLIC;
 GRANT USAGE ON SCHEMA loop TO facts_reader, facts_loader;
 GRANT SELECT ON ALL TABLES IN SCHEMA loop TO facts_reader;

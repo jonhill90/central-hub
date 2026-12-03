@@ -515,9 +515,14 @@ else
     INSERT INTO loop.steer_inbox (run_id, message, created_at) VALUES ('r1', 'm', now());
     UPDATE loop.runs SET status = 'DELIVERED', updated_at = now() WHERE run_id = 'r1';
     UPDATE loop.steer_inbox SET consumed_step_index = 0, consumed_at = now();"
-  # Stray grants a third run must take back: it sets every privilege on `loop` again from nothing.
+  # Stray grants, to PUBLIC, the two roles and any other, that a third run must take back: it sets every privilege on
+  # `loop` again from nothing.
   q postgres -c "GRANT USAGE ON SCHEMA loop TO PUBLIC; GRANT DELETE, TRUNCATE ON loop.steps TO facts_loader;
-    GRANT INSERT ON loop.runs TO facts_reader; GRANT SELECT ON loop.events TO PUBLIC;"
+    GRANT INSERT ON loop.runs TO facts_reader; GRANT SELECT ON loop.events TO PUBLIC;
+    GRANT USAGE, CREATE ON SCHEMA loop TO stranger; GRANT SELECT ON loop.runs TO stranger;
+    GRANT SELECT (run_id) ON loop.steps TO stranger; GRANT UPDATE (message) ON loop.steer_inbox TO facts_loader;
+    GRANT USAGE ON ALL SEQUENCES IN SCHEMA loop TO stranger, PUBLIC;
+    GRANT EXECUTE ON FUNCTION loop.refuse_change() TO stranger;"
   run_sql
   for t in runs steps events steer_inbox; do
     [[ $(q facts_reader -c "SELECT count(*) FROM loop.$t") == 1 ]] || { echo "loop-schema: loop.$t lost its row" >&2; exit 1; }
@@ -556,6 +561,12 @@ else
     { echo "loop-schema: schema loop's privileges are $acl" >&2; exit 1; }
   acl=$(q postgres -c "SELECT string_agg(DISTINCT proacl::text, ' ') FROM pg_proc WHERE pronamespace = 'loop'::regnamespace")
   [[ $acl == "{postgres=X/postgres}" ]] || { echo "loop-schema: loop's functions' privileges are $acl" >&2; exit 1; }
+  acl=$(q postgres -c "SELECT count(*) FROM pg_class c, aclexplode(c.relacl) a
+    WHERE c.relnamespace = 'loop'::regnamespace AND c.relkind = 'S' AND a.grantee <> c.relowner")
+  [[ $acl == 0 ]] || { echo "loop-schema: $acl grants left on loop's sequences" >&2; exit 1; }
+  acl=$(q postgres -c "SELECT count(*) FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+    WHERE c.relnamespace = 'loop'::regnamespace AND a.attacl IS NOT NULL")
+  [[ $acl == 0 ]] || { echo "loop-schema: $acl column grants left in loop" >&2; exit 1; }
   # Columns, types, defaults, identities, constraints, indexes, triggers and functions, as one digest. The value is that of
   # central-hub-app's services/loop-engine/sql/loop_schema.sql (spec 0019) loaded on its own, so the two stay the same; a
   # change there changes it here too.
