@@ -111,3 +111,60 @@ spec:
       remoteRef: {key: {{ $f.key }}, property: {{ $f.property }}}
 {{- end }}
 {{- end -}}
+
+{{- /*
+The loop control guards (spec 0024 of the app repository): both switches real booleans, confirmed only with enabled, and when
+enabled, plain names for the store and the target, a whole port from 1 to 65535, url exactly the loop-engine Service on that
+port (so the egress rule and the URL can't drift apart), and at least one admin group (an empty list admits nobody).
+*/ -}}
+{{- define "hubmcp.loopControlChecks" -}}
+{{- $l := .v.loopControl }}
+{{- if not (and (kindIs "bool" $l.enabled) (kindIs "bool" $l.confirmed)) }}
+{{- fail "loopControl.enabled and loopControl.confirmed must be real booleans (true or false), not quoted strings" }}
+{{- end }}
+{{- if and $l.confirmed (not $l.enabled) }}
+{{- fail "loopControl.confirmed true needs loopControl.enabled true" }}
+{{- end }}
+{{- if $l.enabled }}
+{{- range $key := list "namespace" "appName" "secretStore" "key" "property" }}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_./-]*$" (toString (index $l $key))) }}
+{{- fail (printf "loopControl.enabled true needs loopControl.%s, a plain name (letters, digits, _ . / -)" $key) }}
+{{- end }}
+{{- end }}
+{{- if not (and (kindIs "float64" $l.port) (eq (float64 (int $l.port)) $l.port) (gt (int $l.port) 0) (lt (int $l.port) 65536)) }}
+{{- fail "loopControl.enabled true needs loopControl.port, a whole number from 1 to 65535" }}
+{{- end }}
+{{- if ne (toString $l.url) (printf "http://%s.%s.svc:%d" $l.appName $l.namespace (int $l.port)) }}
+{{- fail "loopControl.enabled true needs loopControl.url, exactly http://<appName>.<namespace>.svc:<port>" }}
+{{- end }}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_./-]*(,[A-Za-z0-9_][A-Za-z0-9_./-]*)*$" (toString $l.adminGroups)) }}
+{{- fail "loopControl.enabled true needs loopControl.adminGroups, a comma-separated list of group names" }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{- /*
+loop-engine's bearer token, property loopControl.property of loopControl.key only, as Secret <name>-loop-engine-token: the same
+token loop-engine's own chart checks every call against.
+*/ -}}
+{{- define "hubmcp.loopControlObjects" -}}
+{{- $v := .v }}
+{{- $l := $v.loopControl }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.name }}-loop-engine-token
+  namespace: {{ .ns }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $l.secretStore }}
+  target:
+    name: {{ $v.name }}-loop-engine-token
+    creationPolicy: Owner
+  data:
+    - secretKey: api-token
+      remoteRef: {key: {{ $l.key }}, property: {{ $l.property }}}
+{{- end -}}

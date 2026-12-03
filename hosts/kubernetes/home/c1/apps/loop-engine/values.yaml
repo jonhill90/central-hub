@@ -14,7 +14,7 @@ confirmed: false
 # that holds `path`; the chart refuses confirmed without it.
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "8853173fa43d33715a35ed27fad6811cb1d7ee57"
+  commit: "2dddc2b4f9a325db56fe84596eca966e63d40965"
   path: services/loop-engine
 
 # Runs the server: the same stock Python image and digest as hub-mcp (no new image on the nodes). An init container installs
@@ -37,7 +37,8 @@ token:
   property: api-token
 
 # Who may reach `port`: each client's own pods in its own namespace, nothing else. No Gateway route, no LoadBalancer.
-# A client still needs its own egress rule to this namespace on `port` (hub-mcp's NetworkPolicy has none yet).
+# A client still needs its own egress rule to this namespace on `port` (hub-mcp's comes with its loopControl.enabled). One
+# more caller is one more line here, such as {namespace: central-hub-app, name: central-hub-app}.
 clients:
   - {namespace: hub-mcp, name: hub-mcp}
 
