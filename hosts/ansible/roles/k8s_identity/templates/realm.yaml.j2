@@ -76,6 +76,11 @@ spec:
       realm:
         - {name: admin, description: "Admin in lab apps"}
         - {name: viewer, description: "Read-only in lab apps"}
+        # Keycloak's own role for refresh tokens that outlive the sign-in (scope offline_access), named here so the groups
+        # below can hold it. Users from the import get only their groups' roles, not the realm's default role that holds it
+        # elsewhere, so without it Claude Code's MCP sign-in (scope offline_access) ends in "Offline tokens not allowed for
+        # the user or client". tasks/clients.yml gives the groups this role in a live realm.
+        - {name: offline_access, description: "Refresh tokens that outlive the sign-in"}
       # hill90-app reads client roles, never realm roles (its API authorises on resource_access.<client>.roles).
       client:
         {{ k8s_identity_hill90_app_name }}:
@@ -83,7 +88,7 @@ spec:
           - {name: user, description: "User in hill90-app"}
     groups:
 {% for group in k8s_identity_groups %}
-      - {name: {{ group.name }}, path: /{{ group.name }}, realmRoles: [{{ group.role }}], clientRoles: {{ '{' }}{{ k8s_identity_hill90_app_name }}: [{{ 'admin, user' if group.role == 'admin' else 'user' }}]{{ '}' }}}
+      - {name: {{ group.name }}, path: /{{ group.name }}, realmRoles: [{{ group.role }}, offline_access], clientRoles: {{ '{' }}{{ k8s_identity_hill90_app_name }}: [{{ 'admin, user' if group.role == 'admin' else 'user' }}]{{ '}' }}}
 {% endfor %}
     users:
 {% for user in k8s_identity_users %}
