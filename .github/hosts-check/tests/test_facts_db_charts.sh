@@ -85,6 +85,7 @@ helm template central-hub-app "$c1/apps/central-hub-app" --namespace central-hub
 
 python3 -I - "$tmp" "$out" "$c1" <<'EOF'
 import pathlib
+import re
 import sys
 
 import yaml
@@ -313,10 +314,32 @@ assert sorted((d["kind"], d["metadata"]["name"]) for d in lp) == sorted(
 sql = (c1 / "apps/facts-db/files/loop-schema.sql").read_text()
 (lcm,) = [d for d in kinds(lp, "ConfigMap") if d["metadata"]["name"] == "facts-db-loop-schema"]
 assert lcm["data"] == {"loop-schema.sql": sql}
-# It only adds: no statement drops or alters anything, and nothing touches schema public.
-stmts = "\n".join(x for x in sql.splitlines() if not x.lstrip().startswith("--"))
-for word in ("DROP", "ALTER", "public."):
-    assert word not in stmts, word
+# It only adds, and nothing touches schema public. The only ALTERs are of a loop table: ADD COLUMN IF NOT EXISTS, or a CHECK
+# constraint dropped IF EXISTS and added again by the same name (spec 0028's UNKNOWN status); no other DROP or ALTER.
+stmts = [x for x in sql.splitlines() if not x.lstrip().startswith("--")]
+alter_head = re.compile(r"ALTER TABLE loop\.[a-z_]+$")
+add_col = re.compile(r"  ADD COLUMN IF NOT EXISTS [a-z_]+ [^;]*[,;]$")  # one column; its text is word-checked below
+drop_con = re.compile(r"ALTER TABLE loop\.([a-z_]+) DROP CONSTRAINT IF EXISTS ([a-z_]+_check);$")
+add_con = re.compile(r"ALTER TABLE loop\.([a-z_]+) ADD CONSTRAINT ([a-z_]+_check)$")
+dropped, added, rest = [], [], []
+lines = iter(stmts)
+for x in lines:
+    if alter_head.fullmatch(x):  # every line to the statement's end adds a column
+        while True:
+            col = next(lines)
+            assert add_col.fullmatch(col), col
+            rest.append(col)
+            if col.endswith(";"):
+                break
+    elif m := drop_con.fullmatch(x):
+        dropped.append(m.groups())
+    elif m := add_con.fullmatch(x):
+        added.append(m.groups())
+    else:
+        rest.append(x)
+assert dropped and dropped == added, (dropped, added)
+for word in ("DROP", "ALTER", "RENAME", "PUBLIC."):  # SQL keywords are case-insensitive
+    assert word not in "\n".join(rest).upper(), word
 (icm,) = [d for d in kinds(lp, "ConfigMap") if d["metadata"]["name"] == "facts-db-init"]
 hba = [x.split() for x in icm["data"]["pg_hba.conf"].splitlines() if x.strip()]
 assert hba[3:] == [["hostssl", "facts", "postgres", "0.0.0.0/0", "scram-sha-256"],
@@ -594,7 +617,7 @@ SELECT md5(string_agg(x, E'\n' ORDER BY x)) FROM (
 ) s
 EOF
 )
-  [[ $fp == 01a8c4a019c4bd4a9cfa4c10169bfb80 ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
+  [[ $fp == 449c040cc93dd5331fabb9f4a4d3e6ac ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
   echo "test_facts_db_charts: loop-schema.sql ran three times on PostgreSQL $(q postgres -c 'SHOW server_version')"
 fi
 echo "test_facts_db_charts: ok"
