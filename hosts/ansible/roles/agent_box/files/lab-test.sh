@@ -1,6 +1,6 @@
 #!/bin/bash
 # /usr/local/libexec/agent-box/lab-test.sh: the lab test copy, VM 256, a nested Proxmox VE 9 on dev that will hold
-# its own SDN, OPNsense and connector container (docs/specs/2026-11-lab-test-copy.md,
+# its own SDN, OPNsense and connector container (docs/specs/0008-lab-test-copy.md,
 # docs/runbooks/build-the-lab-test-copy.md). It runs as user `keys` through sudo, so the session that asks for it
 # never sees the Proxmox token. Installed by the agent_box role; root owns it.
 #   sudo -n -u keys /usr/local/libexec/agent-box/lab-test.sh plan|apply|check|host|lab|firstboot|opnsense|signin|wancheck|connector|safety|prove|destroy|log
@@ -244,7 +244,7 @@ print(json.load(sys.stdin)["data"]["maxmem"] // 1048576)' 2>/dev/null) || maxmem
 }
 
 # The copy never runs beside dev or the OPNsense test VM: the node has the memory for one of the three
-# (docs/specs/2026-11-lab-test-copy.md). Dev's state must hold no resource, dev's tfvars must not declare VM 256,
+# (docs/specs/0008-lab-test-copy.md). Dev's state must hold no resource, dev's tfvars must not declare VM 256,
 # no dev rebuild may run, VM 257 must not exist, and the node must have the copy's memory plus the margin.
 guards() {
   local n guests node free need
@@ -1004,7 +1004,7 @@ safety() {
   echo "lab-test: the copy's host firewall is on, every way in still works, and the dead-man timer is cancelled"
 }
 
-# The whole copy, build to destroy, with no hand step (docs/specs/2026-11-lab-test-copy.md, "Two clean runs"): each
+# The whole copy, build to destroy, with no hand step (docs/specs/0008-lab-test-copy.md, "Two clean runs"): each
 # step as its own run of this wrapper, so each keeps its own stop-on-error, under this run's lock, log and checkout.
 # Destroy runs whether the steps pass or not, so dev can come back; the log says where a run stopped.
 prove() {

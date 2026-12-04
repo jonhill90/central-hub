@@ -1,4 +1,4 @@
-# Activation gate checks (docs/specs/2026-10-activation-gate.md): item 3, no write tokens in PR
+# Activation gate checks (docs/specs/0003-activation-gate.md): item 3, no write tokens in PR
 # code, and item 6, no image automation. Read-only token, no secrets, every action pinned to a
 # full commit SHA, Python packages installed with hashes.
 name: gate

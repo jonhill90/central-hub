@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# secrets-bundle.sh carries the inventory wrapper's sealed copy (docs/specs/2026-11-private-values-on-the-box.md, choice 2): the keys
+# secrets-bundle.sh carries the inventory wrapper's sealed copy (docs/specs/0010-private-values-on-the-box.md, choice 2): the keys
 # user's bundle takes /etc/agent-keys-inventory-sealed/inventory.sops.json as inventory-sealed/inventory.sops.json when it exists, and
 # never the invops-only working copy, its tag key or the recipients file. Run with stand-ins for sops and age-keygen (plumbing only).
 #   1. the sealed file present: the bundle's tar lists it under inventory-sealed/ with the same bytes, beside prod/.

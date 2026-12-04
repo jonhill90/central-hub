@@ -6,7 +6,7 @@ The Central Hub platform repository: the code, decisions and runbooks for the in
 
 - **Home lab on Proxmox.** One Proxmox host runs an OPNsense firewall that splits the lab into VLANs, a remote-access subnet router, and the agent box, the VM on the dev VLAN that applies every change through one fixed wrapper per job.
 - **Cluster c1.** The prod Kubernetes cluster in the home lab. Argo CD on c1 reads this repository read-only (D-0027) and installs the apps in `hosts/kubernetes/home/c1/apps/`. The secrets store, OpenBao, runs inside c1.
-- **The VPS.** A rented server outside the home, with no reach into the lab, runs `valkey`, `omniroute`, `openclaw`, `hermes`, `paperclip-db` and `paperclip` in rootless Podman (D-0046). Only c1's egress pod has a path to it, one way. A Docker Compose layout of the same apps behind a tailnet-only Caddy is coded behind a role variable and waits for a dev-VM rehearsal and the owner's go ([spec](docs/specs/2026-12-vps-docker-compose-caddy.md)).
+- **The VPS.** A rented server outside the home, with no reach into the lab, runs `valkey`, `omniroute`, `openclaw`, `hermes`, `paperclip-db` and `paperclip` in rootless Podman (D-0046). Only c1's egress pod has a path to it, one way. A Docker Compose layout of the same apps behind a tailnet-only Caddy is coded behind a role variable and waits for a dev-VM rehearsal and the owner's go ([spec](docs/specs/0011-vps-docker-compose-caddy.md)).
 
 No other cluster reads this repository until the Activation gate in [`AGENTS.md`](AGENTS.md) passes. Each change is a pull request.
 

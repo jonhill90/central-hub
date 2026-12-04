@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1460 900" width="1460" height="900" font-family="system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" role="img" aria-labelledby="t d">
+<title id="t">The Central Hub shared runtime on c1</title><desc id="d">Three front ends that hold no state, Antigravity, Claude Code or Codex CLI, and a browser, reach c1 over HTTPS through the Cilium Gateway. Keycloak signs callers in with OIDC. Inside c1 the shared runtime is central-hub-app, the Command Center with the pages /, /runs, /facts, /agents, /harness and /profile; hub-mcp, an MCP server with 14 tools that read and, for admins, control loops; and loop-engine, which runs 6 loop graphs behind fail-closed guards. Both the app and hub-mcp call loop-engine for loop control. All three keep their data in facts-db: PostgreSQL 16 with the bi-temporal fact graph and the append-only schema loop. Argo CD syncs every app from central-hub main on GitHub, and OpenBao with External Secrets gives each app its secrets.</desc>
+<style>
+:root{--plate:#f5f7fb;--tray:#e8eef7;--tray-s:#a3b3cc;--body:#ffffff;--body-s:#9fb0c8;--ink:#14213a;--sub:#475772;
+--glyph-bg:#e6edf8;--glyph:#1d3050;--casing:#f5f7fb;--pill:#ffffff;--shadow:#14213a;--risk:#b3261e;
+--net:#0b6fb3;--ctl:#b35f00;--git:#6d3fc7;--data:#0a7a54;--id:#b81b55;--gap:#5d6b82}
+@media (prefers-color-scheme: dark){:root{--plate:#0f1b2d;--tray:#16263d;--tray-s:#2c4263;--body:#1d3050;--body-s:#35507a;
+--ink:#f1f5fb;--sub:#a9bbd4;--glyph-bg:#eef3fa;--glyph:#16263d;--casing:#050b14;--pill:#050b14;--shadow:#050b14;--risk:#ff6b6b;
+--net:#4cc3ff;--ctl:#ffb347;--git:#b48cff;--data:#5be3b0;--id:#ff7a9c;--gap:#8fa3c2}}
+</style>
+<rect width="1460" height="900" rx="18" style="fill:var(--plate)"/>
+<text x="28" y="40" font-size="20" font-weight="700" style="fill:var(--ink)">The Central Hub shared runtime on c1</text>
+<text x="28" y="62" font-size="13" style="fill:var(--sub)">Front ends hold no state. Each request comes in through one Gateway, signs in at Keycloak, and reaches three apps that keep everything in facts-db.</text>
+<rect x="30" y="104" width="290" height="400" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><text x="46" y="128" font-size="12" font-weight="700" letter-spacing=".05em" style="fill:var(--sub)">FRONT ENDS: NO STATE OF THEIR OWN</text>
+<rect x="380" y="104" width="1050" height="700" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><text x="396" y="128" font-size="12" font-weight="700" letter-spacing=".05em" style="fill:var(--sub)">C1: PROD KUBERNETES</text>
+<rect x="680" y="134" width="730" height="490" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><text x="696" y="158" font-size="12" font-weight="700" letter-spacing=".05em" style="fill:var(--sub)">CENTRAL HUB SHARED RUNTIME</text>
+<path d="M320.0 222.0 L410.0 222.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M320.0 222.0 L410.0 222.0" fill="none" style="stroke:var(--net)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="320.0" cy="222.0" r="7" style="fill:var(--casing)"/><circle cx="320.0" cy="222.0" r="4" style="fill:var(--net)"/>
+<circle cx="410.0" cy="222.0" r="7" style="fill:var(--casing)"/><circle cx="410.0" cy="222.0" r="4" style="fill:var(--net)"/>
+<path d="M620.0 222.0 L710.0 222.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M620.0 222.0 L710.0 222.0" fill="none" style="stroke:var(--net)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="620.0" cy="222.0" r="7" style="fill:var(--casing)"/><circle cx="620.0" cy="222.0" r="4" style="fill:var(--net)"/>
+<circle cx="710.0" cy="222.0" r="7" style="fill:var(--casing)"/><circle cx="710.0" cy="222.0" r="4" style="fill:var(--net)"/>
+<path d="M620.0 236.0 L684.0 236.0 Q696.0 236.0 696.0 248.0 L696.0 523.0 Q696.0 530.0 703.0 530.0 L710.0 530.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M620.0 236.0 L684.0 236.0 Q696.0 236.0 696.0 248.0 L696.0 523.0 Q696.0 530.0 703.0 530.0 L710.0 530.0" fill="none" style="stroke:var(--net)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="620.0" cy="236.0" r="7" style="fill:var(--casing)"/><circle cx="620.0" cy="236.0" r="4" style="fill:var(--net)"/>
+<circle cx="710.0" cy="530.0" r="7" style="fill:var(--casing)"/><circle cx="710.0" cy="530.0" r="4" style="fill:var(--net)"/>
+<path d="M600.0 462.0 L680.0 462.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M600.0 462.0 L680.0 462.0" fill="none" style="stroke:var(--id)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="600.0" cy="462.0" r="7" style="fill:var(--casing)"/><circle cx="600.0" cy="462.0" r="4" style="fill:var(--id)"/>
+<circle cx="680.0" cy="462.0" r="7" style="fill:var(--casing)"/><circle cx="680.0" cy="462.0" r="4" style="fill:var(--id)"/>
+<path d="M875.0 280.0 L875.0 340.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M875.0 280.0 L875.0 340.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="875.0" cy="280.0" r="7" style="fill:var(--casing)"/><circle cx="875.0" cy="280.0" r="4" style="fill:var(--ctl)"/>
+<circle cx="875.0" cy="340.0" r="7" style="fill:var(--casing)"/><circle cx="875.0" cy="340.0" r="4" style="fill:var(--ctl)"/>
+<path d="M875.0 496.0 L875.0 436.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M875.0 496.0 L875.0 436.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="875.0" cy="496.0" r="7" style="fill:var(--casing)"/><circle cx="875.0" cy="496.0" r="4" style="fill:var(--ctl)"/>
+<circle cx="875.0" cy="436.0" r="7" style="fill:var(--casing)"/><circle cx="875.0" cy="436.0" r="4" style="fill:var(--ctl)"/>
+<path d="M1040.0 225.0 L1078.0 225.0 Q1090.0 225.0 1090.0 237.0 L1090.0 336.0 Q1090.0 348.0 1102.0 348.0 L1140.0 348.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M1040.0 225.0 L1078.0 225.0 Q1090.0 225.0 1090.0 237.0 L1090.0 336.0 Q1090.0 348.0 1102.0 348.0 L1140.0 348.0" fill="none" style="stroke:var(--data)" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 7"/>
+<circle cx="1040.0" cy="225.0" r="7" style="fill:var(--casing)"/><circle cx="1040.0" cy="225.0" r="4" style="fill:var(--data)"/>
+<circle cx="1140.0" cy="348.0" r="7" style="fill:var(--casing)"/><circle cx="1140.0" cy="348.0" r="4" style="fill:var(--data)"/>
+<path d="M1040.0 388.0 L1140.0 388.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M1040.0 388.0 L1140.0 388.0" fill="none" style="stroke:var(--data)" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 7"/>
+<circle cx="1040.0" cy="388.0" r="7" style="fill:var(--casing)"/><circle cx="1040.0" cy="388.0" r="4" style="fill:var(--data)"/>
+<circle cx="1140.0" cy="388.0" r="7" style="fill:var(--casing)"/><circle cx="1140.0" cy="388.0" r="4" style="fill:var(--data)"/>
+<path d="M1040.0 544.0 L1078.0 544.0 Q1090.0 544.0 1090.0 532.0 L1090.0 440.0 Q1090.0 428.0 1102.0 428.0 L1140.0 428.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M1040.0 544.0 L1078.0 544.0 Q1090.0 544.0 1090.0 532.0 L1090.0 440.0 Q1090.0 428.0 1102.0 428.0 L1140.0 428.0" fill="none" style="stroke:var(--data)" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 7"/>
+<circle cx="1040.0" cy="544.0" r="7" style="fill:var(--casing)"/><circle cx="1040.0" cy="544.0" r="4" style="fill:var(--data)"/>
+<circle cx="1140.0" cy="428.0" r="7" style="fill:var(--casing)"/><circle cx="1140.0" cy="428.0" r="4" style="fill:var(--data)"/>
+<path d="M300.0 722.0 L710.0 722.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M300.0 722.0 L710.0 722.0" fill="none" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="300.0" cy="722.0" r="7" style="fill:var(--casing)"/><circle cx="300.0" cy="722.0" r="4" style="fill:var(--git)"/>
+<circle cx="710.0" cy="722.0" r="7" style="fill:var(--casing)"/><circle cx="710.0" cy="722.0" r="4" style="fill:var(--git)"/>
+<path d="M860.0 680.0 L860.0 624.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M860.0 680.0 L860.0 624.0" fill="none" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="860.0" cy="680.0" r="7" style="fill:var(--casing)"/><circle cx="860.0" cy="680.0" r="4" style="fill:var(--git)"/>
+<circle cx="860.0" cy="624.0" r="7" style="fill:var(--casing)"/><circle cx="860.0" cy="624.0" r="4" style="fill:var(--git)"/>
+<path d="M1250.0 680.0 L1250.0 624.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
+<path d="M1250.0 680.0 L1250.0 624.0" fill="none" style="stroke:var(--id)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="1250.0" cy="680.0" r="7" style="fill:var(--casing)"/><circle cx="1250.0" cy="680.0" r="4" style="fill:var(--id)"/>
+<circle cx="1250.0" cy="624.0" r="7" style="fill:var(--casing)"/><circle cx="1250.0" cy="624.0" r="4" style="fill:var(--id)"/>
+<g><rect x="50" y="154" width="250" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="50" y="150" width="250" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M50 162a12 12 0 0 1 12-12h226a12 12 0 0 1 12 12v2H50z" style="fill:var(--ctl)"/>
+<rect x="60" y="177.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(65.3 182.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="10" width="36" height="28" rx="4"/><path d="M13 20l7 5-7 5M24 31h10"/></g></g>
+<text x="114" y="190.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">Antigravity</text>
+<text x="114" y="204.0" font-size="11.5" style="fill:var(--sub)">agent IDE</text>
+<text x="114" y="217.5" font-size="11.5" style="fill:var(--sub)">MCP client of hub-mcp</text>
+</g>
+<g><rect x="50" y="274" width="250" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="50" y="270" width="250" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M50 282a12 12 0 0 1 12-12h226a12 12 0 0 1 12 12v2H50z" style="fill:var(--ctl)"/>
+<rect x="60" y="297.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(65.3 302.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="10" width="36" height="28" rx="4"/><path d="M13 20l7 5-7 5M24 31h10"/></g></g>
+<text x="114" y="310.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">Claude Code / Codex CLI</text>
+<text x="114" y="324.0" font-size="11.5" style="fill:var(--sub)">terminal agents</text>
+<text x="114" y="337.5" font-size="11.5" style="fill:var(--sub)">MCP clients of hub-mcp</text>
+</g>
+<g><rect x="50" y="394" width="250" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="50" y="390" width="250" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M50 402a12 12 0 0 1 12-12h226a12 12 0 0 1 12 12v2H50z" style="fill:var(--net)"/>
+<rect x="60" y="417.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(65.3 422.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="16" r="7"/><path d="M9 41c1-9 8-13 15-13s14 4 15 13"/></g></g>
+<text x="114" y="430.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">Browser</text>
+<text x="114" y="444.0" font-size="11.5" style="fill:var(--sub)">the owner&#x27;s devices</text>
+<text x="114" y="457.5" font-size="11.5" style="fill:var(--sub)">Command Center pages</text>
+</g>
+<g><rect x="410" y="184" width="210" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="410" y="180" width="210" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M410 192a12 12 0 0 1 12-12h186a12 12 0 0 1 12 12v2H410z" style="fill:var(--net)"/>
+<rect x="420" y="207.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(425.3 212.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12h32v24H8zM8 20h32M8 28h32M20 12v8M32 20v8M20 28v8"/></g></g>
+<text x="474" y="220.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">Cilium Gateway</text>
+<text x="474" y="234.0" font-size="11.5" style="fill:var(--sub)">Gateway API</text>
+<text x="474" y="247.5" font-size="11.5" style="fill:var(--sub)">HTTPS routes</text>
+</g>
+<g><rect x="410" y="424" width="190" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="410" y="420" width="190" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M410 432a12 12 0 0 1 12-12h166a12 12 0 0 1 12 12v2H410z" style="fill:var(--id)"/>
+<rect x="420" y="447.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(425.3 452.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="17" cy="24" r="8"/><path d="M25 24h17M36 24v7M42 24v5"/></g></g>
+<text x="474" y="460.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">Keycloak</text>
+<text x="474" y="474.0" font-size="11.5" style="fill:var(--sub)">OIDC sign-in</text>
+<text x="474" y="487.5" font-size="11.5" style="fill:var(--sub)">realm lab</text>
+</g>
+<g><rect x="710" y="174" width="330" height="110" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="710" y="170" width="330" height="110" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M710 182a12 12 0 0 1 12-12h306a12 12 0 0 1 12 12v2H710z" style="fill:var(--net)"/>
+<rect x="720" y="210.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(725.3 215.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6h18l8 8v28H12zM30 6v8h8M18 24h14M18 31h14"/></g></g>
+<text x="774" y="216.2" font-size="13.5" font-weight="700" style="fill:var(--ink)">central-hub-app</text>
+<text x="774" y="230.2" font-size="11.5" style="fill:var(--sub)">Command Center at /</text>
+<text x="774" y="243.8" font-size="11.5" style="fill:var(--sub)">/runs, /facts, /agents</text>
+<text x="774" y="257.2" font-size="11.5" style="fill:var(--sub)">/harness, /profile</text>
+</g>
+<g><rect x="710" y="344" width="330" height="96" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="710" y="340" width="330" height="96" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M710 352a12 12 0 0 1 12-12h306a12 12 0 0 1 12 12v2H710z" style="fill:var(--ctl)"/>
+<rect x="720" y="373.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(725.3 378.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M38 20a14 14 0 0 0-26-4M10 28a14 14 0 0 0 26 4M10 12v6h6M38 36v-6h-6"/></g></g>
+<text x="774" y="386.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">loop-engine</text>
+<text x="774" y="400.0" font-size="11.5" style="fill:var(--sub)">6 loop graphs, dry runs only</text>
+<text x="774" y="413.5" font-size="11.5" style="fill:var(--sub)">fail-closed guards</text>
+</g>
+<g><rect x="710" y="500" width="330" height="96" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="710" y="496" width="330" height="96" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M710 508a12 12 0 0 1 12-12h306a12 12 0 0 1 12 12v2H710z" style="fill:var(--net)"/>
+<rect x="720" y="529.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(725.3 534.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 28l8-8M17 22l-5 5a7 7 0 0 0 10 10l5-5M31 26l5-5a7 7 0 0 0-10-10l-5 5"/></g></g>
+<text x="774" y="542.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">hub-mcp</text>
+<text x="774" y="556.0" font-size="11.5" style="fill:var(--sub)">MCP server, 14 tools</text>
+<text x="774" y="569.5" font-size="11.5" style="fill:var(--sub)">read + loop control (admins)</text>
+</g>
+<g><rect x="1140" y="317" width="250" height="150" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="1140" y="313" width="250" height="150" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M1140 325a12 12 0 0 1 12-12h226a12 12 0 0 1 12 12v2H1140z" style="fill:var(--data)"/>
+<rect x="1150" y="373.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(1155.3 378.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="24" cy="13" rx="14" ry="5"/><path d="M10 13v22c0 3 6 5 14 5s14-2 14-5V13"/></g></g>
+<text x="1204" y="379.2" font-size="13.5" font-weight="700" style="fill:var(--ink)">facts-db</text>
+<text x="1204" y="393.2" font-size="11.5" style="fill:var(--sub)">PostgreSQL 16</text>
+<text x="1204" y="406.8" font-size="11.5" style="fill:var(--sub)">bi-temporal fact graph</text>
+<text x="1204" y="420.2" font-size="11.5" style="fill:var(--sub)">append-only schema loop</text>
+</g>
+<g><rect x="50" y="684" width="250" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="50" y="680" width="250" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M50 692a12 12 0 0 1 12-12h226a12 12 0 0 1 12 12v2H50z" style="fill:var(--git)"/>
+<rect x="60" y="707.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(65.3 712.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="14" cy="12" r="4"/><circle cx="14" cy="36" r="4"/><circle cx="34" cy="18" r="4"/><path d="M14 16v16M34 22c0 8-20 4-20 10"/></g></g>
+<text x="114" y="720.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">GitHub</text>
+<text x="114" y="734.0" font-size="11.5" style="fill:var(--sub)">central-hub main</text>
+<text x="114" y="747.5" font-size="11.5" style="fill:var(--sub)">app code at pinned commits</text>
+</g>
+<g><rect x="710" y="684" width="300" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="710" y="680" width="300" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M710 692a12 12 0 0 1 12-12h276a12 12 0 0 1 12 12v2H710z" style="fill:var(--git)"/>
+<rect x="720" y="707.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(725.3 712.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M38 20a14 14 0 0 0-26-4M10 28a14 14 0 0 0 26 4M10 12v6h6M38 36v-6h-6"/></g></g>
+<text x="774" y="720.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">Argo CD</text>
+<text x="774" y="734.0" font-size="11.5" style="fill:var(--sub)">GitOps: syncs every app</text>
+<text x="774" y="747.5" font-size="11.5" style="fill:var(--sub)">from central-hub main</text>
+</g>
+<g><rect x="1100" y="684" width="300" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="1100" y="680" width="300" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M1100 692a12 12 0 0 1 12-12h276a12 12 0 0 1 12 12v2H1100z" style="fill:var(--id)"/>
+<rect x="1110" y="707.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(1115.3 712.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="22" width="28" height="18" rx="3"/><path d="M16 22v-6a8 8 0 0 1 16 0v6"/></g></g>
+<text x="1164" y="720.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">OpenBao + External Secrets</text>
+<text x="1164" y="734.0" font-size="11.5" style="fill:var(--sub)">each app&#x27;s tokens and passwords</text>
+<text x="1164" y="747.5" font-size="11.5" style="fill:var(--sub)">as Kubernetes Secrets</text>
+</g>
+<rect x="343.2" y="212.0" width="43.5" height="20" rx="10" style="fill:var(--pill);stroke:var(--net)" stroke-width="1"/><text x="365.0" y="226.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--net)">HTTPS</text>
+<rect x="677.4" y="300.0" width="37.2" height="20" rx="10" style="fill:var(--pill);stroke:var(--net)" stroke-width="1"/><text x="696.0" y="314.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--net)">/mcp</text>
+<rect x="621.4" y="452.0" width="37.2" height="20" rx="10" style="fill:var(--pill);stroke:var(--id)" stroke-width="1"/><text x="640.0" y="466.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--id)">OIDC</text>
+<rect x="831.2" y="300.0" width="87.6" height="20" rx="10" style="fill:var(--pill);stroke:var(--ctl)" stroke-width="1"/><text x="875.0" y="314.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--ctl)">loop control</text>
+<rect x="831.2" y="456.0" width="87.6" height="20" rx="10" style="fill:var(--pill);stroke:var(--ctl)" stroke-width="1"/><text x="875.0" y="470.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--ctl)">loop control</text>
+<rect x="1049.3" y="290.0" width="81.3" height="20" rx="10" style="fill:var(--pill);stroke:var(--data)" stroke-width="1"/><text x="1090.0" y="304.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--data)">reads facts</text>
+<rect x="1049.3" y="378.0" width="81.3" height="20" rx="10" style="fill:var(--pill);stroke:var(--data)" stroke-width="1"/><text x="1090.0" y="392.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--data)">checkpoints</text>
+<rect x="1036.8" y="466.0" width="106.5" height="20" rx="10" style="fill:var(--pill);stroke:var(--data)" stroke-width="1"/><text x="1090.0" y="480.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--data)">reads the graph</text>
+<rect x="467.5" y="712.0" width="75.0" height="20" rx="10" style="fill:var(--pill);stroke:var(--git)" stroke-width="1"/><text x="505.0" y="726.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--git)">reads main</text>
+<rect x="838.2" y="642.0" width="43.5" height="20" rx="10" style="fill:var(--pill);stroke:var(--git)" stroke-width="1"/><text x="860.0" y="656.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--git)">syncs</text>
+<rect x="1222.0" y="642.0" width="56.1" height="20" rx="10" style="fill:var(--pill);stroke:var(--id)" stroke-width="1"/><text x="1250.0" y="656.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--id)">secrets</text>
+<path d="M28 876h28" style="stroke:var(--net)" stroke-width="4" stroke-linecap="round"/><text x="64" y="880" font-size="12" style="fill:var(--sub)">network</text>
+<path d="M137.5 876h28" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/><text x="173.5" y="880" font-size="12" style="fill:var(--sub)">control</text>
+<path d="M247.0 876h28" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/><text x="283.0" y="880" font-size="12" style="fill:var(--sub)">git</text>
+<path d="M330.5 876h28" style="stroke:var(--data)" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 7"/><text x="366.5" y="880" font-size="12" style="fill:var(--sub)">data and backup</text>
+<path d="M492.0 876h28" style="stroke:var(--id)" stroke-width="4" stroke-linecap="round"/><text x="528.0" y="880" font-size="12" style="fill:var(--sub)">sign-in</text>
+</svg>

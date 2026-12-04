@@ -26,7 +26,7 @@ The owner said yes to this rule on 2026-11-01 at 22:18 UTC; D-0007 rule 2 only s
 
 ## Steps
 
-1. Branch per D-0002. Copy the template below to `docs/specs/YYYY-MM-<slug>.md`.
+1. Branch per D-0002. Copy the template below to `docs/specs/NNNN-<slug>.md`, where `NNNN` is one more than the highest number in this folder (D-0007 rule 3). Check that the number is still free before merging; the docs check fails on a number used twice. The number orders the specs and means nothing else (D-0003 rule 7); the date is in the front matter.
 2. Fill it in. Link to code, requirement rows and decision records; never copy them (D-0007 rule 6).
 3. Open the PR. The owner accepts it with `accept PR jonhill90/central-hub#<n> <sha>`.
 4. Do the work. Log choices made along the way in the decision log.
@@ -72,18 +72,18 @@ The agent that writes the code does not edit the acceptance criteria in the same
 ## Index
 
 <!-- Kept by hand from each spec's front matter until the index generator covers specs. -->
-| Spec | Status | Date |
-|---|---|---|
-| [Build the home lab from code and the first cluster c1](2026-10-home-lab-and-c1.md) | done | 2026-10-26 |
-| [Let web traffic into c1's apps, with certificates browsers trust](2026-10-c1-way-in-for-web-traffic.md) | done | 2026-10-27 |
-| [Move c1's apps and add-ons under Argo CD, with a runbook for each](2026-11-c1-apps-under-argo-cd.md) | done | 2026-11-08 |
-| [Give the home lab its own certificate authority that survives rebuilds](2026-11-lab-pki.md) | proposed | 2026-11-08 |
-| [Let c1's backups sign in to Azure with c1's own service-account tokens, so nothing has to renew a token](2026-11-c1-backups-without-a-renewed-token.md) | proposed | 2026-11-09 |
-| [Pass the Activation gate, so a cluster may read central-hub](2026-10-activation-gate.md) | proposed | 2026-10-28 |
-| [Rebuild c1 on its permanent choices and restore its apps from backup](2026-11-c1-rebuild.md) | done | 2026-11-11 |
-| [Rebuild the lab's host, network and firewall layer on a test copy in dev before prod](2026-11-lab-test-copy.md) | proposed | 2026-11-18 |
-| [Run the Central Hub web app on c1, built at pod start from a pinned commit](2026-11-central-hub-app-on-c1.md) | done | 2026-11-20 |
-| [Keep the lab's private inventory on the agent box, with one fixed wrapper to read and edit it](2026-11-private-values-on-the-box.md) | done | 2026-11-21 |
-| [Move the VPS apps from rootless Podman to Docker Engine and Docker Compose behind a tailnet-only Caddy, with a verified backup first](2026-12-vps-docker-compose-caddy.md) | proposed | 2026-12-01 |
-| [Let hub-mcp read the bi-temporal fact graph through two read-only tools, graph_query and graph_stats](2026-12-hub-mcp-bitemporal-graph-read.md) | proposed | 2026-12-01 |
-| [Read the fact graph from a read-only PostgreSQL 16 database in hub-mcp, and deliver the graph to hub-mcp and central-hub-app on c1](2026-12-c1-facts-graph-postgres-and-delivery.md) | proposed | 2026-12-01 |
+| No. | Spec | Status | Date |
+|---|---|---|---|
+| 0001 | [Build the home lab from code and the first cluster c1](0001-home-lab-and-c1.md) | done | 2026-10-26 |
+| 0002 | [Let web traffic into c1's apps, with certificates browsers trust](0002-c1-way-in-for-web-traffic.md) | done | 2026-10-27 |
+| 0003 | [Pass the Activation gate, so a cluster may read central-hub](0003-activation-gate.md) | proposed | 2026-10-28 |
+| 0004 | [Move c1's apps and add-ons under Argo CD, with a runbook for each](0004-c1-apps-under-argo-cd.md) | done | 2026-11-08 |
+| 0005 | [Give the home lab its own certificate authority that survives rebuilds](0005-lab-pki.md) | proposed | 2026-11-08 |
+| 0006 | [Let c1's backups sign in to Azure with c1's own service-account tokens, so nothing has to renew a token](0006-c1-backups-without-a-renewed-token.md) | proposed | 2026-11-09 |
+| 0007 | [Rebuild c1 on its permanent choices and restore its apps from backup](0007-c1-rebuild.md) | done | 2026-11-11 |
+| 0008 | [Rebuild the lab's host, network and firewall layer on a test copy in dev before prod](0008-lab-test-copy.md) | proposed | 2026-11-18 |
+| 0009 | [Run the Central Hub web app on c1, built at pod start from a pinned commit](0009-central-hub-app-on-c1.md) | done | 2026-11-20 |
+| 0010 | [Keep the lab's private inventory on the agent box, with one fixed wrapper to read and edit it](0010-private-values-on-the-box.md) | done | 2026-11-21 |
+| 0011 | [Move the VPS apps from rootless Podman to Docker Engine and Docker Compose behind a tailnet-only Caddy, with a verified backup first](0011-vps-docker-compose-caddy.md) | proposed | 2026-12-01 |
+| 0012 | [Let hub-mcp read the bi-temporal fact graph through two read-only tools, graph_query and graph_stats](0012-hub-mcp-bitemporal-graph-read.md) | proposed | 2026-12-01 |
+| 0013 | [Read the fact graph from a read-only PostgreSQL 16 database in hub-mcp, and deliver the graph to hub-mcp and central-hub-app on c1](0013-c1-facts-graph-postgres-and-delivery.md) | proposed | 2026-12-01 |

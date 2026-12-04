@@ -1,5 +1,5 @@
 {{- /*
-The load Job (spec 2026-12-c1-facts-graph-postgres-and-delivery, Stage 2 "Loading"), off by default: on each Argo CD sync, an
+The load Job (spec 0013-c1-facts-graph-postgres-and-delivery, Stage 2 "Loading"), off by default: on each Argo CD sync, an
 init container clones the notebook with the read-only c1/hub-feed token, and the Job runs psql --single-transaction
 -v ON_ERROR_STOP=1 as facts_loader, over TLS (verify-full), on the plain-SQL export in the checkout. One transaction, so readers
 see the old graph or the new one. Only with confirmed and load.enabled, both real booleans.

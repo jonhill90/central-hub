@@ -2,7 +2,7 @@
 
 How the parts fit today. This file is living: it changes with each PR that changes how the parts fit (D-0012). It holds no "why" (see `docs/decisions/`) and no steps (see `docs/runbooks/`). Deeper drawings and how each part works are in [`docs/reference/`](reference/README.md), starting with [Lab overview](reference/lab-overview.md).
 
-Status: the live system as of 2026-12-01. It describes the code in `hosts/`: a home lab on one Proxmox host with the cluster c1, and a VPS outside the home that the lab can't be reached from.
+Status: the live system as of 2026-12-04. It describes the code in `hosts/`: a home lab on one Proxmox host with the cluster c1, and a VPS outside the home that the lab can't be reached from.
 
 ```text
  owner's devices ── tailnet ──▶ remote-access container: subnet router into the lab
@@ -19,7 +19,8 @@ Status: the live system as of 2026-12-01. It describes the code in `hosts/`: a h
  │     └─ Kubernetes (kubeadm), Cilium (CNI, LB IPAM, Gateway API)                     │
  │        Argo CD ── reads main, read-only ──▶ hosts/kubernetes/home/c1/              │
  │        Keycloak · OpenBao · External Secrets · cert-manager                        │
- │        Prometheus · Loki · Grafana · Jellyfin · central-hub-app · vps-egress       │
+ │        Prometheus · Loki · Grafana · Jellyfin · vps-egress                         │
+ │        Central Hub: central-hub-app · hub-mcp · loop-engine · facts-db             │
  └────────────────────────────────────────────┬───────────────────────────────────────┘
                                               │ one way, c1 → VPS, named app ports only
                                               ▼
@@ -29,6 +30,10 @@ Status: the live system as of 2026-12-01. It describes the code in `hosts/`: a h
  │  (coded, not live: Docker Compose behind a tailnet-only Caddy)       │
  └──────────────────────────────────────────────────────────────────────┘
 ```
+
+![The Central Hub shared runtime on c1: front ends that hold no state reach central-hub-app and hub-mcp through the Cilium Gateway, sign in at Keycloak, and both call loop-engine; all three keep their data in facts-db, and Argo CD and OpenBao feed them](reference/images/central-hub-runtime.svg)
+
+*The Central Hub shared runtime on c1. The front ends hold no state; `central-hub-app`, `hub-mcp` and `loop-engine` run from pinned commits of `jonhill90/central-hub-app` and keep their data in `facts-db` ([run the app](runbooks/run-the-central-hub-app-on-c1.md), [spec 0013](specs/0013-c1-facts-graph-postgres-and-delivery.md)).*
 
 ## Parts
 
@@ -47,7 +52,8 @@ Status: the live system as of 2026-12-01. It describes the code in `hosts/`: a h
 | Secrets | OpenBao in c1, with a SOPS copy of every secret; External Secrets makes the Kubernetes Secrets (D-0038) | `hosts/kubernetes/home/c1/apps/openbao/`, `hosts/kubernetes/home/c1/apps/external-secrets/` | another secrets store behind External Secrets |
 | Monitoring and logs | Prometheus, Grafana, Loki and Alloy in c1 (D-0024) | `hosts/kubernetes/home/c1/apps/kube-prometheus-stack/`, `hosts/kubernetes/home/c1/apps/loki/`, `hosts/kubernetes/home/c1/apps/alloy/` | another metrics and log stack |
 | Cloudflare token for cert-manager's DNS-01 challenge | OpenTofu, cloudflare/cloudflare, from one hand-made bootstrap token | `hosts/terraform/home/certificates/` | another DNS host's credential; the issuer's solver changes, not the certificate |
-| VPS apps | Quadlet units in rootless Podman, one Linux user per app (D-0046); a Docker Compose project behind Caddy is coded behind `vps_app_host_runtime`, `podman` by default, and not yet run on the VPS ([spec](specs/2026-12-vps-docker-compose-caddy.md)) | `hosts/vps-apps/`, `hosts/ansible/roles/vps_app_host/` | another host that runs the same containers; Apache httpd with lego in place of Caddy |
+| VPS apps | Quadlet units in rootless Podman, one Linux user per app (D-0046); a Docker Compose project behind Caddy is coded behind `vps_app_host_runtime`, `podman` by default, and not yet run on the VPS ([spec](specs/0011-vps-docker-compose-caddy.md)) | `hosts/vps-apps/`, `hosts/ansible/roles/vps_app_host/` | another host that runs the same containers; Apache httpd with lego in place of Caddy |
+| Central Hub shared runtime | Argo CD, from `main`: `central-hub-app`, `hub-mcp` and `loop-engine` each from a pinned commit of `jonhill90/central-hub-app`; `facts-db` is PostgreSQL 16 with the bi-temporal fact graph and loop-engine's append-only schema `loop` | `hosts/kubernetes/home/c1/apps/central-hub-app/`, `hosts/kubernetes/home/c1/apps/hub-mcp/`, `hosts/kubernetes/home/c1/apps/loop-engine/`, `hosts/kubernetes/home/c1/apps/facts-db/` | another MCP server with the same tools; another PostgreSQL named by the apps' connection strings |
 | c1 to VPS path | the `vps-egress` pod on c1, the only device with a path to the VPS (D-0046) | `hosts/kubernetes/home/c1/apps/vps-egress/` | another egress proxy with its own tailnet identity |
 
 ## What reads what

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The fact graph's delivery on c1 (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B): app facts-db and the two client
+# The fact graph's delivery on c1 (spec 0013-c1-facts-graph-postgres-and-delivery, Track B): app facts-db and the two client
 # charts, hub-mcp and central-hub-app, rendered with every new flag off and on.
 # Off (each flag set false): no facts-db Application or project namespace, nothing but the namespace and ServiceAccount in
 # facts-db (and with confirmed but load.enabled false, no load Job, its token or its egress; with refresh.enabled false, no

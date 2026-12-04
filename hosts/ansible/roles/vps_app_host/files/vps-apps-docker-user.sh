@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# vps-apps-docker-user: the DOCKER-USER guard of the VPS apps (docs/specs/2026-12-vps-docker-compose-caddy.md,
+# vps-apps-docker-user: the DOCKER-USER guard of the VPS apps (docs/specs/0011-vps-docker-compose-caddy.md,
 # security invariant 2). Installed by role vps_app_host as /usr/local/sbin/vps-apps-docker-user and run by
 # vps-apps-docker-user.service after Docker. In this order, for IPv4 and IPv6: return established traffic; drop
 # anything a container on vps-loop sends; return new traffic that arrives on the tailnet's interface or that a

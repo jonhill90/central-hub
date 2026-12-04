@@ -100,4 +100,4 @@ flowchart LR
 ## More Information
 
 - Evidence: research batch RB-0208, the FOSS check of every central-hub piece, which read the OpenTofu provider's licence, cert-manager's DNS-01 page, Let's Encrypt's about page and Cloudflare's DNS overview, DNS records and account API tokens pages.
-- Related: D-0028 (the lab CA, with Let's Encrypt as its exit), D-0040 (the lab's own DNS), spec [2026-10-c1-way-in-for-web-traffic](../specs/2026-10-c1-way-in-for-web-traffic.md).
+- Related: D-0028 (the lab CA, with Let's Encrypt as its exit), D-0040 (the lab's own DNS), spec [0002-c1-way-in-for-web-traffic](../specs/0002-c1-way-in-for-web-traffic.md).

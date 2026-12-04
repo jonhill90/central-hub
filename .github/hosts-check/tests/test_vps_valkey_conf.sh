@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Valkey keeps all its state in dump.rdb under both runtimes (docs/specs/2026-12-vps-docker-compose-caddy.md, "Backup,
+# Valkey keeps all its state in dump.rdb under both runtimes (docs/specs/0011-vps-docker-compose-caddy.md, "Backup,
 # restore and cutover"), which vps-backup's RDB copy rests on: role vps_app_host writes `appendonly no` into the host
 # package's valkey.conf (the Podman runtime) whatever the runtime, replacing any appendonly line, and
 # hosts/vps-apps/valkey.conf, the file the Docker `valkey` service reads, sets `appendonly no` too, keeps its RDB as

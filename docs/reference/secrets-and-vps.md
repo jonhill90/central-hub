@@ -71,7 +71,7 @@ flowchart LR
 
 ## The Docker runtime (coded, not live)
 
-With `vps_app_host_runtime: docker` the same apps run as one Docker Compose project, `vps-apps`, from `hosts/vps-apps/compose.yaml`, behind Caddy ([the spec](../specs/2026-12-vps-docker-compose-caddy.md)). Nothing here has run on the VPS.
+With `vps_app_host_runtime: docker` the same apps run as one Docker Compose project, `vps-apps`, from `hosts/vps-apps/compose.yaml`, behind Caddy ([the spec](../specs/0011-vps-docker-compose-caddy.md)). Nothing here has run on the VPS.
 
 ```mermaid
 flowchart LR
@@ -104,5 +104,5 @@ Steps: [Set up the VPS app host](../runbooks/set-up-the-vps-app-host.md#the-dock
 
 ## Sources
 
-- In this repository: D-0033, D-0038, D-0045, D-0046, D-0051 and D-0064 in [decisions/](../decisions/README.md), the [VPS Docker Compose and Caddy spec](../specs/2026-12-vps-docker-compose-caddy.md), [STD-0003](../standards/0003-version-choice.md), [STD-0006](../standards/0006-free-and-open-source-components.md), the files under `hosts/vps-apps/`, and the runbooks linked above.
+- In this repository: D-0033, D-0038, D-0045, D-0046, D-0051 and D-0064 in [decisions/](../decisions/README.md), the [VPS Docker Compose and Caddy spec](../specs/0011-vps-docker-compose-caddy.md), [STD-0003](../standards/0003-version-choice.md), [STD-0006](../standards/0006-free-and-open-source-components.md), the files under `hosts/vps-apps/`, and the runbooks linked above.
 - Upstream: [OpenBao](https://openbao.org/docs/), [SOPS](https://getsops.io/docs/), [External Secrets Operator](https://external-secrets.io/latest/), [Podman Quadlet](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html), [Docker's packet filtering](https://docs.docker.com/engine/network/packet-filtering-firewalls/), [Caddy](https://caddyserver.com/docs/).

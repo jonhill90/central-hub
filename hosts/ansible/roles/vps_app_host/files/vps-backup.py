@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""vps-backup: the VPS apps' backup, restore and runtime switch (docs/specs/2026-12-vps-docker-compose-caddy.md).
+"""vps-backup: the VPS apps' backup, restore and runtime switch (docs/specs/0011-vps-docker-compose-caddy.md).
 
 Installed by the vps_app_host role as /usr/local/sbin/vps-backup, root only. `deploy`'s sudo does not name it
 (D-0046 rule 4): the owner runs `backup` from their own login, and `vps-apply host` runs `switch` as root.

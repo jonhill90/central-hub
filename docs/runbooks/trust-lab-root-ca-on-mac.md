@@ -57,4 +57,4 @@ The Mac trusts the root, never the intermediate, so a c1 rebuild or a new interm
 
 ## Related
 
-- [D-0028](../decisions/0028-run-a-lab-ca-with-the-root-off-cluster-and-one-intermediate-per-cluster.md), [spec 2026-11-lab-pki](../specs/2026-11-lab-pki.md).
+- [D-0028](../decisions/0028-run-a-lab-ca-with-the-root-off-cluster-and-one-intermediate-per-cluster.md), [spec 0005-lab-pki](../specs/0005-lab-pki.md).

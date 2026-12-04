@@ -5,7 +5,7 @@ root filesystem. Streamable HTTP on `path`, every request but /healthz behind a 
 start without its issuer). Restricted pod security; ingress only from the Gateway; egress to DNS, Keycloak's Service, the
 Kubernetes API (c1Mode incluster) and public HTTPS only. auth.publicURL, when set, is the public origin of its RFC 9728
 metadata (HUB_MCP_PUBLIC_URL). Until auth.confirmed is a real true, only the namespace and the
-ServiceAccount render. The fact graph (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B) is off by default: a SQLite
+ServiceAccount render. The fact graph (spec 0013-c1-facts-graph-postgres-and-delivery, Track B) is off by default: a SQLite
 file in the notebook checkout (feed.graphFile), or the read-only facts-db connection (factsDb.enabled), never both. The
 admin-only loop control tools (spec 0024 of the app repository) are off by default too: loopControl.enabled adds the loop-engine
 API's URL, its token file and one egress rule to it.

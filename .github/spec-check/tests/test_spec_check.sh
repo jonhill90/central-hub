@@ -6,7 +6,7 @@ check=$PWD/.github/spec-check/check_spec_line.py
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/repo/docs/specs"
-: > "$work/repo/docs/specs/2026-10-example.md"
+: > "$work/repo/docs/specs/0001-example.md"
 failed=0
 
 expect() { # expect pass|fail <name> <files, one per line> <body>
@@ -26,9 +26,9 @@ expect() { # expect pass|fail <name> <files, one per line> <body>
 H='hosts/ansible/README.md\n'
 expect pass "a PR that does not touch hosts/ needs no line" 'docs/specs/README.md\n' '## Summary\n\n-\n'
 expect fail "hosts/ with no line" "$H" '## Summary\n\n- a change\n'
-expect pass "hosts/ with a Spec line naming a spec in the checkout" "$H" '## Spec\n\n- Spec: docs/specs/2026-10-example.md\n'
-expect pass "a Spec line with backticks and no bullet" "$H" 'Spec: `docs/specs/2026-10-example.md`\n'
-expect fail "a Spec line naming a file that is not there" "$H" '- Spec: docs/specs/2026-10-missing.md\n'
+expect pass "hosts/ with a Spec line naming a spec in the checkout" "$H" '## Spec\n\n- Spec: docs/specs/0001-example.md\n'
+expect pass "a Spec line with backticks and no bullet" "$H" 'Spec: `docs/specs/0001-example.md`\n'
+expect fail "a Spec line naming a file that is not there" "$H" '- Spec: docs/specs/0002-missing.md\n'
 expect fail "the template's empty Spec line" "$H" '## Spec\n\n- Spec:\n'
 expect fail "a Spec line that is prose" "$H" '- Spec: (the path of its spec)\n'
 expect fail "a Spec line naming a path outside docs/specs" "$H" '- Spec: ../../etc/passwd\n'

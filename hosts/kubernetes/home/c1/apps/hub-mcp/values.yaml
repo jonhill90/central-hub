@@ -64,7 +64,7 @@ feed:
   notebookRepo: https://github.com/jonhill90/agent-notebook.git
   syncSeconds: 300
   notebookSize: 1Gi
-  # Stage 1 of the fact graph spec (2026-12-c1-facts-graph-postgres-and-delivery): the graph's SQLite file, a path inside the
+  # Stage 1 of the fact graph spec (0013-c1-facts-graph-postgres-and-delivery): the graph's SQLite file, a path inside the
   # checkout. "", as now: no HUB_MCP_GRAPH_DB. Set, the server reads that file (read-only) while the feed is on. Never with
   # factsDb.enabled: the server refuses both stores at once, so the chart does too.
   graphFile: ""

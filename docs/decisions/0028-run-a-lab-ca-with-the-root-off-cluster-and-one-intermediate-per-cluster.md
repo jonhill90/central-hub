@@ -24,7 +24,7 @@ revisit-when: a device outside Kubernetes needs to order its own certificates (a
 
 ## Context and Problem Statement
 
-c1's apps get one Let's Encrypt wildcard certificate today, through cert-manager and DNS-01 (spec [2026-10-c1-way-in-for-web-traffic](../specs/2026-10-c1-way-in-for-web-traffic.md)). That spec left "a private certificate authority" out of scope, as its own step.
+c1's apps get one Let's Encrypt wildcard certificate today, through cert-manager and DNS-01 (spec [0002-c1-way-in-for-web-traffic](../specs/0002-c1-way-in-for-web-traffic.md)). That spec left "a private certificate authority" out of scope, as its own step.
 
 On 2026-11-08 at 07:08 UTC the owner asked for that step: a PKI that still works after a rebuild, its root trusted on the owner's Mac so the certificates on c1 are trusted there, and Proxmox and the other hosted apps using it. At 07:09 UTC the owner asked that every piece be replaceable and documented (REQ-0011). An earlier home lab kept both CA keys only inside the cluster, so each rebuild made a new root that every device had to trust again (evidence finding 1).
 
@@ -88,4 +88,4 @@ flowchart TB
 ## More Information
 
 - Evidence: research batch RB-0171 (lab PKI that survives rebuilds, a top-up to RB-0078), with the current vendor documentation for cert-manager, Smallstep step-ca, Proxmox VE and the OPNsense acme-client plugin; no independent check yet.
-- Spec: [2026-11-lab-pki](../specs/2026-11-lab-pki.md).
+- Spec: [0005-lab-pki](../specs/0005-lab-pki.md).

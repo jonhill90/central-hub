@@ -642,7 +642,7 @@ print(sum(len(r.get("instances", [])) for r in st.get("resources", [])
     echo "preflight: refused, VM $OPNSENSE_TEST_VMID (the OPNsense test VM) exists; run opnsense-test destroy first"
     return 1
   fi
-  # VM 256 is the lab test copy (hosts/terraform/home/lab-test, docs/specs/2026-11-lab-test-copy.md), built only while
+  # VM 256 is the lab test copy (hosts/terraform/home/lab-test, docs/specs/0008-lab-test-copy.md), built only while
   # dev is down, for the same reason.
   if grep -q "guest vmid=$LAB_TEST_VMID " <<<"$guests"; then
     echo "preflight: refused, VM $LAB_TEST_VMID (the lab test copy) exists; run lab-test destroy first"

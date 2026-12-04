@@ -17,7 +17,7 @@ accepted-evidence:
   approval-names: "the pass names PR #335 and head c86b084a3dc922c792ab5643b1cf8fe835a4df01"
   check: "approved-by is agents under D-0042 rule 3, because External Secrets and the Local Path Provisioner are already in use and pass STD-0006 in the register the owner approved with PR #277. The Plan thread read the orchestrator's pass record at 11:55Z; it names this PR and the head. approved-commit is the head that holds the record as proposed; the commit after it changes only status, date and accepted-evidence, which the reviewer checks (D-0001)"
   merged: "PR #335 squash-merged at head 325aae5 as 5a7a470, whose commit time is 2026-11-14T12:03:03Z (GitHub's merged_at for the PR is 12:03:04Z); the follow-up PR that adds this line changes only accepted-evidence (D-0001)"
-revisit-when: a paid edition of External Secrets or the Local Path Provisioner appears with features the lab would need; a data-only VM disk or networked storage replaces local-path (spec 2026-11-c1-rebuild, P6); a second cluster needs shared storage; or either project changes licence or stops being maintained
+revisit-when: a paid edition of External Secrets or the Local Path Provisioner appears with features the lab would need; a data-only VM disk or networked storage replaces local-path (spec 0007-c1-rebuild, P6); a second cluster needs shared storage; or either project changes licence or stops being maintained
 ---
 
 # Use External Secrets for c1's secrets and the Local Path Provisioner for its storage, both Apache-2.0 with no paid edition in use
@@ -27,7 +27,7 @@ revisit-when: a paid edition of External Secrets or the Local Path Provisioner a
 Two of c1's add-ons were chosen in the owner's answers and in specs, but not in a decision record:
 
 - **External Secrets (ESO)** turns entries in a secret store into Kubernetes Secrets (`hosts/kubernetes/home/c1/apps/external-secrets/` and `secret-store/`, role `k8s_secrets`). On 2026-10-15 at 01:58 UTC (project decisions inbox, row 81) the owner said yes to the secrets layer's shape: ESO as the layer in the middle, with apps reading plain Kubernetes Secrets, as D-0038 records. D-0038 (proposed) puts OpenBao behind it.
-- **The Local Path Provisioner** is c1's default StorageClass, on nodes labelled as having a data disk (`hosts/kubernetes/home/c1/apps/local-path/`, role `k8s_storage`, agent pick 110). On 2026-11-11 at 02:38 UTC the owner chose to keep it for the rebuild (spec [2026-11-c1-rebuild](../specs/2026-11-c1-rebuild.md), P6).
+- **The Local Path Provisioner** is c1's default StorageClass, on nodes labelled as having a data disk (`hosts/kubernetes/home/c1/apps/local-path/`, role `k8s_storage`, agent pick 110). On 2026-11-11 at 02:38 UTC the owner chose to keep it for the rebuild (spec [0007-c1-rebuild](../specs/0007-c1-rebuild.md), P6).
 
 At main e376aeb, External Secrets is named in 29 files in `hosts/`, 8 runbooks and D-0038. The Local Path Provisioner is named in 24 files in `hosts/`, 7 runbooks and D-0033 and D-0039. No record chose either.
 

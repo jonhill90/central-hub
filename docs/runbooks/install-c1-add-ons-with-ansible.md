@@ -16,7 +16,7 @@ superseded-by:
 
 **Status:** draft. Written on 2026-11-08 from each playbook's header and [hosts/ansible/README.md](../../hosts/ansible/README.md). Each part was installed on c1 by its playbook; this order has not been replayed from an empty cluster.
 
-This is how c1's add-ons and apps get installed today. The target state is that Argo CD owns them ([Spec: Move c1's apps and add-ons under Argo CD](../specs/2026-11-c1-apps-under-argo-cd.md)); the `move-*-to-argo-cd.md` runbooks hand each one over after this.
+This is how c1's add-ons and apps get installed today. The target state is that Argo CD owns them ([Spec: Move c1's apps and add-ons under Argo CD](../specs/0004-c1-apps-under-argo-cd.md)); the `move-*-to-argo-cd.md` runbooks hand each one over after this.
 
 ```mermaid
 flowchart LR

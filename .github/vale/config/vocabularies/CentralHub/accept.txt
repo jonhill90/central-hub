@@ -23,3 +23,8 @@ API token
 (?i)tag
 (?i)pod
 (?i)sshd
+(?i)bi-temporal fact graph
+(?i)loop engine
+(?i)hub-mcp
+(?i)harness
+(?i)exit path

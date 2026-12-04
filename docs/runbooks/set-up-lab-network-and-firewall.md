@@ -241,4 +241,4 @@ Set `last-tested`. Record anything the "Still open" list in [hosts/ansible/READM
 
 - [Rebuild the home lab from bare metal](rebuild-home-lab-from-scratch.md).
 - [STD-0002](../standards/0002-ip-address-plan.md): the IP address plan. [D-0011](../decisions/0011-keep-machine-code-in-hosts.md): code in `hosts/`.
-- [Spec: Build the home lab from code and the first cluster c1](../specs/2026-10-home-lab-and-c1.md).
+- [Spec: Build the home lab from code and the first cluster c1](../specs/0001-home-lab-and-c1.md).

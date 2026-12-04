@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "spec.schema.json",
-  "$comment": "docs/specs/YYYY-MM-slug.md (docs/specs/README.md template, D-0010).",
+  "$comment": "docs/specs/NNNN-slug.md (docs/specs/README.md template, D-0007 rule 3).",
   "type": "object",
   "additionalProperties": false,
   "required": ["title", "status", "date", "system", "supersedes", "superseded-by"],

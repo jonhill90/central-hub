@@ -4,7 +4,7 @@ The checks D-0019 decides. This folder holds check 1 (front matter), the index g
 
 | Path | What it is |
 |---|---|
-| `run.sh` | The one command. `run.sh front-matter`, `run.sh links`, `run.sh markdown`, `run.sh words`, `run.sh runbooks`, or no argument for all five. CI runs the same command. |
+| `run.sh` | The one command. `run.sh front-matter`, `run.sh links`, `run.sh markdown`, `run.sh words`, `run.sh runbooks`, `run.sh figures`, or no argument for all six. CI runs the same command. |
 | `check_docs.py` | Check 1: reads each record's front matter as YAML 1.2, checks it against its kind's schema, then checks the rules that cross files. |
 | `check_vlans.py` | Part of check 1: fails when the home VLAN file in `hosts/` differs from STD-0002's Home VLANs table in a VLAN ID, use or prefix. |
 | `schemas/` | One JSON Schema 2020-12 file per kind of document, plus `common.schema.json`. |
@@ -13,6 +13,7 @@ The checks D-0019 decides. This folder holds check 1 (front matter), the index g
 | `gen_vale_terms.py` | Check 4: writes the Vale word list and term rule in `.github/vale/` from `docs/glossary.md`. CI fails if the committed files differ. |
 | `runbook_paths.py` | Check 5, warn only: lists each `hosts/` file the branch changes, renames or deletes that a runbook in `docs/runbooks/` names by its full path while the branch leaves that runbook unchanged (CLAUDE.md: a change that alters how to run something updates its runbook in the same PR). It catches a named path, not changed behaviour, and always exits 0. |
 | `tests/test_runbook_paths.sh` | Test cases for check 5: rename, delete and edit warn; a changed runbook, an unnamed file and a change outside `hosts/` stay quiet. |
+| `docs/reference/images/build.py --check` (outside this folder) | The figures check, run by `run.sh figures`: fails, naming each file, when an SVG in `docs/reference/images/` differs from what `build.py` draws from its lists. Standard library only. |
 | `requirements.txt` | Python packages for check 1, pinned with hashes. |
 | `package.json`, `package-lock.json` | markdownlint-cli2 for check 3, pinned by the lockfile. |
 | `markdownlint.jsonc` | Check 3's settings, passed with `--config` (D-0019 rule 4). `.github/.markdownlint.jsonc` extends it with one exception for the PR template. |

@@ -1,6 +1,6 @@
 #!/bin/bash
 # /usr/local/libexec/agent-box/inventory.sh: the one reader and editor of the lab's private inventory on the agent box
-# (docs/specs/2026-11-private-values-on-the-box.md). It runs as user `invops` through sudo, so the session that asks for it
+# (docs/specs/0010-private-values-on-the-box.md). It runs as user `invops` through sudo, so the session that asks for it
 # never reads a value. The working copy is /etc/agent-keys-inventory/hosts.yml, mode 0600 in a 0700 folder of this user.
 #   inventory.sh set <scope.variable> [<cmsg_...>] < value   one listed value, as YAML or JSON on standard input
 #   inventory.sh get <scope.variable>                         prints the value's type and a 12-hex tag: HMAC-SHA-256 of the value under this user's own key

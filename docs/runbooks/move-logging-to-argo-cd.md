@@ -2,7 +2,7 @@
 title: Move logging on c1 (Loki and Alloy) from Ansible to Argo CD
 status: draft
 kind: automated
-trigger: on request (step 3 of spec 2026-11-c1-apps-under-argo-cd)
+trigger: on request (step 3 of spec 0004-c1-apps-under-argo-cd)
 runner: an agent lane, through the owner's Mac (D-0022)
 outcome: Argo CD's Applications `loki` and `alloy` are Synced and Healthy, Grafana still shows new pod logs, and Ansible no longer installs either chart
 needs: the lab clone of central-hub with its private inventory; SSH to c1's control plane as D-0022 says; the root Application `c1` already made (metrics-server runbook, step 1)
@@ -42,7 +42,7 @@ Since 2026-11-10, `autoSync` is on for this app in `root/values.yaml` (the owner
    expect: Applications `loki` and `alloy` appear, OutOfSync, or already synced now that auto-sync is on.
 
 2. Read each diff.
-   ※ [spec, "Taking over a running component"](../specs/2026-11-c1-apps-under-argo-cd.md#taking-over-a-running-component-agent-pick)
+   ※ [spec, "Taking over a running component"](../specs/0004-c1-apps-under-argo-cd.md#taking-over-a-running-component-agent-pick)
    expect: no difference except Argo CD's tracking labels and Helm's own labels. If the StatefulSet's claim template shows a change, stop: Kubernetes forbids changing it, and a sync would fail.
 
 3. Sync `loki`, then `alloy`, by hand.
@@ -74,6 +74,6 @@ On a new cluster with the root Application made, Argo CD installs both. The logs
 
 ## Related
 
-- [Spec: move c1's apps and add-ons under Argo CD](../specs/2026-11-c1-apps-under-argo-cd.md)
+- [Spec: move c1's apps and add-ons under Argo CD](../specs/0004-c1-apps-under-argo-cd.md)
 - [Move metrics-server on c1 from Ansible to Argo CD](move-metrics-server-to-argo-cd.md)
 - `hosts/AGENT-PICKS.md` picks 132-135

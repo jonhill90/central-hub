@@ -22,7 +22,7 @@ k8s_gitops_source_path: hosts/kubernetes/home/c1
 k8s_gitops_source_interval: 5m
 
 # Argo CD only: the root Application and the Helm chart it renders, which makes one child
-# Application per component (spec docs/specs/2026-11-c1-apps-under-argo-cd.md). Flux reads
+# Application per component (spec docs/specs/0004-c1-apps-under-argo-cd.md). Flux reads
 # k8s_gitops_source_path above instead.
 k8s_gitops_root_name: c1
 k8s_gitops_root_path: hosts/kubernetes/home/c1/root

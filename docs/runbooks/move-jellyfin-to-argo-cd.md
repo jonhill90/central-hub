@@ -2,7 +2,7 @@
 title: Move Jellyfin on c1 from Ansible to Argo CD, with its first-run setup as code
 status: draft
 kind: automated
-trigger: on request (step 8 of spec 2026-11-c1-apps-under-argo-cd)
+trigger: on request (step 8 of spec 0004-c1-apps-under-argo-cd)
 runner: an agent lane, through the owner's Mac (D-0022)
 outcome: Argo CD's Application `jellyfin` is Synced and Healthy, the setup Job has finished the first-run wizard, the admin password from Secret `jellyfin-admin` signs in, and Ansible no longer applies Jellyfin
 needs: the lab clone of central-hub with its private inventory; SSH to c1's control plane as D-0022 says; the root Application `c1` already made (metrics-server runbook, step 1); External Secrets running on c1
@@ -54,7 +54,7 @@ The owner chose auto-sync for every app (card, 2026-11-10 02:50 UTC). `jellyfin`
 
 2. Read the diff in the UI (Application `jellyfin`, "App diff").
    why: nothing changes until the chart renders the same objects Ansible made.
-   ※ [spec, "Taking over a running component"](../specs/2026-11-c1-apps-under-argo-cd.md#taking-over-a-running-component-agent-pick)
+   ※ [spec, "Taking over a running component"](../specs/0004-c1-apps-under-argo-cd.md#taking-over-a-running-component-agent-pick)
    expect: the Deployment, Service, claims and routes show no difference except Argo CD's tracking labels. The Password, ExternalSecret and setup Job are new. If anything else differs, fix the chart by PR, not on the cluster.
 
 3. Sync once, by hand.
@@ -151,6 +151,6 @@ On a new cluster with the root Application made, Argo CD makes every object, Ext
 
 ## Related
 
-- [Spec: move c1's apps and add-ons under Argo CD](../specs/2026-11-c1-apps-under-argo-cd.md)
+- [Spec: move c1's apps and add-ons under Argo CD](../specs/0004-c1-apps-under-argo-cd.md)
 - [Move metrics-server on c1 from Ansible to Argo CD](move-metrics-server-to-argo-cd.md)
 - `hosts/AGENT-PICKS.md` picks 127-131

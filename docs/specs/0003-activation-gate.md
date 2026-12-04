@@ -70,7 +70,7 @@ That bypass is safe only when the owner's login is the only admin principal, so 
 ## Out of scope
 
 - Turning on the source for c1: D-0027 did that on 2026-11-08. For any other cluster it is the step after this spec is `done`, with its own run and the owner's go-ahead.
-- Moving add-ons that Ansible installs today under Argo CD: spec `2026-11-c1-apps-under-argo-cd.md`.
+- Moving add-ons that Ansible installs today under Argo CD: spec `0004-c1-apps-under-argo-cd.md`.
 - Identities for agents outside this project, such as a local coding agent. Each gets its own approval channel and identity before it gets write access (AGENTS.md rule 1).
 - Secrets for apps (BUILD-PATH S14).
 

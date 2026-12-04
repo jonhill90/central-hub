@@ -10,7 +10,7 @@
 # DATABASE_URL kept (PostgreSQL stores its first password) while its two signing secrets are made again; a running
 # Paperclip restarted and waited for, a failed restart or health recorded as FAIL with exit 1; its database proof passes
 # only on a PostgreSQL reply and its own only on health 200 naming authenticated mode.
-# Docker mode (docs/specs/2026-12-vps-docker-compose-caddy.md), once the runtime file says `docker`: state read from the
+# Docker mode (docs/specs/0011-vps-docker-compose-caddy.md), once the runtime file says `docker`: state read from the
 # containers, the container-name addresses written, a running container whose secrets changed made again by Compose and
 # no Podman unit touched; Hermes Agent's proof (its gateway state, written since its container started) and Caddy's
 # (healthy, TLS of at least 1.2 on the tailnet address, neither address nor domain printed); status runs both.
@@ -373,7 +373,7 @@ if all(f"vps-apply: {a}: " in lines for a in m.APPS) and "vps-apply: omniroute: 
     ok("status names each app's secrets and service state and runs OmniRoute's, OpenClaw's and Paperclip's proofs when they run")
 else: bad(f"status: {lines!r}")
 
-# Docker mode (docs/specs/2026-12-vps-docker-compose-caddy.md): the same host once vps-backup's cutover wrote `docker`
+# Docker mode (docs/specs/0011-vps-docker-compose-caddy.md): the same host once vps-backup's cutover wrote `docker`
 # into the runtime file. A stand-in `docker inspect` answers each container's state, start time and health.
 (t / "runtime").write_text("docker\n")
 running = {c: "true" for c in m.CONTAINERS}

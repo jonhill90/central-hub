@@ -122,4 +122,4 @@ To upgrade Kubernetes later, the code moves first, so a rebuild from the repo al
 
 - [Rebuild the home lab from bare metal](rebuild-home-lab-from-scratch.md).
 - [Build a single-node kubeadm cluster by hand](build-kubeadm-cluster.md): the whys.
-- [Spec: c1's way in for web traffic](../specs/2026-10-c1-way-in-for-web-traffic.md).
+- [Spec: c1's way in for web traffic](../specs/0002-c1-way-in-for-web-traffic.md).

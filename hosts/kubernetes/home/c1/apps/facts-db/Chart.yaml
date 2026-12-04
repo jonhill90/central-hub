@@ -1,5 +1,5 @@
 apiVersion: v2
 name: facts-db
-description: The agents' fact graph in a PostgreSQL 16 database of its own on c1, read only by hub-mcp and central-hub-app (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B Stage 2)
+description: The agents' fact graph in a PostgreSQL 16 database of its own on c1, read only by hub-mcp and central-hub-app (spec 0013-c1-facts-graph-postgres-and-delivery, Track B Stage 2)
 type: application
 version: 0.1.0

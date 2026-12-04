@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Caddy for the VPS apps (hosts/vps-apps/caddy/, docs/specs/2026-12-vps-docker-compose-caddy.md): both stages of its
+# Caddy for the VPS apps (hosts/vps-apps/caddy/, docs/specs/0011-vps-docker-compose-caddy.md): both stages of its
 # Dockerfile pinned by digest and the Cloudflare module by tag, the builder's file capability removed; the Caddyfile
 # turns the admin API off, reads the token at run time only ({env.CF_DNS_API_TOKEN}), listens on 8443 and serves one
 # wildcard site; in apps.caddy the 403 (and close) for addresses outside 100.64.0.0/10 is the first handle block, comes

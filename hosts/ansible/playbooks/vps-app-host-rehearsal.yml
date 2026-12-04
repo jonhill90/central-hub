@@ -1,5 +1,5 @@
 ---
-# The VPS apps host's rehearsal (D-0046 rule 12, docs/specs/2026-12-vps-docker-compose-caddy.md step 4): role
+# The VPS apps host's rehearsal (D-0046 rule 12, docs/specs/0011-vps-docker-compose-caddy.md step 4): role
 # vps_app_host on the throwaway dev VM of hosts/terraform/home/vps-rehearsal, from the owner's controller, never
 # on the VPS. The runtime comes from the command line, so the cutover and the rollback rehearse with no change to
 # the role's defaults on main, which the VPS follows:

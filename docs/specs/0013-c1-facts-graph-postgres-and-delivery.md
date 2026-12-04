@@ -13,7 +13,7 @@ superseded-by:
 
 ## What and why
 
-`hub-mcp` reads the agents' bi-temporal fact graph from one SQLite file named in `HUB_MCP_GRAPH_DB` ([the graph read spec](2026-12-hub-mcp-bitemporal-graph-read.md), built in `hosts/hub-mcp/src/hub_mcp/graph.py`, which moved with the whole server to `services/mcp` of `jonhill90/central-hub-app` on 2026-12-01), and `central-hub-app` reads the same file through `HUB_FACTS_DB` (that repository's spec 0014). Neither has a graph on c1: the `hub-mcp` chart sets no `HUB_MCP_GRAPH_DB` and stays off (`hubMcpEnabled: false` in `hosts/kubernetes/home/c1/root/values.yaml`), and the `central-hub-app` chart sets no `HUB_FACTS_DB`. The graph read spec left two things for later under Out of scope: a read-only PostgreSQL reader behind the same tool contracts, and a database on c1 of its own.
+`hub-mcp` reads the agents' bi-temporal fact graph from one SQLite file named in `HUB_MCP_GRAPH_DB` ([the graph read spec](0012-hub-mcp-bitemporal-graph-read.md), built in `hosts/hub-mcp/src/hub_mcp/graph.py`, which moved with the whole server to `services/mcp` of `jonhill90/central-hub-app` on 2026-12-01), and `central-hub-app` reads the same file through `HUB_FACTS_DB` (that repository's spec 0014). Neither has a graph on c1: the `hub-mcp` chart sets no `HUB_MCP_GRAPH_DB` and stays off (`hubMcpEnabled: false` in `hosts/kubernetes/home/c1/root/values.yaml`), and the `central-hub-app` chart sets no `HUB_FACTS_DB`. The graph read spec left two things for later under Out of scope: a read-only PostgreSQL reader behind the same tool contracts, and a database on c1 of its own.
 
 This spec proposes both, in two tracks, and changes no code, chart or host:
 
@@ -113,13 +113,13 @@ The `central-hub-app` chart already clones the private agent notebook into the p
 - `facts-db` egress: DNS only.
 - `hub-mcp` and `central-hub-app` egress: today each `NetworkPolicy` allows DNS, Keycloak's Service, public addresses outside the private ranges, and (for `central-hub-app` with `vpsEgress.enabled`) the VPS egress proxy, so `facts-db` would be unreachable. Each will gain one rule, TCP 5432 to namespace `facts-db`, rendered only when its own new value `factsDb.enabled` is `true` (default `false`), as `central-hub-app`'s `vpsEgress.enabled` adds its one rule today.
 
-**Order of turning it on.** The worker's disk first: c1's worker had about 5 GB free on its root disk on 2026-11-30, and an image pull set it to `DiskPressure` ([D-0046](../decisions/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md), "Measured on 2026-11-30"). c1's nodes were built with 40 GB disks ([the c1 spec](2026-10-home-lab-and-c1.md), decision log 2026-10-26); the agents' plan (Phase 4B) grows the worker's to 60 GB with a `tofu apply` on the owner's Mac, which waits for the owner's typed go (rule 1 of `AGENTS.md`). Then the owner's go for the OpenBao key; then one pull request sets `factsDbEnabled`, the `confirmed` values and `factsDb.enabled` in the two client charts, and `HUB_MCP_GRAPH_DSN` / `HUB_FACTS_DSN`.
+**Order of turning it on.** The worker's disk first: c1's worker had about 5 GB free on its root disk on 2026-11-30, and an image pull set it to `DiskPressure` ([D-0046](../decisions/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md), "Measured on 2026-11-30"). c1's nodes were built with 40 GB disks ([the c1 spec](0001-home-lab-and-c1.md), decision log 2026-10-26); the agents' plan (Phase 4B) grows the worker's to 60 GB with a `tofu apply` on the owner's Mac, which waits for the owner's typed go (rule 1 of `AGENTS.md`). Then the owner's go for the OpenBao key; then one pull request sets `factsDbEnabled`, the `confirmed` values and `factsDb.enabled` in the two client charts, and `HUB_MCP_GRAPH_DSN` / `HUB_FACTS_DSN`.
 
 ### Footprint
 
 | | Memory | Disk |
 |---|---|---|
-| PostgreSQL 16, idle | 102.8 MB in one idle rootless Podman reading on 2026-11-30 (D-0046, "Measured on 2026-11-30"), 279 to 301 MiB in Docker Desktop on 2026-12-01 ([the VPS spec](2026-12-vps-docker-compose-caddy.md), Footprint) `[sourced]` | image already on c1 for `hill90-app`, same digest, so no new pull `[inferred, not tested on the node]` |
+| PostgreSQL 16, idle | 102.8 MB in one idle rootless Podman reading on 2026-11-30 (D-0046, "Measured on 2026-11-30"), 279 to 301 MiB in Docker Desktop on 2026-12-01 ([the VPS spec](0011-vps-docker-compose-caddy.md), Footprint) `[sourced]` | image already on c1 for `hill90-app`, same digest, so no new pull `[inferred, not tested on the node]` |
 | Its limits | request 128 MiB, limit 512 MiB, the same cap as the VPS's `paperclip-db` `[estimate, to be configured]` | volume `1Gi` `[estimate, to be configured]` |
 | The graph | | 331,776 bytes as SQLite on 2026-12-01, 165 entities, 101 evidence rows and 499 facts `[measured locally]`; tens of MB with PostgreSQL's own catalog and WAL `[estimate]` |
 
@@ -183,7 +183,7 @@ These name the tests the implementing changes will add. None exists yet.
 
 ## Points to (read when)
 
-- [The graph read spec](2026-12-hub-mcp-bitemporal-graph-read.md): read for the tool contracts this keeps.
+- [The graph read spec](0012-hub-mcp-bitemporal-graph-read.md): read for the tool contracts this keeps.
 - [STD-0006](../standards/0006-free-and-open-source-components.md) and [STD-0003](../standards/0003-version-choice.md): read before pinning the driver.
 - [D-0046](../decisions/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md) rule 21: read for why `hub-mcp` stays read-only.
 - psycopg's install guide, <https://www.psycopg.org/psycopg3/docs/basic/install.html>, and PyPI, <https://pypi.org/project/psycopg/3.3.9/> and <https://pypi.org/project/psycopg-binary/3.3.9/>: read for the binary wheel and the licence.

@@ -8,6 +8,10 @@ Every page here gives its own sources: a file in this repository, a decision rec
 
 *The whole lab on one drawing. What each box is and does is on [Lab overview](lab-overview.md).*
 
+![The Central Hub shared runtime on c1: front ends that hold no state reach central-hub-app and hub-mcp through the Cilium Gateway, sign in at Keycloak, and both call loop-engine; all three keep their data in facts-db, and Argo CD and OpenBao feed them](images/central-hub-runtime.svg)
+
+*The Central Hub shared runtime on c1: the apps the agents and the owner work through, and where they keep their data. How the parts fit is in [architecture.md](../architecture.md).*
+
 ## Where to find a fact: five layers
 
 Read from the top down. Each layer is more specific than the one above it, so a reader or agent opens only as much as the question needs (D-0012 rule 13).
@@ -35,4 +39,4 @@ There is no `docs/plans/` folder: a plan for one change is a spec in [specs/](..
 
 ## How the drawings are made
 
-The figures in [images/](images/) are SVG files drawn by `images/build.py` from the box and cable lists inside it. To change one, edit the lists and run `python3 -I docs/reference/images/build.py`. Each figure carries a light and a dark palette and its own opaque plate, so it reads on either page theme. Boxes use symbols drawn for this repository, not vendor logos: a plain labelled block says the same thing and carries no trademark question.
+The figures in [images/](images/) are SVG files drawn by `images/build.py` from the box and cable lists inside it. To change one, edit the lists, run `python3 -I docs/reference/images/build.py` and commit the SVGs it writes. The docs workflow runs it with `--check`, which writes nothing and fails, naming each file, when a committed SVG differs from what the lists draw. Each figure carries a light and a dark palette and its own opaque plate, so it reads on either page theme. Boxes use symbols drawn for this repository, not vendor logos: a plain labelled block says the same thing and carries no trademark question.

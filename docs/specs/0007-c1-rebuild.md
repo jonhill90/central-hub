@@ -125,8 +125,8 @@ The old cluster's data is in Azure: restic, 7 daily snapshots kept, and 7 days o
 ## Points to (read when)
 
 - `hosts/rebuild-k8s.sh` and `docs/runbooks/rebuild-k8s-layer-with-one-command.md`: read when running steps 1 and 5.
-- `docs/specs/2026-10-home-lab-and-c1.md`: read for the first build, which this one replaces.
-- `docs/specs/2026-11-lab-pki.md`: read when moving the root CA key (P11).
+- `docs/specs/0001-home-lab-and-c1.md`: read for the first build, which this one replaces.
+- `docs/specs/0005-lab-pki.md`: read when moving the root CA key (P11).
 - `hosts/AGENT-PICKS.md`: read when writing the re-check list.
 
 ## Decision log

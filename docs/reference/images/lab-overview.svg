@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 900" width="1300" height="900" font-family="system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" role="img" aria-labelledby="t d">
-<title id="t">What runs where</title><desc id="d">Blocks: the owner&#x27;s devices reach a remote-access container, then the firewall VM, then the c1 cluster. GitHub feeds the agent box and Argo CD. The agent box builds the dev cluster and c1. c1 runs Argo CD, Keycloak, OpenBao, Grafana, Jellyfin, Mealie, Home Assistant, ntfy and the Central Hub app, and backs up to the host&#x27;s backup disk. The VPS app host sits outside the home.</desc>
+<title id="t">What runs where</title><desc id="d">Blocks: the owner&#x27;s devices reach a remote-access container, then the firewall VM, then the c1 cluster. GitHub feeds the agent box and Argo CD. The agent box builds the dev cluster and c1. c1 runs Argo CD, Keycloak, OpenBao, Grafana, Jellyfin, Mealie, Home Assistant, ntfy and Central Hub (central-hub-app, hub-mcp, loop-engine and facts-db), and backs up to the host&#x27;s backup disk. The VPS app host sits outside the home.</desc>
 <style>
 :root{--plate:#f5f7fb;--tray:#e8eef7;--tray-s:#a3b3cc;--body:#ffffff;--body-s:#9fb0c8;--ink:#14213a;--sub:#475772;
 --glyph-bg:#e6edf8;--glyph:#1d3050;--casing:#f5f7fb;--pill:#ffffff;--shadow:#14213a;--risk:#b3261e;
@@ -144,8 +144,9 @@
 </g>
 <g><rect x="1010" y="534" width="210" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="1010" y="530" width="210" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M1010 542a12 12 0 0 1 12-12h186a12 12 0 0 1 12 12v2H1010z" style="fill:var(--net)"/>
 <rect x="1020" y="553.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(1025.3 558.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6h18l8 8v28H12zM30 6v8h8M18 24h14M18 31h14"/></g></g>
-<text x="1074" y="572.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">Central Hub app</text>
-<text x="1074" y="586.8" font-size="11.5" style="fill:var(--sub)">the web app</text>
+<text x="1074" y="566.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">Central Hub</text>
+<text x="1074" y="580.0" font-size="11.5" style="fill:var(--sub)">app, hub-mcp,</text>
+<text x="1074" y="593.5" font-size="11.5" style="fill:var(--sub)">loop-engine, facts-db</text>
 </g>
 <g><rect x="610" y="684" width="250" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="610" y="680" width="250" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M610 692a12 12 0 0 1 12-12h226a12 12 0 0 1 12 12v2H610z" style="fill:var(--data)"/>
 <rect x="620" y="703.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(625.3 708.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="14" width="34" height="20" rx="4"/><circle cx="33" cy="24" r="3"/><path d="M13 24h10"/></g></g>

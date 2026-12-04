@@ -1,5 +1,5 @@
 {{- /*
-The agents' fact graph in PostgreSQL 16 (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B Stage 2): one pod by digest,
+The agents' fact graph in PostgreSQL 16 (spec 0013-c1-facts-graph-postgres-and-delivery, Track B Stage 2): one pod by digest,
 one local-path volume, a ClusterIP Service on 5432 with TLS from the lab's ClusterIssuer, and an init script that makes the
 three tables, facts_loader (their owner) and facts_reader (read-only) on the first start of an empty volume. Restricted pod
 security; ingress on 5432 only from the client charts' own pods (and this namespace's load Job), only over TLS with a
