@@ -318,16 +318,19 @@ assert lcm["data"] == {"loop-schema.sql": sql}
 # constraint dropped IF EXISTS and added again by the same name (spec 0028's UNKNOWN status); no other DROP or ALTER.
 stmts = [x for x in sql.splitlines() if not x.lstrip().startswith("--")]
 alter_head = re.compile(r"ALTER TABLE loop\.[a-z_]+$")
-add_col = re.compile(r"  ADD COLUMN IF NOT EXISTS [a-z_]+ .*[,;]$")
+add_col = re.compile(r"  ADD COLUMN IF NOT EXISTS [a-z_]+ [^;]*[,;]$")  # one column; its text is word-checked below
 drop_con = re.compile(r"ALTER TABLE loop\.([a-z_]+) DROP CONSTRAINT IF EXISTS ([a-z_]+_check);$")
 add_con = re.compile(r"ALTER TABLE loop\.([a-z_]+) ADD CONSTRAINT ([a-z_]+_check)$")
 dropped, added, rest = [], [], []
 lines = iter(stmts)
 for x in lines:
     if alter_head.fullmatch(x):  # every line to the statement's end adds a column
-        while (col := next(lines)) and add_col.fullmatch(col) and not col.endswith(";"):
-            pass
-        assert add_col.fullmatch(col), col
+        while True:
+            col = next(lines)
+            assert add_col.fullmatch(col), col
+            rest.append(col)
+            if col.endswith(";"):
+                break
     elif m := drop_con.fullmatch(x):
         dropped.append(m.groups())
     elif m := add_con.fullmatch(x):
