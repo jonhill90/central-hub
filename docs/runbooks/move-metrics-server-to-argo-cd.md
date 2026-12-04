@@ -2,7 +2,7 @@
 title: Move metrics-server on c1 from Ansible to Argo CD
 status: draft
 kind: automated
-trigger: on request (the first component of spec 2026-11-c1-apps-under-argo-cd)
+trigger: on request (the first component of spec 0004-c1-apps-under-argo-cd)
 runner: an agent lane, through the owner's Mac (D-0022)
 outcome: Argo CD's Application `metrics-server` is Synced and Healthy, `kubectl top nodes` answers, and Ansible no longer installs it
 needs: the lab clone of central-hub with its private inventory; SSH to c1's control plane as D-0022 says; the Argo CD web UI or `kubectl` there
@@ -40,7 +40,7 @@ Since 2026-11-10, `autoSync` is on for this app in `root/values.yaml` (the owner
 
 2. Open the `metrics-server` Application in the Argo CD UI (or run `kubectl -n argocd get application metrics-server -o jsonpath='{.status.sync.status}'`) and read the diff.
    why: automatic sync is off for a new component, so nothing changes until the files in git render the same objects Ansible made.
-   ※ [spec, "Taking over a running component"](../specs/2026-11-c1-apps-under-argo-cd.md#taking-over-a-running-component-agent-pick)
+   ※ [spec, "Taking over a running component"](../specs/0004-c1-apps-under-argo-cd.md#taking-over-a-running-component-agent-pick)
    expect: no difference except Argo CD's tracking annotation. If the values differ, fix `apps/metrics-server/values.yaml` by PR, not on the cluster.
 
 3. Sync once, by hand, from the UI.
@@ -64,6 +64,6 @@ Since 2026-11-10, `autoSync` is on for this app in `root/values.yaml` (the owner
 
 ## Related
 
-- [Spec: move c1's apps and add-ons under Argo CD](../specs/2026-11-c1-apps-under-argo-cd.md)
+- [Spec: move c1's apps and add-ons under Argo CD](../specs/0004-c1-apps-under-argo-cd.md)
 - [D-0027](../decisions/0027-let-c1-read-central-hub-before-the-activation-gate.md), [D-0023](../decisions/0023-use-argo-cd-as-the-gitops-engine.md)
 - `hosts/AGENT-PICKS.md` picks 121-126

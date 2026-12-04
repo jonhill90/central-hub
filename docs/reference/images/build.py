@@ -2,13 +2,15 @@
 """Draws the explanation pages' figures as connected blocks.
 
 Run from anywhere:  python3 -I docs/reference/images/build.py
-It writes one SVG per figure next to this file. Every colour is a CSS variable with a light and a
+It writes one SVG per figure next to this file. With --check it writes nothing, and exits 1 naming each
+SVG that differs from what the lists here draw (the docs workflow runs it). Every colour is a CSS variable with a light and a
 dark value (prefers-color-scheme), and every figure sits on its own opaque plate, so it reads on a
 light or a dark page. Blocks carry our own drawn symbols, not vendor logos (see the README here).
 Names are roles only: no hostnames, addresses or zone names.
 """
 import html
 import os
+import sys
 
 OUT = os.path.dirname(os.path.abspath(__file__))
 e = html.escape
@@ -202,7 +204,7 @@ def badge(cx, cy, n):
 OVERVIEW = dict(
     file="lab-overview.svg", title="What runs where", size=(1300, 900), legend_planned="not built yet",
     sub="One Proxmox host at home, the c1 cluster and its apps, the agent box, and a rented server outside.",
-    desc="Blocks: the owner's devices reach a remote-access container, then the firewall VM, then the c1 cluster. GitHub feeds the agent box and Argo CD. The agent box builds the dev cluster and c1. c1 runs Argo CD, Keycloak, OpenBao, Grafana, Jellyfin, Mealie, Home Assistant, ntfy and the Central Hub app, and backs up to the host's backup disk. The VPS app host sits outside the home.",
+    desc="Blocks: the owner's devices reach a remote-access container, then the firewall VM, then the c1 cluster. GitHub feeds the agent box and Argo CD. The agent box builds the dev cluster and c1. c1 runs Argo CD, Keycloak, OpenBao, Grafana, Jellyfin, Mealie, Home Assistant, ntfy and Central Hub (central-hub-app, hub-mcp, loop-engine and facts-db), and backs up to the host's backup disk. The VPS app host sits outside the home.",
     groups={
         "host": dict(x=290, y=104, w=990, h=760, label="Proxmox host: one machine, at home"),
         "c1": dict(x=316, y=134, w=150, h=710, label="c1: prod Kubernetes, prod VLAN"),
@@ -226,7 +228,7 @@ OVERVIEW = dict(
         "ml": dict(x=1010, y=430, w=210, h=76, t="Mealie", s="recipes", glyph="bowl"),
         "ha": dict(x=610, y=530, w=180, h=76, t="Home Assistant", s="home", glyph="home"),
         "nt": dict(x=810, y=530, w=180, h=76, t="ntfy", s="alerts to phone", glyph="bell"),
-        "hub": dict(x=1010, y=530, w=210, h=76, t="Central Hub app", s="the web app", glyph="doc"),
+        "hub": dict(x=1010, y=530, w=210, h=76, t="Central Hub", s="app, hub-mcp,|loop-engine, facts-db", glyph="doc"),
         "disk": dict(x=610, y=680, w=250, h=76, t="Worker data disk", s="every app's volume", glyph="disk", kind="data"),
     },
     edges=[
@@ -429,10 +431,77 @@ KC = dict(
     ],
 )
 
-FIGURES = [OVERVIEW, WHOLE, C1PARTS, DATA, ARGO, KC]
+# ---------------------------------------------------------------- 7. the Central Hub shared runtime on c1
+RUNTIME = dict(
+    file="central-hub-runtime.svg", title="The Central Hub shared runtime on c1", size=(1460, 900),
+    sub="Front ends hold no state. Each request comes in through one Gateway, signs in at Keycloak, and reaches three apps that keep everything in facts-db.",
+    desc="Three front ends that hold no state, Antigravity, Claude Code or Codex CLI, and a browser, reach c1 over HTTPS through the Cilium Gateway. Keycloak signs callers in with OIDC. Inside c1 the shared runtime is central-hub-app, the Command Center with the pages /, /runs, /facts, /agents, /harness and /profile; hub-mcp, an MCP server with 14 tools that read and, for admins, control loops; and loop-engine, which runs 6 loop graphs behind fail-closed guards. Both the app and hub-mcp call loop-engine for loop control. All three keep their data in facts-db: PostgreSQL 16 with the bi-temporal fact graph and the append-only schema loop. Argo CD syncs every app from central-hub main on GitHub, and OpenBao with External Secrets gives each app its secrets.",
+    groups={
+        "fe": dict(x=30, y=104, w=290, h=400, label="Front ends: no state of their own"),
+        "c1": dict(x=380, y=104, w=1050, h=700, label="c1: prod Kubernetes"),
+        "rt": dict(x=680, y=134, w=730, h=490, label="Central Hub shared runtime"),
+    },
+    nodes={
+        "ag": dict(x=50, y=150, w=250, h=84, t="Antigravity", s="agent IDE|MCP client of hub-mcp", glyph="term", kind="ctl"),
+        "cli": dict(x=50, y=270, w=250, h=84, t="Claude Code / Codex CLI", s="terminal agents|MCP clients of hub-mcp", glyph="term", kind="ctl"),
+        "web": dict(x=50, y=390, w=250, h=84, t="Browser", s="the owner's devices|Command Center pages", glyph="user"),
+        "gw": dict(x=410, y=180, w=210, h=84, t="Cilium Gateway", s="Gateway API|HTTPS routes", glyph="wall"),
+        "kc": dict(x=410, y=420, w=190, h=84, t="Keycloak", s="OIDC sign-in|realm lab", glyph="key", kind="id"),
+        "app": dict(x=710, y=170, w=330, h=110, t="central-hub-app", s="Command Center at /|/runs, /facts, /agents|/harness, /profile", glyph="doc"),
+        "le": dict(x=710, y=340, w=330, h=96, t="loop-engine", s="6 loop graphs, dry runs only|fail-closed guards", glyph="sync", kind="ctl"),
+        "mcp": dict(x=710, y=496, w=330, h=96, t="hub-mcp", s="MCP server, 14 tools|read + loop control (admins)", glyph="link"),
+        "db": dict(x=1140, y=313, w=250, h=150, t="facts-db", s="PostgreSQL 16|bi-temporal fact graph|append-only schema loop", glyph="db", kind="data"),
+        "gh": dict(x=50, y=680, w=250, h=84, t="GitHub", s="central-hub main|app code at pinned commits", glyph="branch", kind="git"),
+        "argo": dict(x=710, y=680, w=300, h=84, t="Argo CD", s="GitOps: syncs every app|from central-hub main", glyph="sync", kind="git"),
+        "bao": dict(x=1100, y=680, w=300, h=84, t="OpenBao + External Secrets", s="each app's tokens and passwords|as Kubernetes Secrets", glyph="lock", kind="id"),
+    },
+    edges=[
+        ("fe", "R", "gw", "L", "net", "HTTPS", {"oa": -82}),
+        ("gw", "R", "app", "L", "net", "", {"ob": -3}),
+        ("gw", "R", "mcp", "L", "net", "/mcp", {"oa": 14, "ob": -14, "via": 696, "at": (696, 310)}),
+        ("kc", "R", "rt", "L", "id", "OIDC", {"ob": 83}),
+        ("app", "B", "le", "T", "ctl", "loop control", {}),
+        ("mcp", "T", "le", "B", "ctl", "loop control", {}),
+        ("app", "R", "db", "L", "data", "reads facts", {"ob": -40, "via": 1090, "at": (1090, 300)}),
+        ("le", "R", "db", "L", "data", "checkpoints", {}),
+        ("mcp", "R", "db", "L", "data", "reads the graph", {"ob": 40, "via": 1090, "at": (1090, 476)}),
+        ("gh", "R", "argo", "L", "git", "reads main", {}),
+        ("argo", "T", "rt", "B", "git", "syncs", {"ob": -185}),
+        ("bao", "T", "rt", "B", "id", "secrets", {"ob": 205}),
+    ],
+)
+
+FIGURES = [OVERVIEW, WHOLE, C1PARTS, DATA, ARGO, KC, RUNTIME]
+
+
+def main(argv):
+    if argv not in ([], ["--check"]):
+        print("usage: build.py [--check]", file=sys.stderr)
+        return 2
+    drift = []
+    for spec in FIGURES:
+        path = os.path.join(OUT, spec["file"])
+        svg = draw(spec)
+        if argv:
+            try:
+                with open(path) as f:
+                    same = f.read() == svg
+            except FileNotFoundError:
+                same = False
+            if not same:
+                drift.append(spec["file"])
+            continue
+        with open(path, "w") as f:
+            f.write(svg)
+        print("wrote", spec["file"])
+    if drift:
+        print("differs from build.py: " + ", ".join(drift), file=sys.stderr)
+        print("run python3 -I docs/reference/images/build.py and commit the SVGs it writes", file=sys.stderr)
+        return 1
+    if argv:
+        print(f"{len(FIGURES)} figures match build.py")
+    return 0
+
 
 if __name__ == "__main__":
-    for spec in FIGURES:
-        with open(os.path.join(OUT, spec["file"]), "w") as f:
-            f.write(draw(spec))
-        print("wrote", spec["file"])
+    sys.exit(main(sys.argv[1:]))

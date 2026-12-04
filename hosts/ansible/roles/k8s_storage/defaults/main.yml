@@ -44,6 +44,6 @@ k8s_storage_stable_folders: false
 k8s_storage_path_pattern: !unsafe "{{ .PVC.Namespace }}/{{ .PVC.Name }}/"
 
 # Argo CD manages the provisioner and the StorageClass from hosts/kubernetes/home/c1/apps/local-path/
-# (spec 2026-11-c1-apps-under-argo-cd, step 2). True once its Application is Synced; the role then
+# (spec 0004-c1-apps-under-argo-cd, step 2). True once its Application is Synced; the role then
 # leaves them alone. False keeps Ansible in charge, which is also the way back.
 k8s_storage_provisioner_by_argocd: false

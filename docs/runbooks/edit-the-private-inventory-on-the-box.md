@@ -14,7 +14,7 @@ superseded-by:
 
 # Edit the lab's private inventory on the agent box
 
-The private inventory (`hosts/ansible/inventories/home/hosts.yml`, git-ignored) used to be edited only on the owner's Mac. The box keeps a working copy that only its own user `invops` can read, and the `inventory` wrapper is the one way to read or change it. Why it is built this way: [the spec](../specs/2026-11-private-values-on-the-box.md). No action prints a value except `view`, which only the jobs' own users may run.
+The private inventory (`hosts/ansible/inventories/home/hosts.yml`, git-ignored) used to be edited only on the owner's Mac. The box keeps a working copy that only its own user `invops` can read, and the `inventory` wrapper is the one way to read or change it. Why it is built this way: [the spec](../specs/0010-private-values-on-the-box.md). No action prints a value except `view`, which only the jobs' own users may run.
 
 ## Steps
 

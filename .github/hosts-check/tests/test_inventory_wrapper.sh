@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The inventory wrapper (hosts/ansible/roles/agent_box/files/inventory.sh; docs/specs/2026-11-private-values-on-the-box.md)
+# The inventory wrapper (hosts/ansible/roles/agent_box/files/inventory.sh; docs/specs/0010-private-values-on-the-box.md)
 # reads and edits the private inventory without printing a value. This runs it against a made-up inventory in a temp folder,
 # with the repository's own editable-values.yml, and checks the spec's acceptance lines for it:
 #   1. set refuses an unlisted path, a bad type, and a secret key; the classed paths need a message ID.

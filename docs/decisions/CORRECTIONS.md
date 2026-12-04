@@ -6,6 +6,15 @@ It has four parts: decision changes, which the owner accepts by name; ID changes
 
 ## Decision changes
 
+### Accepted with the PR that numbers the specs
+
+The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). On 2026-12-04 the owner asked for the specs to be numbered `0001` to `0013` and said "You merge, I don't merge" (conversation://69fc0603-373b-4067-a717-b3fedf1da53d). It names the specs `NNNN-<slug>.md`, as the app repository `jonhill90/central-hub-app` names its own; no spec's status, date or decision changes.
+
+- 2026-12-04 · D-0007 rule 3 and the folder tree in rule 10 · specs are named `NNNN-<slug>.md`, the next free four-digit number, in place of `YYYY-MM-<slug>.md`; the number is a file name, not an ID family (rule 8) · the owner's request for numbered specs on 2026-12-04 (conversation://69fc0603-373b-4067-a717-b3fedf1da53d)
+- 2026-12-04 · specs renamed in order of their `date`, ties by the file's first commit: `2026-10-home-lab-and-c1.md` → `0001-home-lab-and-c1.md`, `2026-10-c1-way-in-for-web-traffic.md` → `0002-…`, `2026-10-activation-gate.md` → `0003-…`, `2026-11-c1-apps-under-argo-cd.md` → `0004-…`, `2026-11-lab-pki.md` → `0005-…`, `2026-11-c1-backups-without-a-renewed-token.md` → `0006-…`, `2026-11-c1-rebuild.md` → `0007-…`, `2026-11-lab-test-copy.md` → `0008-…`, `2026-11-central-hub-app-on-c1.md` → `0009-…`, `2026-11-private-values-on-the-box.md` → `0010-…`, `2026-12-vps-docker-compose-caddy.md` → `0011-…`, `2026-12-hub-mcp-bitemporal-graph-read.md` → `0012-…`, `2026-12-c1-facts-graph-postgres-and-delivery.md` → `0013-…`, each keeping its slug · this PR
+- 2026-12-04 · the links and file names that cite a spec, rewritten to the new names and nothing else: D-0007, D-0027, D-0028, D-0040, D-0045, D-0046, D-0051 and D-0052; specs 0003, 0005, 0007 and 0013 (bodies frozen by D-0007 rule 5, edited for the names only); the specs index, now in number order with a number column; runbooks, reference pages, `README.md`, `docs/architecture.md`, `docs/standards/components.yaml`, comments under `hosts/` and `.github/`; this log keeps the names used at the time (D-0003 rule 5) · this PR
+- 2026-12-04 · the docs checks: `check_docs.py` reads `docs/specs/NNNN-<slug>.md`, fails on a dated name or a number used twice, and checks that the specs index lists every spec; the spec schema's comment and the spec-line examples follow · this PR
+
 ### Accepted with the PR that adds the VPS Docker Compose and Caddy spec
 
 The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). On 2026-11-30 the owner chose option O2 = A: replace rootless Podman on the VPS with Docker Engine, Docker Compose and Traefik, tailnet-only HTTPS with Cloudflare DNS-01 kept private, with a dev-VM rehearsal and a backup of PostgreSQL and Valkey first. Traefik then failed STD-0006 rule 2, and on 2026-12-01 the owner chose Caddy in its place (conversation://69fc0603-373b-4067-a717-b3fedf1da53d).

@@ -62,4 +62,4 @@ Two taps on the phone cannot be skipped. iOS lets a person, not a program, insta
 
 ## Related
 
-- [Trust the lab root CA on a Mac](trust-lab-root-ca-on-mac.md), [Create the lab root CA](create-lab-root-ca.md), [Set up short app names](set-up-short-app-names.md), [spec 2026-11-lab-pki](../specs/2026-11-lab-pki.md).
+- [Trust the lab root CA on a Mac](trust-lab-root-ca-on-mac.md), [Create the lab root CA](create-lab-root-ca.md), [Set up short app names](set-up-short-app-names.md), [spec 0005-lab-pki](../specs/0005-lab-pki.md).

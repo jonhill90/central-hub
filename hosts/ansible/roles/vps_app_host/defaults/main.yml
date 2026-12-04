@@ -46,7 +46,7 @@ vps_app_host_units_dir: "{{ playbook_dir }}/../../vps-apps"
 vps_app_host_units:
   paperclip: [paperclip-db, paperclip]
 
-# The apps' runtime (docs/specs/2026-12-vps-docker-compose-caddy.md, D-0046 option 5): `podman` runs the Quadlet units
+# The apps' runtime (docs/specs/0011-vps-docker-compose-caddy.md, D-0046 option 5): `podman` runs the Quadlet units
 # above; `docker` runs the Docker Compose project in hosts/vps-apps/compose.yaml behind Caddy. Podman until the
 # owner's typed go for the cutover (A1), so merging the Docker code changes nothing on the VPS. The first apply with
 # `docker` is the cutover, and the first with `podman` after it the rollback; vps-backup runs both.

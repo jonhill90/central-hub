@@ -137,4 +137,4 @@ B5. Check it in the browser.
 
 ## Related
 
-- [D-0028](../decisions/0028-run-a-lab-ca-with-the-root-off-cluster-and-one-intermediate-per-cluster.md), [spec 2026-11-lab-pki](../specs/2026-11-lab-pki.md) part 6, [Restore c1's intermediate CA](restore-c1-intermediate-ca.md).
+- [D-0028](../decisions/0028-run-a-lab-ca-with-the-root-off-cluster-and-one-intermediate-per-cluster.md), [spec 0005-lab-pki](../specs/0005-lab-pki.md) part 6, [Restore c1's intermediate CA](restore-c1-intermediate-ca.md).

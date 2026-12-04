@@ -1,4 +1,4 @@
-# The VPS rehearsal VM (D-0046 rule 12, docs/specs/2026-12-vps-docker-compose-caddy.md step 4): one throwaway
+# The VPS rehearsal VM (D-0046 rule 12, docs/specs/0011-vps-docker-compose-caddy.md step 4): one throwaway
 # AlmaLinux 10 VM on VNet dev, 8 GiB and 80 GB, on which the Podman-to-Docker cutover and its rollback run twice
 # before the VPS, with a stub provider, stub secrets and Let's Encrypt's staging directory
 # (playbooks/vps-app-host-rehearsal.yml; docs/runbooks/set-up-the-vps-app-host.md, "Rehearse on a dev VM").

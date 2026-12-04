@@ -92,6 +92,15 @@ jobs:
         env:
           DOCS_BASE: HEAD^1
 
+  figures:                 # gate: the SVGs in docs/reference/images/ match what build.py draws
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .github/docs-check/run.sh figures
+
   outside-links:           # report only, never a gate
     if: github.event_name == 'schedule'
     runs-on: ubuntu-24.04

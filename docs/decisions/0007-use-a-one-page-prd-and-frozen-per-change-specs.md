@@ -83,7 +83,7 @@ The owner said yes to the proposed names, with the PRD under `docs/`, on 2026-10
    - It holds no "how".
    - It replaces the Research repo's platform PRD draft, so there is one PRD.
 2. **When a spec is needed.** Only for work that spans several sessions or crosses systems. Smaller changes need only the PR description.
-3. **Where specs live.** One file per change in `docs/specs/`, named `YYYY-MM-<slug>.md`. The folder has a generated index, as `docs/decisions/` does.
+3. **Where specs live.** One file per change in `docs/specs/`, named `NNNN-<slug>.md`: the next free four-digit number, in the order the specs are written, as the app repository `jonhill90/central-hub-app` names its own. The number is a file name, not an ID family (rule 8). The folder has a generated index, as `docs/decisions/` does.
 4. **What a spec holds.**
    - What and why.
    - Acceptance criteria, split into automated (commands) and manual (what the owner checks).
@@ -111,7 +111,7 @@ The owner said yes to the proposed names, with the PRD under `docs/`, on 2026-10
     ├── README.md  AGENTS.md  SECURITY.md
     ├── docs/
     │   ├── PRD.md                    the one-page PRD (rule 9)
-    │   ├── specs/YYYY-MM-<slug>.md   one spec per change (rule 3)
+    │   ├── specs/NNNN-<slug>.md      one spec per change (rule 3)
     │   ├── decisions/
     │   └── runbooks/
     ├── private-network/              the tailnet policy, tags only

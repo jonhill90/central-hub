@@ -56,6 +56,6 @@ variable "vm" {
 
   validation {
     condition     = var.vm.memory_mb >= 7168 && var.vm.disk_gb >= 32 && var.vm.cores >= 2
-    error_message = "The copy holds Proxmox VE (2 GiB, its documented minimum), the firewall run folder's VM 100 (4096 MiB, hosts/terraform/home/firewall/main.tf) and the connector container (256 MiB): at least 7168 MiB, 32 GB and 2 cores (docs/specs/2026-11-lab-test-copy.md)."
+    error_message = "The copy holds Proxmox VE (2 GiB, its documented minimum), the firewall run folder's VM 100 (4096 MiB, hosts/terraform/home/firewall/main.tf) and the connector container (256 MiB): at least 7168 MiB, 32 GB and 2 cores (docs/specs/0008-lab-test-copy.md)."
   }
 }

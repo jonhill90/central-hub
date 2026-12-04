@@ -56,7 +56,7 @@ Run from `hosts/ansible/`.
    expect: the owner is signed in.
 
 4. Stop here on a rebuild until the add-ons and apps are installed. Turning on the source is step 1 of [Move metrics-server on c1 from Ansible to Argo CD](move-metrics-server-to-argo-cd.md).
-   why: each component moves from Ansible to Argo CD one at a time, with auto-sync off until its diff is clean (spec `2026-11-c1-apps-under-argo-cd`).
+   why: each component moves from Ansible to Argo CD one at a time, with auto-sync off until its diff is clean (spec `0004-c1-apps-under-argo-cd`).
 
 ## If it fails
 
@@ -71,4 +71,4 @@ Set `last-tested`. The `argocd` CLI over this name needs `--grpc-web`.
 
 - [Rebuild the home lab from bare metal](rebuild-home-lab-from-scratch.md).
 - [D-0023](../decisions/0023-use-argo-cd-as-the-gitops-engine.md), [D-0027](../decisions/0027-let-c1-read-central-hub-before-the-activation-gate.md).
-- [Spec: Move c1's apps and add-ons under Argo CD](../specs/2026-11-c1-apps-under-argo-cd.md).
+- [Spec: Move c1's apps and add-ons under Argo CD](../specs/0004-c1-apps-under-argo-cd.md).

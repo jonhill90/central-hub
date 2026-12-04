@@ -158,7 +158,7 @@ To leave Tailscale: first set up the replacement and prove it with the `dns_proo
 ## Related
 
 - `hosts/AGENT-PICKS.md` picks 160-166 (Unbound over AdGuard Home, split DNS for the Mac, how they are built, and the exit path from Tailscale)
-- [Spec: the home lab and c1](../specs/2026-10-home-lab-and-c1.md), decision log 2026-10-26 (the API name as an Unbound override)
+- [Spec: the home lab and c1](../specs/0001-home-lab-and-c1.md), decision log 2026-10-26 (the API name as an Unbound override)
 - [D-0021](../decisions/0021-use-gateway-api-on-cilium-as-the-way-in-for-web-traffic.md) (the wildcard name for apps)
 - [Build a single-node kubeadm cluster](build-kubeadm-cluster.md) step 7 (the endpoint name)
 - wg-quick(8), `DNS` under `[Interface]` (wireguard-tools, `src/man/wg-quick.8`); resolver(5), the `/etc/resolver` directory (Apple libresolv, `resolver.5`)

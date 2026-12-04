@@ -40,6 +40,35 @@ case_ "waits-on a missing record"      's/^waits-on: \[\]/waits-on: [D-0099]/'  
 case_ "waits-on a backlog item"       's/^waits-on: \[\]/waits-on: [TASK-0111]/'      ""
 case_ "waits-on a malformed label"     's/^waits-on: \[\]/waits-on: [TASK-111]/'       "waits-on"
 case_ "owner's words quoted"           's/^# Test/# Test\nThe owner wrote: "do it"./' "neutral third person"
+spec='---
+title: Test
+status: proposed
+date: 2026-12-04
+system: 8
+accepted-evidence:
+done-evidence:
+supersedes: []
+superseded-by:
+---
+# Test
+'
+spec_case() { # name, spec file names (space-separated), expected text ("" = expect pass), "noindex" to leave them out of the README
+  d=$(mktemp -d); mkdir -p "$d/docs/specs" "$d/docs/decisions"
+  : > "$d/docs/specs/README.md"
+  for f in $2; do
+    printf '%s' "$spec" > "$d/docs/specs/$f"
+    [ "${4:-}" = noindex ] || printf '[%s](%s)\n' "$f" "$f" >> "$d/docs/specs/README.md"
+  done
+  out=$(python3 "$here/check_docs.py" "$d" 2>&1); rc=$?
+  if { [ -z "$3" ] && [ $rc -eq 0 ]; } || { [ -n "$3" ] && [ $rc -ne 0 ] && grep -q -- "$3" <<<"$out"; }; then
+    pass=$((pass+1)); echo "ok   $1"
+  else fail=$((fail+1)); echo "FAIL $1"; echo "$out" | sed 's/^/     /'; fi
+  rm -rf "$d"
+}
+spec_case "numbered specs pass"         "0001-test.md 0002-other.md"  ""
+spec_case "dated spec name"             "2026-12-test.md"             "name a spec NNNN-<slug>.md"
+spec_case "spec number used twice"      "0001-test.md 0001-other.md"  "is also used by"
+spec_case "spec missing from the index" "0001-test.md"                "does not list 0001-test.md" noindex
 gen_case() { # name, sed expression applied to the good record, expected text: gen_index.py --check must fail with it
   d=$(mktemp -d); mkdir -p "$d/docs/decisions" "$d/docs/standards"
   printf '%s' "$good" | sed "$2" > "$d/docs/decisions/0001-test.md"

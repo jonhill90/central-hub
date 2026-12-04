@@ -25,7 +25,7 @@ It follows the machines. Dev and prod are separate clusters, and the dev rebuild
 
 ## The name
 
-The realm is `lab` today (`hosts/ansible/roles/k8s_identity/defaults/main.yml`). The accepted rebuild spec renames it `home` in its row P9 ([2026-11-c1-rebuild](../specs/2026-11-c1-rebuild.md)). The rename ends open sign-ins and re-runs `proxmox_sso`, so it runs when prod is rebuilt. Until it lands, runbooks and checks still say `lab`.
+The realm is `lab` today (`hosts/ansible/roles/k8s_identity/defaults/main.yml`). The accepted rebuild spec renames it `home` in its row P9 ([0007-c1-rebuild](../specs/0007-c1-rebuild.md)). The rename ends open sign-ins and re-runs `proxmox_sso`, so it runs when prod is rebuilt. Until it lands, runbooks and checks still say `lab`.
 
 ## What would change this
 
@@ -35,5 +35,5 @@ The realm is `lab` today (`hosts/ansible/roles/k8s_identity/defaults/main.yml`).
 
 ## Sources
 
-- In this repository: D-0025, D-0037 and D-0039 in [decisions/](../decisions/README.md), [Set up lab sign-in](../runbooks/set-up-lab-sign-in.md), the `k8s_identity` role under `hosts/ansible/roles/`, and the spec [2026-11-c1-rebuild](../specs/2026-11-c1-rebuild.md).
+- In this repository: D-0025, D-0037 and D-0039 in [decisions/](../decisions/README.md), [Set up lab sign-in](../runbooks/set-up-lab-sign-in.md), the `k8s_identity` role under `hosts/ansible/roles/`, and the spec [0007-c1-rebuild](../specs/0007-c1-rebuild.md).
 - Upstream: Keycloak [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html); Microsoft [Mapping Design Requirements to Forest Design Models](https://learn.microsoft.com/windows-server/identity/ad-ds/plan/mapping-design-requirements-to-forest-design-models).

@@ -1,4 +1,4 @@
-# The VPS apps (D-0046, docs/specs/2026-12-vps-docker-compose-caddy.md): seven containers in one Docker Compose
+# The VPS apps (D-0046, docs/specs/0011-vps-docker-compose-caddy.md): seven containers in one Docker Compose
 # project. Config only: no secret, host name, domain or address. Role vps_app_host copies this file to
 # /opt/vps-apps/compose.yaml and writes /opt/vps-apps/.env with this host's own values (each app user's uid, gid and
 # home folder, the tailnet IPv4 address). Every image is pinned by digest and pulled, except Caddy's, the one image

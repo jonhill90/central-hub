@@ -2,7 +2,7 @@
 title: Move c1's volume provisioner and default StorageClass from Ansible to Argo CD
 status: draft
 kind: automated
-trigger: on request (step 2 of spec 2026-11-c1-apps-under-argo-cd)
+trigger: on request (step 2 of spec 0004-c1-apps-under-argo-cd)
 runner: an agent lane, through the owner's Mac (D-0022)
 outcome: Argo CD's Application `local-path` is Synced and Healthy, a new claim still binds, every existing claim is untouched, and Ansible no longer applies the provisioner
 needs: the lab clone of central-hub with its private inventory; SSH to c1's control plane as D-0022 says; the root Application `c1` already made (metrics-server runbook, step 1)
@@ -41,7 +41,7 @@ The owner chose auto-sync for every app (card, 2026-11-10 02:50 UTC). `local-pat
    expect: Application `local-path` appears, OutOfSync, automatic sync off.
 
 2. Read the diff.
-   ※ [spec, "Taking over a running component"](../specs/2026-11-c1-apps-under-argo-cd.md#taking-over-a-running-component-agent-pick)
+   ※ [spec, "Taking over a running component"](../specs/0004-c1-apps-under-argo-cd.md#taking-over-a-running-component-agent-pick)
    expect: tracking labels only. A StorageClass can't be changed in place, so if its diff shows anything else, stop and fix the chart by PR.
 
 3. Sync once, by hand.
@@ -71,5 +71,5 @@ The VMs come from Terraform, the data disks from `k8s-storage.yml --tags disk`, 
 
 ## Related
 
-- [Spec: move c1's apps and add-ons under Argo CD](../specs/2026-11-c1-apps-under-argo-cd.md)
+- [Spec: move c1's apps and add-ons under Argo CD](../specs/0004-c1-apps-under-argo-cd.md)
 - `hosts/AGENT-PICKS.md` picks 136-137

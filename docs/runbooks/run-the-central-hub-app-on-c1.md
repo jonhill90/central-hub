@@ -7,14 +7,14 @@ runner: an agent on the agent box, with the owner's say for any apply
 outcome: the Central Hub web app answers on its Gateway names, built from the commit in values
 needs: the agent box's read-only c1 account (c1-read); c1's Argo CD reading central-hub main
 private-values: [k8s_gateway_zone]
-files: [hosts/kubernetes/home/c1/apps/central-hub-app/, hosts/kubernetes/home/c1/root/values.yaml, hosts/kubernetes/home/c1/apps/gateway/values.yaml, docs/specs/2026-11-central-hub-app-on-c1.md]
+files: [hosts/kubernetes/home/c1/apps/central-hub-app/, hosts/kubernetes/home/c1/root/values.yaml, hosts/kubernetes/home/c1/apps/gateway/values.yaml, docs/specs/0009-central-hub-app-on-c1.md]
 last-tested: never, written with the change before its first sync
 superseded-by:
 ---
 
 # Run the Central Hub web app on c1
 
-The app (public repository `jonhill90/central-hub-app`) runs as one pod in namespace `central-hub-app` (Argo CD app `central-hub-app`). An init container fetches the commit named in `apps/central-hub-app/values.yaml` (`source.commit`, a full sha) by git, checks it, runs `npm ci` and `npm run build`, and the app container runs the output. It has no image of its own; the [spec](../specs/2026-11-central-hub-app-on-c1.md) says why and names the way off. Names: `hub.apps.c1.prod.<zone>` and the short alias `hub.<zone>` (the owner's name for it; the Gateway route key is `hub`). The short name resolves for people through its Unbound host override and tailnet split-DNS entry ([set-up-short-app-names.md](set-up-short-app-names.md)).
+The app (public repository `jonhill90/central-hub-app`) runs as one pod in namespace `central-hub-app` (Argo CD app `central-hub-app`). An init container fetches the commit named in `apps/central-hub-app/values.yaml` (`source.commit`, a full sha) by git, checks it, runs `npm ci` and `npm run build`, and the app container runs the output. It has no image of its own; the [spec](../specs/0009-central-hub-app-on-c1.md) says why and names the way off. Names: `hub.apps.c1.prod.<zone>` and the short alias `hub.<zone>` (the owner's name for it; the Gateway route key is `hub`). The short name resolves for people through its Unbound host override and tailnet split-DNS entry ([set-up-short-app-names.md](set-up-short-app-names.md)).
 
 ## Steps
 

@@ -24,7 +24,7 @@ revisit-when: Jellyfin adds a paid tier or changes licence; the owner wants feat
 
 ## Context and Problem Statement
 
-Jellyfin runs on c1 in namespace `media`, with its configuration and media on two claims on the default StorageClass (D-0051), behind the Gateway on its own name (D-0021). It lives in `hosts/kubernetes/home/c1/apps/jellyfin/` and role `k8s_jellyfin`, under agent picks 113 to 118. Pick 113 records that it was named as c1's first app with stored data in the build path's S17 hand-off. The spec [2026-11-c1-apps-under-argo-cd](../specs/2026-11-c1-apps-under-argo-cd.md) calls it "the first app built for people to use".
+Jellyfin runs on c1 in namespace `media`, with its configuration and media on two claims on the default StorageClass (D-0051), behind the Gateway on its own name (D-0021). It lives in `hosts/kubernetes/home/c1/apps/jellyfin/` and role `k8s_jellyfin`, under agent picks 113 to 118. Pick 113 records that it was named as c1's first app with stored data in the build path's S17 hand-off. The spec [0004-c1-apps-under-argo-cd](../specs/0004-c1-apps-under-argo-cd.md) calls it "the first app built for people to use".
 
 The owner's words this rests on:
 

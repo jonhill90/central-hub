@@ -1,4 +1,4 @@
-# The agents' fact graph in a PostgreSQL 16 database of its own on c1 (spec 2026-12-c1-facts-graph-postgres-and-delivery,
+# The agents' fact graph in a PostgreSQL 16 database of its own on c1 (spec 0013-c1-facts-graph-postgres-and-delivery,
 # Track B Stage 2). Every value here is public. The root makes this app only with factsDbEnabled true.
 name: facts-db
 

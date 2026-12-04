@@ -2,7 +2,7 @@
 title: Move c1's Gateway and app routes from Ansible to Argo CD
 status: draft
 kind: automated
-trigger: on request (step 9 of spec 2026-11-c1-apps-under-argo-cd)
+trigger: on request (step 9 of spec 0004-c1-apps-under-argo-cd)
 runner: an agent lane, through the owner's Mac (D-0022)
 outcome: Argo CD's Application `gateway` is Synced and Healthy, Gateway `apps` keeps its address and its listeners (`http`, `https`, and `http-short`, `https-short` while `shortNames` is on), Grafana still opens over HTTPS, and Ansible no longer applies the Gateway or Grafana's route
 needs: the lab clone of central-hub with its private inventory; SSH to c1's control plane as D-0022 says; the root Application `c1` already made (metrics-server runbook, step 1)
@@ -56,7 +56,7 @@ Stop if any of these is not true.
    expect: `gateway` appears, OutOfSync, automatic sync off. If it shows a render error about `address`, the root Application has no `gatewayAddress` parameter yet: go back to "Before you start".
 
 2. Read the diff.
-   ※ [spec, "Taking over a running component"](../specs/2026-11-c1-apps-under-argo-cd.md#taking-over-a-running-component-agent-pick)
+   ※ [spec, "Taking over a running component"](../specs/0004-c1-apps-under-argo-cd.md#taking-over-a-running-component-agent-pick)
    expect: tracking labels only, on the Gateway and on `grafana` and `grafana-redirect` in `monitoring`. A changed address or listener is a stop: it would move every app's traffic.
 
 3. Sync once, by hand.
@@ -86,6 +86,6 @@ The Gateway API CRDs and GatewayClass `cilium` come with Cilium (`k8s_control_pl
 
 ## Related
 
-- [Spec: move c1's apps and add-ons under Argo CD](../specs/2026-11-c1-apps-under-argo-cd.md)
+- [Spec: move c1's apps and add-ons under Argo CD](../specs/0004-c1-apps-under-argo-cd.md)
 - [Move cert-manager on c1 from Ansible to Argo CD](move-cert-manager-to-argo-cd.md)
 - `hosts/AGENT-PICKS.md` picks 142-143

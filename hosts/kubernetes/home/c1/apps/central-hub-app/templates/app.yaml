@@ -3,7 +3,7 @@ The Central Hub web app as one pod: an init container fetches the pinned commit 
 and the build into an emptyDir, and the app container runs the result. No image of our own exists, so every
 restart needs github.com and the npm registry; a registry holding our image is the way off this (spec).
 Restricted pod security, no ServiceAccount token, egress to DNS and public addresses only (as the notebook
-runner), ingress only from the Gateway. The fact graph (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B) is off by
+runner), ingress only from the Gateway. The fact graph (spec 0013-c1-facts-graph-postgres-and-delivery, Track B) is off by
 default: a SQLite file in the notebook checkout (feed.factsFile), or the read-only facts-db connection (factsDb.enabled), never both.
 The admin-only loop control routes (spec 0025 of the app repository) are off by default too: loopControl.enabled adds the
 loop-engine API's URL, its token file and one egress rule to it.

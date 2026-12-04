@@ -1,6 +1,6 @@
 ---
 # The values of the lab's private inventory that a session may change through the box's inventory wrapper
-# (hosts/ansible/roles/agent_box/files/inventory.sh; docs/specs/2026-11-private-values-on-the-box.md, choice 4).
+# (hosts/ansible/roles/agent_box/files/inventory.sh; docs/specs/0010-private-values-on-the-box.md, choice 4).
 # This file holds names and types only, never a value, so it is public. The wrapper reads its installed copy, root-owned,
 # so a change here reaches the box only through the role.
 #

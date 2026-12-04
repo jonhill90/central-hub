@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The VPS rehearsal path (D-0046 rule 12, docs/specs/2026-12-vps-docker-compose-caddy.md step 4):
+# The VPS rehearsal path (D-0046 rule 12, docs/specs/0011-vps-docker-compose-caddy.md step 4):
 #   1. hosts/terraform/home/vps-rehearsal is off by default (vps_rehearsal_enabled false, the VM's count from it), with
 #      8 GiB, 80 GB and VNet dev; its tests/*.tftest.hcl plan both ways (CI job terraform).
 #   2. playbooks/vps-app-host-rehearsal.yml targets only group vps_app_host_rehearsal and its guard, run for real with

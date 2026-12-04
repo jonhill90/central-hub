@@ -161,7 +161,7 @@ agent_box_wrappers:
     args: [check, "apply-recorded *", "pass *", "go *", ledger, log]
     session_args: [check, "apply-recorded *", "pass *", "go *", ledger, log]
     run_as: guardops   # the same name as agent_box_guard_user
-  # The lab's private inventory on the box (spec 2026-11-private-values-on-the-box): sessions may set one listed value, read its tag,
+  # The lab's private inventory on the box (spec 0010-private-values-on-the-box): sessions may set one listed value, read its tag,
   # list key paths, see which paths the last change touched, read the change log, fill the first copy and compare the two old
   # copies. `view` is for the jobs' own users only, one exact part each (the callers); a session has no `view`.
   - name: inventory
@@ -357,7 +357,7 @@ agent_box_guard_user: guardops
 agent_box_guard_dir: /etc/agent-keys-guard
 agent_box_guard_work_dir: /var/lib/agent-box-guard
 agent_box_copy_guard_files: false
-# The private inventory's working copy (files/inventory.sh, docs/specs/2026-11-private-values-on-the-box.md): its own system user
+# The private inventory's working copy (files/inventory.sh, docs/specs/0010-private-values-on-the-box.md): its own system user
 # holds it in its own folder, so no other wrapper's user can read it; each job gets only its part, through `view`.
 agent_box_inventory_user: invops
 agent_box_inventory_dir: /etc/agent-keys-inventory
@@ -471,7 +471,7 @@ agent_box_opnsense_test: {}
 agent_box_opnsense_test_subid_start: 300000
 # Settings for the lab-test wrapper, written to <work_dir>/lab-test.json: name (STD-0001), domain (the copy's search
 # domain), address (its dev address), cores (2 or more), memory_mb (7168 or more), disk_gb (32 or more) and, only if
-# the inventory sets it, proxmox_node_name. The VM ID is fixed at 256 (docs/specs/2026-11-lab-test-copy.md). The copy
+# the inventory sets it, proxmox_node_name. The VM ID is fixed at 256 (docs/specs/0008-lab-test-copy.md). The copy
 # is a throwaway on dev's VLAN, so these defaults are made up: a name in the STD-0001 form that no real host has, a
 # .invalid domain (RFC 6761: it never resolves) and one address in dev's 10.1.30.0/24 below the load-balancer pool
 # (docs/standards/0002-ip-address-plan.md). Without a proxmox_node_name the wrapper reads the node at run time from the

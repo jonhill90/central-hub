@@ -2,7 +2,7 @@
 title: Move cert-manager on c1 from Ansible to Argo CD
 status: draft
 kind: automated
-trigger: on request (step 6 of spec 2026-11-c1-apps-under-argo-cd)
+trigger: on request (step 6 of spec 0004-c1-apps-under-argo-cd)
 runner: an agent lane, through the owner's Mac (D-0022)
 outcome: Argo CD's Application `cert-manager` is Synced and Healthy, the Gateway's certificate is still Ready, and Ansible no longer installs cert-manager
 needs: the lab clone of central-hub with its private inventory; SSH to c1's control plane as D-0022 says; the root Application `c1` already made (metrics-server runbook, step 1)
@@ -71,5 +71,5 @@ Argo CD installs cert-manager (wave -2). Then `k8s-certs.yml` makes the token Se
 
 ## Related
 
-- [Spec: move c1's apps and add-ons under Argo CD](../specs/2026-11-c1-apps-under-argo-cd.md)
+- [Spec: move c1's apps and add-ons under Argo CD](../specs/0004-c1-apps-under-argo-cd.md)
 - `hosts/AGENT-PICKS.md` picks 138-141

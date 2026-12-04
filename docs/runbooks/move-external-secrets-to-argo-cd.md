@@ -2,7 +2,7 @@
 title: Move c1's External Secrets and its store from Ansible to Argo CD
 status: draft
 kind: automated
-trigger: on request (step 5 of spec 2026-11-c1-apps-under-argo-cd)
+trigger: on request (step 5 of spec 0004-c1-apps-under-argo-cd)
 runner: an agent lane, through the owner's Mac (D-0022)
 outcome: Argo CD's Applications `external-secrets` and `secret-store` are Synced and Healthy, ClusterSecretStore `c1` is Ready, and Ansible no longer installs either
 needs: the lab clone of central-hub with its private inventory; SSH to c1's control plane as D-0022 says; the root Application `c1` already made (metrics-server runbook, step 1)
@@ -40,7 +40,7 @@ Since 2026-11-10, `autoSync` is on for `external-secrets` (the owner's card, 02:
    expect: `external-secrets` and `secret-store` appear: `external-secrets` synced on its own, `secret-store` OutOfSync with automatic sync off.
 
 2. Read both diffs.
-   ※ [spec, "Taking over a running component"](../specs/2026-11-c1-apps-under-argo-cd.md#taking-over-a-running-component-agent-pick)
+   ※ [spec, "Taking over a running component"](../specs/0004-c1-apps-under-argo-cd.md#taking-over-a-running-component-agent-pick)
    expect: tracking labels only, and on the CRDs, the chart's own annotations. Anything else: fix the files by PR.
 
 3. Sync `external-secrets`, then `secret-store`, by hand.
@@ -71,5 +71,5 @@ Argo CD installs ESO (wave -2) and then the store (wave -1). Seed the source Sec
 
 ## Related
 
-- [Spec: move c1's apps and add-ons under Argo CD](../specs/2026-11-c1-apps-under-argo-cd.md)
+- [Spec: move c1's apps and add-ons under Argo CD](../specs/0004-c1-apps-under-argo-cd.md)
 - `hosts/AGENT-PICKS.md` picks 138-140

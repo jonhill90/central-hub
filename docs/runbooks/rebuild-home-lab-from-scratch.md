@@ -41,7 +41,7 @@ flowchart TD
 The repository holds every step and every setting that is not private. Private values (names, addresses, MAC addresses, tokens, keys, passwords) never go in git, because the repository is public (CLAUDE.md rule 4, D-0013). A rebuild needs both halves:
 
 - **This repository**, cloned on the controller.
-- **The private files**, on the controller only. They are listed in the table below. They are not in a password manager and not in git. For the lab CA, the owner said on 2026-11-08 (07:58 UTC) that the keys and the passphrase live in a local folder on the Mac, replaced at the first full rebuild (spec `2026-11-lab-pki`, decision log, PR #65).
+- **The private files**, on the controller only. They are listed in the table below. They are not in a password manager and not in git. For the lab CA, the owner said on 2026-11-08 (07:58 UTC) that the keys and the passphrase live in a local folder on the Mac, replaced at the first full rebuild (spec `0005-lab-pki`, decision log, PR #65).
 
 If a private file is lost, the runbook that makes it makes it again: a new token, a new key, a new password. Only three things can't be made again, and losing them changes what a rebuild can bring back: the lab root CA key (a new root means every device trusts a new CA), the secrets-at-rest key (an old etcd backup can't be read without it), and the restic password (the off-box backups can't be read without it).
 
@@ -77,7 +77,7 @@ These were open on 2026-11-08. Until each one merges, the step that names it run
 | PR | What it adds | Used in step |
 |---|---|---|
 | #64 (merged) | moves `kubernetes/` to `hosts/kubernetes/`; seven `move-*-to-argo-cd.md` runbooks; check-mode fix for `k8s_gitops` | 15 |
-| #65 | lab PKI: D-0028, spec `2026-11-lab-pki`, runbooks `create-lab-root-ca.md`, `trust-lab-root-ca-on-mac.md`, `restore-c1-intermediate-ca.md`; on its branch also roles for the `lab-ca` issuer and host certificates | 8 |
+| #65 | lab PKI: D-0028, spec `0005-lab-pki`, runbooks `create-lab-root-ca.md`, `trust-lab-root-ca-on-mac.md`, `restore-c1-intermediate-ca.md`; on its branch also roles for the `lab-ca` issuer and host certificates | 8 |
 | #66 (merged) | label fixes in D-0003, D-0020 and two roles | none (corrections only) |
 | #67 | lab DNS: `home/tailnet`, role `tailnet_connector`, `dns_proof`, runbook `set-up-lab-dns.md` | 3, 9 |
 | #68 | c1 backups off the box: role `k8s_backup`, runbooks `back-up-c1-off-box.md`, `test-etcd-restore.md` | 11 |
@@ -137,7 +137,7 @@ expect: from the Mac, `dig api.c1.prod.<zone>` answers with the control plane's 
 #### Step 6
 
 Make the c1 node VMs: the AlmaLinux 10 template and the nodes.
-why: c1 runs on Proxmox VMs on VNet `prod` (spec `2026-10-home-lab-and-c1`).
+why: c1 runs on Proxmox VMs on VNet `prod` (spec `0001-home-lab-and-c1`).
 runbook: [Create the c1 node VMs](create-c1-node-vms.md).
 expect: `tofu plan` in `hosts/terraform/home/k8s` shows no changes, and both nodes answer SSH through the host.
 
@@ -216,7 +216,7 @@ expect: the drill in `back-up-c1-off-box.md` prints two PASS lines.
 #### Step 15
 
 Turn on Argo CD's source and move each component from Ansible to Argo CD, one at a time.
-why: the target state is that Argo CD, reading `hosts/kubernetes/home/c1/`, owns c1's add-ons and apps (spec `2026-11-c1-apps-under-argo-cd`).
+why: the target state is that Argo CD, reading `hosts/kubernetes/home/c1/`, owns c1's add-ons and apps (spec `0004-c1-apps-under-argo-cd`).
 runbook: [Move metrics-server to Argo CD](move-metrics-server-to-argo-cd.md) first (it turns the source on), then, in the spec's order: [volumes](move-local-path-to-argo-cd.md), [logging](move-logging-to-argo-cd.md), [monitoring](move-monitoring-to-argo-cd.md), [External Secrets](move-external-secrets-to-argo-cd.md), [cert-manager](move-cert-manager-to-argo-cd.md), [Jellyfin](move-jellyfin-to-argo-cd.md), [the Gateway](move-gateway-to-argo-cd.md).
 expect: `kubectl -n argocd get applications` shows each one Synced and Healthy.
 
@@ -242,8 +242,8 @@ Every item below is an agent pick, not a decision by the owner.
 ## Related
 
 - [hosts/README.md](../../hosts/README.md), "Order for the home lab": the first six steps in the code's own words.
-- [Spec: Build the home lab from code and the first cluster c1](../specs/2026-10-home-lab-and-c1.md).
-- [Spec: Move c1's apps and add-ons under Argo CD](../specs/2026-11-c1-apps-under-argo-cd.md).
+- [Spec: Build the home lab from code and the first cluster c1](../specs/0001-home-lab-and-c1.md).
+- [Spec: Move c1's apps and add-ons under Argo CD](../specs/0004-c1-apps-under-argo-cd.md).
 - [D-0011](../decisions/0011-keep-machine-code-in-hosts.md): machine code in `hosts/`. [D-0012](../decisions/0012-sort-docs-by-kind-of-document.md): runbook format.
 - [hosts/AGENT-PICKS.md](../../hosts/AGENT-PICKS.md): every agent pick in the code.
 - [Use break-glass access](use-break-glass-access.md): when the normal ways in are gone during a rebuild.

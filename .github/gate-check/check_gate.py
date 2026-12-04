@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Activation gate checks a script can see (docs/specs/2026-10-activation-gate.md).
+"""Activation gate checks a script can see (docs/specs/0003-activation-gate.md).
 
 Item 3, no write tokens in PR code: every workflow under .github/workflows/
   - runs on no trigger that gives PR code a privileged context (pull_request_target, workflow_run,

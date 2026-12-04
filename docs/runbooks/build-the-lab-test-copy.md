@@ -18,7 +18,7 @@ superseded-by:
 
 ## Why
 
-The host, network and firewall layer has no copy on dev, so a change to it can't pass on dev before prod, which D-0035 rule 3(a) asks for. The copy is one VM in pool dev that runs Proxmox VE itself. Later steps build its own SDN, OPNsense and connector container inside it with the same code that builds the real ones ([the spec](../specs/2026-11-lab-test-copy.md)). This runbook covers only the copy: the VM, its install and the check that its own guests can use KVM.
+The host, network and firewall layer has no copy on dev, so a change to it can't pass on dev before prod, which D-0035 rule 3(a) asks for. The copy is one VM in pool dev that runs Proxmox VE itself. Later steps build its own SDN, OPNsense and connector container inside it with the same code that builds the real ones ([the spec](../specs/0008-lab-test-copy.md)). This runbook covers only the copy: the VM, its install and the check that its own guests can use KVM.
 
 ## What is built
 
@@ -53,7 +53,7 @@ All steps run on the agent box as the session user. The wrapper takes no other a
    ```
 
    why: the node has the memory for one of dev, the OPNsense test and the copy at a time, and the wrapper refuses otherwise.
-   ※ [the spec](../specs/2026-11-lab-test-copy.md), Memory
+   ※ [the spec](../specs/0008-lab-test-copy.md), Memory
 2. Plan, then apply:
 
    ```sh
@@ -213,7 +213,7 @@ All steps run on the agent box as the session user. The wrapper takes no other a
     lab-test prove
     ```
 
-    why: the spec's acceptance is two clean runs in a row, build to destroy, with no hand step ([the spec](../specs/2026-11-lab-test-copy.md)). `prove` runs `plan`, `apply`, `check`, `host`, `lab`, `firstboot`, `opnsense`, `signin`, `wancheck`, `connector` and `safety` in order. Each step runs as its own run of the wrapper, so it keeps its own stop-on-error, and every step uses the prove run's lock, log and central-hub commit. It stops at the first step that fails. Destroy runs either way, so dev can come back.
+    why: the spec's acceptance is two clean runs in a row, build to destroy, with no hand step ([the spec](../specs/0008-lab-test-copy.md)). `prove` runs `plan`, `apply`, `check`, `host`, `lab`, `firstboot`, `opnsense`, `signin`, `wancheck`, `connector` and `safety` in order. Each step runs as its own run of the wrapper, so it keeps its own stop-on-error, and every step uses the prove run's lock, log and central-hub commit. It stops at the first step that fails. Destroy runs either way, so dev can come back.
     expect: `prove: every step passed, build to destroy, with no hand step`. Copy `lab-test log`'s output into the agent notebook's run records, one note per run.
     ※ `lab-test.sh`, `prove`
 12. Destroy when done:

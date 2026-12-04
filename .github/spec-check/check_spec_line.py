@@ -2,7 +2,7 @@
 """Spec-line check: a pull request that changes a file under hosts/ names its spec or
 says why it has none, on a line of its own in the PR description.
 
-  Spec: docs/specs/2026-10-example.md        a spec that exists in the checkout
+  Spec: docs/specs/0001-example.md        a spec that exists in the checkout
   No spec: <a reason of at least 10 characters>
 
 Usage: check_spec_line.py --root <checkout> --body <file with the PR description> --files <file with
@@ -35,7 +35,7 @@ def check(root, body, files):
         if m:
             p = SPEC_PATH.match(m.group(1))
             if not p:
-                problems.append(f"'Spec:' must name a file like docs/specs/2026-10-example.md, got '{m.group(1)}'")
+                problems.append(f"'Spec:' must name a file like docs/specs/0001-example.md, got '{m.group(1)}'")
             elif not os.path.isfile(os.path.join(root, p.group(1))):
                 problems.append(f"'Spec:' names {p.group(1)}, which is not in this checkout")
             else:

@@ -14,7 +14,7 @@ through sudo with these first arguments only (/etc/sudoers.d/vps-apply):
                               run (under Docker also Caddy's)
 
 The apps run in rootless Podman until vps-backup's cutover writes `docker` into /var/lib/vps-apply/runtime, and in
-the Docker Compose project /opt/vps-apps after it (docs/specs/2026-12-vps-docker-compose-caddy.md). Each runtime
+the Docker Compose project /opt/vps-apps after it (docs/specs/0011-vps-docker-compose-caddy.md). Each runtime
 gives the apps other addresses for each other, and vps-apply writes the ones of the runtime that runs.
 
 `secrets` refuses unless SUDO_USER is `deploy`. That guards against running it by mistake; it is not a

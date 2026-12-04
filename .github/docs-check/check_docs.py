@@ -25,7 +25,7 @@ FRONT = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 KINDS = [
     ("decision", re.compile(r"^docs/decisions/(\d{4})-[a-z0-9-]+\.md$")),
     ("standard", re.compile(r"^docs/standards/(\d{4})-[a-z0-9-]+\.md$")),
-    ("spec", re.compile(r"^docs/specs/(\d{4}-\d{2})-[a-z0-9-]+\.md$")),
+    ("spec", re.compile(r"^docs/specs/(\d{4})-[a-z][a-z0-9-]*\.md$")),
     ("runbook", re.compile(r"^docs/runbooks/(?!README)[a-z0-9-]+\.md$")),
     ("postmortem", re.compile(r"^docs/postmortems/(\d{4}-\d{2}-\d{2})-[a-z0-9-]+\.md$")),
 ]
@@ -145,13 +145,27 @@ def main(root: Path) -> int:
         if not state.get(d):
             visit(d, [])
 
+    # Specs are numbered NNNN-<slug>.md, each number once (D-0007 rule 3).
+    seen = {}
+    for path in sorted((root / "docs/specs").glob("*.md")) if (root / "docs/specs").is_dir() else []:
+        rel = path.relative_to(root).as_posix()
+        if path.name == "README.md":
+            continue
+        if rel not in docs and rel not in unreadable and not re.match(r"^\d{4}-[a-z][a-z0-9-]*\.md$", path.name):
+            errors.append(f"{rel}: name a spec NNNN-<slug>.md, with the next free number (D-0007 rule 3)")
+            continue
+        number = path.name[:4]
+        if number in seen:
+            errors.append(f"{rel}: spec number {number} is also used by {seen[number]} (D-0007 rule 3)")
+        seen.setdefault(number, rel)
+
     # docs/decisions/ has no subfolders (D-0016 Confirmation).
     for sub in (root / "docs/decisions").iterdir():
         if sub.is_dir():
             errors.append(f"docs/decisions/{sub.name}/: subfolder not allowed (D-0016)")
 
     # Each kind folder README lists every file in it (D-0012 rule 4, D-0016 rule 1).
-    for folder in ("decisions", "research", "standards", "runbooks"):
+    for folder in ("decisions", "research", "standards", "runbooks", "specs"):
         readme = root / f"docs/{folder}/README.md"
         if not readme.exists():
             continue

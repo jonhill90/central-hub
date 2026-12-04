@@ -1,6 +1,6 @@
 # The lab test copy: one Proxmox VE 9 VM on VNet dev that holds its own SDN, its own OPNsense and its own
 # connector container, so the host, network and firewall layer can pass on dev before prod (D-0035 rule 3(a);
-# docs/specs/2026-11-lab-test-copy.md). Built only while dev is down and VM 257 does not exist.
+# docs/specs/0008-lab-test-copy.md). Built only while dev is down and VM 257 does not exist.
 # Its install needs no console, which the agents' token lacks (no VM.Console): it boots the Proxmox VE 9
 # installer ISO the wrapper prepared with `proxmox-auto-install-assistant prepare-iso --fetch-from iso`, whose
 # boot menu picks "Automated Installation" by itself after 10 seconds (https://pve.proxmox.com/wiki/Automated_Installation).

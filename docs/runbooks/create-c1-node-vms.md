@@ -42,7 +42,7 @@ flowchart LR
    tofu apply k8s.tfplan
    ```
 
-   why: the run folder downloads the pinned image to the host, checks its SHA-256, makes template 9000, and clones one full VM per entry in `nodes` into pool `k8s` (spec `2026-10-home-lab-and-c1`, parts 5 and 6). cloud-init gives each node its fixed address, the `.1` gateway and DNS server, and user `almalinux` with the controller's key.
+   why: the run folder downloads the pinned image to the host, checks its SHA-256, makes template 9000, and clones one full VM per entry in `nodes` into pool `k8s` (spec `0001-home-lab-and-c1`, parts 5 and 6). cloud-init gives each node its fixed address, the `.1` gateway and DNS server, and user `almalinux` with the controller's key.
    expect: the apply ends with no error; output `node_vm_ids` lists 200 and 201.
 
 2. Check from the controller.

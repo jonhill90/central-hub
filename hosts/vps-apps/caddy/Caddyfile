@@ -1,4 +1,4 @@
-# Caddy's whole configuration (D-0046, docs/specs/2026-12-vps-docker-compose-caddy.md). Config only: VPS_DOMAIN and
+# Caddy's whole configuration (D-0046, docs/specs/0011-vps-docker-compose-caddy.md). Config only: VPS_DOMAIN and
 # CF_DNS_API_TOKEN come from the private, root-only /etc/vps-apps/caddy.env, so neither is in git.
 {
 	# No admin API: a restart applies a change.

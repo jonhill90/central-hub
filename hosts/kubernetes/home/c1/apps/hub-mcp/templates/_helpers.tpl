@@ -30,7 +30,7 @@ while true; do sync; sleep {{ .v.feed.syncSeconds }}; done
 {{- end -}}
 
 {{- /*
-The fact graph's guards (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B): both switches real booleans, confirmed
+The fact graph's guards (spec 0013-c1-facts-graph-postgres-and-delivery, Track B): both switches real booleans, confirmed
 only with enabled, every connection value set when enabled, and never the SQLite file and the database at once (the reader
 refuses both, so the chart does too). The file is a plain path inside the notebook checkout.
 */ -}}

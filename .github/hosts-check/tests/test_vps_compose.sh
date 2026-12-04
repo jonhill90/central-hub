@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hosts/vps-apps/compose.yaml, the VPS apps' Docker Compose project (docs/specs/2026-12-vps-docker-compose-caddy.md):
+# hosts/vps-apps/compose.yaml, the VPS apps' Docker Compose project (docs/specs/0011-vps-docker-compose-caddy.md):
 # the seven services; every pulled image pinned by digest and Caddy's built under a localhost/ name; every service a
 # memory cap equal to its swap cap (12,544 MiB in all), a PID limit, no-new-privileges, cap_drop ALL and rotated logs,
 # with capabilities added back to Hermes Agent's init only; off 127.0.0.1 only Caddy's 443, OmniRoute's 20128 and

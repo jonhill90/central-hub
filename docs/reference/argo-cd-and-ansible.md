@@ -12,7 +12,7 @@ The stage names are the ones `hosts/rebuild-k8s.sh` runs, in the order of [Rebui
 
 | Ansible keeps it | Because |
 |---|---|
-| The node VMs and the cluster itself | Argo CD runs inside the cluster, so it can't make the cluster it runs in. Ansible installs Argo CD from its pinned upstream manifest (D-0023 rule 2), and Argo CD itself stays installed by Ansible (spec [2026-11-c1-apps-under-argo-cd](../specs/2026-11-c1-apps-under-argo-cd.md)). |
+| The node VMs and the cluster itself | Argo CD runs inside the cluster, so it can't make the cluster it runs in. Ansible installs Argo CD from its pinned upstream manifest (D-0023 rule 2), and Argo CD itself stays installed by Ansible (spec [0004-c1-apps-under-argo-cd](../specs/0004-c1-apps-under-argo-cd.md)). |
 | Cilium, the pod network | Without the network, no pod runs, Argo CD included. Today the `k8s_control_plane` role installs it with Helm into `kube-system` (D-0017). |
 | The data disk | It is the machine, not the cluster. Argo CD installs the provisioner and the StorageClass, but formatting and mounting the disk stays with Ansible ([Move c1's volume provisioner to Argo CD](../runbooks/move-local-path-to-argo-cd.md)). |
 | The root Application | It carries the private values. The lab zone reaches the cluster only as the root Application's Helm parameter `zone`, which Ansible sets from the private inventory, so nothing in git holds it (same spec). |
@@ -40,5 +40,5 @@ Every app on c1 was first put there by Ansible. Each one moves on its own, with 
 
 ## Sources
 
-- In this repository: D-0023, D-0027, D-0048 and D-0050 in [decisions/](../decisions/README.md), the spec [Move c1's apps and add-ons under Argo CD](../specs/2026-11-c1-apps-under-argo-cd.md), [Rebuild one cluster's Kubernetes layer with one command](../runbooks/rebuild-k8s-layer-with-one-command.md), [Install Argo CD on c1](../runbooks/install-argo-cd-on-c1.md), and [hosts/kubernetes/home/c1/README.md](../../hosts/kubernetes/home/c1/README.md).
+- In this repository: D-0023, D-0027, D-0048 and D-0050 in [decisions/](../decisions/README.md), the spec [Move c1's apps and add-ons under Argo CD](../specs/0004-c1-apps-under-argo-cd.md), [Rebuild one cluster's Kubernetes layer with one command](../runbooks/rebuild-k8s-layer-with-one-command.md), [Install Argo CD on c1](../runbooks/install-argo-cd-on-c1.md), and [hosts/kubernetes/home/c1/README.md](../../hosts/kubernetes/home/c1/README.md).
 - Upstream: Argo CD, [Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/).

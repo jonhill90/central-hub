@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# vps-backup (hosts/ansible/roles/vps_app_host/files/vps-backup.py, docs/specs/2026-12-vps-docker-compose-caddy.md),
+# vps-backup (hosts/ansible/roles/vps_app_host/files/vps-backup.py, docs/specs/0011-vps-docker-compose-caddy.md),
 # imported against the stand-in host in vps_backup_stub.py (stand-in PostgreSQL, Podman, Docker, systemd and a Valkey
 # that speaks RESP; the real tar). `backup` writes a root-only folder with the dump, the RDB, the data and secrets tar
 # files and a manifest of each file's size and sha256 and each table's row count, under either runtime; it refuses a

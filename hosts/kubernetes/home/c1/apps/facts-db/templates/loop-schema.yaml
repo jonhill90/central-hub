@@ -1,5 +1,5 @@
 {{- /*
-The loop-schema Job (spec 2026-12-c1-facts-graph-postgres-and-delivery, decision log 2026-12-03), off by default: on each
+The loop-schema Job (spec 0013-c1-facts-graph-postgres-and-delivery, decision log 2026-12-03), off by default: on each
 Argo CD sync, in wave 0 before the load Job, it runs files/loop-schema.sql, loop-engine's checkpoint schema `loop`, with
 psql -X --single-transaction -v ON_ERROR_STOP=1 as the database owner, over TLS (verify-full). The SQL only adds and can run
 again. The Job mounts only the owner's password; its pods reach this database on 5432 and nothing else (DNS comes from the

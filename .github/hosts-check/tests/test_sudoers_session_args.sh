@@ -72,7 +72,7 @@ print("12", [l for l in ltt.splitlines() if l.startswith("sess ")] == ["sess ALL
 sp = [w for w in d if w["name"] == "secrets-store-prod"][0]
 spl = lines(render([sp]), "sess")
 forms = ["/x/secrets-store-prod.sh owner-login " + x for x in ("owner", "test", "check-test", "remove-test", "plan")]
-# 14. inventory (spec 2026-11-private-values-on-the-box): the session may set, get, names, diff, log, import prod|guard and import-compare as
+# 14. inventory (spec 0010-private-values-on-the-box): the session may set, get, names, diff, log, import prod|guard and import-compare as
 #     invops, and never view; only keys, hostops and guardops may view, one exact part each; invops reads the two old copies with two exact cat commands.
 iv = [w for w in d if w["name"] == "inventory"][0]
 ivt = t.render(agent_box_wrappers=[iv], agent_box_user="sess", agent_box_keys_user="keys", agent_box_libexec_dir="/x", agent_box_self_apply=False,

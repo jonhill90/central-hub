@@ -36,7 +36,7 @@
       - agent_box_lab_test_effective.cores | int >= 2
     fail_msg: >-
       agent_box_lab_test needs name (STD-0001), domain, address (the copy's dev address), cores (2 or more),
-      memory_mb (7168 or more) and disk_gb (32 or more); proxmox_node_name is optional (docs/specs/2026-11-lab-test-copy.md)
+      memory_mb (7168 or more) and disk_gb (32 or more); proxmox_node_name is optional (docs/specs/0008-lab-test-copy.md)
 
 - name: lab_test | The ISO tool and the assistant's libcrypt.so.1
   ansible.builtin.package:

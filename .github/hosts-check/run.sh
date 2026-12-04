@@ -452,7 +452,7 @@ EOF
       echo "hub-mcp: should not render with $hmbad" >&2; return 1
     fi
   done
-  # The fact graph's delivery (spec 2026-12-c1-facts-graph-postgres-and-delivery, Track B): app facts-db and the facts-db
+  # The fact graph's delivery (spec 0013-c1-facts-graph-postgres-and-delivery, Track B): app facts-db and the facts-db
   # connection of hub-mcp and central-hub-app, every new flag off and on; its "on" renders land in rendered/ for kubeconform.
   bash "$here/tests/test_facts_db_charts.sh" "$work/rendered"
   # App loop-engine (services/loop-engine's serve) and its two callers' loopControl, on in the live values and off when asked;

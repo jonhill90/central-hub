@@ -14,7 +14,7 @@ superseded-by:
 
 # Use break-glass access
 
-**Status:** draft. Path F was run once as a drill on 2026-11-09; the other paths have never been run. Written for Activation gate item 7 (docs/specs/2026-10-activation-gate.md) from research batch RB-0093.
+**Status:** draft. Path F was run once as a drill on 2026-11-09; the other paths have never been run. Written for Activation gate item 7 (docs/specs/0003-activation-gate.md) from research batch RB-0093.
 
 ## Before you start
 
@@ -84,4 +84,4 @@ A break-glass path is one kept for emergencies only, when the normal way in can'
 - AGENTS.md, Activation gate item 7.
 - D-0022, the admin kubeconfigs as break-glass.
 - D-0027 rule 5, the way back from c1 reading central-hub.
-- docs/specs/2026-10-activation-gate.md.
+- docs/specs/0003-activation-gate.md.

@@ -90,7 +90,7 @@ vpsEgressEnabled: false
 # since the PR that names its source.commit and sets its auth.confirmed, after the clients apply put client hub-mcp in realm lab
 # (2026-12-02). false: no Application, no namespace in the project, no route.
 hubMcpEnabled: true
-# The agents' fact graph in a PostgreSQL 16 database of its own (app facts-db, spec 2026-12-c1-facts-graph-postgres-and-delivery,
+# The agents' fact graph in a PostgreSQL 16 database of its own (app facts-db, spec 0013-c1-facts-graph-postgres-and-delivery,
 # Track B Stage 2). true since c1's worker root grew to 59 GiB (c1-ansible apply grow-root, 2026-12-02) and the c1/facts-db key
 # holds its three passwords; the chart's own confirmed is true with it. false: no Application, no namespace in the project.
 factsDbEnabled: true
@@ -264,7 +264,7 @@ apps:
       sso.labRoot.certificate: labCaIssuer
     autoSync: true
     prune: false
-  # The Central Hub web app (spec 2026-11-central-hub-app-on-c1): built at pod start from a pinned commit of
+  # The Central Hub web app (spec 0009-central-hub-app-on-c1): built at pod start from a pinned commit of
   # its own public repository. Its route is in the gateway app (routes: hub).
   central-hub-app:
     namespace: central-hub-app

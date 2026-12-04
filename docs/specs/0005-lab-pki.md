@@ -61,8 +61,8 @@ Parts, in order:
 
 - [D-0028](../decisions/0028-run-a-lab-ca-with-the-root-off-cluster-and-one-intermediate-per-cluster.md): read when changing anything about the CA.
 - [STD-0001](../standards/0001-names.md): read when choosing a certificate's names.
-- [Spec 2026-10-c1-way-in-for-web-traffic](2026-10-c1-way-in-for-web-traffic.md): read when touching the Gateway listener or the Let's Encrypt issuer.
-- [Spec 2026-11-c1-apps-under-argo-cd](2026-11-c1-apps-under-argo-cd.md): read when moving cert-manager under Argo CD.
+- [Spec 0002-c1-way-in-for-web-traffic](0002-c1-way-in-for-web-traffic.md): read when touching the Gateway listener or the Let's Encrypt issuer.
+- [Spec 0004-c1-apps-under-argo-cd](0004-c1-apps-under-argo-cd.md): read when moving cert-manager under Argo CD.
 
 ## Decision log
 

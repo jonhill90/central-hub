@@ -1,5 +1,5 @@
 ---
-# The Docker runtime (docs/specs/2026-12-vps-docker-compose-caddy.md, D-0046 option 5), only with vps_app_host_runtime
+# The Docker runtime (docs/specs/0011-vps-docker-compose-caddy.md, D-0046 option 5), only with vps_app_host_runtime
 # `docker`. While Podman still runs, this is the cutover: it refuses before any change unless an owner-run backup from
 # the last six hours passed, installs and writes everything with Docker stopped, and then `vps-backup switch docker`
 # stops the writers, takes the final backup, starts Docker and the guard, restores before any writer starts, starts

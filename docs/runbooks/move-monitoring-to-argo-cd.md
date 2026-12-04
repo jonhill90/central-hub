@@ -2,7 +2,7 @@
 title: Move monitoring on c1 (kube-prometheus-stack) from Ansible to Argo CD
 status: draft
 kind: automated
-trigger: on request (step 4 of spec 2026-11-c1-apps-under-argo-cd)
+trigger: on request (step 4 of spec 0004-c1-apps-under-argo-cd)
 runner: an agent lane, through the owner's Mac (D-0022)
 outcome: Argo CD's Application `kube-prometheus-stack` is Synced and Healthy, Grafana opens with the same admin password, Prometheus keeps its data, and Ansible no longer installs the chart
 needs: the lab clone of central-hub with its private inventory; SSH to c1's control plane as D-0022 says; the root Application `c1` already made (metrics-server runbook, step 1)
@@ -40,7 +40,7 @@ The owner chose auto-sync for every app (card, 2026-11-10 02:50 UTC). `kube-prom
    expect: Application `kube-prometheus-stack` appears, OutOfSync, automatic sync off.
 
 2. Read the diff.
-   ※ [spec, "Taking over a running component"](../specs/2026-11-c1-apps-under-argo-cd.md#taking-over-a-running-component-agent-pick)
+   ※ [spec, "Taking over a running component"](../specs/0004-c1-apps-under-argo-cd.md#taking-over-a-running-component-agent-pick)
    expect: tracking labels only. The CRDs may show the chart's newer annotations. The Grafana Secret shows no difference, because it is ignored. Anything else: fix the values by PR.
 
 3. Sync once, by hand.
@@ -72,6 +72,6 @@ On a new cluster with the root Application made, Argo CD installs everything, an
 
 ## Related
 
-- [Spec: move c1's apps and add-ons under Argo CD](../specs/2026-11-c1-apps-under-argo-cd.md)
+- [Spec: move c1's apps and add-ons under Argo CD](../specs/0004-c1-apps-under-argo-cd.md)
 - [Move logging on c1 from Ansible to Argo CD](move-logging-to-argo-cd.md)
 - `hosts/AGENT-PICKS.md` picks 132-135
