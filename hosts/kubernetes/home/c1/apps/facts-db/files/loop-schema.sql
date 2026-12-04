@@ -1,10 +1,16 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql, spec 0019): the same
--- tables, columns, checks, indexes and triggers, written so it can run again on every Argo CD sync. The loop-schema Job
--- runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so it applies whole or not at all. It
--- only adds: no DROP, no ALTER of a column, and nothing in schema public changes. The owner owns schema `loop` and its
--- tables, so neither role below can alter, truncate or drop them.
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 8b321004, specs 0019
+-- and 0028): its statements as they are there, without its BEGIN and COMMIT, then the grants below. The loop-schema Job
+-- runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so it applies whole or not at all, and
+-- runs it again on every Argo CD sync. Applying it again is safe: every statement creates only what is missing (IF NOT
+-- EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK constraint with the same text (OR REPLACE,
+-- or DROP CONSTRAINT IF EXISTS then ADD), so no row is dropped, and nothing in schema public changes. The owner owns
+-- schema `loop` and its tables, so neither role below can alter, truncate or drop them.
 -- Steps and events are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE, whoever asks. A run row changes only its
--- status, final node and receipt, and never leaves DELIVERED or ABORTED. A steer message is consumed once.
+-- status, final node, receipt and observed fields, and never leaves DELIVERED or ABORTED. A steer message is consumed once.
+-- UNKNOWN (spec 0028) is a run whose end was not observed: it is not final. A cost is NULL when it was not reported.
+
+-- 0x6c6f6f70 is 'loop' in ASCII: the key every migration of this file waits on.
+SELECT pg_advisory_xact_lock(1819242352);
 
 CREATE SCHEMA IF NOT EXISTS loop;
 
@@ -13,13 +19,25 @@ CREATE TABLE IF NOT EXISTS loop.runs (
   graph_id       TEXT NOT NULL CHECK (length(graph_id) BETWEEN 1 AND 128),
   graph_sha256   TEXT NOT NULL CHECK (graph_sha256 ~ '^[0-9a-f]{64}$'),
   inputs         JSONB NOT NULL,
-  status         TEXT NOT NULL CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED')),
+  status         TEXT NOT NULL CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN')),
   final_node     TEXT,
   receipt        JSONB,
   receipt_sha256 TEXT CHECK (receipt_sha256 IS NULL OR receipt_sha256 ~ '^[0-9a-f]{64}$'),
   created_at     TIMESTAMPTZ NOT NULL,
   updated_at     TIMESTAMPTZ NOT NULL
 );
+-- Spec 0028: the run's changed files (the collision check's input), and what the engine observed of it.
+ALTER TABLE loop.runs
+  ADD COLUMN IF NOT EXISTS changed_files_json TEXT NOT NULL DEFAULT '[]',
+  ADD COLUMN IF NOT EXISTS harness            TEXT CHECK (harness IS NULL OR harness ~ '^[a-z][a-z0-9-]{0,31}$'),
+  ADD COLUMN IF NOT EXISTS session_id         TEXT CHECK (session_id IS NULL OR length(session_id) BETWEEN 1 AND 256),
+  ADD COLUMN IF NOT EXISTS base_sha           TEXT CHECK (base_sha IS NULL OR base_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  ADD COLUMN IF NOT EXISTS head_sha           TEXT CHECK (head_sha IS NULL OR head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  ADD COLUMN IF NOT EXISTS cost_usd           NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0);
+-- A table made by an older file has the old status list; this one replaces it with the same text each time.
+ALTER TABLE loop.runs DROP CONSTRAINT IF EXISTS runs_status_check;
+ALTER TABLE loop.runs ADD CONSTRAINT runs_status_check
+  CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN'));
 
 CREATE TABLE IF NOT EXISTS loop.steps (
   seq                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -37,17 +55,24 @@ CREATE TABLE IF NOT EXISTS loop.steps (
   next_node            TEXT,
   created_at           TIMESTAMPTZ NOT NULL
 );
+ALTER TABLE loop.steps
+  ADD COLUMN IF NOT EXISTS cost_usd      NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0),
+  ADD COLUMN IF NOT EXISTS by_model_json TEXT;
 CREATE INDEX IF NOT EXISTS steps_run_index ON loop.steps (run_id, step_index);
 
 CREATE TABLE IF NOT EXISTS loop.events (
   event_id   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   run_id     TEXT NOT NULL REFERENCES loop.runs (run_id),
-  kind       TEXT NOT NULL CHECK (kind IN ('created', 'resumed', 'ask', 'answer', 'steer', 'finished')),
+  kind       TEXT NOT NULL CHECK (kind IN ('created', 'resumed', 'ask', 'answer', 'steer', 'finished',
+                                         'collision_override')),
   node_id    TEXT,
   step_index INTEGER CHECK (step_index IS NULL OR step_index >= 0),
   body       JSONB NOT NULL,
   created_at TIMESTAMPTZ NOT NULL
 );
+ALTER TABLE loop.events DROP CONSTRAINT IF EXISTS events_kind_check;
+ALTER TABLE loop.events ADD CONSTRAINT events_kind_check
+  CHECK (kind IN ('created', 'resumed', 'ask', 'answer', 'steer', 'finished', 'collision_override'));
 CREATE INDEX IF NOT EXISTS events_run ON loop.events (run_id, event_id);
 
 CREATE TABLE IF NOT EXISTS loop.steer_inbox (
@@ -67,7 +92,6 @@ BEGIN
 END
 $$;
 
--- CREATE OR REPLACE TRIGGER (PostgreSQL 14 and later): a second run puts back the same trigger, or repairs one that drifted.
 CREATE OR REPLACE TRIGGER steps_append_only BEFORE UPDATE OR DELETE ON loop.steps
   FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
 CREATE OR REPLACE TRIGGER steps_no_truncate BEFORE TRUNCATE ON loop.steps
@@ -101,8 +125,9 @@ CREATE OR REPLACE TRIGGER steer_inbox_consumed_once BEFORE UPDATE ON loop.steer_
 CREATE OR REPLACE FUNCTION loop.run_identity_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.run_id <> OLD.run_id OR NEW.graph_id <> OLD.graph_id OR NEW.graph_sha256 <> OLD.graph_sha256
-     OR NEW.inputs <> OLD.inputs OR NEW.created_at <> OLD.created_at THEN
-    RAISE EXCEPTION 'loop.runs: a run''s identity, graph and inputs never change';
+     OR NEW.inputs <> OLD.inputs OR NEW.created_at <> OLD.created_at
+     OR NEW.changed_files_json <> OLD.changed_files_json THEN
+    RAISE EXCEPTION 'loop.runs: a run''s identity, graph, inputs and changed files never change';
   END IF;
   IF OLD.status IN ('DELIVERED', 'ABORTED') THEN
     RAISE EXCEPTION 'loop.runs: a % run is final', OLD.status;
