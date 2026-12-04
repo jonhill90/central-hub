@@ -509,8 +509,9 @@ for b in "${bad[@]}" "--set factsDb.enabled=true --set feed.factsFile=graph/fact
 done
 
 # files/loop-schema.sql on a throwaway PostgreSQL 16 (on PATH, or where Ubuntu puts it), as the owner the way the Job runs it,
-# twice, then a third time over rows: facts_reader reads, facts_loader adds, and steps and events refuse UPDATE, DELETE and
-# TRUNCATE by privilege and, for the owner too, by trigger. Skipped, and said so, where no PostgreSQL 16 is installed.
+# twice, then a third time over rows: facts_reader reads, facts_loader adds, and steps, events, the usage ledger and the
+# retrieval log refuse UPDATE, DELETE and TRUNCATE by privilege and, for the owner too, by trigger. Skipped, and said so,
+# where no PostgreSQL 16 is installed.
 pgbin=
 for d in "$(dirname "$(command -v initdb 2> /dev/null || echo /nonexistent/initdb)")" /usr/lib/postgresql/16/bin; do
   if [[ -x $d/initdb && -x $d/pg_ctl && -x $d/psql ]] && [[ $("$d/initdb" --version) == *" 16."* ]]; then pgbin=$d; break; fi
@@ -569,22 +570,48 @@ else
     refused postgres "DELETE FROM loop.$t" "loop.$t is append-only"
     refused postgres "TRUNCATE loop.$t CASCADE" "is append-only"
   done
+  # Specs 0031 to 0033: a reclaim_freed event, a usage row, a document, a chunk and a retrieval, added by facts_loader.
+  q facts_loader -c "INSERT INTO loop.events (run_id, kind, body, created_at) VALUES ('r1', 'reclaim_freed', '{}', now());
+    INSERT INTO loop.usage_ledger (principal, run_id, model, tokens_in, tokens_out) VALUES ('p', 'r1', 'm', 1, 2);
+    INSERT INTO loop.rag_documents (source_ref, content_sha256) VALUES ('s', '$h') ON CONFLICT (content_sha256) DO NOTHING;
+    INSERT INTO loop.rag_chunks (doc_id, chunk_index, content, token_count, chunk_sha256, embedding_json)
+      SELECT doc_id, 0, 'c', 1, '$h', '[0.5]' FROM loop.rag_documents;
+    INSERT INTO loop.rag_retrievals (run_id, query_text, vector_search_ok, fallback_reason)
+      VALUES ('r1', 'q', false, 'no_query_embedding');"
+  for t in usage_ledger rag_retrievals; do
+    refused facts_loader "UPDATE loop.$t SET recorded_at = now()" "permission denied for table $t"
+    refused facts_loader "DELETE FROM loop.$t" "permission denied for table $t"
+    refused facts_loader "TRUNCATE loop.$t" "permission denied for table $t"
+    refused postgres "UPDATE loop.$t SET recorded_at = now()" "loop.$t is append-only"
+    refused postgres "DELETE FROM loop.$t" "loop.$t is append-only"
+    refused postgres "TRUNCATE loop.$t" "is append-only"
+  done
+  refused facts_loader "UPDATE loop.rag_documents SET title = 'x'" "permission denied for table rag_documents"
+  refused facts_loader "UPDATE loop.rag_chunks SET content = 'x'" "permission denied for table rag_chunks"
+  for t in rag_documents rag_chunks; do
+    refused facts_loader "DELETE FROM loop.$t" "permission denied for table $t"
+  done
+  [[ $(q postgres -c "SELECT count(*) FROM pg_extension WHERE extname <> 'plpgsql'") == 0 ]] ||
+    { echo "loop-schema: an extension was made" >&2; exit 1; }
   refused facts_loader "DELETE FROM loop.runs" "permission denied for table runs"
   refused facts_loader "UPDATE loop.runs SET status = 'RUNNING'" "a DELIVERED run is final"
   refused facts_loader "UPDATE loop.steer_inbox SET message = 'x'" "consumed once"
   refused facts_loader "ALTER TABLE loop.steps DISABLE TRIGGER steps_append_only" "must be owner of table steps"
   refused facts_loader "CREATE TABLE loop.x (a int)" "permission denied for schema loop"
-  [[ $(q postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 10 ]] ||
-    { echo "loop-schema: not the ten triggers" >&2; exit 1; }
-  [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 4 ]] ||
-    { echo "loop-schema: not the four tables" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 14 ]] ||
+    { echo "loop-schema: not the fourteen triggers" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 8 ]] ||
+    { echo "loop-schema: not the eight tables" >&2; exit 1; }
   # Exactly these privileges, read from the catalog (facts_reader's read-only default would hide a write grant).
   grants=$(q postgres -c "SELECT string_agg(format('%s:%s:%s', grantee, table_name, privs), ' ' ORDER BY grantee, table_name)
     FROM (SELECT grantee, table_name, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privs
           FROM information_schema.table_privileges WHERE table_schema = 'loop' AND grantee <> 'postgres' GROUP BY 1, 2) s")
-  want="facts_loader:events:INSERT,SELECT facts_loader:runs:INSERT,SELECT,UPDATE facts_loader:steer_inbox:INSERT,SELECT,UPDATE"
-  want+=" facts_loader:steps:INSERT,SELECT facts_reader:events:SELECT facts_reader:runs:SELECT facts_reader:steer_inbox:SELECT"
-  want+=" facts_reader:steps:SELECT"
+  want="facts_loader:events:INSERT,SELECT facts_loader:rag_chunks:INSERT,SELECT facts_loader:rag_documents:INSERT,SELECT"
+  want+=" facts_loader:rag_retrievals:INSERT,SELECT facts_loader:runs:INSERT,SELECT,UPDATE"
+  want+=" facts_loader:steer_inbox:INSERT,SELECT,UPDATE facts_loader:steps:INSERT,SELECT facts_loader:usage_ledger:INSERT,SELECT"
+  want+=" facts_reader:events:SELECT facts_reader:rag_chunks:SELECT facts_reader:rag_documents:SELECT"
+  want+=" facts_reader:rag_retrievals:SELECT facts_reader:runs:SELECT facts_reader:steer_inbox:SELECT facts_reader:steps:SELECT"
+  want+=" facts_reader:usage_ledger:SELECT"
   [[ $grants == "$want" ]] || { echo "loop-schema: table privileges are $grants" >&2; exit 1; }
   acl=$(q postgres -c "SELECT nspacl FROM pg_namespace WHERE nspname = 'loop'")
   [[ $acl == "{postgres=UC/postgres,facts_reader=U/postgres,facts_loader=U/postgres}" ]] ||
@@ -617,7 +644,7 @@ SELECT md5(string_agg(x, E'\n' ORDER BY x)) FROM (
 ) s
 EOF
 )
-  [[ $fp == 449c040cc93dd5331fabb9f4a4d3e6ac ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
+  [[ $fp == c5b57da0d213e5597bc166378c08e58b ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
   echo "test_facts_db_charts: loop-schema.sql ran three times on PostgreSQL $(q postgres -c 'SHOW server_version')"
 fi
 echo "test_facts_db_charts: ok"
