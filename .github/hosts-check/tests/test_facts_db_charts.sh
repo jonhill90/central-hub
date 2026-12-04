@@ -338,8 +338,8 @@ for x in lines:
     else:
         rest.append(x)
 assert dropped and dropped == added, (dropped, added)
-for word in ("DROP", "ALTER", "RENAME", "public."):
-    assert word not in "\n".join(rest), word
+for word in ("DROP", "ALTER", "RENAME", "PUBLIC."):  # SQL keywords are case-insensitive
+    assert word not in "\n".join(rest).upper(), word
 (icm,) = [d for d in kinds(lp, "ConfigMap") if d["metadata"]["name"] == "facts-db-init"]
 hba = [x.split() for x in icm["data"]["pg_hba.conf"].splitlines() if x.strip()]
 assert hba[3:] == [["hostssl", "facts", "postgres", "0.0.0.0/0", "scram-sha-256"],
