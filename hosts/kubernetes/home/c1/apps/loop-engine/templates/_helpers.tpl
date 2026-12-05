@@ -1,7 +1,8 @@
 {{- /*
 The guards, before anything renders: confirmed a real boolean; with it, the full sha of the source, a port and a facts-db port
 from 1 to 65535, a run limit from 1 to 64 (dispatch.MAX_CONCURRENT), plain names for every store and connection value, and at
-least one client.
+least one client; with providerSecrets.enabled (a real boolean) true, a store, an absolute mountPath and at least one entry,
+each a distinct secretKey with no / and a plain key and property.
 */ -}}
 {{- define "loopengine.checks" -}}
 {{- $v := .Values }}
@@ -43,6 +44,36 @@ least one client.
 {{- range $v.clients }}
 {{- if not (and .namespace .name) }}
 {{- fail "each entry of clients needs namespace and name" }}
+{{- end }}
+{{- end }}
+{{- $ps := $v.providerSecrets }}
+{{- if not (kindIs "bool" $ps.enabled) }}
+{{- fail "providerSecrets.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if $ps.enabled }}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_./-]*$" (toString $ps.store)) }}
+{{- fail "providerSecrets.enabled true needs providerSecrets.store, a plain name (letters, digits, _ . / -)" }}
+{{- end }}
+{{- if not (regexMatch "^(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$" (toString $ps.mountPath)) }}
+{{- fail "providerSecrets.enabled true needs providerSecrets.mountPath, an absolute path with no .." }}
+{{- end }}
+{{- if not $ps.entries }}
+{{- fail "providerSecrets.enabled true needs entries, each {secretKey, key, property}" }}
+{{- end }}
+{{- $seen := dict }}
+{{- range $e := $ps.entries }}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]*$" (toString $e.secretKey)) }}
+{{- fail "each entry of providerSecrets.entries needs secretKey, a Secret key with no / (each / of the path as __)" }}
+{{- end }}
+{{- if hasKey $seen (toString $e.secretKey) }}
+{{- fail (printf "providerSecrets.entries names secretKey %s twice" $e.secretKey) }}
+{{- end }}
+{{- $_ := set $seen (toString $e.secretKey) true }}
+{{- range $key := list "key" "property" }}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_./-]*$" (toString (index $e $key))) }}
+{{- fail (printf "each entry of providerSecrets.entries needs %s, a plain name (letters, digits, _ . / -)" $key) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

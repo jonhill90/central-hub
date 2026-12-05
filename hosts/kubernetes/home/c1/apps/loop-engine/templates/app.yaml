@@ -5,12 +5,14 @@ emptyDir, a third copies facts_loader's password file 0600, and the server runs 
 Checkpoints in facts-db's schema `loop` over TLS (verify-full); every path but /healthz behind a bearer token from OpenBao;
 POST /runs takes dry runs of the fetched graphs only. A ClusterIP Service, no route. Restricted pod security; ingress on `port`
 only from `clients`; egress to DNS, the facts-db pods on their port and public HTTPS (the fetch and PyPI) only. Until
-confirmed is a real true, only the namespace and the ServiceAccount render.
+confirmed is a real true, only the namespace and the ServiceAccount render. providerSecrets.enabled true adds the model
+provider keys (app spec 0038), read-only in the server container only; false adds nothing.
 */ -}}
 {{- include "loopengine.checks" . }}
 {{- $v := .Values }}
 {{- $ns := .Release.Namespace }}
 {{- $f := $v.factsDb }}
+{{- $ps := $v.providerSecrets }}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -134,6 +136,10 @@ spec:
             - name: LOOP_ENGINE_API_TOKEN
               valueFrom:
                 secretKeyRef: {name: {{ $v.name }}-api-token, key: api-token}
+            {{- if $ps.enabled }}
+            # The folder of provider keys a secret_ref of openbao:<path> reads (app spec 0038); never a key itself.
+            - {name: LOOP_ENGINE_PROVIDER_SECRETS_DIR, value: {{ $ps.mountPath | quote }}}
+            {{- end }}
           ports:
             - {name: http, containerPort: {{ $v.port }}}
           startupProbe:
@@ -159,6 +165,9 @@ spec:
             - {name: tmp, mountPath: /tmp}
             - {name: facts-pgpass, mountPath: /var/run/loop-engine/facts-db, readOnly: true}
             - {name: facts-db-ca, mountPath: /var/run/loop-engine/facts-db-ca, readOnly: true}
+            {{- if $ps.enabled }}
+            - {name: providers, mountPath: {{ $ps.mountPath | quote }}, readOnly: true}
+            {{- end }}
       volumes:
         - name: fetch-script
           configMap: {name: {{ $v.name }}-fetch}
@@ -178,6 +187,13 @@ spec:
           secret:
             secretName: {{ $v.name }}-facts-db-ca
             items: [{key: ca.crt, path: ca.crt}]
+        {{- if $ps.enabled }}
+        # Not optional: the pod waits for the provider keys, as it does for the password file.
+        - name: providers
+          secret:
+            secretName: {{ $v.name }}-providers
+            defaultMode: 0400
+        {{- end }}
 ---
 # Inside the cluster only: no Gateway route, no LoadBalancer, no NodePort.
 apiVersion: v1
@@ -302,4 +318,27 @@ spec:
   data:
     - secretKey: password
       remoteRef: {key: {{ $f.key }}, property: {{ $f.property }}}
+{{- if $ps.enabled }}
+---
+# The model provider keys (app spec 0038): each entry's one property of its key, as Secret key secretKey (the reference's
+# path with each / as __), so the server reads openbao:<path> from the file of that name. Nothing else of those keys.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.name }}-providers
+  namespace: {{ $ns }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $ps.store }}
+  target:
+    name: {{ $v.name }}-providers
+    creationPolicy: Owner
+  data:
+{{- range $ps.entries }}
+    - secretKey: {{ .secretKey }}
+      remoteRef: {key: {{ .key }}, property: {{ .property }}}
+{{- end }}
+{{- end }}
 {{- end }}

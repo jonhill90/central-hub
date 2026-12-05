@@ -665,7 +665,7 @@ SELECT md5(string_agg(x, E'\n' ORDER BY x)) FROM (
 ) s
 EOF
 )
-  [[ $fp == b6264051f2f720689de94dc946bcbb1a ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
+  [[ $fp == 587f62b5b2c04abc62fe5e5e8ed9f857 ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
   echo "test_facts_db_charts: loop-schema.sql ran three times on PostgreSQL $(q postgres -c 'SHOW server_version')"
 fi
 echo "test_facts_db_charts: ok"

@@ -14,7 +14,7 @@ confirmed: true
 # that holds `path`; the chart refuses confirmed without it.
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "ef7239b78a7da575fe70b5d7bc8536644ace8fd9"
+  commit: "66d3cfdf35ff8d0074154e88edfe0726bf4e020c"
   path: services/loop-engine
 
 # Runs the server: the same stock Python image and digest as hub-mcp (no new image on the nodes). An init container installs
@@ -35,6 +35,19 @@ token:
   store: openbao
   key: c1/loop-engine
   property: api-token
+
+# Model provider keys for the workbench's live chat (app spec 0038), off until the owner puts them in OpenBao. enabled true
+# (a real boolean) with confirmed: ExternalSecret <name>-providers reads each entry's property of its key into Secret key
+# secretKey, mounted read-only (0400; fsGroup lets the server's group read it) at mountPath in the server container only,
+# and LOOP_ENGINE_PROVIDER_SECRETS_DIR names that folder. secretKey is the reference's path with each / as __ (a provider
+# whose secret_ref is openbao:c1/providers/anthropic reads file c1__providers__anthropic), for example
+# {secretKey: c1__providers__anthropic, key: c1/providers, property: anthropic}. false: no ExternalSecret, volume or
+# variable, so nothing waits on a provider key and Argo CD stays Healthy. enabled true with no entries is refused.
+providerSecrets:
+  enabled: false
+  store: openbao
+  mountPath: /var/run/loop-engine/providers
+  entries: []
 
 # Who may reach `port`: each client's own pods in its own namespace, nothing else. No Gateway route, no LoadBalancer.
 # A client still needs its own egress rule to this namespace on `port` (hub-mcp's and central-hub-app's come with their
