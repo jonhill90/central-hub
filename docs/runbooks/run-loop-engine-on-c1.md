@@ -1,0 +1,55 @@
+---
+title: Run loop-engine on c1 with live model runs and its own database role
+status: draft
+kind: manual
+trigger: when the owner decides loop-engine should call model providers for real, or should stop sharing facts_loader with the graph's load
+runner: the owner for each store write (rule 1, a secret); an agent lane for the pull requests and the reads
+outcome: loop-engine starts live runs through its workbench agents (`/healthz` says `live_enabled` true), and connects to facts-db as its own role `loop_app`, which has facts_loader's rights on schema `loop` and none on schema `public`
+needs: the agent box's prod store wrapper (`secrets-store-prod`) and read-only c1 account (`c1-read`); c1's Argo CD reading central-hub main
+private-values: [c1/loop-engine-providers, c1/facts-db]
+files: [hosts/kubernetes/home/c1/apps/loop-engine/, hosts/kubernetes/home/c1/apps/facts-db/, .github/hosts-check/tests/test_loop_engine_chart.sh, .github/hosts-check/tests/test_facts_db_charts.sh]
+last-tested: never, written with the change; CI renders every switch on and off and runs files/loop-app.sql on PostgreSQL 16
+superseded-by:
+---
+
+# Run loop-engine on c1 with live model runs and its own database role
+
+`loop-engine` (namespace `loop-engine`, [its chart](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)) starts with every switch below off: dry runs only, no provider key, and checkpoints in `facts-db`'s schema `loop` as `facts_loader`, the role that also owns the graph's tables in schema `public`. Each part below is one switch, opt-in and reversible, and changes nothing until its pull request merges. The two parts are independent; do either first.
+
+## Part 1: live model runs
+
+1. Put each provider's API key in prod's store, one property per provider of key `c1/loop-engine-providers`, on the agent box: `secrets-store-prod put c1/loop-engine-providers anthropic`, with the key on stdin, never as an argument. Then `secrets-store-prod compare`.
+   expect: `compare` reports the keys equal in SOPS and OpenBao.
+   why: a provider key is a secret, so this step is the owner's own, with a typed go (rule 1). ※ [Set up the secrets store](set-up-the-secrets-store.md)
+
+2. By pull request, in `apps/loop-engine/values.yaml`: `providerSecrets.enabled: true`, with one entry per property, for example `{secretKey: c1__loop-engine-providers__anthropic, key: c1/loop-engine-providers, property: anthropic}`. In the workbench, that provider's `secret_ref` is then `openbao:c1/loop-engine-providers/anthropic`.
+   expect: the hosts check passes; after Argo CD's sync, `c1-read get externalsecret -n loop-engine loop-engine-providers` shows `SecretSynced`, and the pod is `Running 1/1`.
+   why: the chart mounts the keys read-only into the server container only, and the pod waits for them; with the switch off, nothing waits on the key. ※ [values.yaml, providerSecrets](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
+
+3. By pull request: `liveWorkbench.enabled: true` (the chart refuses it while `providerSecrets.enabled` is false).
+   expect: `c1-read logs -n loop-engine deploy/loop-engine --tail=5` ends with `POST /runs on, dry and live (workbench, gated) runs`; `/healthz` answers `"live_enabled": true`, which the web app's `/runs` page shows as `Live runs: on (gated)`.
+   why: the switch adds `--allow-live-workbench` to `serve` and nothing else (app spec 0040). The pod's egress already allows public HTTPS on 443 with every private and special-purpose range excepted, so a provider at a public address needs no new rule, and one at a lab address stays blocked. ※ [test_loop_engine_chart.sh](../../.github/hosts-check/tests/test_loop_engine_chart.sh)
+
+The way back: `liveWorkbench.enabled: false` (dry runs again), then `providerSecrets.enabled: false`; delete the store key last.
+
+## Part 2: loop-engine's own role, loop_app
+
+1. Put a new password for `loop_app` in prod's store: `openssl rand -hex 24 | tr -d '\n' | secrets-store-prod put-new c1/facts-db loop-app-password`, then `secrets-store-prod compare`.
+   expect: `compare` reports the keys equal; the other three properties of `c1/facts-db` are unchanged.
+   why: a secret, so the owner's typed go (rule 1). It goes first: once `facts-db` reads the property, a missing one stops its credentials Secret from refreshing.
+
+2. By pull request, in `apps/facts-db/values.yaml`: `loopApp.enabled: true` (the chart refuses it while `loopSchema.enabled` is false).
+   expect: after Argo CD's sync, `c1-read get jobs -n facts-db` shows `facts-db-loop-schema` `Complete`, and `facts-db-0` restarted once and is `Running 1/1`.
+   why: the loop-schema Job runs `files/loop-app.sql` right after `files/loop-schema.sql`, in one transaction. It makes `loop_app` (LOGIN, NOINHERIT, member of no role), gives it CONNECT, USAGE on schema `loop` and exactly `facts_loader`'s grants on `loop`'s tables and sequences, read from the catalog, and takes away anything it holds on schema `public`. It checks both before it commits. The append-only triggers bind `loop_app` as they bind every role. `pg_hba.conf` gains `loop_app` over TLS, so the database restarts to read it. ※ [files/loop-app.sql](../../hosts/kubernetes/home/c1/apps/facts-db/files/loop-app.sql)
+
+3. By pull request, in `apps/loop-engine/values.yaml`: `factsDb.user: loop_app` and `factsDb.property: loop-app-password`, together (the chart refuses either role with the other's property).
+   expect: after the sync, the pod is `Running 1/1` and its log has the `loop-engine serve: listening` line; `serve` stops at start when it can't reach its store, so that line means `loop_app` signed in.
+   why: the DSN's user and the password file change, and nothing else; the NetworkPolicies are the same pods on the same port.
+
+The way back: set `factsDb.user: facts_loader` and `factsDb.property: loader-password` first, then `loopApp.enabled: false`. The next loop-schema run takes every right on `loop` from `loop_app` and `pg_hba.conf` no longer lets it in; the role itself stays, with no rights, until someone drops it by hand.
+
+## If it fails
+
+- The pod waits in `Init` or `ContainerCreating`: an ExternalSecret can't read its property. Read `c1-read describe externalsecret -n loop-engine` (or `-n facts-db`) and check the property's name in the store.
+- The loop-schema Job fails: `c1-read logs -n facts-db job/facts-db-loop-schema`. The run is one transaction, so a failure changes nothing; `loop_app holds a privilege on schema public` means a grant on a `public` table to PUBLIC or to `loop_app` that must go first.
+- A live run fails at its first model call: the workbench provider's `secret_ref` doesn't match a mounted file (`openbao:<key>/<property>`, with each `/` of the path as `__` in `secretKey`), or the provider's address is not public HTTPS.

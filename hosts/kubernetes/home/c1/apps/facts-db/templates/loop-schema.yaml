@@ -4,12 +4,21 @@ Argo CD sync, in wave 0 before the load Job, it runs files/loop-schema.sql, loop
 psql -X --single-transaction -v ON_ERROR_STOP=1 as the database owner, over TLS (verify-full). The SQL only adds and can run
 again. The Job mounts only the owner's password; its pods reach this database on 5432 and nothing else (DNS comes from the
 namespace's policy in templates/app.yaml). Only with confirmed and loopSchema.enabled, both real booleans.
+With loopApp.enabled (a real boolean, only with loopSchema.enabled), the same psql run takes files/loop-app.sql after
+loop-schema.sql, in the same transaction, and the Job mounts loop_app's password beside the owner's.
 */ -}}
 {{- $v := .Values }}
 {{- $ns := .Release.Namespace }}
 {{- $s := $v.loopSchema }}
+{{- $a := $v.loopApp }}
 {{- if not (kindIs "bool" $s.enabled) }}
 {{- fail "loopSchema.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if not (kindIs "bool" $a.enabled) }}
+{{- fail "loopApp.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if and $a.enabled (not $s.enabled) }}
+{{- fail "loopApp.enabled true needs loopSchema.enabled true: the loop-schema Job makes loop_app and its grants" }}
 {{- end }}
 {{- if $s.enabled }}
 {{- if not (and (kindIs "bool" $v.confirmed) $v.confirmed) }}
@@ -24,6 +33,10 @@ metadata:
 data:
   loop-schema.sql: |
 {{ .Files.Get "files/loop-schema.sql" | indent 4 }}
+{{- if $a.enabled }}
+  loop-app.sql: |
+{{ .Files.Get "files/loop-app.sql" | indent 4 }}
+{{- end }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -68,7 +81,7 @@ spec:
                 [ "$n" -lt 60 ] || exit 1
                 sleep 5
               done
-              exec psql -X --single-transaction -v ON_ERROR_STOP=1 -d "$LOOP_DSN" -f /var/run/facts-db/loop-schema/loop-schema.sql
+              exec psql -X --single-transaction -v ON_ERROR_STOP=1 -d "$LOOP_DSN" -f /var/run/facts-db/loop-schema/loop-schema.sql{{ if $a.enabled }} -f /var/run/facts-db/loop-schema/loop-app.sql{{ end }}
           env:
             - {name: LOOP_DSN, value: {{ printf "host=%s.%s.svc port=%d dbname=%s user=postgres sslmode=verify-full sslrootcert=/var/run/facts-db/tls/ca.crt" $v.name $ns (int $v.port) $v.database | quote }}}
           resources:
@@ -87,12 +100,12 @@ spec:
         - name: sql
           configMap:
             name: {{ $v.name }}-loop-schema
-            items: [{key: loop-schema.sql, path: loop-schema.sql}]
+            items: [{key: loop-schema.sql, path: loop-schema.sql}{{ if $a.enabled }}, {key: loop-app.sql, path: loop-app.sql}{{ end }}]
         - name: owner
           secret:
             secretName: {{ $v.name }}-credentials
             defaultMode: 0440
-            items: [{key: owner-password, path: owner-password}]
+            items: [{key: owner-password, path: owner-password}{{ if $a.enabled }}, {key: loop-app-password, path: loop-app-password}{{ end }}]
         - name: ca
           secret:
             secretName: {{ $v.name }}-tls

@@ -85,3 +85,15 @@ refresh:
 # PostgreSQL 16 (tests/test_facts_db_charts.sh).
 loopSchema:
   enabled: true
+
+# loop-engine's own least-privilege role, loop_app, off until the owner turns it on. true (a real boolean, with loopSchema
+# true) makes the loop-schema Job run files/loop-app.sql right after files/loop-schema.sql, in the same transaction: it makes
+# loop_app (LOGIN, NOINHERIT, no member of any role) with the password in property loop-app-password of the key above, CONNECT
+# on the database, USAGE on schema loop and exactly facts_loader's grants on loop's tables and sequences (read from the
+# catalog, so they follow loop-schema.sql), and takes away anything it holds on schema public, where facts_loader owns the
+# graph. It also lets loop_app in over TLS (pg_hba.conf, so the database restarts once) and reads that property into
+# facts-db-credentials, so the property must be in OpenBao first. loop-engine then switches with factsDb.user loop_app and
+# factsDb.property loop-app-password. false renders exactly what it did before. CI renders both cases and runs the SQL on a
+# real PostgreSQL 16 (tests/test_facts_db_charts.sh).
+loopApp:
+  enabled: false

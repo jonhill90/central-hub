@@ -299,6 +299,8 @@ The copy of `/var/lib/central-hub/identity-postgres` in a snapshot is read file 
 
 why: a dump is consistent by itself, so it restores the database whatever was happening on disk at the time (agent pick 190). The weekly restore test checks that each dump came back whole.
 
+**facts-db has no working dump yet.** Its container is also named `postgres`, so the volume backup tries it, as `facts-db_facts-db-0.sql`. But the dump connects on the pod's own socket with no password, because the official image trusts that socket: "pg_dumpall needs no password" (`hosts/ansible/roles/k8s_backup/files/c1-backup-volumes.sh` lines 39-56). facts-db's `pg_hba.conf` asks for a password there too (`local all all scram-sha-256`, `hosts/kubernetes/home/c1/apps/facts-db/templates/_helpers.tpl` line 8), and its pod sets no `POSTGRES_USER` and no `PGPASSWORD`. The same `pg_dumpall` call against that `pg_hba.conf` line on PostgreSQL 16.16 failed with `fe_sendauth: no password supplied` (an agent, 2026-12-05, on a throwaway local server; c1 itself not read). The script then fails the run after the file backup (`a database dump failed`, its line 92). Until the dump connects, facts-db's only copy is the file copy of its volume, which is not a usable backup. Its graph comes back from the notebook's export by the load Job, but schema `loop` (loop-engine's runs and workbench settings) doesn't.
+
 ## Move Keycloak's database onto the data disk
 
 *Not run yet on any cluster (TASK-0225). Write the result here after the first dev run.*

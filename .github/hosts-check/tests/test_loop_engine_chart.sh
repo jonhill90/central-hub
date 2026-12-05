@@ -6,7 +6,10 @@
 # Service, the NetworkPolicy (8090 from hub-mcp and central-hub-app only; DNS, facts-db on 5432 and public HTTPS out), the
 # Certificate and the two ExternalSecrets, each reading one property; confirmed false renders only the Namespace and the
 # ServiceAccount. providerSecrets off (the default) adds nothing; on adds ExternalSecret loop-engine-providers, a 0400
-# read-only mount and LOOP_ENGINE_PROVIDER_SECRETS_DIR, in the server container only. Bad values are refused. facts-db's live clients list loop-engine. Its client hub-mcp: loopControl on (the
+# read-only mount and LOOP_ENGINE_PROVIDER_SECRETS_DIR, in the server container only. liveWorkbench off (the default) adds
+# nothing; on (only with providerSecrets) adds --allow-live-workbench to serve's command and nothing else, no egress either.
+# factsDb.user loop_app with property loop-app-password changes only the DSN's user and the password file's line and
+# property; either role with the other's property is refused. Bad values are refused. facts-db's live clients list loop-engine. Its client hub-mcp: loopControl on (the
 # default), the token ExternalSecret, the read-only mount, the three HUB_MCP_* variables and one egress rule to the loop-engine
 # pods on 8090; off adds nothing; both charts pin one commit. Its client central-hub-app (app spec 0025): the same, with the
 # three LOOP_ENGINE_* variables, in the app container only. Every 0.0.0.0/0 egress block in loop-engine, hub-mcp,
@@ -37,6 +40,10 @@ helm template loop-engine "$chart" --namespace loop-engine --set confirmed=true 
 providers=(--set providerSecrets.enabled=true
   --set-json 'providerSecrets.entries=[{"secretKey":"c1__providers__anthropic","key":"c1/providers","property":"anthropic"}]')
 helm template loop-engine "$chart" --namespace loop-engine "${providers[@]}" > "$out/app-c1-loop-engine-providers.yaml"
+helm template loop-engine "$chart" --namespace loop-engine "${providers[@]}" --set liveWorkbench.enabled=true \
+  > "$out/app-c1-loop-engine-live-workbench.yaml"
+helm template loop-engine "$chart" --namespace loop-engine --set factsDb.user=loop_app --set factsDb.property=loop-app-password \
+  > "$out/app-c1-loop-engine-loop-app.yaml"
 hm=$c1/apps/hub-mcp
 hmon=(--set auth.issuer=https://sso.example.com/realms/lab)
 helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" > "$tmp/hm-default.yaml"
@@ -254,6 +261,43 @@ assert {**ppod, "containers": [strip(psrv)], "volumes": [v for v in ppod["volume
 assert [x for x in pd if x["metadata"]["name"] != "loop-engine-providers" and x["kind"] != "Deployment"] == [
     x for x in d if x["kind"] != "Deployment"]
 
+# Live runs (app spec 0040). Off (the live values): serve has no --allow-live-workbench (the exact command above), so the
+# server takes dry runs only and /healthz says live_enabled false.
+assert le_live["liveWorkbench"] == {"enabled": False}, le_live["liveWorkbench"]
+assert "allow-live-workbench" not in (out / "app-c1-loop-engine-on.yaml").read_text()
+assert "allow-live-workbench" not in (out / "app-c1-loop-engine-providers.yaml").read_text()
+# On (with the provider keys): the provider render plus the one flag at the end of serve's command, nothing else. The
+# NetworkPolicy is the default one: its public-HTTPS rule (443, RFC 6890 blocks excepted, checked above) already reaches a
+# provider's public API, so no egress opens for live runs.
+lw = docs(out / "app-c1-loop-engine-live-workbench.yaml")
+(lsrv,) = one(lw, "Deployment")["spec"]["template"]["spec"]["containers"]
+assert lsrv["command"] == srv["command"] + ["--allow-live-workbench"], lsrv["command"]
+assert lsrv["command"].count("--allow-live-workbench") == 1
+assert {**lsrv, "command": srv["command"]} == psrv
+assert [x for x in lw if x["kind"] != "Deployment"] == [x for x in pd if x["kind"] != "Deployment"]
+ldep = one(lw, "Deployment")
+ldep["spec"]["template"]["spec"]["containers"] = [psrv]
+assert ldep == one(pd, "Deployment")
+assert one(lw, "NetworkPolicy") == one(d, "NetworkPolicy")
+for c in one(lw, "Deployment")["spec"]["template"]["spec"]["initContainers"]:
+    assert "--allow-live-workbench" not in str(c), c["name"]
+
+# loop-engine's own role (apps/facts-db loopApp): factsDb.user loop_app with property loop-app-password changes the DSN's
+# user and the password file's line and property, and nothing else.
+la = docs(out / "app-c1-loop-engine-loop-app.yaml")
+(asrv,) = one(la, "Deployment")["spec"]["template"]["spec"]["containers"]
+aenv = {e["name"]: e for e in asrv["env"]}
+assert aenv["LOOP_ENGINE_PG_DSN"]["value"] == (
+    "host=facts-db.facts-db.svc port=5432 dbname=facts user=loop_app sslmode=verify-full"
+    " sslrootcert=/var/run/loop-engine/facts-db-ca/ca.crt"), aenv["LOOP_ENGINE_PG_DSN"]
+apg = one(la, "ExternalSecret", "loop-engine-facts-db")["spec"]
+assert apg["data"] == [{"secretKey": "password", "remoteRef": {"key": "c1/facts-db", "property": "loop-app-password"}}]
+assert apg["target"]["template"]["data"]["pgpass"].startswith("facts-db.facts-db.svc:5432:facts:loop_app:{{ .password")
+assert "facts_loader" not in (out / "app-c1-loop-engine-loop-app.yaml").read_text()
+assert "loader-password" not in (out / "app-c1-loop-engine-loop-app.yaml").read_text()
+assert (out / "app-c1-loop-engine-loop-app.yaml").read_text().replace("loop_app", "facts_loader").replace(
+    "loop-app-password", "loader-password") == (out / "app-c1-loop-engine-on.yaml").read_text()
+
 
 # hub-mcp, the loop-engine API's client. Both charts (and central-hub-app's, below) run one commit of the app repository.
 def hm_parts(path):
@@ -448,6 +492,24 @@ if helm template loop-engine "$chart" --namespace loop-engine "${providers[@]}" 
   > /dev/null 2>&1; then
   echo "loop-engine: should not render with providerSecrets.mountPath=../x" >&2; exit 1
 fi
+# Live runs and the role refused, each for its own reason: case|the refusal's words.
+for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be a real boolean" \
+  "--set-string liveWorkbench.enabled=false|liveWorkbench.enabled must be a real boolean" \
+  "--set liveWorkbench.enabled=true|liveWorkbench.enabled true needs providerSecrets.enabled true" \
+  "--set liveWorkbench.enabled=true --set providerSecrets.enabled=false|liveWorkbench.enabled true needs providerSecrets.enabled true" \
+  "--set factsDb.user=loop_app|factsDb.property loader-password is facts_loader's password" \
+  "--set factsDb.property=loop-app-password|factsDb.user facts_loader needs factsDb.property loader-password" \
+  "--set factsDb.user=loop_app --set factsDb.property=reader-password|factsDb.user loop_app needs factsDb.property loop-app-password" \
+  "--set factsDb.user=facts_reader --set factsDb.property=loop-app-password|factsDb.property loop-app-password is loop_app's password"; do
+  b=${c%%|*} want=${c#*|}
+  # shellcheck disable=SC2086 # $b is a list of words on purpose
+  if err=$(helm template loop-engine "$chart" --namespace loop-engine $b 2>&1 > /dev/null); then
+    echo "loop-engine: should not render with $b" >&2; exit 1
+  fi
+  if [[ $err != *"$want"* ]]; then
+    echo "loop-engine: $b refused for another reason: $err" >&2; exit 1
+  fi
+done
 # hub-mcp refuses: quoted switches, confirmed without enabled, a URL that is not the loop-engine Service on `port`, a bad port,
 # no admin group, and a store value that is not a plain name.
 for bad in "--set-string loopControl.enabled=true" "--set-string loopControl.confirmed=false" \
