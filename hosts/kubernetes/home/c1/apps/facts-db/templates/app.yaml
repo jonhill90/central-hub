@@ -5,11 +5,13 @@ three tables, facts_loader (their owner) and facts_reader (read-only) on the fir
 security; ingress on 5432 only from the client charts' own pods (and this namespace's load Job), only over TLS with a
 password (pg_hba); egress to DNS only. Until confirmed is a real true, only the namespace and the ServiceAccount render.
 With loopSchema.enabled (templates/loop-schema.yaml), the owner may also connect over TLS and the loop-schema Job's pods reach
-5432; the pod template carries pg_hba.conf's checksum, so the database restarts to read it.
+5432; the pod template carries pg_hba.conf's checksum, so the database restarts to read it. With loopApp.enabled
+(templates/loop-schema.yaml), a fourth password, loop-app-password, for loop-engine's own role loop_app.
 */ -}}
 {{- $v := .Values }}
 {{- $ns := .Release.Namespace }}
 {{- $loop := and (kindIs "bool" $v.loopSchema.enabled) $v.loopSchema.enabled }}
+{{- $appRole := and (kindIs "bool" $v.loopApp.enabled) $v.loopApp.enabled }}
 {{- if not (kindIs "bool" $v.confirmed) }}
 {{- fail "confirmed must be a real boolean (true or false), not a quoted string" }}
 {{- end }}
@@ -59,6 +61,10 @@ spec:
       remoteRef: {key: {{ $v.credentials.key }}, property: loader-password}
     - secretKey: reader-password
       remoteRef: {key: {{ $v.credentials.key }}, property: reader-password}
+{{- if $appRole }}
+    - secretKey: loop-app-password
+      remoteRef: {key: {{ $v.credentials.key }}, property: loop-app-password}
+{{- end }}
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate

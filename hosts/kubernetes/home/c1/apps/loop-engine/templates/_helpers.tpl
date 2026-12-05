@@ -2,7 +2,8 @@
 The guards, before anything renders: confirmed a real boolean; with it, the full sha of the source, a port and a facts-db port
 from 1 to 65535, a run limit from 1 to 64 (dispatch.MAX_CONCURRENT), plain names for every store and connection value, and at
 least one client; with providerSecrets.enabled (a real boolean) true, a store, an absolute mountPath and at least one entry,
-each a distinct secretKey with no / and a plain key and property.
+each a distinct secretKey with no / and a plain key and property; liveWorkbench.enabled a real boolean, and true only with
+providerSecrets.enabled true; factsDb.user facts_loader or loop_app only with its own password property.
 */ -}}
 {{- define "loopengine.checks" -}}
 {{- $v := .Values }}
@@ -74,6 +75,21 @@ each a distinct secretKey with no / and a plain key and property.
 {{- fail (printf "each entry of providerSecrets.entries needs %s, a plain name (letters, digits, _ . / -)" $key) }}
 {{- end }}
 {{- end }}
+{{- end }}
+{{- end }}
+{{- if not (kindIs "bool" $v.liveWorkbench.enabled) }}
+{{- fail "liveWorkbench.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if and $v.liveWorkbench.enabled (not $ps.enabled) }}
+{{- fail "liveWorkbench.enabled true needs providerSecrets.enabled true: a live run calls its provider with a key from it" }}
+{{- end }}
+{{- $pairs := dict "facts_loader" "loader-password" "loop_app" "loop-app-password" }}
+{{- range $user, $prop := $pairs }}
+{{- if and (eq (toString $v.factsDb.user) $user) (ne (toString $v.factsDb.property) $prop) }}
+{{- fail (printf "factsDb.user %s needs factsDb.property %s, its own password" $user $prop) }}
+{{- end }}
+{{- if and (eq (toString $v.factsDb.property) $prop) (ne (toString $v.factsDb.user) $user) }}
+{{- fail (printf "factsDb.property %s is %s's password; set factsDb.user %s with it" $prop $user $user) }}
 {{- end }}
 {{- end }}
 {{- end }}

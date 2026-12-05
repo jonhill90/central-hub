@@ -7,7 +7,10 @@
 # and in either client no HUB_MCP_GRAPH_DSN, HUB_FACTS_DSN, HUB_MCP_GRAPH_DB, HUB_FACTS_DB or PGPASSFILE, no egress to 5432
 # and no facts-db Certificate or ExternalSecret. On (the live values, load Job, refresh CronJob and loop-schema Job included):
 # the exact objects, and invalid combinations refused. With loopSchema.enabled, the loop-schema Job, its SQL and its 5432-only
-# egress, and files/loop-schema.sql run twice on a throwaway PostgreSQL 16 when one is installed.
+# egress, and files/loop-schema.sql run twice on a throwaway PostgreSQL 16 when one is installed. loopApp off (the default)
+# renders byte for byte what the live values did before it; on adds loop_app's TLS lines, its password property and
+# files/loop-app.sql to the loop-schema Job's one run, and on PostgreSQL 16 loop_app gets exactly facts_loader's grants on
+# schema loop (behind the same triggers) and nothing on schema public.
 # Usage: test_facts_db_charts.sh [dir]   writes the "on" renders into dir (run.sh passes its rendered folder, so kubeconform
 # checks them too); a temp folder otherwise.
 set -euo pipefail
@@ -47,6 +50,9 @@ helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db > "$out/app-c1-facts-db-live.yaml"
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db "${noloop[@]}" > "$tmp/db-loop-off.yaml"
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set loopSchema.enabled=true > "$out/app-c1-facts-db-loop.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set loopApp.enabled=false > "$tmp/db-loop-app-off.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set loopApp.enabled=true > "$out/app-c1-facts-db-loop-app.yaml"
+cmp "$tmp/db-loop-app-off.yaml" "$out/app-c1-facts-db-live.yaml"
 # The chart with every loopSchema piece cut out (its template, and each block under the switch in app.yaml and _helpers.tpl):
 # the loopSchema false render must be this one, byte for byte, so loopSchema false adds or changes nothing.
 cp -R "$c1/apps/facts-db" "$tmp/facts-db-noloop"
@@ -387,6 +393,54 @@ assert {m["name"] for m in mig["volumeMounts"]} == set(mvols) and all(
 for secret in ("loader-password", "reader-password", "notebook-token", "hub-feed", "valueFrom", "envFrom"):
     assert secret not in yaml.safe_dump(mj), secret
 
+# loop-engine's own role loop_app. Off (the live values, and loopApp false set by hand, byte for byte the same): nothing of
+# it anywhere.
+assert yaml.safe_load((c1 / "apps/facts-db/values.yaml").read_text())["loopApp"] == {"enabled": False}
+for word in ("loop_app", "loop-app"):
+    assert word not in (out / "app-c1-facts-db-live.yaml").read_text(), word
+# On: loop_app's two TLS lines in pg_hba.conf (so a new checksum), property loop-app-password in the credentials, and the
+# Job runs files/loop-app.sql after loop-schema.sql in its one psql run, with loop_app's password beside the owner's and
+# never the loader's or the reader's. Put those back and it is the off render, object for object.
+la = docs(out / "app-c1-facts-db-loop-app.yaml")
+app_sql = (c1 / "apps/facts-db/files/loop-app.sql").read_text()
+(acm,) = [d for d in kinds(la, "ConfigMap") if d["metadata"]["name"] == "facts-db-loop-schema"]
+assert acm["data"] == {"loop-schema.sql": sql, "loop-app.sql": app_sql}, sorted(acm["data"])
+(aicm,) = [d for d in kinds(la, "ConfigMap") if d["metadata"]["name"] == "facts-db-init"]
+ahba = [x.split() for x in aicm["data"]["pg_hba.conf"].splitlines() if x.strip()]
+assert ahba == hba + [["hostssl", "facts", "loop_app", "0.0.0.0/0", "scram-sha-256"],
+                      ["hostssl", "facts", "loop_app", "::/0", "scram-sha-256"]], ahba
+asts = one(la, "StatefulSet")
+assert asts["spec"]["template"]["metadata"]["annotations"] == {
+    "checksum/pg-hba": hashlib.sha256(aicm["data"]["pg_hba.conf"].rstrip("\n").encode()).hexdigest()}
+(aes,) = [d for d in kinds(la, "ExternalSecret") if d["metadata"]["name"] == "facts-db-credentials"]
+assert aes["spec"]["data"][-1] == {"secretKey": "loop-app-password",
+                                   "remoteRef": {"key": "c1/facts-db", "property": "loop-app-password"}}, aes["spec"]["data"]
+(aj,) = [d for d in kinds(la, "Job") if d["metadata"]["name"] == "facts-db-loop-schema"]
+(amig,) = aj["spec"]["template"]["spec"]["containers"]
+assert ("exec psql -X --single-transaction -v ON_ERROR_STOP=1 -d \"$LOOP_DSN\" -f /var/run/facts-db/loop-schema/loop-schema.sql"
+        " -f /var/run/facts-db/loop-schema/loop-app.sql\n") in amig["args"][0], amig["args"]
+avols = {v["name"]: v for v in aj["spec"]["template"]["spec"]["volumes"]}
+assert avols["sql"]["configMap"]["items"] == [{"key": "loop-schema.sql", "path": "loop-schema.sql"},
+                                              {"key": "loop-app.sql", "path": "loop-app.sql"}], avols["sql"]
+assert avols["owner"]["secret"]["items"] == [{"key": "owner-password", "path": "owner-password"},
+                                             {"key": "loop-app-password", "path": "loop-app-password"}], avols["owner"]
+assert app_sql.count("/var/run/facts-db/credentials/loop-app-password") == 1
+for secret in ("loader-password", "reader-password", "notebook-token", "hub-feed", "valueFrom", "envFrom"):
+    assert secret not in yaml.safe_dump(aj), secret
+# The SQL: no DROP, no ALTER but loop_app's own role, nothing granted on schema public, and the password only from the file.
+app_stmts = "\n".join(x for x in app_sql.splitlines() if not x.lstrip().startswith("--")).upper()
+assert "DROP" not in app_stmts and "TRUNCATE" not in app_stmts
+assert [x for x in app_stmts.splitlines() if "ALTER" in x] == ["ALTER ROLE LOOP_APP WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"]
+assert not [x for x in app_stmts.splitlines() if x.startswith("GRANT") and "PUBLIC" in x], app_stmts
+aicm["data"]["pg_hba.conf"] = icm["data"]["pg_hba.conf"]
+asts["spec"]["template"]["metadata"]["annotations"] = annot
+del acm["data"]["loop-app.sql"]
+aes["spec"]["data"].pop()
+amig["args"][0] = amig["args"][0].replace(" -f /var/run/facts-db/loop-schema/loop-app.sql", "")
+avols["sql"]["configMap"]["items"].pop()
+avols["owner"]["secret"]["items"].pop()
+assert la == lp
+
 # On: the two clients.
 EGRESS = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "facts-db"}},
                   "podSelector": {"matchLabels": {"app.kubernetes.io/name": "facts-db"}}}],
@@ -459,6 +513,9 @@ done
 for c in "--set-string refresh.enabled=true|refresh.enabled must be a real boolean" \
   "--set-string loopSchema.enabled=true|loopSchema.enabled must be a real boolean" \
   "--set-string loopSchema.enabled=false|loopSchema.enabled must be a real boolean" \
+  "--set-string loopApp.enabled=true|loopApp.enabled must be a real boolean" \
+  "--set-string loopApp.enabled=false|loopApp.enabled must be a real boolean" \
+  "--set loopApp.enabled=true ${noloop[*]}|loopApp.enabled true needs loopSchema.enabled true" \
   "--set confirmed=false --set load.enabled=false --set refresh.enabled=false --set loopSchema.enabled=true|loopSchema.enabled true needs confirmed true" \
   "--set confirmed=false --set load.enabled=false --set refresh.enabled=false|loopSchema.enabled true needs confirmed true" \
   "--set-string refresh.enabled=false|refresh.enabled must be a real boolean" \
@@ -729,5 +786,99 @@ EOF
 )
   [[ $fp == 48a16b013af4204587bf459d7b220e01 ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
   echo "test_facts_db_charts: loop-schema.sql ran three times on PostgreSQL $(q postgres -c 'SHOW server_version')"
+
+  # loopApp: the Job's one run, loop-schema.sql then files/loop-app.sql, over the database above. The graph's tables in
+  # schema public, as init.sql makes them: facts_loader owns them, facts_reader reads them.
+  q postgres -c "GRANT USAGE ON SCHEMA public TO facts_loader, facts_reader;
+    CREATE TABLE public.entities (entity_id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, created_at TEXT NOT NULL);
+    ALTER TABLE public.entities OWNER TO facts_loader; GRANT SELECT ON public.entities TO facts_reader;
+    INSERT INTO public.entities VALUES ('e1', 'k', 'l', 't');"
+  # The password file the Job mounts, here in the temp folder; a quote and a backslash in it show psql quotes it.
+  printf '%s' "pw'with\\odd:chars" > "$tmp/loop-app-password"
+  sed "s#/var/run/facts-db/credentials/loop-app-password#$tmp/loop-app-password#" "$c1/apps/facts-db/files/loop-app.sql" \
+    > "$tmp/loop-app.sql"
+  [[ $(grep -c "$tmp/loop-app-password" "$tmp/loop-app.sql") == 1 ]] || { echo "loop-app: the password path moved" >&2; exit 1; }
+  run_app() {
+    psql -X -q --single-transaction -v ON_ERROR_STOP=1 -U postgres -d facts \
+      -f "$c1/apps/facts-db/files/loop-schema.sql" -f "$tmp/loop-app.sql"
+  }
+  run_app
+  run_app
+  # Stray grants and attributes a later run must take back: on public, extra rights on loop, a membership, TEMPORARY.
+  q postgres -c "GRANT USAGE, CREATE ON SCHEMA public TO loop_app; GRANT SELECT, INSERT ON public.entities TO loop_app;
+    GRANT DELETE, TRUNCATE ON loop.steps TO loop_app; GRANT UPDATE ON loop.events TO loop_app;
+    GRANT facts_loader TO loop_app; GRANT TEMPORARY, CREATE ON DATABASE facts TO loop_app;
+    ALTER ROLE loop_app CREATEDB INHERIT;"
+  run_app
+  [[ $(q postgres -c "SELECT rolcanlogin, rolinherit, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls,
+      rolpassword LIKE 'SCRAM-SHA-256\$%' FROM pg_authid WHERE rolname = 'loop_app'") == "t|f|f|f|f|f|f|t" ]] ||
+    { echo "loop-app: loop_app's attributes are wrong" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_auth_members WHERE member = 'loop_app'::regrole") == 0 ]] ||
+    { echo "loop-app: loop_app is a member of a role" >&2; exit 1; }
+  # Exactly facts_loader's grants on loop's tables and sequences, and facts_loader's own are unchanged.
+  privs() {
+    q postgres -c "SELECT string_agg(format('%s:%s', c.relname, a.privilege_type), ' ' ORDER BY c.relname, a.privilege_type)
+      FROM pg_class c, aclexplode(c.relacl) a WHERE c.relnamespace = 'loop'::regnamespace AND a.grantee = '$1'::regrole"
+  }
+  [[ $(privs loop_app) == "$(privs facts_loader)" && -n $(privs loop_app) ]] ||
+    { echo "loop-app: loop_app's grants on loop are $(privs loop_app)" >&2; exit 1; }
+  grants=$(q postgres -c "SELECT string_agg(format('%s:%s:%s', grantee, table_name, privs), ' ' ORDER BY grantee, table_name)
+    FROM (SELECT grantee, table_name, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privs
+          FROM information_schema.table_privileges WHERE table_schema = 'loop' AND grantee = 'facts_loader' GROUP BY 1, 2) s")
+  [[ $grants == "${want%% facts_reader:*}" ]] ||
+    { echo "loop-app: facts_loader's grants changed: $grants" >&2; exit 1; }
+  acl=$(q postgres -c "SELECT nspacl FROM pg_namespace WHERE nspname = 'loop'")
+  [[ $acl == "{postgres=UC/postgres,facts_reader=U/postgres,facts_loader=U/postgres,loop_app=U/postgres}" ]] ||
+    { echo "loop-app: schema loop's privileges are $acl" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT datacl FROM pg_database WHERE datname = 'facts'") == *"loop_app=c/postgres"* ]] ||
+    { echo "loop-app: loop_app has not CONNECT alone" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_class c, aclexplode(c.relacl) a
+      WHERE c.relnamespace = 'public'::regnamespace AND a.grantee = 'loop_app'::regrole") == 0 ]] ||
+    { echo "loop-app: loop_app holds a grant in public" >&2; exit 1; }
+  # As loop_app: it reads and writes loop as facts_loader does, still behind every trigger, and reaches nothing in public.
+  q loop_app -c "INSERT INTO loop.runs VALUES ('r2', 'g', '$h', '{}', 'RUNNING', NULL, NULL, NULL, now(), now());
+    INSERT INTO loop.steps (run_id, step_index, node_id, round_num, status, output, receipt_sha256, created_at)
+      VALUES ('r2', 0, 'n', 1, 'ok', '{}', '$h', now());
+    INSERT INTO loop.events (run_id, kind, body, created_at) VALUES ('r2', 'created', '{}', now());
+    INSERT INTO loop.steer_inbox (run_id, message, created_at) VALUES ('r2', 'm', now());
+    INSERT INTO loop.usage_ledger (principal, run_id, model, tokens_in, tokens_out) VALUES ('p', 'r2', 'm', 1, 2);
+    UPDATE loop.runs SET status = 'DELIVERED', updated_at = now() WHERE run_id = 'r2';
+    UPDATE loop.steer_inbox SET consumed_step_index = 0, consumed_at = now() WHERE run_id = 'r2';
+    INSERT INTO loop.workbench_agents (agent_id, display_name, handle) VALUES ('a2', 'A', '@a2');
+    UPDATE loop.workbench_agents SET role = 'r'; DELETE FROM loop.workbench_agents WHERE agent_id = 'a2';
+    INSERT INTO loop.work_tasks (id, title) VALUES ('t2', 'T');
+    INSERT INTO loop.work_events (task_id, kind, actor) VALUES ('t2', 'created', 'owner');
+    INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('agent', 'a2', 'created', 'owner');
+    INSERT INTO loop.runtime_facts (fact_id, subject, predicate, object, trust_grade, evidence_kind, evidence_ref, evidence_sha256)
+      VALUES ('rf-00000010', 'host:h2', 'runs', 'x', 'sourced', 'doc', 'd', repeat('0', 64));"
+  [[ $(q loop_app -c "SELECT count(*) FROM loop.runs") == 2 ]] || { echo "loop-app: loop_app does not read loop.runs" >&2; exit 1; }
+  for t in steps events usage_ledger runtime_facts workbench_changes work_events; do
+    refused loop_app "DELETE FROM loop.$t" "permission denied for table $t"
+    refused loop_app "TRUNCATE loop.$t" "permission denied for table $t"
+  done
+  refused loop_app "UPDATE loop.steps SET created_at = now()" "permission denied for table steps"
+  refused loop_app "DELETE FROM loop.runs" "permission denied for table runs"
+  refused loop_app "DELETE FROM loop.work_tasks" "permission denied for table work_tasks"
+  refused loop_app "UPDATE loop.runs SET status = 'RUNNING' WHERE run_id = 'r2'" "a DELIVERED run is final"
+  refused loop_app "UPDATE loop.steer_inbox SET message = 'x' WHERE run_id = 'r2'" "consumed once"
+  refused loop_app "ALTER TABLE loop.steps DISABLE TRIGGER steps_append_only" "must be owner of table steps"
+  refused loop_app "CREATE TABLE loop.x (a int)" "permission denied for schema loop"
+  refused loop_app "SELECT * FROM public.entities" "permission denied for schema public"
+  refused loop_app "INSERT INTO public.entities VALUES ('e2', 'k', 'l', 't')" "permission denied for schema public"
+  refused loop_app "CREATE TABLE public.x (a int)" "permission denied for schema public"
+  refused loop_app "CREATE TEMP TABLE x (a int)" "permission denied to create temporary tables"
+  refused loop_app "SET ROLE facts_loader" "permission denied to set role"
+  [[ $(q facts_reader -c "SELECT count(*) FROM public.entities") == 1 ]] || { echo "loop-app: the graph lost its row" >&2; exit 1; }
+  # A grant on public to PUBLIC would reach loop_app too: the run's own check refuses it and rolls the whole run back.
+  q postgres -c "GRANT SELECT ON public.entities TO PUBLIC; GRANT SELECT ON loop.runs TO stranger;"
+  if err=$(run_app 2>&1); then echo "loop-app: a run with a public grant to PUBLIC should fail" >&2; exit 1; fi
+  [[ $err == *"loop_app holds a privilege on schema public"* ]] || { echo "loop-app: refused for another reason: $err" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM information_schema.table_privileges WHERE grantee = 'stranger'") == 1 ]] ||
+    { echo "loop-app: the failed run was not rolled back" >&2; exit 1; }
+  q postgres -c "REVOKE SELECT ON public.entities FROM PUBLIC;"
+  run_app
+  [[ $(q postgres -c "SELECT count(*) FROM information_schema.table_privileges WHERE grantee = 'stranger'") == 0 ]] ||
+    { echo "loop-app: a stray grant survived" >&2; exit 1; }
+  echo "test_facts_db_charts: loop-app.sql gave loop_app facts_loader's loop grants and nothing on public"
 fi
 echo "test_facts_db_charts: ok"

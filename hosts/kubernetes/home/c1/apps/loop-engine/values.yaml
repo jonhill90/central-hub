@@ -49,6 +49,14 @@ providerSecrets:
   mountPath: /var/run/loop-engine/providers
   entries: []
 
+# Live runs (app spec 0040), off until the owner turns them on. false (a real boolean): serve gets no
+# --allow-live-workbench, so POST /runs takes dry runs only and /healthz says live_enabled false. true (with confirmed and
+# providerSecrets.enabled true, since a live worker or judge calls its provider with a key from that mount) adds the flag,
+# and /healthz says live_enabled true. The pod's egress already allows public HTTPS on 443 (the NetworkPolicy's last rule),
+# so a provider at a public HTTPS address needs no new rule; one at a lab address is blocked on purpose.
+liveWorkbench:
+  enabled: false
+
 # Who may reach `port`: each client's own pods in its own namespace, nothing else. No Gateway route, no LoadBalancer.
 # A client still needs its own egress rule to this namespace on `port` (hub-mcp's and central-hub-app's come with their
 # loopControl.enabled). One more caller is one more line here.
@@ -60,6 +68,9 @@ clients:
 # that may write it (INSERT on steps and events, never UPDATE or DELETE). LOOP_ENGINE_PG_DSN is a libpq connection string with
 # no password, sslmode=verify-full against the lab CA's ca.crt (from a small Certificate on the same ClusterIssuer, as
 # hub-mcp's); PGPASSFILE names a password file with facts_loader's password only, from property loader-password of c1/facts-db.
+# loop-engine's own least-privilege role: once apps/facts-db has loopApp.enabled true (its role loop_app, with facts_loader's
+# grants on schema loop and none on public), set user loop_app and property loop-app-password together; the chart refuses
+# either role with the other's property.
 factsDb:
   namespace: facts-db
   name: facts-db

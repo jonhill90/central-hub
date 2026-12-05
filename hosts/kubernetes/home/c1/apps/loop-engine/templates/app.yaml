@@ -6,13 +6,15 @@ Checkpoints in facts-db's schema `loop` over TLS (verify-full); every path but /
 POST /runs takes dry runs of the fetched graphs only. A ClusterIP Service, no route. Restricted pod security; ingress on `port`
 only from `clients`; egress to DNS, the facts-db pods on their port and public HTTPS (the fetch and PyPI) only. Until
 confirmed is a real true, only the namespace and the ServiceAccount render. providerSecrets.enabled true adds the model
-provider keys (app spec 0038), read-only in the server container only; false adds nothing.
+provider keys (app spec 0038), read-only in the server container only; false adds nothing. liveWorkbench.enabled true
+(app spec 0040, with providerSecrets) adds --allow-live-workbench to serve and nothing else; false adds nothing.
 */ -}}
 {{- include "loopengine.checks" . }}
 {{- $v := .Values }}
 {{- $ns := .Release.Namespace }}
 {{- $f := $v.factsDb }}
 {{- $ps := $v.providerSecrets }}
+{{- $live := and (kindIs "bool" $v.liveWorkbench.enabled) $v.liveWorkbench.enabled }}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -123,7 +125,7 @@ spec:
           image: {{ $v.image }}
           # The token and the DSN are given by their variables' names only; neither is in an argument.
           command: [python, -m, loop_engine, serve, --pg-dsn-env, LOOP_ENGINE_PG_DSN, --host, 0.0.0.0, --port, {{ $v.port | quote }},
-                    --bearer-token-env, LOOP_ENGINE_API_TOKEN, --graphs-dir, /app/graphs, --max-concurrent-runs, {{ $v.maxConcurrentRuns | quote }}]
+                    --bearer-token-env, LOOP_ENGINE_API_TOKEN, --graphs-dir, /app/graphs, --max-concurrent-runs, {{ $v.maxConcurrentRuns | quote }}{{ if $live }}, --allow-live-workbench{{ end }}]
           workingDir: /tmp
           env:
             - {name: PYTHONPATH, value: /app/lib:/app/src}
@@ -296,7 +298,7 @@ spec:
     name: {{ $f.issuer }}
     kind: ClusterIssuer
 ---
-# facts_loader's password as a libpq password file (host:port:database:user:password, with \ and : escaped as libpq reads
+# {{ $f.user }}'s password as a libpq password file (host:port:database:user:password, with \ and : escaped as libpq reads
 # them). Only that one property of {{ $f.key }}: never the reader's or the owner's.
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
