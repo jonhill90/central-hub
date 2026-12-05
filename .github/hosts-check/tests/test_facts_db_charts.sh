@@ -622,7 +622,9 @@ else
     GRANT USAGE, CREATE ON SCHEMA loop TO stranger; GRANT SELECT ON loop.runs TO stranger;
     GRANT SELECT (run_id) ON loop.steps TO stranger; GRANT UPDATE (message) ON loop.steer_inbox TO facts_loader;
     GRANT USAGE ON ALL SEQUENCES IN SCHEMA loop TO stranger, PUBLIC;
-    GRANT EXECUTE ON FUNCTION loop.refuse_change() TO stranger;"
+    GRANT EXECUTE ON FUNCTION loop.refuse_change() TO stranger;
+    GRANT SELECT ON loop.chat_threads, loop.chat_messages TO facts_reader, PUBLIC;
+    GRANT DELETE ON loop.chat_threads TO facts_loader; GRANT UPDATE, DELETE ON loop.chat_messages TO facts_loader;"
   run_sql
   for t in runs steps events steer_inbox; do
     [[ $(q facts_reader -c "SELECT count(*) FROM loop.$t") == 1 ]] || { echo "loop-schema: loop.$t lost its row" >&2; exit 1; }
@@ -729,20 +731,51 @@ else
     VALUES ('rf-00000005', 'host:h1', 'runs', 'v', 'sourced', 'doc', 'd', repeat('0', 64), 'rf-00000001')" "runtime_facts_supersedes_once"
   [[ $(q facts_reader -c "SELECT count(*) FROM loop.runtime_facts") == 3 ]] || { echo "loop-schema: runtime_facts lost a row" >&2; exit 1; }
   [[ $(q facts_reader -c "SELECT count(*) FROM loop.work_events") == 1 ]] || { echo "loop-schema: work_events lost its row" >&2; exit 1; }
+  # Spec 0043: facts_loader reads, adds and edits /chat's threads (never DELETE: a thread is archived) and only adds their
+  # messages, which a trigger keeps append-only for the owner too. facts_reader reads neither: a transcript is private.
+  q facts_loader -c "INSERT INTO loop.chat_threads (thread_id, agent_id, title) VALUES ('ct-00000001', 'a1', 'T');
+    INSERT INTO loop.chat_messages (message_id, thread_id, seq, role, content) VALUES ('cm-00000001', 'ct-00000001', 1, 'user', 'hi');
+    INSERT INTO loop.chat_messages (message_id, thread_id, seq, role, content, provider_id, model_id, usage_id, tokens_in, tokens_out)
+      VALUES ('cm-00000002', 'ct-00000001', 2, 'assistant', 'hello', 'p1', 'm1', '1', 1, 2);
+    INSERT INTO loop.chat_messages (message_id, thread_id, seq, role, content, status)
+      VALUES ('cm-00000003', 'ct-00000001', 3, 'system', 'refused', 'blocked');
+    UPDATE loop.chat_threads SET title = 'T2', archived = true, task_id = 't1', message_count = 3, last_message_at = now(),
+      updated_at = now();"
+  refused facts_loader "DELETE FROM loop.chat_threads" "permission denied for table chat_threads"
+  refused facts_loader "TRUNCATE loop.chat_threads" "permission denied for table chat_threads"
+  refused facts_loader "UPDATE loop.chat_messages SET content = 'x'" "permission denied for table chat_messages"
+  refused facts_loader "DELETE FROM loop.chat_messages" "permission denied for table chat_messages"
+  refused facts_loader "TRUNCATE loop.chat_messages" "permission denied for table chat_messages"
+  refused postgres "UPDATE loop.chat_messages SET content = 'x'" "loop.chat_messages is append-only"
+  refused postgres "DELETE FROM loop.chat_messages" "loop.chat_messages is append-only"
+  refused postgres "TRUNCATE loop.chat_messages" "is append-only"
+  refused postgres "DELETE FROM loop.chat_threads" "chat_messages_thread_id_fkey"
+  refused facts_loader "INSERT INTO loop.chat_messages (message_id, thread_id, seq, role, content)
+    VALUES ('cm-00000004', 'ct-00000001', 3, 'user', 'again')" "chat_messages_thread_id_seq_key"
+  refused facts_loader "INSERT INTO loop.chat_messages (message_id, thread_id, seq, role, content, status)
+    VALUES ('cm-00000004', 'ct-00000001', 4, 'user', 'x', 'error')" "chat_messages_check"
+  for t in chat_threads chat_messages; do
+    refused facts_reader "SELECT * FROM loop.$t" "permission denied for table $t"
+    refused stranger "SELECT * FROM loop.$t" "permission denied for schema loop"
+    [[ $(q postgres -c "SELECT count(*) FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p
+        WHERE has_table_privilege('facts_reader', 'loop.$t', p)") == 0 ]] || { echo "loop-schema: facts_reader reaches loop.$t" >&2; exit 1; }
+  done
+  [[ $(q facts_loader -c "SELECT count(*) FROM loop.chat_messages") == 3 ]] || { echo "loop-schema: chat_messages lost a row" >&2; exit 1; }
   refused facts_loader "DELETE FROM loop.runs" "permission denied for table runs"
   refused facts_loader "UPDATE loop.runs SET status = 'RUNNING'" "a DELIVERED run is final"
   refused facts_loader "UPDATE loop.steer_inbox SET message = 'x'" "consumed once"
   refused facts_loader "ALTER TABLE loop.steps DISABLE TRIGGER steps_append_only" "must be owner of table steps"
   refused facts_loader "CREATE TABLE loop.x (a int)" "permission denied for schema loop"
-  [[ $(q postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 20 ]] ||
-    { echo "loop-schema: not the twenty triggers" >&2; exit 1; }
-  [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 17 ]] ||
-    { echo "loop-schema: not the seventeen tables" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 22 ]] ||
+    { echo "loop-schema: not the twenty-two triggers" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 19 ]] ||
+    { echo "loop-schema: not the nineteen tables" >&2; exit 1; }
   # Exactly these privileges, read from the catalog (facts_reader's read-only default would hide a write grant).
   grants=$(q postgres -c "SELECT string_agg(format('%s:%s:%s', grantee, table_name, privs), ' ' ORDER BY grantee, table_name)
     FROM (SELECT grantee, table_name, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privs
           FROM information_schema.table_privileges WHERE table_schema = 'loop' AND grantee <> 'postgres' GROUP BY 1, 2) s")
-  want="facts_loader:events:INSERT,SELECT facts_loader:rag_chunks:INSERT,SELECT facts_loader:rag_documents:INSERT,SELECT"
+  want="facts_loader:chat_messages:INSERT,SELECT facts_loader:chat_threads:INSERT,SELECT,UPDATE"
+  want+=" facts_loader:events:INSERT,SELECT facts_loader:rag_chunks:INSERT,SELECT facts_loader:rag_documents:INSERT,SELECT"
   want+=" facts_loader:rag_retrievals:INSERT,SELECT facts_loader:runs:INSERT,SELECT,UPDATE"
   want+=" facts_loader:runtime_facts:INSERT,SELECT facts_loader:steer_inbox:INSERT,SELECT,UPDATE facts_loader:steps:INSERT,SELECT facts_loader:usage_ledger:INSERT,SELECT"
   want+=" facts_loader:work_events:INSERT,SELECT facts_loader:work_tasks:INSERT,SELECT,UPDATE"
@@ -792,7 +825,7 @@ SELECT md5(string_agg(x, E'\n' ORDER BY x)) FROM (
 ) s
 EOF
 )
-  [[ $fp == 48a16b013af4204587bf459d7b220e01 ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
+  [[ $fp == 18dd2977ff866b5df7e7db5b69b5248d ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
   echo "test_facts_db_charts: loop-schema.sql ran three times on PostgreSQL $(q postgres -c 'SHOW server_version')"
 
   # loopApp: the Job's one run, loop-schema.sql then files/loop-app.sql, over the database above. The graph's tables in
@@ -858,9 +891,15 @@ EOF
     INSERT INTO loop.work_events (task_id, kind, actor) VALUES ('t2', 'created', 'owner');
     INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('agent', 'a2', 'created', 'owner');
     INSERT INTO loop.runtime_facts (fact_id, subject, predicate, object, trust_grade, evidence_kind, evidence_ref, evidence_sha256)
-      VALUES ('rf-00000010', 'host:h2', 'runs', 'x', 'sourced', 'doc', 'd', repeat('0', 64));"
+      VALUES ('rf-00000010', 'host:h2', 'runs', 'x', 'sourced', 'doc', 'd', repeat('0', 64));
+    INSERT INTO loop.chat_threads (thread_id, agent_id, title) VALUES ('ct-00000002', 'a2', 'T');
+    INSERT INTO loop.chat_messages (message_id, thread_id, seq, role, content) VALUES ('cm-00000010', 'ct-00000002', 1, 'user', 'hi');
+    UPDATE loop.chat_threads SET message_count = 1, updated_at = now() WHERE thread_id = 'ct-00000002';"
   [[ $(q loop_app -c "SELECT count(*) FROM loop.runs") == 2 ]] || { echo "loop-app: loop_app does not read loop.runs" >&2; exit 1; }
-  for t in steps events usage_ledger runtime_facts workbench_changes work_events; do
+  [[ $(q loop_app -c "SELECT count(*) FROM loop.chat_messages") == 4 ]] || { echo "loop-app: loop_app does not read loop.chat_messages" >&2; exit 1; }
+  refused loop_app "DELETE FROM loop.chat_threads" "permission denied for table chat_threads"
+  refused loop_app "UPDATE loop.chat_messages SET content = 'x'" "permission denied for table chat_messages"
+  for t in steps events usage_ledger runtime_facts workbench_changes work_events chat_messages; do
     refused loop_app "DELETE FROM loop.$t" "permission denied for table $t"
     refused loop_app "TRUNCATE loop.$t" "permission denied for table $t"
   done
@@ -962,7 +1001,8 @@ EOF
   fingerprint > "$tmp/after.txt"
   diff "$tmp/before.txt" "$tmp/after.txt" >&2 || { echo "backup: the restore is not the dump's database" >&2; exit 1; }
   if grep '^[a-z_]*\.[a-z_]*|0|' "$tmp/after.txt" >&2; then echo "backup: a table came back with no rows" >&2; exit 1; fi
-  [[ $(grep -cE '^loop\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 17 ]] || { echo "backup: not every loop table came back" >&2; exit 1; }
+  [[ $(grep -cE '^loop\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 19 ]] || { echo "backup: not every loop table came back" >&2; exit 1; }
+  [[ $(grep -cE '^[a-z_]+\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 20 ]] || { echo "backup: not the twenty tables" >&2; exit 1; }
   echo "test_facts_db_charts: pg_dumpall -U postgres on the rendered pg_hba.conf, no password, $(wc -c < "$tmp/dump.sql" | tr -d ' ')" \
     "bytes; restored into a fresh PostgreSQL $(psql -X -w -At -U postgres -d facts -c 'SHOW server_version'):" \
     "$(grep -cE '^[a-z_]+\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") tables, $(awk -F'|' 'NF == 3 && $3 ~ /^[0-9a-f]{32}$/ {n += $2} END {print n}' "$tmp/after.txt") rows, their privileges and triggers the same"
