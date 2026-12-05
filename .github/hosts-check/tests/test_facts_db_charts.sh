@@ -321,7 +321,8 @@ stmts = [x for x in sql.splitlines() if not x.lstrip().startswith("--")]
 alter_head = re.compile(r"ALTER TABLE loop\.[a-z_]+$")
 add_col = re.compile(r"  ADD COLUMN IF NOT EXISTS [a-z_]+ [^;]*[,;]$")  # one column; its text is word-checked below
 drop_con = re.compile(r"ALTER TABLE loop\.([a-z_]+) DROP CONSTRAINT IF EXISTS ([a-z_]+_check|workbench_providers_no_key);$")
-add_con = re.compile(r"ALTER TABLE loop\.([a-z_]+) ADD CONSTRAINT ([a-z_]+_check|workbench_providers_no_key)( CHECK \()?$")
+add_con = re.compile(r"ALTER TABLE loop\.([a-z_]+) ADD CONSTRAINT ([a-z_]+_check)$"
+                     r"|ALTER TABLE loop\.(workbench_providers) ADD CONSTRAINT (workbench_providers_no_key) CHECK \($")
 dropped, added, rest = [], [], []
 lines = iter(stmts)
 for x in lines:
@@ -335,7 +336,7 @@ for x in lines:
     elif m := drop_con.fullmatch(x):
         dropped.append(m.groups())
     elif m := add_con.fullmatch(x):
-        added.append(m.groups()[:2])
+        added.append(tuple(g for g in m.groups() if g))
     else:
         rest.append(x)
 assert dropped and dropped == added, (dropped, added)
