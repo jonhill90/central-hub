@@ -1,9 +1,10 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 361df383, specs
--- 0019, 0028, 0031, 0032, 0033 and 0035): its statements as they are there, without its BEGIN and COMMIT, then the grants
--- below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so it applies
--- whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement creates only what
--- is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK constraint with the same
--- text (OR REPLACE, or DROP CONSTRAINT IF EXISTS then ADD), so no row is dropped, and nothing in schema public changes.
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 66d3cfdf, specs
+-- 0019, 0028, 0031, 0032, 0033, 0035 and 0038): its statements as they are there, without its BEGIN and COMMIT, then the
+-- grants below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so
+-- it applies whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement
+-- creates only what is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK
+-- constraint with the same text (OR REPLACE, or DROP CONSTRAINT IF EXISTS then ADD), so no row is dropped, and nothing in
+-- schema public changes.
 -- The owner owns schema `loop` and its tables, so neither role below can alter, truncate or drop them.
 -- Steps, events, the usage ledger and the retrieval log are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE,
 -- whoever asks. A run row changes only its status, final node, receipt and observed fields, and never leaves DELIVERED or
@@ -213,6 +214,11 @@ CREATE TABLE IF NOT EXISTS loop.workbench_models (
   enabled           BOOLEAN NOT NULL DEFAULT TRUE,
   updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Spec 0038: a model's price in US dollars a million tokens, NULL when unpriced (never 0 for unknown); a chat call is
+-- priced only when both are set.
+ALTER TABLE loop.workbench_models
+  ADD COLUMN IF NOT EXISTS input_cost_per_mtok  NUMERIC(10,6) CHECK (input_cost_per_mtok IS NULL OR input_cost_per_mtok >= 0),
+  ADD COLUMN IF NOT EXISTS output_cost_per_mtok NUMERIC(10,6) CHECK (output_cost_per_mtok IS NULL OR output_cost_per_mtok >= 0);
 CREATE INDEX IF NOT EXISTS workbench_models_provider ON loop.workbench_models (provider_id);
 
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$

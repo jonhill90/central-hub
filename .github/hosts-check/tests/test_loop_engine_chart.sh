@@ -5,7 +5,8 @@
 # renders the exact Deployment (no service links, restricted, the token and DSN by variable name only), a ClusterIP-only
 # Service, the NetworkPolicy (8090 from hub-mcp and central-hub-app only; DNS, facts-db on 5432 and public HTTPS out), the
 # Certificate and the two ExternalSecrets, each reading one property; confirmed false renders only the Namespace and the
-# ServiceAccount. Bad values are refused. facts-db's live clients list loop-engine. Its client hub-mcp: loopControl on (the
+# ServiceAccount. providerSecrets off (the default) adds nothing; on adds ExternalSecret loop-engine-providers, a 0400
+# read-only mount and LOOP_ENGINE_PROVIDER_SECRETS_DIR, in the server container only. Bad values are refused. facts-db's live clients list loop-engine. Its client hub-mcp: loopControl on (the
 # default), the token ExternalSecret, the read-only mount, the three HUB_MCP_* variables and one egress rule to the loop-engine
 # pods on 8090; off adds nothing; both charts pin one commit. Its client central-hub-app (app spec 0025): the same, with the
 # three LOOP_ENGINE_* variables, in the app container only. Every 0.0.0.0/0 egress block in loop-engine, hub-mcp,
@@ -33,6 +34,9 @@ helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=
   --set load.notebookRepo=https://example.invalid/notebook.git --set load.file=graph/facts.sql > "$tmp/db-load.yaml"
 helm template loop-engine "$chart" --namespace loop-engine --set confirmed=true \
   --set-json 'clients=[{"namespace":"hub-mcp","name":"hub-mcp"}]' > "$out/app-c1-loop-engine-one-client.yaml"
+providers=(--set providerSecrets.enabled=true
+  --set-json 'providerSecrets.entries=[{"secretKey":"c1__providers__anthropic","key":"c1/providers","property":"anthropic"}]')
+helm template loop-engine "$chart" --namespace loop-engine "${providers[@]}" > "$out/app-c1-loop-engine-providers.yaml"
 hm=$c1/apps/hub-mcp
 hmon=(--set auth.issuer=https://sso.example.com/realms/lab)
 helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" > "$tmp/hm-default.yaml"
@@ -130,7 +134,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "ef7239b78a7da575fe70b5d7bc8536644ace8fd9", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "66d3cfdf35ff8d0074154e88edfe0726bf4e020c", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -216,6 +220,40 @@ assert np["ingress"] == [{
               "podSelector": {"matchLabels": {"app.kubernetes.io/name": "hub-mcp"}}}],
     "ports": [{"protocol": "TCP", "port": 8090}]}], np["ingress"]
 
+# Provider keys (app spec 0038). Off (the live values): no ExternalSecret, volume, mount or variable for them, so nothing
+# waits on an OpenBao key.
+assert le_live["providerSecrets"] == {"enabled": False, "store": "openbao", "mountPath": "/var/run/loop-engine/providers",
+                                      "entries": []}, le_live["providerSecrets"]
+assert "providers" not in (out / "app-c1-loop-engine-on.yaml").read_text().replace("model provider", "")
+assert "LOOP_ENGINE_PROVIDER_SECRETS_DIR" not in (out / "app-c1-loop-engine-on.yaml").read_text()
+# On: the off render plus ExternalSecret loop-engine-providers, reading each entry's one property into its secretKey; the
+# server container alone gets the variable and the read-only mount of the 0400 Secret volume.
+pd = docs(out / "app-c1-loop-engine-providers.yaml")
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in pd) == sorted(kinds + ["ExternalSecret/loop-engine-providers"])
+pes = one(pd, "ExternalSecret", "loop-engine-providers")["spec"]
+assert pes == {"refreshInterval": "1h", "secretStoreRef": {"kind": "ClusterSecretStore", "name": "openbao"},
+               "target": {"name": "loop-engine-providers", "creationPolicy": "Owner"},
+               "data": [{"secretKey": "c1__providers__anthropic",
+                         "remoteRef": {"key": "c1/providers", "property": "anthropic"}}]}, pes
+ppod = one(pd, "Deployment")["spec"]["template"]["spec"]
+(psrv,) = ppod["containers"]
+assert [e for e in psrv["env"] if e["name"] == "LOOP_ENGINE_PROVIDER_SECRETS_DIR"] == [
+    {"name": "LOOP_ENGINE_PROVIDER_SECRETS_DIR", "value": "/var/run/loop-engine/providers"}], psrv["env"]
+assert [m for m in psrv["volumeMounts"] if m["name"] == "providers"] == [
+    {"name": "providers", "mountPath": "/var/run/loop-engine/providers", "readOnly": True}], psrv["volumeMounts"]
+for c in ppod["initContainers"]:
+    assert not any(m["name"] == "providers" for m in c.get("volumeMounts", [])), c["name"]
+    assert not any(e["name"] == "LOOP_ENGINE_PROVIDER_SECRETS_DIR" for e in c.get("env", [])), c["name"]
+assert [v for v in ppod["volumes"] if v["name"] == "providers"] == [
+    {"name": "providers", "secret": {"secretName": "loop-engine-providers", "defaultMode": 0o400}}], ppod["volumes"]
+assert ppod["securityContext"]["fsGroup"] == 1000, ppod["securityContext"]  # so the server's group reads the 0400 files
+# Everything else is the off render, unchanged.
+strip = lambda c: {**c, "env": [e for e in c["env"] if e["name"] != "LOOP_ENGINE_PROVIDER_SECRETS_DIR"],
+                   "volumeMounts": [m for m in c["volumeMounts"] if m["name"] != "providers"]}
+assert {**ppod, "containers": [strip(psrv)], "volumes": [v for v in ppod["volumes"] if v["name"] != "providers"]} == pod
+assert [x for x in pd if x["metadata"]["name"] != "loop-engine-providers" and x["kind"] != "Deployment"] == [
+    x for x in d if x["kind"] != "Deployment"]
+
 
 # hub-mcp, the loop-engine API's client. Both charts (and central-hub-app's, below) run one commit of the app repository.
 def hm_parts(path):
@@ -227,7 +265,7 @@ def hm_parts(path):
     return ds, pod, srv, env, egress
 
 
-pin = "ef7239b78a7da575fe70b5d7bc8536644ace8fd9"
+pin = "66d3cfdf35ff8d0074154e88edfe0726bf4e020c"
 le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
@@ -387,12 +425,29 @@ for bad in "--set-string confirmed=true" "--set-string confirmed=false" \
   "--set confirmed=true --set port=80.5" "--set confirmed=true --set factsDb.port=0" \
   "--set confirmed=true --set maxConcurrentRuns=0" "--set confirmed=true --set maxConcurrentRuns=65" \
   "--set confirmed=true --set clients=null" "--set confirmed=true --set factsDb.host=a;b" \
-  "--set confirmed=true --set token.key="; do
+  "--set confirmed=true --set token.key=" \
+  "--set-string providerSecrets.enabled=true" "--set providerSecrets.enabled=true"; do
   # shellcheck disable=SC2086 # $bad is a list of words on purpose
   if helm template loop-engine "$chart" --namespace loop-engine $bad > /dev/null 2>&1; then
     echo "loop-engine: should not render with $bad" >&2; exit 1
   fi
 done
+# Provider keys on refuses: no entries; an entry with no secretKey, one with a / or a leading dot, no property, a key that
+# is not a plain name, or a secretKey twice; and a mountPath that is not absolute.
+for entries in '[]' '[{"key":"c1/providers","property":"anthropic"}]' \
+  '[{"secretKey":"c1/providers/anthropic","key":"c1/providers","property":"anthropic"}]' \
+  '[{"secretKey":"..data","key":"c1/providers","property":"anthropic"}]' '[{"secretKey":"a","key":"c1/providers"}]' \
+  '[{"secretKey":"a","key":"a;b","property":"p"}]' \
+  '[{"secretKey":"a","key":"k","property":"p"},{"secretKey":"a","key":"k","property":"q"}]'; do
+  if helm template loop-engine "$chart" --namespace loop-engine --set providerSecrets.enabled=true \
+    --set-json "providerSecrets.entries=$entries" > /dev/null 2>&1; then
+    echo "loop-engine: should not render with providerSecrets.entries=$entries" >&2; exit 1
+  fi
+done
+if helm template loop-engine "$chart" --namespace loop-engine "${providers[@]}" --set providerSecrets.mountPath=../x \
+  > /dev/null 2>&1; then
+  echo "loop-engine: should not render with providerSecrets.mountPath=../x" >&2; exit 1
+fi
 # hub-mcp refuses: quoted switches, confirmed without enabled, a URL that is not the loop-engine Service on `port`, a bad port,
 # no admin group, and a store value that is not a plain name.
 for bad in "--set-string loopControl.enabled=true" "--set-string loopControl.confirmed=false" \
