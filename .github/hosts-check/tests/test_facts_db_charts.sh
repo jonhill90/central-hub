@@ -319,7 +319,8 @@ assert lcm["data"] == {"loop-schema.sql": sql}
 # workbench_providers_no_key); no other DROP or ALTER.
 stmts = [x for x in sql.splitlines() if not x.lstrip().startswith("--")]
 alter_head = re.compile(r"ALTER TABLE loop\.[a-z_]+$")
-add_col = re.compile(r"  ADD COLUMN IF NOT EXISTS [a-z_]+ [^;]*[,;]$")  # one column; its text is word-checked below
+add_col = re.compile(r"  ADD COLUMN IF NOT EXISTS [a-z_]+ [^;]*[,;]?$")  # one column; its text is word-checked below
+col_check = re.compile(r"    CHECK \(.*\)[,;]$")  # a column's CHECK on its own line
 drop_con = re.compile(r"ALTER TABLE loop\.([a-z_]+) DROP CONSTRAINT IF EXISTS ([a-z_]+_check|workbench_providers_no_key);$")
 add_con = re.compile(r"ALTER TABLE loop\.([a-z_]+) ADD CONSTRAINT ([a-z_]+_check)$"
                      r"|ALTER TABLE loop\.(workbench_providers) ADD CONSTRAINT (workbench_providers_no_key) CHECK \($")
@@ -329,7 +330,7 @@ for x in lines:
     if alter_head.fullmatch(x):  # every line to the statement's end adds a column
         while True:
             col = next(lines)
-            assert add_col.fullmatch(col), col
+            assert add_col.fullmatch(col) or col_check.fullmatch(col), col
             rest.append(col)
             if col.endswith(";"):
                 break
@@ -619,16 +620,22 @@ else
   refused facts_loader "UPDATE loop.work_events SET body = 'x'" "permission denied for table work_events"
   refused facts_loader "DELETE FROM loop.work_events" "permission denied for table work_events"
   refused facts_reader "UPDATE loop.work_tasks SET title = 'x'" "read-only transaction"
+  q facts_loader -c "INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('agent', 'a1', 'created', 'owner')"
+  refused facts_loader "UPDATE loop.workbench_changes SET actor = 'x'" "permission denied for table workbench_changes"
+  refused facts_loader "DELETE FROM loop.workbench_changes" "permission denied for table workbench_changes"
+  refused postgres "UPDATE loop.workbench_changes SET actor = 'x'" "is append-only"
+  refused postgres "TRUNCATE loop.workbench_changes" "is append-only"
+  [[ $(q facts_reader -c "SELECT count(*) FROM loop.workbench_changes") == 1 ]] || { echo "loop-schema: workbench_changes lost its row" >&2; exit 1; }
   [[ $(q facts_reader -c "SELECT count(*) FROM loop.work_events") == 1 ]] || { echo "loop-schema: work_events lost its row" >&2; exit 1; }
   refused facts_loader "DELETE FROM loop.runs" "permission denied for table runs"
   refused facts_loader "UPDATE loop.runs SET status = 'RUNNING'" "a DELIVERED run is final"
   refused facts_loader "UPDATE loop.steer_inbox SET message = 'x'" "consumed once"
   refused facts_loader "ALTER TABLE loop.steps DISABLE TRIGGER steps_append_only" "must be owner of table steps"
   refused facts_loader "CREATE TABLE loop.x (a int)" "permission denied for schema loop"
-  [[ $(q postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 16 ]] ||
-    { echo "loop-schema: not the sixteen triggers" >&2; exit 1; }
-  [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 13 ]] ||
-    { echo "loop-schema: not the thirteen tables" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 18 ]] ||
+    { echo "loop-schema: not the eighteen triggers" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 14 ]] ||
+    { echo "loop-schema: not the fourteen tables" >&2; exit 1; }
   # Exactly these privileges, read from the catalog (facts_reader's read-only default would hide a write grant).
   grants=$(q postgres -c "SELECT string_agg(format('%s:%s:%s', grantee, table_name, privs), ' ' ORDER BY grantee, table_name)
     FROM (SELECT grantee, table_name, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privs
@@ -637,12 +644,13 @@ else
   want+=" facts_loader:rag_retrievals:INSERT,SELECT facts_loader:runs:INSERT,SELECT,UPDATE"
   want+=" facts_loader:steer_inbox:INSERT,SELECT,UPDATE facts_loader:steps:INSERT,SELECT facts_loader:usage_ledger:INSERT,SELECT"
   want+=" facts_loader:work_events:INSERT,SELECT facts_loader:work_tasks:INSERT,SELECT,UPDATE"
-  want+=" facts_loader:workbench_agents:DELETE,INSERT,SELECT,UPDATE facts_loader:workbench_models:DELETE,INSERT,SELECT,UPDATE"
+  want+=" facts_loader:workbench_agents:DELETE,INSERT,SELECT,UPDATE facts_loader:workbench_changes:INSERT,SELECT"
+  want+=" facts_loader:workbench_models:DELETE,INSERT,SELECT,UPDATE"
   want+=" facts_loader:workbench_providers:DELETE,INSERT,SELECT,UPDATE"
   want+=" facts_reader:events:SELECT facts_reader:rag_chunks:SELECT facts_reader:rag_documents:SELECT"
   want+=" facts_reader:rag_retrievals:SELECT facts_reader:runs:SELECT facts_reader:steer_inbox:SELECT facts_reader:steps:SELECT"
   want+=" facts_reader:usage_ledger:SELECT facts_reader:work_events:SELECT facts_reader:work_tasks:SELECT"
-  want+=" facts_reader:workbench_agents:SELECT facts_reader:workbench_models:SELECT facts_reader:workbench_providers:SELECT"
+  want+=" facts_reader:workbench_agents:SELECT facts_reader:workbench_changes:SELECT facts_reader:workbench_models:SELECT facts_reader:workbench_providers:SELECT"
   [[ $grants == "$want" ]] || { echo "loop-schema: table privileges are $grants" >&2; exit 1; }
   acl=$(q postgres -c "SELECT nspacl FROM pg_namespace WHERE nspname = 'loop'")
   [[ $acl == "{postgres=UC/postgres,facts_reader=U/postgres,facts_loader=U/postgres}" ]] ||
@@ -651,7 +659,7 @@ else
   [[ $acl == "{postgres=X/postgres}" ]] || { echo "loop-schema: loop's functions' privileges are $acl" >&2; exit 1; }
   acl=$(q postgres -c "SELECT count(*) FROM pg_class c, aclexplode(c.relacl) a
     WHERE c.relnamespace = 'loop'::regnamespace AND c.relkind = 'S' AND a.grantee <> c.relowner
-      AND NOT (c.relname = 'work_events_seq_seq' AND a.grantee = 'facts_loader'::regrole AND a.privilege_type IN ('USAGE', 'SELECT'))")
+      AND NOT (c.relname IN ('work_events_seq_seq', 'workbench_changes_seq_seq') AND a.grantee = 'facts_loader'::regrole AND a.privilege_type IN ('USAGE', 'SELECT'))")
   [[ $acl == 0 ]] || { echo "loop-schema: $acl grants left on loop's sequences" >&2; exit 1; }
   acl=$(q postgres -c "SELECT count(*) FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
     WHERE c.relnamespace = 'loop'::regnamespace AND a.attacl IS NOT NULL")
@@ -676,7 +684,7 @@ SELECT md5(string_agg(x, E'\n' ORDER BY x)) FROM (
 ) s
 EOF
 )
-  [[ $fp == 3dc0789802643017f93da0785053b329 ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
+  [[ $fp == c946b432b5cab514b52f62f5821787f7 ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
   echo "test_facts_db_charts: loop-schema.sql ran three times on PostgreSQL $(q postgres -c 'SHOW server_version')"
 fi
 echo "test_facts_db_charts: ok"
