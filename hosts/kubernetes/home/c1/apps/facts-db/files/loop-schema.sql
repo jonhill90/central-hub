@@ -1,19 +1,21 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 9373d9a8, specs
--- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039 and 0040): its statements as they are there, without its BEGIN and COMMIT, then the
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at ee462bf3, specs
+-- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040 and 0041): its statements as they are there, without its BEGIN and COMMIT, then the
 -- grants below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so
 -- it applies whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement
 -- creates only what is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK
 -- constraint with the same text (OR REPLACE, or DROP CONSTRAINT IF EXISTS then ADD), so no row is dropped, and nothing in
 -- schema public changes.
 -- The owner owns schema `loop` and its tables, so neither role below can alter, truncate or drop them.
--- Steps, events, the usage ledger, the retrieval log, the task board's events and the workbench's changes are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE,
+-- Steps, events, the usage ledger, the retrieval log, the task board's events, the workbench's changes and the runtime facts are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE,
 -- whoever asks. A run row changes only its status, final node, receipt and observed fields, and never leaves DELIVERED or
 -- ABORTED. A steer message is consumed once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final.
 -- The workbench's agents, providers and models (spec 0035) are configuration, changed in place; a provider holds only a
 -- reference to its key and a masked hint, never the key, which workbench_providers_no_key checks. Their change trail
 -- (spec 0040, loop.workbench_changes) is append-only, and facts_loader only adds to it. The task board's
--- tasks (spec 0039) change in place, each change growing the task's version by one.
+-- tasks (spec 0039) change in place, each change growing the task's version by one. The runtime facts (spec 0041,
+-- loop.runtime_facts) are append-only too: facts_loader reads and adds to them, and a fact is superseded by a new row.
 -- No table needs an extension: embeddings are JSON text. A cost is NULL when it was not reported.
+
 
 -- 0x6c6f6f70 is 'loop' in ASCII: the key every migration of this file waits on.
 SELECT pg_advisory_xact_lock(1819242352);
@@ -301,6 +303,37 @@ CREATE TABLE IF NOT EXISTS loop.work_events (
 );
 CREATE INDEX IF NOT EXISTS work_events_task ON loop.work_events (task_id, seq);
 
+-- Spec 0041: the runtime facts, what agents assert and delivered runs prove while they work, kept here in schema loop so
+-- facts-db's notebook refresh (which empties and refills public.*) never wipes them. The same columns as
+-- SqliteRuntimeFactsStore in src/loop_engine/runtime_facts.py. Append-only (guarded below): a fact is superseded by a new
+-- row naming it in supersedes_fact_id, at most once (the unique index), never by an UPDATE. Every row is checked against
+-- the ontology (src/loop_engine/ontology.py) before it is written; evidence_sha256 is the hash of the evidence, which is
+-- not kept here.
+CREATE TABLE IF NOT EXISTS loop.runtime_facts (
+  fact_id            TEXT PRIMARY KEY CHECK (fact_id ~ '^rf-[0-9a-f]{8,64}$'),
+  subject            TEXT NOT NULL CHECK (subject ~ '^[a-z][a-z-]{0,15}:[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$'),
+  predicate          TEXT NOT NULL CHECK (predicate ~ '^[a-z][a-z_]{0,31}$'),
+  object             TEXT NOT NULL CHECK (length(object) BETWEEN 1 AND 500),
+  trust_grade        TEXT NOT NULL CHECK (trust_grade IN ('measured_live', 'sourced', 'inferred', 'not_tested')),
+  evidence_kind      TEXT NOT NULL CHECK (evidence_kind IN ('probe', 'doc', 'run_receipt', 'test_output',
+                                                            'operator_assertion', 'inferred')),
+  evidence_ref       TEXT NOT NULL CHECK (length(evidence_ref) BETWEEN 1 AND 500),
+  evidence_sha256    TEXT NOT NULL CHECK (evidence_sha256 ~ '^[0-9a-f]{64}$'),
+  valid_from         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  valid_to           TIMESTAMPTZ,
+  supersedes_fact_id TEXT REFERENCES loop.runtime_facts (fact_id) ON DELETE RESTRICT,
+  source_run_id      TEXT CHECK (source_run_id IS NULL OR source_run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  actor              TEXT NOT NULL DEFAULT 'loop-engine' CHECK (length(actor) BETWEEN 1 AND 128),
+  recorded_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (valid_to IS NULL OR valid_to > valid_from),
+  CHECK (supersedes_fact_id IS NULL OR supersedes_fact_id <> fact_id)
+);
+CREATE INDEX IF NOT EXISTS runtime_facts_subject ON loop.runtime_facts (subject, predicate, recorded_at DESC);
+CREATE INDEX IF NOT EXISTS runtime_facts_object ON loop.runtime_facts (object);
+CREATE UNIQUE INDEX IF NOT EXISTS runtime_facts_supersedes_once ON loop.runtime_facts (supersedes_fact_id)
+  WHERE supersedes_fact_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS runtime_facts_run ON loop.runtime_facts (source_run_id);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -339,6 +372,10 @@ CREATE OR REPLACE TRIGGER workbench_changes_append_only BEFORE UPDATE OR DELETE 
   FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
 CREATE OR REPLACE TRIGGER workbench_changes_no_truncate BEFORE TRUNCATE ON loop.workbench_changes
   FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER runtime_facts_append_only BEFORE UPDATE OR DELETE ON loop.runtime_facts
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER runtime_facts_no_truncate BEFORE TRUNCATE ON loop.runtime_facts
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
 
 CREATE OR REPLACE FUNCTION loop.steer_consumed_once() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -373,7 +410,7 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- PUBLIC, loses everything on the schema, its tables (and so their columns), sequences and functions. Then nobody gets
 -- the schema by default; facts_reader (hub-mcp and central-hub-app, with the password they already have) reads every
 -- table; facts_loader (until loop-engine has a role of its own) writes runs and the steer inbox, only adds steps,
--- events, usage ledger rows, retrieval documents and chunks, retrieval log rows and task events and workbench changes (spec 0040), reads, creates and edits
+-- events, usage ledger rows, retrieval documents and chunks, retrieval log rows, task events, workbench changes (spec 0040) and runtime facts (spec 0041), reads, creates and edits
 -- tasks (never DELETE: a task is closed), and creates, edits and deletes the
 -- workbench's agents, providers and models (spec 0035). No role here gets TRUNCATE, DELETE on anything but the three
 -- workbench tables, or UPDATE on anything but those, runs, the steer inbox and tasks.
@@ -404,4 +441,5 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workbench_agents, loop.workbench_pr
   TO facts_loader;
 GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
 GRANT SELECT, INSERT ON loop.work_events TO facts_loader;
+GRANT SELECT, INSERT ON loop.runtime_facts TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;

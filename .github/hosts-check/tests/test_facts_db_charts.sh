@@ -626,29 +626,45 @@ else
   refused postgres "UPDATE loop.workbench_changes SET actor = 'x'" "is append-only"
   refused postgres "TRUNCATE loop.workbench_changes" "is append-only"
   [[ $(q facts_reader -c "SELECT count(*) FROM loop.workbench_changes") == 1 ]] || { echo "loop-schema: workbench_changes lost its row" >&2; exit 1; }
+  q facts_loader -c "INSERT INTO loop.runtime_facts (fact_id, subject, predicate, object, trust_grade, evidence_kind, evidence_ref, evidence_sha256)
+    VALUES ('rf-00000001', 'host:h1', 'runs', 'x', 'sourced', 'doc', 'd', repeat('0', 64)),
+           ('rf-00000002', 'host:h1', 'runs', 'y', 'sourced', 'doc', 'd', repeat('0', 64))"
+  refused facts_loader "UPDATE loop.runtime_facts SET object = 'z'" "permission denied for table runtime_facts"
+  refused facts_loader "DELETE FROM loop.runtime_facts" "permission denied for table runtime_facts"
+  refused facts_loader "TRUNCATE loop.runtime_facts" "permission denied for table runtime_facts"
+  refused postgres "UPDATE loop.runtime_facts SET object = 'z'" "is append-only"
+  refused postgres "DELETE FROM loop.runtime_facts" "is append-only"
+  refused postgres "TRUNCATE loop.runtime_facts" "is append-only"
+  refused facts_reader "INSERT INTO loop.runtime_facts (fact_id, subject, predicate, object, trust_grade, evidence_kind, evidence_ref, evidence_sha256)
+    VALUES ('rf-00000003', 'host:h1', 'runs', 'x', 'sourced', 'doc', 'd', repeat('0', 64))" "read-only transaction"
+  q facts_loader -c "INSERT INTO loop.runtime_facts (fact_id, subject, predicate, object, trust_grade, evidence_kind, evidence_ref, evidence_sha256, supersedes_fact_id)
+    VALUES ('rf-00000004', 'host:h1', 'runs', 'w', 'sourced', 'doc', 'd', repeat('0', 64), 'rf-00000001')"
+  refused facts_loader "INSERT INTO loop.runtime_facts (fact_id, subject, predicate, object, trust_grade, evidence_kind, evidence_ref, evidence_sha256, supersedes_fact_id)
+    VALUES ('rf-00000005', 'host:h1', 'runs', 'v', 'sourced', 'doc', 'd', repeat('0', 64), 'rf-00000001')" "runtime_facts_supersedes_once"
+  [[ $(q facts_reader -c "SELECT count(*) FROM loop.runtime_facts") == 3 ]] || { echo "loop-schema: runtime_facts lost a row" >&2; exit 1; }
   [[ $(q facts_reader -c "SELECT count(*) FROM loop.work_events") == 1 ]] || { echo "loop-schema: work_events lost its row" >&2; exit 1; }
   refused facts_loader "DELETE FROM loop.runs" "permission denied for table runs"
   refused facts_loader "UPDATE loop.runs SET status = 'RUNNING'" "a DELIVERED run is final"
   refused facts_loader "UPDATE loop.steer_inbox SET message = 'x'" "consumed once"
   refused facts_loader "ALTER TABLE loop.steps DISABLE TRIGGER steps_append_only" "must be owner of table steps"
   refused facts_loader "CREATE TABLE loop.x (a int)" "permission denied for schema loop"
-  [[ $(q postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 18 ]] ||
-    { echo "loop-schema: not the eighteen triggers" >&2; exit 1; }
-  [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 14 ]] ||
-    { echo "loop-schema: not the fourteen tables" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 20 ]] ||
+    { echo "loop-schema: not the twenty triggers" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 15 ]] ||
+    { echo "loop-schema: not the fifteen tables" >&2; exit 1; }
   # Exactly these privileges, read from the catalog (facts_reader's read-only default would hide a write grant).
   grants=$(q postgres -c "SELECT string_agg(format('%s:%s:%s', grantee, table_name, privs), ' ' ORDER BY grantee, table_name)
     FROM (SELECT grantee, table_name, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privs
           FROM information_schema.table_privileges WHERE table_schema = 'loop' AND grantee <> 'postgres' GROUP BY 1, 2) s")
   want="facts_loader:events:INSERT,SELECT facts_loader:rag_chunks:INSERT,SELECT facts_loader:rag_documents:INSERT,SELECT"
   want+=" facts_loader:rag_retrievals:INSERT,SELECT facts_loader:runs:INSERT,SELECT,UPDATE"
-  want+=" facts_loader:steer_inbox:INSERT,SELECT,UPDATE facts_loader:steps:INSERT,SELECT facts_loader:usage_ledger:INSERT,SELECT"
+  want+=" facts_loader:runtime_facts:INSERT,SELECT facts_loader:steer_inbox:INSERT,SELECT,UPDATE facts_loader:steps:INSERT,SELECT facts_loader:usage_ledger:INSERT,SELECT"
   want+=" facts_loader:work_events:INSERT,SELECT facts_loader:work_tasks:INSERT,SELECT,UPDATE"
   want+=" facts_loader:workbench_agents:DELETE,INSERT,SELECT,UPDATE facts_loader:workbench_changes:INSERT,SELECT"
   want+=" facts_loader:workbench_models:DELETE,INSERT,SELECT,UPDATE"
   want+=" facts_loader:workbench_providers:DELETE,INSERT,SELECT,UPDATE"
   want+=" facts_reader:events:SELECT facts_reader:rag_chunks:SELECT facts_reader:rag_documents:SELECT"
-  want+=" facts_reader:rag_retrievals:SELECT facts_reader:runs:SELECT facts_reader:steer_inbox:SELECT facts_reader:steps:SELECT"
+  want+=" facts_reader:rag_retrievals:SELECT facts_reader:runs:SELECT facts_reader:runtime_facts:SELECT facts_reader:steer_inbox:SELECT facts_reader:steps:SELECT"
   want+=" facts_reader:usage_ledger:SELECT facts_reader:work_events:SELECT facts_reader:work_tasks:SELECT"
   want+=" facts_reader:workbench_agents:SELECT facts_reader:workbench_changes:SELECT facts_reader:workbench_models:SELECT facts_reader:workbench_providers:SELECT"
   [[ $grants == "$want" ]] || { echo "loop-schema: table privileges are $grants" >&2; exit 1; }
@@ -689,7 +705,7 @@ SELECT md5(string_agg(x, E'\n' ORDER BY x)) FROM (
 ) s
 EOF
 )
-  [[ $fp == c946b432b5cab514b52f62f5821787f7 ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
+  [[ $fp == 729171393959881b38b3edf0c6ac0fe5 ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
   echo "test_facts_db_charts: loop-schema.sql ran three times on PostgreSQL $(q postgres -c 'SHOW server_version')"
 fi
 echo "test_facts_db_charts: ok"
