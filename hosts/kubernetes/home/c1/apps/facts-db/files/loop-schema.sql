@@ -1,5 +1,5 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at ee462bf3, specs
--- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040 and 0041): its statements as they are there, without its BEGIN and COMMIT, then the
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 1755f1df, specs
+-- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041 and 0042): its statements as they are there, without its BEGIN and COMMIT, then the
 -- grants below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so
 -- it applies whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement
 -- creates only what is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK
@@ -14,6 +14,9 @@
 -- (spec 0040, loop.workbench_changes) is append-only, and facts_loader only adds to it. The task board's
 -- tasks (spec 0039) change in place, each change growing the task's version by one. The runtime facts (spec 0041,
 -- loop.runtime_facts) are append-only too: facts_loader reads and adds to them, and a fact is superseded by a new row.
+-- The workbench's connectors and plugins (spec 0042) are configuration like its agents; a connector holds only a
+-- reference to its key and a masked hint, which workbench_connectors_no_key checks, and workbench_changes records their
+-- changes too (its entity_kind CHECK is put back with 'connector' and 'plugin' added).
 -- No table needs an extension: embeddings are JSON text. A cost is NULL when it was not reported.
 
 
@@ -251,6 +254,65 @@ CREATE TABLE IF NOT EXISTS loop.workbench_changes (
   created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON loop.workbench_changes (entity_kind, entity_id, seq);
+-- Spec 0042: connectors and plugins are changed and recorded the same way. Replaced with the same text each time.
+ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_entity_kind_check;
+ALTER TABLE loop.workbench_changes ADD CONSTRAINT workbench_changes_entity_kind_check
+  CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin'));
+
+-- Spec 0042: the systems agents may reach (connectors) and the skills and plugins installed for them. The same columns
+-- as SqliteWorkbenchStore's. Mutable configuration, as the agents are: a row changes in place and its version grows by
+-- one. A connector holds no key, as a provider holds none: secret_ref names where it is kept and key_hint is at most 16
+-- masked characters; its status is what the last probe (which sends no key) found.
+CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
+  id              TEXT PRIMARY KEY CHECK (id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  name            TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  kind            TEXT NOT NULL CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu',
+                                               'mcp_server', 'git_forge')),
+  endpoint_url    TEXT NOT NULL CHECK (length(endpoint_url) BETWEEN 1 AND 512 AND endpoint_url ~ '^https?://'),
+  access_mode     TEXT NOT NULL DEFAULT 'read_only' CHECK (access_mode IN ('read_only', 'approval_gated')),
+  secret_ref      TEXT CHECK (secret_ref IS NULL OR secret_ref ~ '^(openbao|env):[A-Za-z0-9/_.-]{1,128}$'),
+  key_hint        TEXT CHECK (key_hint IS NULL OR length(key_hint) BETWEEN 1 AND 16),
+  enabled         BOOLEAN NOT NULL DEFAULT TRUE,
+  status          TEXT NOT NULL DEFAULT 'not_tested'
+                  CHECK (status IN ('not_tested', 'connected', 'auth_required', 'unreachable', 'error')),
+  last_latency_ms INTEGER CHECK (last_latency_ms IS NULL OR last_latency_ms >= 0),
+  last_checked_at TIMESTAMPTZ,
+  notes           TEXT NOT NULL DEFAULT '' CHECK (length(notes) <= 1000),
+  version         INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- workbench_providers_no_key's rule again, for a connector, and for its endpoint_url too (a key in a URL's path is still
+-- a key). Replaced with the same text each time.
+ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_no_key;
+ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_no_key CHECK (
+  endpoint_url !~* '[:/=](sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-)'
+  AND endpoint_url !~ '[0-9a-fA-F]{32}' AND endpoint_url !~ '[A-Za-z0-9+_=-]{40}'
+  AND (secret_ref IS NULL
+   OR ((secret_ref ~ '^env:[A-Z_][A-Z0-9_]*$' OR secret_ref ~ '^openbao:[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$')
+       AND secret_ref !~ '[:/]\.\.?(/|$)'
+       AND secret_ref !~* '[:/](sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-)'
+       AND secret_ref !~ '[0-9a-fA-F]{32}' AND secret_ref !~ '[A-Za-z0-9+_=-]{40}'))
+  AND (key_hint IS NULL
+   OR (key_hint !~* '(^|[[:space:]:/=])(sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|bearer[[:space:]])'
+       AND length(regexp_replace(key_hint, '[^[:alnum:]]', '', 'g')) <= 6))
+);
+
+CREATE TABLE IF NOT EXISTS loop.workbench_plugins (
+  id           TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 80
+                                       AND id ~ '^(skill|plugin|mcp_bundle):[a-z0-9][a-z0-9._-]{0,63}$'),
+  kind         TEXT NOT NULL CHECK (kind IN ('skill', 'plugin', 'mcp_bundle')),
+  name         TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  source_repo  TEXT NOT NULL DEFAULT '' CHECK (source_repo = '' OR source_repo ~ '^[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,100}$'),
+  pinned_ref   TEXT NOT NULL DEFAULT '' CHECK (pinned_ref ~ '^[A-Za-z0-9._/+-]{0,64}$'),
+  sha256       TEXT NOT NULL DEFAULT '' CHECK (sha256 = '' OR sha256 ~ '^[0-9a-f]{64}$'),
+  category     TEXT NOT NULL DEFAULT 'general' CHECK (category ~ '^[a-z][a-z0-9-]{0,39}$'),
+  description  TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+  enabled      BOOLEAN NOT NULL DEFAULT TRUE,
+  installed_by TEXT NOT NULL DEFAULT 'owner' CHECK (length(installed_by) BETWEEN 1 AND 128),
+  version      INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (split_part(id, ':', 1) = kind)
+);
 
 -- Spec 0039: the shared task board. The same columns as SqliteWorkStore in src/loop_engine/work_store.py. A task changes
 -- in place, its version growing by one with each change (optimistic concurrency); it is closed as done or cancelled,
@@ -412,8 +474,9 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- table; facts_loader (until loop-engine has a role of its own) writes runs and the steer inbox, only adds steps,
 -- events, usage ledger rows, retrieval documents and chunks, retrieval log rows, task events, workbench changes (spec 0040) and runtime facts (spec 0041), reads, creates and edits
 -- tasks (never DELETE: a task is closed), and creates, edits and deletes the
--- workbench's agents, providers and models (spec 0035). No role here gets TRUNCATE, DELETE on anything but the three
--- workbench tables, or UPDATE on anything but those, runs, the steer inbox and tasks.
+-- workbench's agents, providers and models (spec 0035) and its connectors and plugins (spec 0042). No role here gets
+-- TRUNCATE, DELETE on anything but the five workbench tables, or UPDATE on anything but those, runs, the steer inbox and
+-- tasks.
 DO $$
 DECLARE
   who TEXT;
@@ -439,6 +502,7 @@ GRANT SELECT, INSERT ON loop.workbench_changes TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.workbench_changes_seq_seq TO facts_loader;
 GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workbench_agents, loop.workbench_providers, loop.workbench_models
   TO facts_loader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workbench_connectors, loop.workbench_plugins TO facts_loader;
 GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
 GRANT SELECT, INSERT ON loop.work_events TO facts_loader;
 GRANT SELECT, INSERT ON loop.runtime_facts TO facts_loader;
