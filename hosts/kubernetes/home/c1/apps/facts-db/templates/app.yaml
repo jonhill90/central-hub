@@ -91,7 +91,7 @@ metadata:
 data:
   init.sql: |
 {{ .Files.Get "files/init.sql" | indent 4 }}
-  # Sockets inside the pod for the owner; from the network only the two roles, only over TLS, only to this database.
+  # The pod's socket: the owner by peer, every other role with a password. The network: only over TLS, with a password.
   pg_hba.conf: |
 {{- include "facts-db.pgHba" . | nindent 4 }}
 ---
@@ -129,6 +129,8 @@ spec:
           args: [-c, ssl=on, -c, ssl_cert_file=/var/run/facts-db/tls/tls.crt, -c, ssl_key_file=/var/run/facts-db/tls/tls.key,
                  -c, hba_file=/var/run/facts-db/init/pg_hba.conf]
           env:
+            # The owner's name, the image's default made explicit: c1-backup-volumes.sh dumps as "$POSTGRES_USER".
+            - {name: POSTGRES_USER, value: postgres}
             - {name: POSTGRES_DB, value: {{ $v.database | quote }}}
             - {name: POSTGRES_PASSWORD_FILE, value: /var/run/facts-db/credentials/owner-password}
             - {name: POSTGRES_INITDB_ARGS, value: {{ $v.initdbArgs | quote }}}

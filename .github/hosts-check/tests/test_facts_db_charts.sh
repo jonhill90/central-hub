@@ -10,7 +10,8 @@
 # egress, and files/loop-schema.sql run twice on a throwaway PostgreSQL 16 when one is installed. loopApp off (the default)
 # renders byte for byte what the live values did before it; on adds loop_app's TLS lines, its password property and
 # files/loop-app.sql to the loop-schema Job's one run, and on PostgreSQL 16 loop_app gets exactly facts_loader's grants on
-# schema loop (behind the same triggers) and nothing on schema public.
+# schema loop (behind the same triggers) and nothing on schema public. The owner alone gets in on the socket by peer, the way
+# c1-backup-volumes.sh dumps it; that dump, taken on the live pg_hba.conf with no password, restores whole into a fresh one.
 # Usage: test_facts_db_charts.sh [dir]   writes the "on" renders into dir (run.sh passes its rendered folder, so kubeconform
 # checks them too); a temp folder otherwise.
 set -euo pipefail
@@ -160,6 +161,9 @@ assert pg["resources"] == {"requests": {"cpu": "50m", "memory": "128Mi"}, "limit
 penv = {e["name"]: e["value"] for e in pg["env"]}
 assert penv["POSTGRES_INITDB_ARGS"] == "--locale=C --encoding=UTF8" and penv["POSTGRES_DB"] == "facts", penv
 assert "POSTGRES_PASSWORD" not in penv and penv["POSTGRES_PASSWORD_FILE"].startswith("/var/run/facts-db/credentials/")
+# c1-backup-volumes.sh dumps every container named postgres with pg_dumpall -U "$POSTGRES_USER" in that container: the owner.
+assert pg["name"] == "postgres" and penv["POSTGRES_USER"] == "postgres", penv
+assert pod["securityContext"]["runAsUser"] == 999, pod["securityContext"]  # the image's OS user postgres, so peer maps it
 assert "ssl=on" in pg["args"], pg["args"]
 (claim,) = sts["spec"]["volumeClaimTemplates"]
 assert claim["spec"]["storageClassName"] == "local-path" and claim["spec"]["resources"]["requests"]["storage"] == "1Gi"
@@ -183,8 +187,9 @@ for line in ("REVOKE CONNECT, TEMPORARY ON DATABASE :\"DBNAME\" FROM PUBLIC;", "
 grants = [x for x in cm["init.sql"].splitlines() if x.startswith("GRANT") and "facts_reader" in x]
 assert len(grants) == 3, grants  # CONNECT, USAGE, SELECT and nothing else
 hba = [x.split() for x in cm["pg_hba.conf"].splitlines() if x.strip()]
-assert hba[0] == ["local", "all", "all", "scram-sha-256"], hba
-assert all(r[:3] == ["hostssl", "facts", "facts_loader,facts_reader"] and r[-1] == "scram-sha-256" for r in hba[1:]), hba
+# The socket: the owner by peer (the nightly dump), before every other role with a password; the network: TLS and a password.
+assert hba[:2] == [["local", "all", "postgres", "peer"], ["local", "all", "all", "scram-sha-256"]], hba
+assert all(r[:3] == ["hostssl", "facts", "facts_loader,facts_reader"] and r[-1] == "scram-sha-256" for r in hba[2:]), hba
 pol = one(db, "NetworkPolicy")["spec"]
 assert pol["podSelector"] == {} and pol["policyTypes"] == ["Ingress", "Egress"], pol
 (rule,) = pol["ingress"]
@@ -352,8 +357,11 @@ for word in ("DROP", "ALTER", "RENAME", "PUBLIC."):  # SQL keywords are case-ins
     assert word not in "\n".join(rest).upper(), word
 (icm,) = [d for d in kinds(lp, "ConfigMap") if d["metadata"]["name"] == "facts-db-init"]
 hba = [x.split() for x in icm["data"]["pg_hba.conf"].splitlines() if x.strip()]
-assert hba[3:] == [["hostssl", "facts", "postgres", "0.0.0.0/0", "scram-sha-256"],
+assert hba[4:] == [["hostssl", "facts", "postgres", "0.0.0.0/0", "scram-sha-256"],
                    ["hostssl", "facts", "postgres", "::/0", "scram-sha-256"]], hba
+# The live render too: the socket's two lines first, peer for the owner alone; every other line TLS with a password.
+assert hba[:2] == [["local", "all", "postgres", "peer"], ["local", "all", "all", "scram-sha-256"]], hba
+assert all(r[0] == "hostssl" and r[-1] == "scram-sha-256" for r in hba[2:]), hba
 import hashlib
 annot = one(lp, "StatefulSet")["spec"]["template"]["metadata"]["annotations"]
 assert annot == {"checksum/pg-hba": hashlib.sha256(icm["data"]["pg_hba.conf"].rstrip("\n").encode()).hexdigest()}, annot
@@ -880,5 +888,83 @@ EOF
   [[ $(q postgres -c "SELECT count(*) FROM information_schema.table_privileges WHERE grantee = 'stranger'") == 0 ]] ||
     { echo "loop-app: a stray grant survived" >&2; exit 1; }
   echo "test_facts_db_charts: loop-app.sql gave loop_app facts_loader's loop grants and nothing on public"
+
+  # The workbench's tables were emptied above; a row in each, so every table of loop has rows for the dump to carry.
+  q facts_loader -c "INSERT INTO loop.workbench_providers (provider_id, display_name, kind, base_url, secret_ref, key_hint)
+      VALUES ('p1', 'P', 'openai', 'https://example.invalid', 'openbao:c1/p1', '...abcd');
+    INSERT INTO loop.workbench_models (model_id, provider_id, display_name) VALUES ('m1', 'p1', 'M');
+    INSERT INTO loop.workbench_agents (agent_id, display_name, handle) VALUES ('a1', 'A', '@a1');
+    INSERT INTO loop.workbench_connectors (id, name, kind, endpoint_url, secret_ref, key_hint)
+      VALUES ('c1', 'C', 'grafana', 'https://example.invalid', 'openbao:c1/c1', '...abcd');
+    INSERT INTO loop.workbench_plugins (id, kind, name) VALUES ('skill:s1', 'skill', 'S');"
+
+  # The nightly dump. The same server, now with the live render's pg_hba.conf (and TLS, which its hostssl lines need), dumped
+  # the way c1-backup-volumes.sh does in the pod: pg_dumpall --no-role-passwords -U postgres on the socket, with no password
+  # anywhere. Peer compares the client's OS user with the role: in the pod both are postgres (uid 999); here the OS user is
+  # this runner's, so a pg_ident.conf map names it postgres. That map is the one change to the render's lines. Then every
+  # other role on the socket needs a password, and the dump goes into a fresh PostgreSQL 16 the way the runbook restores it,
+  # with the same tables, rows, privileges and triggers in schemas public and loop.
+  python3 -I - "$out/app-c1-facts-db-live.yaml" "$tmp/pg_hba.rendered" <<'EOF'
+import pathlib
+import sys
+
+import yaml
+
+(cm,) = [d for d in yaml.safe_load_all(pathlib.Path(sys.argv[1]).read_text())
+         if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "facts-db-init"]
+pathlib.Path(sys.argv[2]).write_text(cm["data"]["pg_hba.conf"])
+EOF
+  sed 's/^local   all  postgres  peer$/& map=proof/' "$tmp/pg_hba.rendered" > "$tmp/pg_hba.conf"
+  [[ $(diff "$tmp/pg_hba.rendered" "$tmp/pg_hba.conf" | grep -c '^>') == 1 ]] || { echo "backup: the peer line is not in the render" >&2; exit 1; }
+  printf 'proof %s postgres\n' "$(id -un)" > "$tmp/pg_ident.conf"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=facts-db -days 1 \
+    -keyout "$tmp/tls.key" -out "$tmp/tls.crt" 2> /dev/null
+  chmod 0600 "$tmp/tls.key"
+  pg_ctl -D "$pgdata" -m fast -w stop > /dev/null
+  opts="-c listen_addresses='' -k $tmp -c hba_file=$tmp/pg_hba.conf -c ident_file=$tmp/pg_ident.conf"
+  opts+=" -c ssl=on -c ssl_cert_file=$tmp/tls.crt -c ssl_key_file=$tmp/tls.key"
+  LC_ALL=C pg_ctl -D "$pgdata" -l "$tmp/pg.log" -w -o "$opts" start > /dev/null
+  unset PGPASSWORD PGPASSFILE
+  export PGPASSFILE=/nonexistent
+  for role in facts_loader facts_reader loop_app; do
+    if err=$(psql -X -w -At -U "$role" -d facts -c 'SELECT 1' 2>&1); then echo "backup: $role got in on the socket without a password" >&2; exit 1; fi
+    [[ $err == *"no password supplied"* ]] || { echo "backup: $role refused for another reason: $err" >&2; exit 1; }
+  done
+  [[ $(psql -X -w -At -U postgres -d facts -c 'SHOW hba_file') == "$tmp/pg_hba.conf" ]] ||
+    { echo "backup: the server is not on the rendered pg_hba.conf" >&2; exit 1; }
+  pg_dumpall -w --no-role-passwords -U postgres > "$tmp/dump.sql"
+  grep -q '^-- PostgreSQL database cluster dump complete' "$tmp/dump.sql" || { echo "backup: the dump did not finish" >&2; exit 1; }
+  if grep -q 'SCRAM-SHA-256\$' "$tmp/dump.sql"; then echo "backup: the dump holds a password hash" >&2; exit 1; fi
+  fingerprint() {  # every table of public and loop: rows and an md5 of them; then the tables' privileges, triggers and roles
+    psql -X -q -w -At -v ON_ERROR_STOP=1 -U postgres -d facts <<'EOF'
+SELECT format('SELECT %L, count(*), md5(coalesce(string_agg(t::text, E''\n'' ORDER BY t::text), '''')) FROM %I.%I t',
+              schemaname || '.' || tablename, schemaname, tablename)
+  FROM pg_tables WHERE schemaname IN ('public', 'loop') ORDER BY schemaname, tablename \gexec
+-- An owner-only grant and no grant mean the same; pg_dump writes neither, so both read as the owner's default.
+SELECT c.oid::regclass, coalesce(c.relacl, acldefault(CASE c.relkind WHEN 'S' THEN 's' ELSE 'r' END::"char", c.relowner))
+  FROM pg_class c WHERE c.relnamespace IN ('public'::regnamespace, 'loop'::regnamespace)
+  ORDER BY c.oid::regclass::text;
+SELECT tgrelid::regclass, tgname FROM pg_trigger WHERE NOT tgisinternal ORDER BY tgrelid::regclass::text, 2;
+SELECT rolname, rolsuper, rolinherit, rolcanlogin FROM pg_roles WHERE rolname !~ '^pg_' ORDER BY 1;
+SELECT nspname, nspacl FROM pg_namespace WHERE nspname IN ('public', 'loop') ORDER BY 1;
+EOF
+  }
+  fingerprint > "$tmp/before.txt"
+  pg_ctl -D "$pgdata" -m fast -w stop > /dev/null
+  pgdata=$tmp/pg-restore
+  initdb -D "$pgdata" -U postgres --auth=trust --locale=C --encoding=UTF8 > /dev/null
+  LC_ALL=C pg_ctl -D "$pgdata" -l "$tmp/pg-restore.log" -w -o "-c listen_addresses='' -k $tmp" start > /dev/null
+  psql -X -q -w -U postgres -d postgres -v ON_ERROR_STOP=0 -f "$tmp/dump.sql" > /dev/null 2> "$tmp/restore.err" || true
+  # The one error the runbook expects: the owner's role is there already.
+  if grep -v 'role "postgres" already exists' "$tmp/restore.err" | grep -q 'ERROR'; then
+    echo "backup: the restore failed:" >&2; cat "$tmp/restore.err" >&2; exit 1
+  fi
+  fingerprint > "$tmp/after.txt"
+  diff "$tmp/before.txt" "$tmp/after.txt" >&2 || { echo "backup: the restore is not the dump's database" >&2; exit 1; }
+  if grep '^[a-z_]*\.[a-z_]*|0|' "$tmp/after.txt" >&2; then echo "backup: a table came back with no rows" >&2; exit 1; fi
+  [[ $(grep -cE '^loop\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 17 ]] || { echo "backup: not every loop table came back" >&2; exit 1; }
+  echo "test_facts_db_charts: pg_dumpall -U postgres on the rendered pg_hba.conf, no password, $(wc -c < "$tmp/dump.sql" | tr -d ' ')" \
+    "bytes; restored into a fresh PostgreSQL $(psql -X -w -At -U postgres -d facts -c 'SHOW server_version'):" \
+    "$(grep -cE '^[a-z_]+\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") tables, $(awk -F'|' 'NF == 3 && $3 ~ /^[0-9a-f]{32}$/ {n += $2} END {print n}' "$tmp/after.txt") rows, their privileges and triggers the same"
 fi
 echo "test_facts_db_charts: ok"
