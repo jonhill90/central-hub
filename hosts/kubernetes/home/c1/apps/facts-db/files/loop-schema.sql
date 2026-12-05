@@ -1,13 +1,15 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 005e0ad8, specs
--- 0019, 0028, 0031, 0032 and 0033): its statements as they are there, without its BEGIN and COMMIT, then the grants below.
--- The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so it applies whole
--- or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement creates only what is
--- missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK constraint with the same
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 361df383, specs
+-- 0019, 0028, 0031, 0032, 0033 and 0035): its statements as they are there, without its BEGIN and COMMIT, then the grants
+-- below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so it applies
+-- whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement creates only what
+-- is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK constraint with the same
 -- text (OR REPLACE, or DROP CONSTRAINT IF EXISTS then ADD), so no row is dropped, and nothing in schema public changes.
 -- The owner owns schema `loop` and its tables, so neither role below can alter, truncate or drop them.
 -- Steps, events, the usage ledger and the retrieval log are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE,
 -- whoever asks. A run row changes only its status, final node, receipt and observed fields, and never leaves DELIVERED or
 -- ABORTED. A steer message is consumed once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final.
+-- The workbench's agents, providers and models (spec 0035) are configuration, changed in place; a provider holds only a
+-- reference to its key and a masked hint, never the key, which workbench_providers_no_key checks.
 -- No table needs an extension: embeddings are JSON text. A cost is NULL when it was not reported.
 
 -- 0x6c6f6f70 is 'loop' in ASCII: the key every migration of this file waits on.
@@ -143,6 +145,76 @@ CREATE TABLE IF NOT EXISTS loop.rag_retrievals (
 );
 CREATE INDEX IF NOT EXISTS rag_retrievals_run ON loop.rag_retrievals (run_id, retrieval_id);
 
+-- Spec 0035: the workbench's agents, model providers and models, which the web app edits through loop-engine serve.
+-- The same columns as SqliteWorkbenchStore in src/loop_engine/workbench.py. Mutable configuration: no append-only
+-- trigger. A provider's key is never stored: secret_ref names where it is (an OpenBao path or an environment
+-- variable), and key_hint is at most 16 masked characters to tell keys apart.
+CREATE TABLE IF NOT EXISTS loop.workbench_agents (
+  agent_id             TEXT PRIMARY KEY CHECK (agent_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  display_name         TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 128),
+  handle               TEXT NOT NULL CHECK (handle ~ '^@[a-z0-9][a-z0-9_-]{0,63}$'),
+  role                 TEXT NOT NULL DEFAULT '' CHECK (length(role) <= 500),
+  status               TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('running', 'idle', 'paused', 'draft')),
+  owner                TEXT NOT NULL DEFAULT 'Jon' CHECK (length(owner) BETWEEN 1 AND 128),
+  soul_md              TEXT NOT NULL DEFAULT '' CHECK (length(soul_md) <= 16000),
+  rules_json           TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(rules_json::jsonb) = 'array'),
+  skills_json          TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(skills_json::jsonb) = 'array'),
+  tools_json           TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(tools_json::jsonb) = 'array'),
+  primary_model        TEXT CHECK (primary_model IS NULL OR length(primary_model) BETWEEN 1 AND 256),
+  fallback_model       TEXT CHECK (fallback_model IS NULL OR length(fallback_model) BETWEEN 1 AND 256),
+  rpm_limit            INTEGER NOT NULL DEFAULT 30 CHECK (rpm_limit >= 0),
+  daily_tokens_limit   INTEGER NOT NULL DEFAULT 1000000 CHECK (daily_tokens_limit >= 0),
+  daily_cost_usd_limit NUMERIC(10,6) CHECK (daily_cost_usd_limit IS NULL OR daily_cost_usd_limit >= 0),
+  max_delegation_depth INTEGER NOT NULL DEFAULT 1 CHECK (max_delegation_depth BETWEEN 0 AND 5),
+  box_runtime          TEXT NOT NULL DEFAULT 'k8s-job' CHECK (box_runtime IN ('k8s-job', 'container', 'none')),
+  box_target           TEXT NOT NULL DEFAULT 'c1' CHECK (box_target IN ('c1', 'talos', 'azure')),
+  box_gui_vnc          BOOLEAN NOT NULL DEFAULT FALSE,
+  version              INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+  created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS loop.workbench_providers (
+  provider_id     TEXT PRIMARY KEY CHECK (provider_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  display_name    TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 128),
+  kind            TEXT NOT NULL CHECK (kind IN ('anthropic', 'openai', 'openai_compatible', 'ollama')),
+  base_url        TEXT NOT NULL CHECK (length(base_url) BETWEEN 1 AND 512),
+  secret_ref      TEXT CHECK (secret_ref IS NULL OR secret_ref ~ '^(openbao|env):[A-Za-z0-9/_.-]{1,128}$'),
+  key_hint        TEXT CHECK (key_hint IS NULL OR length(key_hint) BETWEEN 1 AND 16),
+  enabled         BOOLEAN NOT NULL DEFAULT TRUE,
+  status          TEXT NOT NULL DEFAULT 'not_connected'
+                  CHECK (status IN ('connected', 'not_connected', 'degraded', 'unknown')),
+  latency_ms      INTEGER CHECK (latency_ms IS NULL OR latency_ms >= 0),
+  last_checked_at TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- The store's rule again, so a row written around it cannot hold a key either: a reference is an upper-case variable
+-- or a path of segments, neither holds a key's prefix or a long hex or token run, and a hint shows at most 6 letters
+-- or digits. Replaced with the same text each time.
+ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_no_key;
+ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_no_key CHECK (
+  (secret_ref IS NULL
+   OR ((secret_ref ~ '^env:[A-Z_][A-Z0-9_]*$' OR secret_ref ~ '^openbao:[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$')
+       AND secret_ref !~ '[:/]\.\.?(/|$)'
+       AND secret_ref !~* '[:/](sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-)'
+       AND secret_ref !~ '[0-9a-fA-F]{32}' AND secret_ref !~ '[A-Za-z0-9+_=-]{40}'))
+  AND (key_hint IS NULL
+   OR (key_hint !~* '(^|[[:space:]:/=])(sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|bearer[[:space:]])'
+       AND length(regexp_replace(key_hint, '[^[:alnum:]]', '', 'g')) <= 6))
+);
+
+CREATE TABLE IF NOT EXISTS loop.workbench_models (
+  model_id          TEXT PRIMARY KEY CHECK (length(model_id) BETWEEN 1 AND 256),
+  provider_id       TEXT NOT NULL REFERENCES loop.workbench_providers (provider_id) ON DELETE CASCADE,
+  display_name      TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 128),
+  context_window    INTEGER CHECK (context_window IS NULL OR context_window > 0),
+  capabilities_json TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(capabilities_json::jsonb) = 'array'),
+  enabled           BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS workbench_models_provider ON loop.workbench_models (provider_id);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -206,9 +278,10 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- Who may do what, set again from nothing on each run so a stray grant does not survive it: every role but the owner, and
 -- PUBLIC, loses everything on the schema, its tables (and so their columns), sequences and functions. Then nobody gets
 -- the schema by default; facts_reader (hub-mcp and central-hub-app, with the password they already have) reads every
--- table; facts_loader (until loop-engine has a role of its own) writes runs and the steer inbox, and only adds steps,
--- events, usage ledger rows, retrieval documents and chunks, and retrieval log rows. No role here gets DELETE or
--- TRUNCATE, or UPDATE on anything but runs and the steer inbox.
+-- table; facts_loader (until loop-engine has a role of its own) writes runs and the steer inbox, only adds steps,
+-- events, usage ledger rows, retrieval documents and chunks, and retrieval log rows, and creates, edits and deletes the
+-- workbench's agents, providers and models (spec 0035). No role here gets TRUNCATE, DELETE on anything but the three
+-- workbench tables, or UPDATE on anything but those, runs and the steer inbox.
 DO $$
 DECLARE
   who TEXT;
@@ -230,3 +303,5 @@ GRANT SELECT ON ALL TABLES IN SCHEMA loop TO facts_reader;
 GRANT SELECT, INSERT, UPDATE ON loop.runs, loop.steer_inbox TO facts_loader;
 GRANT SELECT, INSERT ON loop.steps, loop.events TO facts_loader;
 GRANT SELECT, INSERT ON loop.usage_ledger, loop.rag_documents, loop.rag_chunks, loop.rag_retrievals TO facts_loader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workbench_agents, loop.workbench_providers, loop.workbench_models
+  TO facts_loader;
