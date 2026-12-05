@@ -1,12 +1,12 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 1755f1df, specs
--- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041 and 0042): its statements as they are there, without its BEGIN and COMMIT, then the
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 7cffc1b9, specs
+-- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042 and 0043): its statements as they are there, without its BEGIN and COMMIT, then the
 -- grants below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so
 -- it applies whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement
 -- creates only what is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK
 -- constraint with the same text (OR REPLACE, or DROP CONSTRAINT IF EXISTS then ADD), so no row is dropped, and nothing in
 -- schema public changes.
 -- The owner owns schema `loop` and its tables, so neither role below can alter, truncate or drop them.
--- Steps, events, the usage ledger, the retrieval log, the task board's events, the workbench's changes and the runtime facts are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE,
+-- Steps, events, the usage ledger, the retrieval log, the task board's events, the workbench's changes, the runtime facts and /chat's messages are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE,
 -- whoever asks. A run row changes only its status, final node, receipt and observed fields, and never leaves DELIVERED or
 -- ABORTED. A steer message is consumed once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final.
 -- The workbench's agents, providers and models (spec 0035) are configuration, changed in place; a provider holds only a
@@ -17,6 +17,9 @@
 -- The workbench's connectors and plugins (spec 0042) are configuration like its agents; a connector holds only a
 -- reference to its key and a masked hint, which workbench_connectors_no_key checks, and workbench_changes records their
 -- changes too (its entity_kind CHECK is put back with 'connector' and 'plugin' added).
+-- /chat's threads (spec 0043, loop.chat_threads) change in place and are never deleted; their messages
+-- (loop.chat_messages) are append-only. A transcript is private: facts_loader (loop-engine) reads, adds and edits threads
+-- and only adds messages, and facts_reader gets neither table.
 -- No table needs an extension: embeddings are JSON text. A cost is NULL when it was not reported.
 
 
@@ -396,6 +399,45 @@ CREATE UNIQUE INDEX IF NOT EXISTS runtime_facts_supersedes_once ON loop.runtime_
   WHERE supersedes_fact_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS runtime_facts_run ON loop.runtime_facts (source_run_id);
 
+-- Spec 0043: /chat's threads and their messages, on the workbench's database. The same columns as SqliteWorkbenchStore's
+-- (src/loop_engine/chat_threads.py reads and writes them). A thread is one agent's conversation and changes in place
+-- (renamed, archived, linked to a task or a run, loose text as the task board's links are); it is never deleted. Its
+-- messages are append-only (guarded below), numbered by seq within the thread: a user prompt, an assistant reply with
+-- its usage ledger row's usage_id, or a system receipt of a turn refused (blocked) or failed (error). What is kept is
+-- redacted of anything that looks like a credential. No grant: a transcript is read only through loop-engine.
+CREATE TABLE IF NOT EXISTS loop.chat_threads (
+  thread_id       TEXT PRIMARY KEY CHECK (thread_id ~ '^ct-[0-9a-f]{8,64}$'),
+  agent_id        TEXT NOT NULL CHECK (agent_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  title           TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 120),
+  task_id         TEXT CHECK (task_id IS NULL OR task_id ~ '^[a-z0-9][a-z0-9._-]{0,79}$'),
+  run_id          TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  archived        BOOLEAN NOT NULL DEFAULT FALSE,
+  message_count   INTEGER NOT NULL DEFAULT 0 CHECK (message_count >= 0),
+  last_message_at TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS chat_threads_agent ON loop.chat_threads (agent_id, archived, updated_at);
+
+CREATE TABLE IF NOT EXISTS loop.chat_messages (
+  message_id    TEXT PRIMARY KEY CHECK (message_id ~ '^cm-[0-9a-f]{8,64}$'),
+  thread_id     TEXT NOT NULL REFERENCES loop.chat_threads (thread_id) ON DELETE RESTRICT,
+  seq           INTEGER NOT NULL CHECK (seq >= 1),
+  role          TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+  content       TEXT NOT NULL CHECK (length(content) <= 32000),
+  provider_id   TEXT CHECK (provider_id IS NULL OR provider_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  model_id      TEXT CHECK (model_id IS NULL OR length(model_id) BETWEEN 1 AND 256),
+  usage_id      TEXT CHECK (usage_id IS NULL OR usage_id ~ '^[0-9]{1,19}$'),
+  tokens_in     INTEGER NOT NULL DEFAULT 0 CHECK (tokens_in >= 0),
+  tokens_out    INTEGER NOT NULL DEFAULT 0 CHECK (tokens_out >= 0),
+  cost_usd      NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0),
+  status        TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'blocked', 'error')),
+  metadata_json TEXT NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(metadata_json::jsonb) = 'object'),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (thread_id, seq),
+  CHECK (status = 'ok' OR role = 'system')
+);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -438,6 +480,10 @@ CREATE OR REPLACE TRIGGER runtime_facts_append_only BEFORE UPDATE OR DELETE ON l
   FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
 CREATE OR REPLACE TRIGGER runtime_facts_no_truncate BEFORE TRUNCATE ON loop.runtime_facts
   FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER chat_messages_append_only BEFORE UPDATE OR DELETE ON loop.chat_messages
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER chat_messages_no_truncate BEFORE TRUNCATE ON loop.chat_messages
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
 
 CREATE OR REPLACE FUNCTION loop.steer_consumed_once() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -471,12 +517,13 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- Who may do what, set again from nothing on each run so a stray grant does not survive it: every role but the owner, and
 -- PUBLIC, loses everything on the schema, its tables (and so their columns), sequences and functions. Then nobody gets
 -- the schema by default; facts_reader (hub-mcp and central-hub-app, with the password they already have) reads every
--- table; facts_loader (until loop-engine has a role of its own) writes runs and the steer inbox, only adds steps,
--- events, usage ledger rows, retrieval documents and chunks, retrieval log rows, task events, workbench changes (spec 0040) and runtime facts (spec 0041), reads, creates and edits
--- tasks (never DELETE: a task is closed), and creates, edits and deletes the
+-- table but /chat's two (spec 0043: a transcript is read only through loop-engine); facts_loader (until loop-engine has a role
+-- of its own) writes runs and the steer inbox, only adds steps,
+-- events, usage ledger rows, retrieval documents and chunks, retrieval log rows, task events, workbench changes (spec 0040), runtime facts (spec 0041) and chat messages (spec 0043), reads, creates and edits
+-- tasks (never DELETE: a task is closed) and chat threads (never DELETE: a thread is archived), and creates, edits and deletes the
 -- workbench's agents, providers and models (spec 0035) and its connectors and plugins (spec 0042). No role here gets
--- TRUNCATE, DELETE on anything but the five workbench tables, or UPDATE on anything but those, runs, the steer inbox and
--- tasks.
+-- TRUNCATE, DELETE on anything but the five workbench tables, or UPDATE on anything but those, runs, the steer inbox,
+-- tasks and chat threads.
 DO $$
 DECLARE
   who TEXT;
@@ -495,6 +542,7 @@ REVOKE ALL ON ALL SEQUENCES IN SCHEMA loop FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA loop FROM PUBLIC;
 GRANT USAGE ON SCHEMA loop TO facts_reader, facts_loader;
 GRANT SELECT ON ALL TABLES IN SCHEMA loop TO facts_reader;
+REVOKE ALL ON loop.chat_threads, loop.chat_messages FROM facts_reader;
 GRANT SELECT, INSERT, UPDATE ON loop.runs, loop.steer_inbox TO facts_loader;
 GRANT SELECT, INSERT ON loop.steps, loop.events TO facts_loader;
 GRANT SELECT, INSERT ON loop.usage_ledger, loop.rag_documents, loop.rag_chunks, loop.rag_retrievals TO facts_loader;
@@ -506,4 +554,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workbench_connectors, loop.workbenc
 GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
 GRANT SELECT, INSERT ON loop.work_events TO facts_loader;
 GRANT SELECT, INSERT ON loop.runtime_facts TO facts_loader;
+GRANT SELECT, INSERT, UPDATE ON loop.chat_threads TO facts_loader;
+GRANT SELECT, INSERT ON loop.chat_messages TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
