@@ -661,6 +661,11 @@ else
     WHERE c.relnamespace = 'loop'::regnamespace AND c.relkind = 'S' AND a.grantee <> c.relowner
       AND NOT (c.relname IN ('work_events_seq_seq', 'workbench_changes_seq_seq') AND a.grantee = 'facts_loader'::regrole AND a.privilege_type IN ('USAGE', 'SELECT'))")
   [[ $acl == 0 ]] || { echo "loop-schema: $acl grants left on loop's sequences" >&2; exit 1; }
+  acl=$(q postgres -c "SELECT string_agg(format('%s:%s', c.relname, a.privilege_type), ' ' ORDER BY c.relname, a.privilege_type)
+    FROM pg_class c, aclexplode(c.relacl) a WHERE c.relnamespace = 'loop'::regnamespace AND c.relkind = 'S'
+      AND a.grantee = 'facts_loader'::regrole")
+  [[ $acl == "work_events_seq_seq:SELECT work_events_seq_seq:USAGE workbench_changes_seq_seq:SELECT workbench_changes_seq_seq:USAGE" ]] ||
+    { echo "loop-schema: facts_loader's sequence privileges are $acl" >&2; exit 1; }
   acl=$(q postgres -c "SELECT count(*) FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
     WHERE c.relnamespace = 'loop'::regnamespace AND a.attacl IS NOT NULL")
   [[ $acl == 0 ]] || { echo "loop-schema: $acl column grants left in loop" >&2; exit 1; }
