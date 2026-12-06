@@ -1,5 +1,5 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 7cffc1b9, specs
--- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042 and 0043): its statements as they are there, without its BEGIN and COMMIT, then the
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at d5c439c3, specs
+-- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043 and 0044): its statements as they are there, without its BEGIN and COMMIT, then the
 -- grants below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so
 -- it applies whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement
 -- creates only what is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK
@@ -20,6 +20,10 @@
 -- /chat's threads (spec 0043, loop.chat_threads) change in place and are never deleted; their messages
 -- (loop.chat_messages) are append-only. A transcript is private: facts_loader (loop-engine) reads, adds and edits threads
 -- and only adds messages, and facts_reader gets neither table.
+-- A run holds a lease its controller renews (spec 0044, loop.runs' lease columns). The subscription harness queue's
+-- workers and jobs (spec 0044, loop.harness_workers and loop.harness_jobs) change in place and are never deleted; an
+-- acpx_harness provider holds no key and no URL. A job's prompt may be an admin's chat: facts_loader (loop-engine) reads,
+-- adds and edits both tables, and facts_reader reads the workers and never the jobs.
 -- No table needs an extension: embeddings are JSON text. A cost is NULL when it was not reported.
 
 
@@ -56,6 +60,15 @@ ALTER TABLE loop.runs ADD CONSTRAINT runs_status_check
 -- one. A row made before this column is taken as a dry run, the only kind a server started then.
 ALTER TABLE loop.runs
   ADD COLUMN IF NOT EXISTS dry_run BOOLEAN NOT NULL DEFAULT TRUE;
+-- Spec 0044: the run's lease (Audit #11). The controller running it names itself in lease_owner and renews
+-- lease_expires_at with each heartbeat; a RUNNING or UNKNOWN run whose lease ran out and that no controller holds is
+-- reclaimed to FAILED (a reclaim_freed event says lease_expired), so a crashed worker never keeps its slot. NULL for a
+-- run no lease was taken on (a row made before these columns, or `loop-engine run`).
+ALTER TABLE loop.runs
+  ADD COLUMN IF NOT EXISTS lease_owner      TEXT CHECK (lease_owner IS NULL OR lease_owner ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
+  ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS heartbeat_at     TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS runs_lease ON loop.runs (status, lease_expires_at);
 
 CREATE TABLE IF NOT EXISTS loop.steps (
   seq                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -212,6 +225,18 @@ CREATE TABLE IF NOT EXISTS loop.workbench_providers (
 ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_status_check;
 ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_status_check
   CHECK (status IN ('connected', 'auth_required', 'not_connected', 'degraded', 'unknown'));
+-- Spec 0044: an acpx_harness provider is a subscription harness reached through the pull queue (no key, no URL: its
+-- base_url is acpx://<harness>). Replaced with the same text each time.
+ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_kind_check;
+ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_kind_check
+  CHECK (kind IN ('anthropic', 'openai', 'openai_compatible', 'ollama', 'acpx_harness'));
+ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_harness_keyless;
+ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_harness_keyless CHECK (
+  (kind = 'acpx_harness') = (base_url ~ '^acpx://')
+  AND (kind <> 'acpx_harness'
+       OR (base_url IN ('acpx://claude-acpx', 'acpx://codex-acpx', 'acpx://gemini-acpx')
+           AND secret_ref IS NULL AND key_hint IS NULL))
+);
 -- The store's rule again, so a row written around it cannot hold a key either: a reference is an upper-case variable
 -- or a path of segments, neither holds a key's prefix or a long hex or token run, and a hint shows at most 6 letters
 -- or digits. Replaced with the same text each time.
@@ -438,6 +463,57 @@ CREATE TABLE IF NOT EXISTS loop.chat_messages (
   CHECK (status = 'ok' OR role = 'system')
 );
 
+-- Spec 0044: the subscription meta-harness's pull queue. A worker off the cluster (an agent box) registers the harnesses
+-- it can run through acpx (claude-acpx, codex-acpx, gemini-acpx) and heartbeats; it polls for a job, which is claimed in
+-- one transaction (FOR UPDATE SKIP LOCKED, so two workers never claim the same one) under a lease it renews while it
+-- runs, then completes it. A job is a /chat turn or a live run's step: its prompt and the context injected into it
+-- (skills, facts, the ontology's version), its result and counts. Both tables change in place and are never deleted; a
+-- job that waited too long is expired. The same columns as SqliteWorkbenchStore's (src/loop_engine/harness_dispatch.py).
+-- host_label is a generic label (agent-box), never an address. A job's prompt may be an admin's chat: facts_reader reads
+-- the workers, never the jobs.
+CREATE TABLE IF NOT EXISTS loop.harness_workers (
+  worker_id         TEXT PRIMARY KEY CHECK (worker_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  display_name      TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 128),
+  host_label        TEXT NOT NULL DEFAULT 'agent-box' CHECK (host_label ~ '^[a-z0-9][a-z0-9._-]{0,63}$'
+                                                      AND host_label !~ '^[0-9._-]+$'),
+  harnesses_json    TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(harnesses_json::jsonb) = 'array'),
+  status            TEXT NOT NULL DEFAULT 'online' CHECK (status IN ('online', 'busy', 'offline')),
+  active_job_id     TEXT CHECK (active_job_id IS NULL OR active_job_id ~ '^hj-[0-9a-f]{8,64}$'),
+  last_heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS loop.harness_jobs (
+  job_id           TEXT PRIMARY KEY CHECK (job_id ~ '^hj-[0-9a-f]{8,64}$'),
+  job_kind         TEXT NOT NULL CHECK (job_kind IN ('chat', 'loop_step')),
+  harness          TEXT NOT NULL CHECK (harness IN ('claude-acpx', 'codex-acpx', 'gemini-acpx')),
+  agent_id         TEXT NOT NULL CHECK (agent_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  thread_id        TEXT CHECK (thread_id IS NULL OR thread_id ~ '^ct-[0-9a-f]{8,64}$'),
+  run_id           TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  step_id          TEXT CHECK (step_id IS NULL OR length(step_id) BETWEEN 1 AND 128),
+  status           TEXT NOT NULL DEFAULT 'queued'
+                   CHECK (status IN ('queued', 'claimed', 'running', 'completed', 'failed', 'cancelled', 'expired')),
+  prompt_text      TEXT NOT NULL CHECK (length(prompt_text) BETWEEN 1 AND 400000),
+  context_json     TEXT NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(context_json::jsonb) = 'object'),
+  result_text      TEXT CHECK (result_text IS NULL OR length(result_text) <= 64000),
+  error_text       TEXT CHECK (error_text IS NULL OR length(error_text) <= 1000),
+  tokens_in        INTEGER NOT NULL DEFAULT 0 CHECK (tokens_in >= 0),
+  tokens_out       INTEGER NOT NULL DEFAULT 0 CHECK (tokens_out >= 0),
+  duration_ms      INTEGER NOT NULL DEFAULT 0 CHECK (duration_ms >= 0),
+  claimed_by       TEXT CHECK (claimed_by IS NULL OR claimed_by ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  lease_expires_at TIMESTAMPTZ,
+  heartbeat_at     TIMESTAMPTZ,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  completed_at     TIMESTAMPTZ,
+  CHECK ((status IN ('queued', 'expired', 'cancelled')) OR claimed_by IS NOT NULL),
+  CHECK ((status IN ('completed', 'failed', 'cancelled', 'expired')) = (completed_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS harness_jobs_queue ON loop.harness_jobs (status, harness, created_at);
+CREATE INDEX IF NOT EXISTS harness_jobs_thread ON loop.harness_jobs (thread_id);
+CREATE INDEX IF NOT EXISTS harness_jobs_run ON loop.harness_jobs (run_id);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -517,13 +593,15 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- Who may do what, set again from nothing on each run so a stray grant does not survive it: every role but the owner, and
 -- PUBLIC, loses everything on the schema, its tables (and so their columns), sequences and functions. Then nobody gets
 -- the schema by default; facts_reader (hub-mcp and central-hub-app, with the password they already have) reads every
--- table but /chat's two (spec 0043: a transcript is read only through loop-engine); facts_loader (until loop-engine has a role
+-- table but /chat's two (spec 0043: a transcript is read only through loop-engine) and the harness queue's jobs (spec
+-- 0044: a job's prompt may be an admin's chat); facts_loader (until loop-engine has a role
 -- of its own) writes runs and the steer inbox, only adds steps,
 -- events, usage ledger rows, retrieval documents and chunks, retrieval log rows, task events, workbench changes (spec 0040), runtime facts (spec 0041) and chat messages (spec 0043), reads, creates and edits
--- tasks (never DELETE: a task is closed) and chat threads (never DELETE: a thread is archived), and creates, edits and deletes the
+-- tasks (never DELETE: a task is closed), chat threads (never DELETE: a thread is archived) and the harness queue's
+-- workers and jobs (spec 0044, never DELETE: a worker goes offline, a job ends), and creates, edits and deletes the
 -- workbench's agents, providers and models (spec 0035) and its connectors and plugins (spec 0042). No role here gets
 -- TRUNCATE, DELETE on anything but the five workbench tables, or UPDATE on anything but those, runs, the steer inbox,
--- tasks and chat threads.
+-- tasks, chat threads and the harness queue's workers and jobs.
 DO $$
 DECLARE
   who TEXT;
@@ -543,6 +621,7 @@ REVOKE ALL ON ALL FUNCTIONS IN SCHEMA loop FROM PUBLIC;
 GRANT USAGE ON SCHEMA loop TO facts_reader, facts_loader;
 GRANT SELECT ON ALL TABLES IN SCHEMA loop TO facts_reader;
 REVOKE ALL ON loop.chat_threads, loop.chat_messages FROM facts_reader;
+REVOKE ALL ON loop.harness_jobs FROM facts_reader;
 GRANT SELECT, INSERT, UPDATE ON loop.runs, loop.steer_inbox TO facts_loader;
 GRANT SELECT, INSERT ON loop.steps, loop.events TO facts_loader;
 GRANT SELECT, INSERT ON loop.usage_ledger, loop.rag_documents, loop.rag_chunks, loop.rag_retrievals TO facts_loader;
@@ -556,4 +635,5 @@ GRANT SELECT, INSERT ON loop.work_events TO facts_loader;
 GRANT SELECT, INSERT ON loop.runtime_facts TO facts_loader;
 GRANT SELECT, INSERT, UPDATE ON loop.chat_threads TO facts_loader;
 GRANT SELECT, INSERT ON loop.chat_messages TO facts_loader;
+GRANT SELECT, INSERT, UPDATE ON loop.harness_workers, loop.harness_jobs TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
