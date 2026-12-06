@@ -13,7 +13,8 @@ Secret, a Role on that one Secret and its RoleBinding, and egress to the API ser
 workerToken.enabled true (app spec 0044) adds LOOP_ENGINE_WORKER_TOKEN from an existing Secret and --worker-token-env to serve;
 false adds nothing. liveBoxes.enabled true (app spec 0046) adds --allow-live-boxes and LOOP_ENGINE_BOX_NAMESPACE to serve, the
 box namespace (Pod Security restricted), a Role there on Jobs, NetworkPolicies and pods only and its RoleBinding, the pod's
-ServiceAccount token and egress to the API server; false adds nothing.
+ServiceAccount token and egress to the API server; false adds nothing. scheduler.enabled true (app spec 0047) adds
+--enable-scheduler and --scheduler-tick-seconds to serve and nothing else; false adds nothing.
 */ -}}
 {{- include "loopengine.checks" . }}
 {{- $v := .Values }}
@@ -27,6 +28,8 @@ ServiceAccount token and egress to the API server; false adds nothing.
 {{- $worker := and (kindIs "bool" $wt.enabled) $wt.enabled }}
 {{- $lb := $v.liveBoxes }}
 {{- $boxes := and (kindIs "bool" $lb.enabled) $lb.enabled }}
+{{- $sch := $v.scheduler }}
+{{- $scheduler := and (kindIs "bool" $sch.enabled) $sch.enabled }}
 {{- /* The pod's own ServiceAccount token and egress to the API server: for the vault, the boxes, or both. */ -}}
 {{- $kubeApi := or $vault $boxes }}
 apiVersion: v1
@@ -145,7 +148,7 @@ spec:
           image: {{ $v.image }}
           # The token and the DSN are given by their variables' names only; neither is in an argument.
           command: [python, -m, loop_engine, serve, --pg-dsn-env, LOOP_ENGINE_PG_DSN, --host, 0.0.0.0, --port, {{ $v.port | quote }},
-                    --bearer-token-env, LOOP_ENGINE_API_TOKEN, --graphs-dir, /app/graphs, --max-concurrent-runs, {{ $v.maxConcurrentRuns | quote }}{{ if $live }}, --allow-live-workbench{{ end }}{{ if $worker }}, --worker-token-env, LOOP_ENGINE_WORKER_TOKEN{{ end }}{{ if $boxes }}, --allow-live-boxes{{ end }}]
+                    --bearer-token-env, LOOP_ENGINE_API_TOKEN, --graphs-dir, /app/graphs, --max-concurrent-runs, {{ $v.maxConcurrentRuns | quote }}{{ if $live }}, --allow-live-workbench{{ end }}{{ if $worker }}, --worker-token-env, LOOP_ENGINE_WORKER_TOKEN{{ end }}{{ if $boxes }}, --allow-live-boxes{{ end }}{{ if $scheduler }}, --enable-scheduler, --scheduler-tick-seconds, {{ int $sch.tickSeconds | quote }}{{ end }}]
           workingDir: /tmp
           env:
             - {name: PYTHONPATH, value: /app/lib:/app/src}

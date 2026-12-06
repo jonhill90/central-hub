@@ -18,7 +18,9 @@
 # default) adds nothing; on adds --allow-live-boxes and LOOP_ENGINE_BOX_NAMESPACE, the box namespace (Pod Security
 # restricted), a Role there on Jobs, NetworkPolicies, pods, pods/log and pods/exec only and its RoleBinding, the pod's token
 # and egress to the API server, nothing cluster-wide and no Secret; it needs that namespace in the root's
-# c1Project.extraNamespaces, and the release's own namespace, default or a kube- one is refused.
+# c1Project.extraNamespaces, and the release's own namespace, default or a kube- one is refused. scheduler off (the default)
+# adds nothing; on adds --enable-scheduler and --scheduler-tick-seconds (tickSeconds, 1 to 3600) to serve's command and
+# nothing else.
 # Bad values are refused. facts-db's live clients list loop-engine. Its client hub-mcp: loopControl on (the
 # default), the token ExternalSecret, the read-only mount, the three HUB_MCP_* variables and one egress rule to the loop-engine
 # pods on 8090; off adds nothing; both charts pin one commit. Its client central-hub-app (app spec 0025): the same, with the
@@ -64,6 +66,12 @@ helm template loop-engine "$chart" --namespace loop-engine --set liveBoxes.enabl
   --set secretVault.backend=k8s-secret > "$out/app-c1-loop-engine-boxes-worker-vault.yaml"
 helm template loop-engine "$chart" --namespace other --set liveBoxes.enabled=true --set liveBoxes.namespace=boxes \
   --set workerToken.enabled=true --set workerToken.secretName=wt --set workerToken.key=t > "$tmp/le-boxes-other.yaml"
+helm template loop-engine "$chart" --namespace loop-engine --set scheduler.enabled=true > "$out/app-c1-loop-engine-scheduler.yaml"
+helm template loop-engine "$chart" --namespace loop-engine --set scheduler.enabled=true --set scheduler.tickSeconds=3600 \
+  > "$tmp/le-scheduler-tick.yaml"
+helm template loop-engine "$chart" --namespace loop-engine "${providers[@]}" --set liveWorkbench.enabled=true \
+  --set liveBoxes.enabled=true --set workerToken.enabled=true --set secretVault.backend=k8s-secret \
+  --set scheduler.enabled=true --set scheduler.tickSeconds=1 > "$out/app-c1-loop-engine-all-switches.yaml"
 hm=$c1/apps/hub-mcp
 hmon=(--set auth.issuer=https://sso.example.com/realms/lab)
 helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" > "$tmp/hm-default.yaml"
@@ -161,7 +169,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "e3ee41380c2fdbe678054e152d825cc62704bdc9", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "b51b25852699f02762400c49ad63ebe9e0880539", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -460,6 +468,28 @@ if le_live["liveBoxes"]["enabled"]:
 else:
     assert "hub-agents" not in extra and le_live["liveBoxes"]["namespace"] not in extra, extra
 
+# The loop scheduler (app spec 0047). Off (the live values): nothing of it in the on render above.
+assert le_live["scheduler"] == {"enabled": False, "tickSeconds": 30}, le_live["scheduler"]
+for word in ("--enable-scheduler", "--scheduler-tick-seconds", "LOOP_ENGINE_ENABLE_SCHEDULER"):
+    assert word not in on_text, word
+# On: serve's two flags, with the tick as a string argument, and nothing else in any object.
+sd = docs(out / "app-c1-loop-engine-scheduler.yaml")
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in sd) == kinds
+spod = one(sd, "Deployment")["spec"]["template"]["spec"]
+(ssrv,) = spod["containers"]
+assert ssrv["command"] == srv["command"] + ["--enable-scheduler", "--scheduler-tick-seconds", "30"], ssrv["command"]
+assert {**spod, "containers": [{**ssrv, "command": srv["command"]}]} == pod
+assert [x for x in sd if x["kind"] != "Deployment"] == [x for x in d if x["kind"] != "Deployment"]
+st = one(docs(tmp / "le-scheduler-tick.yaml"), "Deployment")["spec"]["template"]["spec"]["containers"][0]["command"]
+assert st[-3:] == ["--enable-scheduler", "--scheduler-tick-seconds", "3600"], st
+# Every switch on: serve's flags in order, and the scheduler adds no object to the others'.
+xd = docs(out / "app-c1-loop-engine-all-switches.yaml")
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in xd) == sorted(
+    set(kinds + added + badded + ["ExternalSecret/loop-engine-providers"]))
+assert one(xd, "Deployment")["spec"]["template"]["spec"]["containers"][0]["command"][len(srv["command"]):] == [
+    "--allow-live-workbench", "--worker-token-env", "LOOP_ENGINE_WORKER_TOKEN", "--allow-live-boxes",
+    "--enable-scheduler", "--scheduler-tick-seconds", "1"]
+
 
 # hub-mcp, the loop-engine API's client. Both charts (and central-hub-app's, below) run one commit of the app repository.
 def hm_parts(path):
@@ -471,7 +501,7 @@ def hm_parts(path):
     return ds, pod, srv, env, egress
 
 
-pin = "e3ee41380c2fdbe678054e152d825cc62704bdc9"
+pin = "b51b25852699f02762400c49ad63ebe9e0880539"
 le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
@@ -689,7 +719,14 @@ for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be 
   "--set liveBoxes.enabled=true --set liveBoxes.namespace=Hub_Agents|needs liveBoxes.namespace, a Kubernetes namespace name" \
   "--set liveBoxes.enabled=true --set liveBoxes.namespace=loop-engine|must be a namespace of the boxes alone" \
   "--set liveBoxes.enabled=true --set liveBoxes.namespace=default|must be a namespace of the boxes alone" \
-  "--set liveBoxes.enabled=true --set liveBoxes.namespace=kube-system|must be a namespace of the boxes alone"; do
+  "--set liveBoxes.enabled=true --set liveBoxes.namespace=kube-system|must be a namespace of the boxes alone" \
+  "--set-string scheduler.enabled=true|scheduler.enabled must be a real boolean" \
+  "--set scheduler.enabled=true --set scheduler.tickSeconds=0|needs scheduler.tickSeconds, a whole number from 1 to 3600" \
+  "--set scheduler.enabled=true --set scheduler.tickSeconds=3601|needs scheduler.tickSeconds, a whole number from 1 to 3600" \
+  "--set scheduler.enabled=true --set scheduler.tickSeconds=1.5|needs scheduler.tickSeconds, a whole number from 1 to 3600" \
+  "--set scheduler.enabled=true --set scheduler.tickSeconds=-30|needs scheduler.tickSeconds, a whole number from 1 to 3600" \
+  "--set scheduler.enabled=true --set scheduler.tickSeconds=null|needs scheduler.tickSeconds, a whole number from 1 to 3600" \
+  "--set scheduler.enabled=true --set-string scheduler.tickSeconds=30|needs scheduler.tickSeconds, a whole number from 1 to 3600"; do
   b=${c%%|*} want=${c#*|}
   # shellcheck disable=SC2086 # $b is a list of words on purpose
   if err=$(helm template loop-engine "$chart" --namespace loop-engine $b 2>&1 > /dev/null); then
