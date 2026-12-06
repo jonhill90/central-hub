@@ -27,7 +27,7 @@ name=central-hub-vps-alma-$$
 tailnet=100.64.0.10
 cleanup() {
   docker rm -f "$name" >/dev/null 2>&1 || true
-  docker volume rm -f "$name-docker" >/dev/null 2>&1 || true
+  docker volume rm -f "$name-docker" "$name-containerd" >/dev/null 2>&1 || true
   docker rmi -f "$image" >/dev/null 2>&1 || true
   rm -rf "$t"
 }
@@ -39,9 +39,9 @@ on() { docker exec "$name" "$@"; }
 
 docker build -q -t "$image" "$here/vps-alma" >/dev/null
 ssh-keygen -q -t ed25519 -N '' -f "$t/key"
-# Docker inside keeps its images on a volume, not on the container's own overlay.
+# Docker and containerd inside keep their layers on volumes, not on the outer container's overlayfs.
 docker run -d --name "$name" --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
-  -v "$name-docker:/var/lib/docker" --tmpfs /run --tmpfs /run/lock "$image" >/dev/null
+  -v "$name-docker:/var/lib/docker" -v "$name-containerd:/var/lib/containerd" --tmpfs /run --tmpfs /run/lock "$image" >/dev/null
 docker exec -i "$name" sh -c 'umask 077; cat > /root/.ssh/authorized_keys' < "$t/key.pub"
 # One unit per call: `systemctl is-active` with several units succeeds when any one of them is active.
 booted() { local u; for u in sshd dbus-broker systemd-logind tailnet-standin; do on systemctl is-active -q "$u" || return 1; done; }
