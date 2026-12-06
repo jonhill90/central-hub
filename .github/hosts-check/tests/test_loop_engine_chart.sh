@@ -13,6 +13,12 @@
 # adds the vault's three variables in the server container, the pod's token, the empty Secret workbench-secrets, a Role that
 # may only get, patch and update that one Secret, its RoleBinding and egress to the API server, and needs the root's
 # ignoreDifferences on that Secret's data; any other backend, or one of the chart's own Secrets as the vault, is refused.
+# workerToken off (the default) adds nothing; on adds LOOP_ENGINE_WORKER_TOKEN from the existing Secret it names and
+# --worker-token-env, in the server container only, and none of the chart's own Secrets may be it. liveBoxes off (the
+# default) adds nothing; on adds --allow-live-boxes and LOOP_ENGINE_BOX_NAMESPACE, the box namespace (Pod Security
+# restricted), a Role there on Jobs, NetworkPolicies, pods, pods/log and pods/exec only and its RoleBinding, the pod's token
+# and egress to the API server, nothing cluster-wide and no Secret; it needs that namespace in the root's
+# c1Project.extraNamespaces, and the release's own namespace, default or a kube- one is refused.
 # Bad values are refused. facts-db's live clients list loop-engine. Its client hub-mcp: loopControl on (the
 # default), the token ExternalSecret, the read-only mount, the three HUB_MCP_* variables and one egress rule to the loop-engine
 # pods on 8090; off adds nothing; both charts pin one commit. Its client central-hub-app (app spec 0025): the same, with the
@@ -52,6 +58,12 @@ helm template loop-engine "$chart" --namespace loop-engine --set secretVault.bac
 helm template loop-engine "$chart" --namespace loop-engine --set secretVault.backend=k8s-secret \
   --set secretVault.secretName=vault-keys > "$tmp/le-vault-name.yaml"
 helm template loop-engine "$chart" --namespace other --set secretVault.backend=k8s-secret > "$tmp/le-vault-other-ns.yaml"
+helm template loop-engine "$chart" --namespace loop-engine --set workerToken.enabled=true > "$out/app-c1-loop-engine-worker.yaml"
+helm template loop-engine "$chart" --namespace loop-engine --set liveBoxes.enabled=true > "$out/app-c1-loop-engine-boxes.yaml"
+helm template loop-engine "$chart" --namespace loop-engine --set liveBoxes.enabled=true --set workerToken.enabled=true \
+  --set secretVault.backend=k8s-secret > "$out/app-c1-loop-engine-boxes-worker-vault.yaml"
+helm template loop-engine "$chart" --namespace other --set liveBoxes.enabled=true --set liveBoxes.namespace=boxes \
+  --set workerToken.enabled=true --set workerToken.secretName=wt --set workerToken.key=t > "$tmp/le-boxes-other.yaml"
 hm=$c1/apps/hub-mcp
 hmon=(--set auth.issuer=https://sso.example.com/realms/lab)
 helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" > "$tmp/hm-default.yaml"
@@ -149,7 +161,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "4268b654c42fadb333950212d6e122a5e1d3a99c", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "e3ee41380c2fdbe678054e152d825cc62704bdc9", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -366,6 +378,88 @@ if le_live["secretVault"]["backend"] == "k8s-secret":
 else:
     assert "ignoreDifferences" not in root_le, root_le
 
+# The harness queue's worker token (app spec 0044). Off (the live values): nothing of it in the on render above.
+assert le_live["workerToken"] == {"enabled": False, "secretName": "loop-engine-worker-token", "key": "worker-token"}, \
+    le_live["workerToken"]
+for word in ("LOOP_ENGINE_WORKER_TOKEN", "--worker-token-env", "loop-engine-worker-token"):
+    assert word not in on_text, word
+# On: the server container alone gets the variable, from the existing Secret (no Secret or ExternalSecret is made), and serve
+# its name. Nothing else changes.
+wd = docs(out / "app-c1-loop-engine-worker.yaml")
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in wd) == kinds
+wpod = one(wd, "Deployment")["spec"]["template"]["spec"]
+(wsrv,) = wpod["containers"]
+assert wsrv["command"] == srv["command"] + ["--worker-token-env", "LOOP_ENGINE_WORKER_TOKEN"], wsrv["command"]
+worker_env = [e for e in wsrv["env"] if e["name"] == "LOOP_ENGINE_WORKER_TOKEN"]
+assert worker_env == [{"name": "LOOP_ENGINE_WORKER_TOKEN",
+                       "valueFrom": {"secretKeyRef": {"name": "loop-engine-worker-token", "key": "worker-token"}}}], worker_env
+assert {**wpod, "containers": [{**wsrv, "command": srv["command"], "env": [e for e in wsrv["env"] if e not in worker_env]}]} == pod
+assert [x for x in wd if x["kind"] != "Deployment"] == [x for x in d if x["kind"] != "Deployment"]
+
+# Live agent boxes (app spec 0046). Off (the live values): nothing of them in the on render above, and the root's project
+# has no box namespace.
+assert le_live["liveBoxes"] == {"enabled": False, "namespace": "hub-agents"}, le_live["liveBoxes"]
+for word in ("hub-agents", "--allow-live-boxes", "LOOP_ENGINE_BOX_", "loop-engine-boxes"):
+    assert word not in on_text, word
+# On: the box namespace, restricted; a Role there on exactly these resources and verbs; its binding to this chart's
+# ServiceAccount; the pod's token, egress to the API server, the flag and the namespace variable. Nothing cluster-wide, no
+# Secret, no ConfigMap.
+bd = docs(out / "app-c1-loop-engine-boxes.yaml")
+badded = ["Namespace/hub-agents", "Role/loop-engine-boxes", "RoleBinding/loop-engine-boxes",
+          "CiliumNetworkPolicy/loop-engine-kube-apiserver"]
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in bd) == sorted(kinds + badded)
+assert not any(x["kind"] in ("ClusterRole", "ClusterRoleBinding", "Secret", "ExternalSecret") and
+               x["metadata"]["name"] not in [y["metadata"]["name"] for y in d if y["kind"] == x["kind"]] for x in bd)
+assert one(bd, "Namespace", "hub-agents")["metadata"] == {"name": "hub-agents", "labels": {
+    "pod-security.kubernetes.io/enforce": "restricted", "pod-security.kubernetes.io/audit": "restricted",
+    "pod-security.kubernetes.io/warn": "restricted"}}
+brole = one(bd, "Role", "loop-engine-boxes")
+assert brole["metadata"]["namespace"] == "hub-agents", brole["metadata"]
+assert brole["rules"] == [
+    {"apiGroups": ["batch"], "resources": ["jobs"], "verbs": ["create", "get", "list", "watch", "delete"]},
+    {"apiGroups": ["networking.k8s.io"], "resources": ["networkpolicies"], "verbs": ["create", "get", "list", "watch", "delete"]},
+    {"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list", "watch"]},
+    {"apiGroups": [""], "resources": ["pods/log"], "verbs": ["get"]},
+    {"apiGroups": [""], "resources": ["pods/exec"], "verbs": ["create"]}], brole["rules"]
+assert not any("resourceNames" in r or "*" in r["verbs"] or "*" in r["resources"] for r in brole["rules"])
+brb = one(bd, "RoleBinding", "loop-engine-boxes")
+assert brb["metadata"]["namespace"] == "hub-agents"
+assert brb["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "loop-engine-boxes"}, brb
+assert brb["subjects"] == [{"kind": "ServiceAccount", "name": "loop-engine", "namespace": "loop-engine"}], brb
+assert one(bd, "CiliumNetworkPolicy") == one(vd, "CiliumNetworkPolicy")
+bpod = one(bd, "Deployment")["spec"]["template"]["spec"]
+assert bpod["automountServiceAccountToken"] is True
+(bsrv,) = bpod["containers"]
+assert bsrv["command"] == srv["command"] + ["--allow-live-boxes"], bsrv["command"]
+box_env = [e for e in bsrv["env"] if e["name"].startswith("LOOP_ENGINE_BOX_")]
+assert box_env == [{"name": "LOOP_ENGINE_BOX_NAMESPACE", "value": "hub-agents"}], box_env
+for c in bpod["initContainers"]:
+    assert not any(e["name"].startswith("LOOP_ENGINE_BOX_") for e in c.get("env", [])), c["name"]
+assert {**bpod, "automountServiceAccountToken": False,
+        "containers": [{**bsrv, "command": srv["command"], "env": [e for e in bsrv["env"] if e not in box_env]}]} == pod
+assert [x for x in bd if x["kind"] != "Deployment" and f'{x["kind"]}/{x["metadata"]["name"]}' not in badded] == [
+    x for x in d if x["kind"] != "Deployment"]
+# All three on: the vault's and the boxes' objects side by side, one API-server egress, and serve's flags in order.
+ad = docs(out / "app-c1-loop-engine-boxes-worker-vault.yaml")
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in ad) == sorted(set(kinds + added + badded))
+assert one(ad, "Deployment")["spec"]["template"]["spec"]["containers"][0]["command"][-3:] == [
+    "--worker-token-env", "LOOP_ENGINE_WORKER_TOKEN", "--allow-live-boxes"]
+# Another release namespace and box namespace move the binding's subject, the Role, the Namespace and the variable together.
+bo = docs(tmp / "le-boxes-other.yaml")
+assert one(bo, "RoleBinding")["subjects"] == [{"kind": "ServiceAccount", "name": "loop-engine", "namespace": "other"}]
+assert one(bo, "Role")["metadata"]["namespace"] == one(bo, "RoleBinding")["metadata"]["namespace"] == "boxes"
+assert [x["metadata"]["name"] for x in bo if x["kind"] == "Namespace"] == ["other", "boxes"]
+boenv = one(bo, "Deployment")["spec"]["template"]["spec"]["containers"][0]["env"]
+assert {"name": "LOOP_ENGINE_BOX_NAMESPACE", "value": "boxes"} in boenv
+assert {"name": "LOOP_ENGINE_WORKER_TOKEN", "valueFrom": {"secretKeyRef": {"name": "wt", "key": "t"}}} in boenv
+# The switch and AppProject c1's destination go together: the project lets the app write to the box namespace only while
+# the boxes are on.
+extra = root_values["c1Project"]["extraNamespaces"]
+if le_live["liveBoxes"]["enabled"]:
+    assert le_live["liveBoxes"]["namespace"] in extra, extra
+else:
+    assert "hub-agents" not in extra and le_live["liveBoxes"]["namespace"] not in extra, extra
+
 
 # hub-mcp, the loop-engine API's client. Both charts (and central-hub-app's, below) run one commit of the app repository.
 def hm_parts(path):
@@ -377,7 +471,7 @@ def hm_parts(path):
     return ds, pod, srv, env, egress
 
 
-pin = "4268b654c42fadb333950212d6e122a5e1d3a99c"
+pin = "e3ee41380c2fdbe678054e152d825cc62704bdc9"
 le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
@@ -581,7 +675,21 @@ for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be 
   "--set secretVault.backend=k8s-secret --set secretVault.secretName=loop-engine-api-token|is the chart's own Secret" \
   "--set secretVault.backend=k8s-secret --set secretVault.secretName=loop-engine-facts-db|is the chart's own Secret" \
   "--set secretVault.backend=k8s-secret --set secretVault.secretName=loop-engine-facts-db-ca|is the chart's own Secret" \
-  "--set secretVault.backend=k8s-secret --set secretVault.secretName=loop-engine-providers|is the chart's own Secret"; do
+  "--set secretVault.backend=k8s-secret --set secretVault.secretName=loop-engine-providers|is the chart's own Secret" \
+  "--set-string workerToken.enabled=true|workerToken.enabled must be a real boolean" \
+  "--set workerToken.enabled=true --set workerToken.secretName=|needs workerToken.secretName, a Kubernetes name" \
+  "--set workerToken.enabled=true --set workerToken.secretName=Worker_Token|needs workerToken.secretName, a Kubernetes name" \
+  "--set workerToken.enabled=true --set workerToken.secretName=loop-engine-api-token|is another Secret of the chart" \
+  "--set workerToken.enabled=true --set workerToken.secretName=loop-engine-facts-db|is another Secret of the chart" \
+  "--set workerToken.enabled=true --set workerToken.secretName=workbench-secrets|is another Secret of the chart" \
+  "--set workerToken.enabled=true --set workerToken.key=|needs workerToken.key, a Secret key" \
+  "--set workerToken.enabled=true --set workerToken.key=a/b|needs workerToken.key, a Secret key" \
+  "--set-string liveBoxes.enabled=true|liveBoxes.enabled must be a real boolean" \
+  "--set liveBoxes.enabled=true --set liveBoxes.namespace=|needs liveBoxes.namespace, a Kubernetes namespace name" \
+  "--set liveBoxes.enabled=true --set liveBoxes.namespace=Hub_Agents|needs liveBoxes.namespace, a Kubernetes namespace name" \
+  "--set liveBoxes.enabled=true --set liveBoxes.namespace=loop-engine|must be a namespace of the boxes alone" \
+  "--set liveBoxes.enabled=true --set liveBoxes.namespace=default|must be a namespace of the boxes alone" \
+  "--set liveBoxes.enabled=true --set liveBoxes.namespace=kube-system|must be a namespace of the boxes alone"; do
   b=${c%%|*} want=${c#*|}
   # shellcheck disable=SC2086 # $b is a list of words on purpose
   if err=$(helm template loop-engine "$chart" --namespace loop-engine $b 2>&1 > /dev/null); then

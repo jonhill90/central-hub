@@ -4,7 +4,10 @@ from 1 to 65535, a run limit from 1 to 64 (dispatch.MAX_CONCURRENT), plain names
 least one client; with providerSecrets.enabled (a real boolean) true, a store, an absolute mountPath and at least one entry,
 each a distinct secretKey with no / and a plain key and property; liveWorkbench.enabled a real boolean, and true only with
 providerSecrets.enabled true; factsDb.user facts_loader or loop_app only with its own password property; secretVault.backend
-disabled or k8s-secret, and with k8s-secret a secretName that is a Kubernetes name and none of the chart's own Secrets.
+disabled or k8s-secret, and with k8s-secret a secretName that is a Kubernetes name and none of the chart's own Secrets;
+workerToken.enabled a real boolean, and true only with a secretName that is a Kubernetes name and none of the chart's own
+Secrets and a plain key; liveBoxes.enabled a real boolean, and true only with a namespace that is a Kubernetes name and not
+the release's own, default or a kube- one.
 */ -}}
 {{- define "loopengine.checks" -}}
 {{- $v := .Values }}
@@ -105,6 +108,34 @@ disabled or k8s-secret, and with k8s-secret a secretName that is a Kubernetes na
 {{- if eq (toString $sv.secretName) (printf "%s-%s" $v.name $own) }}
 {{- fail (printf "secretVault.secretName %s is the chart's own Secret; name one only the vault uses" $sv.secretName) }}
 {{- end }}
+{{- end }}
+{{- end }}
+{{- $wt := $v.workerToken }}
+{{- if not (kindIs "bool" $wt.enabled) }}
+{{- fail "workerToken.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if $wt.enabled }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" (toString $wt.secretName)) }}
+{{- fail "workerToken.enabled true needs workerToken.secretName, a Kubernetes name" }}
+{{- end }}
+{{- $own := list (printf "%s-api-token" $v.name) (printf "%s-facts-db" $v.name) (printf "%s-facts-db-ca" $v.name) (printf "%s-providers" $v.name) }}
+{{- if or (has (toString $wt.secretName) $own) (eq (toString $wt.secretName) (toString $sv.secretName)) }}
+{{- fail (printf "workerToken.secretName %s is another Secret of the chart; the worker token is its own" $wt.secretName) }}
+{{- end }}
+{{- if not (regexMatch "^[A-Za-z0-9_.-]+$" (toString $wt.key)) }}
+{{- fail "workerToken.enabled true needs workerToken.key, a Secret key (letters, digits, _ . -)" }}
+{{- end }}
+{{- end }}
+{{- $lb := $v.liveBoxes }}
+{{- if not (kindIs "bool" $lb.enabled) }}
+{{- fail "liveBoxes.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if $lb.enabled }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString $lb.namespace)) }}
+{{- fail "liveBoxes.enabled true needs liveBoxes.namespace, a Kubernetes namespace name" }}
+{{- end }}
+{{- if or (eq (toString $lb.namespace) $.Release.Namespace) (eq (toString $lb.namespace) "default") (hasPrefix "kube-" (toString $lb.namespace)) }}
+{{- fail (printf "liveBoxes.namespace %s must be a namespace of the boxes alone" $lb.namespace) }}
 {{- end }}
 {{- end }}
 {{- end }}

@@ -360,3 +360,27 @@ argument_specs:
           removed, at least one), days (offline at least this long, 7 or more) and max_deletes (1 to 20). The
           OAuth client is not in it; it is /etc/agent-keys/tailnet-cleanup.env. Empty skips the file and the timer.
       agent_box_tailnet_cleanup_daily: {type: str, default: "*-*-* 15:30:00 UTC", description: "systemd OnCalendar for the daily tailnet cleanup run."}
+      agent_box_harness_worker_enabled:
+        type: bool
+        default: false
+        description: >-
+          Run loop-engine's subscription harness pull worker (central-hub-harness-worker.service) as the session user,
+          through acpx. false stops and disables the unit if it is there.
+      agent_box_harness_worker_hub_url:
+        type: str
+        default: ""
+        description: "loop-engine's https URL the worker reaches. Private, through the inventory; required when the worker is on."
+      agent_box_harness_worker_id: {type: str, default: agent-box-1, description: "The worker's id in loop-engine (a-z, 0-9, . _ -)."}
+      agent_box_harness_worker_harnesses:
+        type: list
+        elements: str
+        default: [claude-acpx, codex-acpx]
+        description: "The harnesses the worker takes jobs for: claude-acpx, codex-acpx, gemini-acpx."
+      agent_box_harness_worker_commit:
+        type: str
+        default: e3ee41380c2fdbe678054e152d825cc62704bdc9
+        description: "The central-hub-app commit (full sha) whose services/loop-engine the worker runs."
+      agent_box_harness_worker_dir:
+        type: path
+        default: /var/lib/agent-box-harness-worker
+        description: "The worker's own folder (the session user's, 0700): worker-token, and the only place it may write besides that user's home."

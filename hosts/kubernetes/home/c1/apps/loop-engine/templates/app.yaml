@@ -10,6 +10,10 @@ provider keys (app spec 0038), read-only in the server container only; false add
 (app spec 0040, with providerSecrets) adds --allow-live-workbench to serve and nothing else; false adds nothing.
 secretVault.backend k8s-secret (app spec 0045) adds the vault's three variables, the pod's ServiceAccount token, the empty vault
 Secret, a Role on that one Secret and its RoleBinding, and egress to the API server; disabled adds nothing.
+workerToken.enabled true (app spec 0044) adds LOOP_ENGINE_WORKER_TOKEN from an existing Secret and --worker-token-env to serve;
+false adds nothing. liveBoxes.enabled true (app spec 0046) adds --allow-live-boxes and LOOP_ENGINE_BOX_NAMESPACE to serve, the
+box namespace (Pod Security restricted), a Role there on Jobs, NetworkPolicies and pods only and its RoleBinding, the pod's
+ServiceAccount token and egress to the API server; false adds nothing.
 */ -}}
 {{- include "loopengine.checks" . }}
 {{- $v := .Values }}
@@ -19,6 +23,12 @@ Secret, a Role on that one Secret and its RoleBinding, and egress to the API ser
 {{- $live := and (kindIs "bool" $v.liveWorkbench.enabled) $v.liveWorkbench.enabled }}
 {{- $sv := $v.secretVault }}
 {{- $vault := eq (toString $sv.backend) "k8s-secret" }}
+{{- $wt := $v.workerToken }}
+{{- $worker := and (kindIs "bool" $wt.enabled) $wt.enabled }}
+{{- $lb := $v.liveBoxes }}
+{{- $boxes := and (kindIs "bool" $lb.enabled) $lb.enabled }}
+{{- /* The pod's own ServiceAccount token and egress to the API server: for the vault, the boxes, or both. */ -}}
+{{- $kubeApi := or $vault $boxes }}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -60,8 +70,9 @@ spec:
       labels: {app.kubernetes.io/name: {{ $v.name }}}
     spec:
       serviceAccountName: {{ $v.name }}
-      {{- if $vault }}
-      # The token only with secretVault k8s-secret, for the Role below; the server reads it from the standard path each call.
+      {{- if $kubeApi }}
+      # The token only with secretVault k8s-secret or liveBoxes, for the Roles below; the server reads it from the standard
+      # path each call.
       automountServiceAccountToken: true
       {{- else }}
       automountServiceAccountToken: false
@@ -134,7 +145,7 @@ spec:
           image: {{ $v.image }}
           # The token and the DSN are given by their variables' names only; neither is in an argument.
           command: [python, -m, loop_engine, serve, --pg-dsn-env, LOOP_ENGINE_PG_DSN, --host, 0.0.0.0, --port, {{ $v.port | quote }},
-                    --bearer-token-env, LOOP_ENGINE_API_TOKEN, --graphs-dir, /app/graphs, --max-concurrent-runs, {{ $v.maxConcurrentRuns | quote }}{{ if $live }}, --allow-live-workbench{{ end }}]
+                    --bearer-token-env, LOOP_ENGINE_API_TOKEN, --graphs-dir, /app/graphs, --max-concurrent-runs, {{ $v.maxConcurrentRuns | quote }}{{ if $live }}, --allow-live-workbench{{ end }}{{ if $worker }}, --worker-token-env, LOOP_ENGINE_WORKER_TOKEN{{ end }}{{ if $boxes }}, --allow-live-boxes{{ end }}]
           workingDir: /tmp
           env:
             - {name: PYTHONPATH, value: /app/lib:/app/src}
@@ -156,6 +167,16 @@ spec:
             - {name: LOOP_ENGINE_VAULT_BACKEND, value: k8s-secret}
             - {name: LOOP_ENGINE_VAULT_K8S_SECRET, value: {{ $sv.secretName | quote }}}
             - {name: LOOP_ENGINE_VAULT_K8S_NAMESPACE, value: {{ $ns | quote }}}
+            {{- end }}
+            {{- if $worker }}
+            # The harness queue's worker token (app spec 0044), from a Secret that already exists here; only the worker routes.
+            - name: LOOP_ENGINE_WORKER_TOKEN
+              valueFrom:
+                secretKeyRef: {name: {{ $wt.secretName | quote }}, key: {{ $wt.key | quote }}}
+            {{- end }}
+            {{- if $boxes }}
+            # Where live boxes go (app spec 0046): one Job and its default-deny NetworkPolicy each, in that namespace only.
+            - {name: LOOP_ENGINE_BOX_NAMESPACE, value: {{ $lb.namespace | quote }}}
             {{- end }}
           ports:
             - {name: http, containerPort: {{ $v.port }}}
@@ -398,6 +419,59 @@ subjects:
   - kind: ServiceAccount
     name: {{ $v.name }}
     namespace: {{ $ns }}
+{{- end }}
+{{- if $boxes }}
+---
+# The boxes' namespace (app spec 0046): only what loop-engine launches there, under Pod Security restricted.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $lb.namespace }}
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Only in the boxes' namespace: create, read and delete a box's Job and its NetworkPolicy, read its pod and log, and exec into
+# it (a WebSocket exec needs create on pods/exec). No Secret, no ConfigMap, no ServiceAccount, no pod create, nothing
+# cluster-wide.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $v.name }}-boxes
+  namespace: {{ $lb.namespace }}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get, list, watch, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [create, get, list, watch, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $v.name }}-boxes
+  namespace: {{ $lb.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $v.name }}-boxes
+subjects:
+  - kind: ServiceAccount
+    name: {{ $v.name }}
+    namespace: {{ $ns }}
+{{- end }}
+{{- if $kubeApi }}
 ---
 # The API server is Cilium's reserved "kube-apiserver" entity, which the NetworkPolicy above can't select (its public-HTTPS
 # rule excepts every lab range), as hub-mcp's. Egress to it alone; Cilium adds this to that policy's rules.
