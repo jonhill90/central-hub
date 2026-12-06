@@ -87,3 +87,4 @@ The agent that writes the code does not edit the acceptance criteria in the same
 | 0011 | [Move the VPS apps from rootless Podman to Docker Engine and Docker Compose behind a tailnet-only Caddy, with a verified backup first](0011-vps-docker-compose-caddy.md) | proposed | 2026-12-01 |
 | 0012 | [Let hub-mcp read the bi-temporal fact graph through two read-only tools, graph_query and graph_stats](0012-hub-mcp-bitemporal-graph-read.md) | proposed | 2026-12-01 |
 | 0013 | [Read the fact graph from a read-only PostgreSQL 16 database in hub-mcp, and deliver the graph to hub-mcp and central-hub-app on c1](0013-c1-facts-graph-postgres-and-delivery.md) | proposed | 2026-12-01 |
+| 0014 | [Give the owner one local Starter-Hub container that checks, dry-runs and runs the existing Kubernetes-layer rebuild](0014-starter-hub-day0-bootstrap-container.md) | proposed | 2026-12-06 |

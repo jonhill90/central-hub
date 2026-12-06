@@ -810,6 +810,7 @@ check_backup() {
   suite bash "$here/tests/test_rebuild_pin.sh"
   suite bash "$here/tests/test_rebuild_auto.sh"
   suite bash "$here/tests/test_rebuild_diag_vms.sh"
+  suite bash "$here/tests/test_starter_hub.sh"
   suite bash "$here/tests/test_opnsense_test.sh"
   suite_in 3 bash "$here/tests/test_lab_test.sh"
   suite bash "$here/tests/test_notebook_runner.sh"
