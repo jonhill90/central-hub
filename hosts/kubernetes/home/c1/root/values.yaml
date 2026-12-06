@@ -141,8 +141,11 @@ c1Project:
   # Namespaces that a chart writes to besides the `namespace` of some app. Checked against the
   # rendered charts on 2026-11-09: secret-store makes `secret-source`, where its source secret sits.
   # Not `argocd`: the child Application objects are the root's, and the root stays in `default`.
+  # hub-agents: loop-engine's live agent boxes (its liveBoxes, on since the owner's go of 2026-12-06), where its chart makes the
+  # namespace, a Role and its RoleBinding. No ClusterSecretStore lets it in (test_secret_store_conditions.sh).
   extraNamespaces:
     - secret-source
+    - hub-agents
   # Cluster-scoped kinds the charts make, and nothing else (Argo CD refuses any other). Each new
   # kind is a PR. Checked against the rendered charts on 2026-11-09.
   clusterResources:
@@ -309,11 +312,19 @@ apps:
     prune: true
   # loop-engine's read and control API (apps/loop-engine): a ClusterIP Service reached by hub-mcp and central-hub-app only,
   # checkpoints in facts-db.
-  # Made only with loopEngineEnabled true.
+  # Made only with loopEngineEnabled true. The zone is for its workerRoute's hostname only.
   loop-engine:
     namespace: loop-engine
     local: true
     enabledBy: loopEngineEnabled
+    needsZone: true
+    # The workbench's vault (its secretVault k8s-secret): loop-engine writes each key saved in /connect into this Secret's
+    # data, so Argo CD leaves that data alone, as agent-read's token.
+    ignoreDifferences:
+      - kind: Secret
+        name: workbench-secrets
+        namespace: loop-engine
+        jsonPointers: [/data]
     autoSync: true
     prune: true
   # The VPS egress proxy (D-0066 rule 2): a small pod with its own tailnet identity (tag:c1-vps-egress) whose HTTP proxy lets

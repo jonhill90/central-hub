@@ -1,6 +1,8 @@
 # loop-engine's read and control API on c1 (source: services/loop-engine in jonhill90/central-hub-app, `serve`, spec 0021 and
 # 0023 of that repository). Every value here is public. The root makes this app only with loopEngineEnabled true.
 name: loop-engine
+# The lab DNS zone, private, passed only by the root Application (its needsZone); only workerRoute's hostname uses it.
+zone: ""
 
 # true (a real boolean) since c1/loop-engine holds api-token (the owner's go, 2026-12-03) and apps/facts-db/values.yaml lists
 # {namespace: loop-engine, name: loop-engine} in its clients: the Deployment, Service, NetworkPolicy, Certificate and both
@@ -49,16 +51,17 @@ providerSecrets:
   mountPath: /var/run/loop-engine/providers
   entries: []
 
-# Live runs (app spec 0040), off until the owner turns them on. false (a real boolean): serve gets no
-# --allow-live-workbench, so POST /runs takes dry runs only and /healthz says live_enabled false. true (with confirmed and
-# providerSecrets.enabled true, since a live worker or judge calls its provider with a key from that mount) adds the flag,
-# and /healthz says live_enabled true. The pod's egress already allows public HTTPS on 443 (the NetworkPolicy's last rule),
-# so a provider at a public HTTPS address needs no new rule; one at a lab address is blocked on purpose.
+# Live runs (app spec 0040), on since the owner's go of 2026-12-06. false (a real boolean): serve gets no
+# --allow-live-workbench, so POST /runs takes dry runs only and /healthz says live_enabled false. true (with confirmed and at
+# least one place a live call gets its key or worker: providerSecrets.enabled true, secretVault.backend k8s-secret or
+# workerToken.enabled true; the chart refuses it with all three off) adds the flag, and /healthz says live_enabled true. The
+# pod's egress already allows public HTTPS on 443 (the NetworkPolicy's last rule), so a provider at a public HTTPS address
+# needs no new rule; one at a lab address is blocked on purpose.
 liveWorkbench:
-  enabled: false
+  enabled: true
 
-# The workbench's write-only secret vault (app spec 0045, serve's LOOP_ENGINE_VAULT_BACKEND), off until the owner turns it on.
-# disabled (the default): serve gets no vault variable, a vault: reference resolves to nothing, and nothing renders for it.
+# The workbench's write-only secret vault (app spec 0045, serve's LOOP_ENGINE_VAULT_BACKEND), k8s-secret since the owner's go of
+# 2026-12-06. disabled: serve gets no vault variable, a vault: reference resolves to nothing, and nothing renders for it.
 # k8s-secret (with confirmed): the server keeps each key /connect saves as one entry of Secret secretName in this namespace,
 # read and merge-patched through the API server with the pod's own ServiceAccount token. The chart makes that Secret empty
 # (Argo CD neither prunes nor deletes it, so turning the vault off keeps the keys), a Role that may get, patch and update that
@@ -67,7 +70,7 @@ liveWorkbench:
 # Turning it on also gives root/values.yaml's loop-engine app an ignoreDifferences on that Secret's /data, as agent-read's
 # token has, so Argo CD never counts the saved keys as drift; test_loop_engine_chart.sh refuses the one without the other.
 secretVault:
-  backend: disabled
+  backend: k8s-secret
   secretName: workbench-secrets
 
 # The subscription harness queue's worker token (app spec 0044, serve's --worker-token-env), off until the owner turns it on.
@@ -80,7 +83,7 @@ workerToken:
   secretName: loop-engine-worker-token
   key: worker-token
 
-# Live agent boxes (app spec 0046, serve's --allow-live-boxes), off until the owner turns them on. false (a real boolean):
+# Live agent boxes (app spec 0046, serve's --allow-live-boxes), on since the owner's go of 2026-12-06. false (a real boolean):
 # serve gets no flag, a box launch is a dry run, and nothing renders for it. true (with confirmed): serve gets
 # --allow-live-boxes and LOOP_ENGINE_BOX_NAMESPACE; the chart makes that namespace with Pod Security restricted, a Role there
 # that may only create, read and delete Jobs and NetworkPolicies, read pods and their logs and exec into them, its
@@ -88,10 +91,10 @@ workerToken:
 # no Secret, and the box namespace is in no ClusterSecretStore's list. Turning it on also adds the namespace to root/values.yaml's
 # c1Project.extraNamespaces, so AppProject c1 lets this app write there; test_loop_engine_chart.sh refuses one without the other.
 liveBoxes:
-  enabled: false
+  enabled: true
   namespace: hub-agents
 
-# The loop scheduler (app spec 0047, serve's --enable-scheduler), off until the owner turns it on. false (a real boolean):
+# The loop scheduler (app spec 0047, serve's --enable-scheduler), on since the owner's go of 2026-12-06. false (a real boolean):
 # serve gets no flag, so no scheduled trigger fires on its own (/workbench/schedules says so, and Run Now still starts a
 # trigger's run). true (with confirmed): serve gets --enable-scheduler and --scheduler-tick-seconds tickSeconds, and a thread
 # in the server starts each enabled trigger of loop.scheduled_triggers every interval_seconds, through the same dispatcher
@@ -99,10 +102,26 @@ liveBoxes:
 # how often it looks for due triggers, a whole number from 1 to 3600 (serve's own range). Nothing else renders: no new
 # object, variable, Secret or egress.
 scheduler:
-  enabled: false
+  enabled: true
   tickSeconds: 30
 
-# Who may reach `port`: each client's own pods in its own namespace, nothing else. No Gateway route, no LoadBalancer.
+# The harness worker's way in from the agent box (app spec 0044), off until the worker token exists. true (a real boolean,
+# with confirmed and workerToken.enabled true; the chart refuses it without the worker token) adds HTTPRoute <name>-worker on
+# Gateway gateway.name's https listener for <host>.<hostSuffix>.<zone>, which the lab's wildcard DNS name (in the tailnet's
+# split DNS too) and the Gateway's wildcard certificate already cover, so it needs no DNS or certificate change. The route
+# takes POST under /workbench/harness and GET /healthz only; every other path and method, /workbench/secrets, /workbench/boxes
+# and /runs among them, finds no route. A CiliumNetworkPolicy lets the Gateway reach `port`. No http route or redirect, and
+# no short name. false: nothing renders for it.
+workerRoute:
+  enabled: false
+  host: loop-worker
+  gateway:
+    name: apps
+    namespace: gateway
+    hostSuffix: apps.c1.prod
+
+# Who may reach `port`: each client's own pods in its own namespace, nothing else (and the Gateway, with workerRoute). No
+# LoadBalancer.
 # A client still needs its own egress rule to this namespace on `port` (hub-mcp's and central-hub-app's come with their
 # loopControl.enabled). One more caller is one more line here.
 clients:

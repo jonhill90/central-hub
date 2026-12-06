@@ -3,11 +3,14 @@ The guards, before anything renders: confirmed a real boolean; with it, the full
 from 1 to 65535, a run limit from 1 to 64 (dispatch.MAX_CONCURRENT), plain names for every store and connection value, and at
 least one client; with providerSecrets.enabled (a real boolean) true, a store, an absolute mountPath and at least one entry,
 each a distinct secretKey with no / and a plain key and property; liveWorkbench.enabled a real boolean, and true only with
-providerSecrets.enabled true; factsDb.user facts_loader or loop_app only with its own password property; secretVault.backend
+at least one source of a live key or worker: providerSecrets.enabled true, secretVault.backend k8s-secret or
+workerToken.enabled true; factsDb.user facts_loader or loop_app only with its own password property; secretVault.backend
 disabled or k8s-secret, and with k8s-secret a secretName that is a Kubernetes name and none of the chart's own Secrets;
 workerToken.enabled a real boolean, and true only with a secretName that is a Kubernetes name and none of the chart's own
 Secrets and a plain key; liveBoxes.enabled a real boolean, and true only with a namespace that is a Kubernetes name and not
-the release's own, default or a kube- one; scheduler.enabled a real boolean, and true only with a tickSeconds from 1 to 3600.
+the release's own, default or a kube- one; scheduler.enabled a real boolean, and true only with a tickSeconds from 1 to 3600;
+workerRoute.enabled a real boolean, and true only with workerToken.enabled true, a host that is one DNS label, plain names for
+the Gateway and its hostSuffix, and the zone from the root Application.
 */ -}}
 {{- define "loopengine.checks" -}}
 {{- $v := .Values }}
@@ -84,9 +87,6 @@ the release's own, default or a kube- one; scheduler.enabled a real boolean, and
 {{- if not (kindIs "bool" $v.liveWorkbench.enabled) }}
 {{- fail "liveWorkbench.enabled must be a real boolean (true or false), not a quoted string" }}
 {{- end }}
-{{- if and $v.liveWorkbench.enabled (not $ps.enabled) }}
-{{- fail "liveWorkbench.enabled true needs providerSecrets.enabled true: a live run calls its provider with a key from it" }}
-{{- end }}
 {{- $pairs := dict "facts_loader" "loader-password" "loop_app" "loop-app-password" }}
 {{- range $user, $prop := $pairs }}
 {{- if and (eq (toString $v.factsDb.user) $user) (ne (toString $v.factsDb.property) $prop) }}
@@ -126,6 +126,10 @@ the release's own, default or a kube- one; scheduler.enabled a real boolean, and
 {{- fail "workerToken.enabled true needs workerToken.key, a Secret key (letters, digits, _ . -)" }}
 {{- end }}
 {{- end }}
+{{- /* A live run calls its provider with a key from the OpenBao mount or the vault, or hands its turn to the worker. */ -}}
+{{- if and $v.liveWorkbench.enabled (not (or $ps.enabled (eq $sv.backend "k8s-secret") $wt.enabled)) }}
+{{- fail "liveWorkbench.enabled true needs providerSecrets.enabled true, secretVault.backend k8s-secret or workerToken.enabled true: a live run needs a provider key or a harness worker" }}
+{{- end }}
 {{- $lb := $v.liveBoxes }}
 {{- if not (kindIs "bool" $lb.enabled) }}
 {{- fail "liveBoxes.enabled must be a real boolean (true or false), not a quoted string" }}
@@ -147,6 +151,26 @@ the release's own, default or a kube- one; scheduler.enabled a real boolean, and
 {{- /* A whole number from values.yaml (float64) or --set (int64); a quoted string or a fraction is refused. */ -}}
 {{- if not (and (or (kindIs "float64" $t) (kindIs "int64" $t)) (eq (float64 (int $t)) (float64 $t)) (ge (int $t) 1) (le (int $t) 3600)) }}
 {{- fail "scheduler.enabled true needs scheduler.tickSeconds, a whole number from 1 to 3600" }}
+{{- end }}
+{{- end }}
+{{- $wr := $v.workerRoute }}
+{{- if not (kindIs "bool" $wr.enabled) }}
+{{- fail "workerRoute.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if $wr.enabled }}
+{{- if not (and (kindIs "bool" $wt.enabled) $wt.enabled) }}
+{{- fail "workerRoute.enabled true needs workerToken.enabled true: the route is for the worker token, never the admin token" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString $wr.host)) }}
+{{- fail "workerRoute.enabled true needs workerRoute.host, one DNS label" }}
+{{- end }}
+{{- range $key := list "name" "namespace" "hostSuffix" }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" (toString (index $wr.gateway $key))) }}
+{{- fail (printf "workerRoute.enabled true needs workerRoute.gateway.%s, a plain DNS name" $key) }}
+{{- end }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" (toString $v.zone)) }}
+{{- fail "workerRoute.enabled true needs zone, set by the root Application (needsZone)" }}
 {{- end }}
 {{- end }}
 {{- end }}

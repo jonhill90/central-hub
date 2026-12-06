@@ -7,14 +7,17 @@ POST /runs takes dry runs of the fetched graphs only. A ClusterIP Service, no ro
 only from `clients`; egress to DNS, the facts-db pods on their port and public HTTPS (the fetch and PyPI) only. Until
 confirmed is a real true, only the namespace and the ServiceAccount render. providerSecrets.enabled true adds the model
 provider keys (app spec 0038), read-only in the server container only; false adds nothing. liveWorkbench.enabled true
-(app spec 0040, with providerSecrets) adds --allow-live-workbench to serve and nothing else; false adds nothing.
+(app spec 0040, with providerSecrets, the vault or the worker token) adds --allow-live-workbench to serve and nothing else;
+false adds nothing.
 secretVault.backend k8s-secret (app spec 0045) adds the vault's three variables, the pod's ServiceAccount token, the empty vault
 Secret, a Role on that one Secret and its RoleBinding, and egress to the API server; disabled adds nothing.
 workerToken.enabled true (app spec 0044) adds LOOP_ENGINE_WORKER_TOKEN from an existing Secret and --worker-token-env to serve;
 false adds nothing. liveBoxes.enabled true (app spec 0046) adds --allow-live-boxes and LOOP_ENGINE_BOX_NAMESPACE to serve, the
 box namespace (Pod Security restricted), a Role there on Jobs, NetworkPolicies and pods only and its RoleBinding, the pod's
 ServiceAccount token and egress to the API server; false adds nothing. scheduler.enabled true (app spec 0047) adds
---enable-scheduler and --scheduler-tick-seconds to serve and nothing else; false adds nothing.
+--enable-scheduler and --scheduler-tick-seconds to serve and nothing else; false adds nothing. workerRoute.enabled true (with
+workerToken) adds an HTTPRoute on the shared Gateway's https listener for the harness worker's POSTs and GET /healthz only,
+and ingress on `port` from the Gateway; false adds nothing.
 */ -}}
 {{- include "loopengine.checks" . }}
 {{- $v := .Values }}
@@ -30,6 +33,8 @@ ServiceAccount token and egress to the API server; false adds nothing. scheduler
 {{- $boxes := and (kindIs "bool" $lb.enabled) $lb.enabled }}
 {{- $sch := $v.scheduler }}
 {{- $scheduler := and (kindIs "bool" $sch.enabled) $sch.enabled }}
+{{- $wr := $v.workerRoute }}
+{{- $route := and (kindIs "bool" $wr.enabled) $wr.enabled }}
 {{- /* The pod's own ServiceAccount token and egress to the API server: for the vault, the boxes, or both. */ -}}
 {{- $kubeApi := or $vault $boxes }}
 apiVersion: v1
@@ -236,7 +241,7 @@ spec:
             defaultMode: 0400
         {{- end }}
 ---
-# Inside the cluster only: no Gateway route, no LoadBalancer, no NodePort.
+# Inside the cluster only: no LoadBalancer, no NodePort. The Gateway reaches it only through workerRoute, below.
 apiVersion: v1
 kind: Service
 metadata:
@@ -492,5 +497,55 @@ spec:
         - ports:
             - {port: "443", protocol: TCP}
             - {port: "6443", protocol: TCP}
+{{- end }}
+{{- if $route }}
+---
+# The harness worker's way in from the agent box (app spec 0044): <host>.<hostSuffix>.<zone> on the shared Gateway's https
+# listener, which the lab's wildcard DNS name and wildcard certificate already cover, so no DNS entry or certificate changes.
+# Only POST under /workbench/harness (a PathPrefix matches whole path segments, so /workbench/harness/ and below, never
+# /workbench/harnessx) and GET /healthz exactly; every other path or method finds no route at the Gateway, so the vault, the
+# boxes, /runs and the rest stay inside the cluster. serve still asks a bearer token on every harness path, and the worker
+# token reaches the four worker POSTs only. No http route and no redirect: a token sent over plain http finds nothing.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $v.name }}-worker
+  namespace: {{ $ns }}
+spec:
+  parentRefs:
+    - name: {{ $wr.gateway.name }}
+      namespace: {{ $wr.gateway.namespace }}
+      sectionName: https
+  hostnames:
+    - {{ printf "%s.%s.%s" $wr.host $wr.gateway.hostSuffix $v.zone }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /workbench/harness
+          method: POST
+        - path:
+            type: Exact
+            value: /healthz
+          method: GET
+      backendRefs:
+        - name: {{ $v.name }}
+          port: {{ $v.port }}
+---
+# Cilium's Gateway API traffic reaches the pod as the reserved "ingress" identity, which the NetworkPolicy above can't select,
+# as hub-mcp's. Only `port` of the server's pod; the route above picks the paths.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $v.name }}-gateway-ingress
+  namespace: {{ $ns }}
+spec:
+  endpointSelector:
+    matchLabels: {app.kubernetes.io/name: {{ $v.name }}}
+  ingress:
+    - fromEntities: [ingress]
+      toPorts:
+        - ports:
+            - {port: {{ $v.port | quote }}, protocol: TCP}
 {{- end }}
 {{- end }}
