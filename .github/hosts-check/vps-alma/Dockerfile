@@ -13,6 +13,9 @@ RUN dnf -y install openssh-server python3 sudo dbus-broker systemd-pam iproute i
  && systemctl unmask systemd-logind.service \
  && systemctl enable sshd dbus-broker \
  && mkdir -p /root/.ssh && chmod 700 /root/.ssh
+# The user managers' PAM stack, for this container only: the image's own fails pam_unix's account check for the
+# role's users, so user@<uid>.service exits 224/PAM (systemd-user.pam says why). The role changes no PAM file.
+COPY systemd-user.pam /etc/pam.d/systemd-user
 COPY tailscale-standin.sh /usr/local/bin/tailscale
 COPY tailnet-standin.service /etc/systemd/system/tailnet-standin.service
-RUN chmod 0755 /usr/local/bin/tailscale && systemctl enable tailnet-standin.service
+RUN chmod 0644 /etc/pam.d/systemd-user && chmod 0755 /usr/local/bin/tailscale && systemctl enable tailnet-standin.service

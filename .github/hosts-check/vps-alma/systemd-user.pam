@@ -1,0 +1,11 @@
+# /etc/pam.d/systemd-user for the CI stand-in AlmaLinux 10 host only (vps-alma/Dockerfile), never a real host.
+# user@<uid>.service runs this stack for each lingering app user. The image's own file reaches pam_unix's account
+# check through system-auth, which fails in this container for the role's users ("unix_chkpwd: could not obtain
+# user info", PAM_AUTHINFO_UNAVAIL), so the user manager exits 224/PAM and `systemctl --user` finds no bus. A real
+# AlmaLinux 10 host keeps its installer's PAM stack, and the role changes none of it.
+# So: no pam_unix (no password or expiry check: user@ authenticates no one), and pam_loginuid optional, since a
+# container may not set its loginuid; otherwise as systemd's own upstream file.
+account  required  pam_permit.so
+session  optional  pam_keyinit.so force revoke
+session  optional  pam_loginuid.so
+-session optional  pam_systemd.so

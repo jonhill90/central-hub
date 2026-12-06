@@ -5,8 +5,8 @@ network smoke test, or compose.yaml itself (a .yaml file), whose ${...} variable
 writes, for the AlmaLinux rehearsal.
 
 Kept exactly as written: the project name, every network (names, bridge names, enable_icc false, internal), each
-service's networks, published ports, user, capabilities, no-new-privileges, read-only root, memory and PID limits and
-profiles (Caddy's `edge`).
+service's networks with their aliases, published ports, user, capabilities, no-new-privileges, read-only root,
+memory and PID limits and profiles (Caddy's `edge`).
 Replaced: each image by BusyBox (pinned by digest, as role k8s_storage pins it), whose httpd answers GET /hostname
 on every port the app listens on inside its container. Dropped, because the stand-in needs none and the runner has
 none of them: builds, env files, mounts, tmpfs, health checks, start order and environment. So the test

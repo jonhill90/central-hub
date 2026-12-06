@@ -136,9 +136,15 @@ def runtime():
     return "docker" if path.is_file() and path.read_text().strip() == "docker" else "podman"
 
 
+# Under Docker, the alias compose.yaml gives a peer on the internal network it shares with its client, for a peer
+# that also shares the vps-loop bridge with it: there its container name can resolve to its vps-loop address, where
+# the traffic is dropped (enable_icc false).
+DOCKER_PEER = {"paperclip-db": "paperclip-db-internal"}
+
+
 def peer(name):
     """The address an app uses for another: Podman's pasta forwards loopback ports, Docker's networks use names."""
-    return name if runtime() == "docker" else "127.0.0.1"
+    return DOCKER_PEER.get(name, name) if runtime() == "docker" else "127.0.0.1"
 
 
 def app_omniroute_v1():

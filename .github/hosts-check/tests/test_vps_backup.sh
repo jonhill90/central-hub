@@ -161,16 +161,27 @@ host.chowns.clear()
 r, out = quiet(m.addresses, "docker")
 text = {a: p.read_text() for a, p in files.items()}
 check("@valkey:6379" in text["omniroute"] and "http://omniroute:20128/v1" in text["openclaw"] + text["hermes"] and
-      "@paperclip-db:5432/paperclip" in text["paperclip"] and "127.0.0.1" not in "".join(text.values()) and
+      "@paperclip-db-internal:5432/paperclip" in text["paperclip"] and "127.0.0.1" not in "".join(text.values()) and
       '"baseUrl": "http://omniroute:20128/v1"' in conf.read_text() and "http://127.0.0.1:9999" in conf.read_text() and
       "base_url: http://omniroute:20128/v1" in (host.home("hermes") / "data/config.yaml").read_text(),
-      "addresses docker writes the container names into the secrets files and first-start configs, nothing else", text)
+      "addresses docker writes the Docker names (paperclip-db's alias) into the secrets files and first-start configs, "
+      "nothing else", text)
 check(all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in before) and len(host.chowns) == 6 and not leaked(out),
       "it keeps each file's mode and owner and prints no value", (host.chowns, out))
 r, out = quiet(m.addresses, "podman")
 check(all(p.read_text() == v for p, v in before.items()), "addresses podman puts every file back as it was")
 r, out = quiet(m.addresses, "podman")
 check("changed none" in out, "a second run changes nothing", out)
+# A DATABASE_URL an earlier version wrote with the container name moves to the alias, and back to loopback.
+pc_before = files["paperclip"].read_text()
+files["paperclip"].write_text(pc_before.replace("@127.0.0.1:5432/", "@paperclip-db:5432/"))
+r, out = quiet(m.addresses, "docker")
+moved = "@paperclip-db-internal:5432/paperclip" in files["paperclip"].read_text()
+r, out = quiet(m.addresses, "docker")
+check(moved and "changed none" in out, "addresses docker moves an old @paperclip-db host to the alias, once", out)
+files["paperclip"].write_text(pc_before.replace("@127.0.0.1:5432/", "@paperclip-db:5432/"))
+r, out = quiet(m.addresses, "podman")
+check(files["paperclip"].read_text() == pc_before, "addresses podman puts an old @paperclip-db host back on loopback")
 
 host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "caddy")]
 r, out = quiet(m.proofs, 0)

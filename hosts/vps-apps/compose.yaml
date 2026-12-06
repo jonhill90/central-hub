@@ -32,6 +32,9 @@ networks:
       com.docker.network.bridge.name: vps-loop
       com.docker.network.bridge.enable_icc: "false"
   # Internal networks have no way out. Each joins exactly the two containers that talk.
+  # Two pairs also share a bridge above (Caddy and OmniRoute on egress, Paperclip and its database on loop), where a
+  # container name can resolve to the bridge address and the traffic is dropped. So each of those peers has an alias
+  # on its internal network only, and the other dials that alias: omniroute-edge and paperclip-db-internal.
   valkey: {internal: true}          # valkey, omniroute
   paperclip-db: {internal: true}    # paperclip-db, paperclip
   llm-openclaw: {internal: true}    # omniroute, openclaw
@@ -79,7 +82,14 @@ services:
     mem_limit: 2560m
     memswap_limit: 2560m
     pids_limit: 512
-    networks: [egress, valkey, llm-openclaw, llm-hermes, llm-paperclip, edge-omniroute]
+    networks:
+      egress: {}
+      valkey: {}
+      llm-openclaw: {}
+      llm-hermes: {}
+      llm-paperclip: {}
+      # Caddy's upstream: resolves on edge-omniroute only, never to OmniRoute's address on egress.
+      edge-omniroute: {aliases: [omniroute-edge]}
     # Loopback for vps-apply's proof, and the tailnet address for D-0046 rule 16's grant from c1.
     ports: ["127.0.0.1:20128:20128", "${TAILNET_IPV4:?}:20128:20128"]
     volumes: ["${OMNIROUTE_HOME:?}/data:/app/data"]
@@ -144,7 +154,10 @@ services:
     mem_limit: 512m
     memswap_limit: 512m
     pids_limit: 256
-    networks: [paperclip-db, loop]
+    networks:
+      # Paperclip's DATABASE_URL host: resolves on paperclip-db only, never to this container's address on vps-loop.
+      paperclip-db: {aliases: [paperclip-db-internal]}
+      loop: {}
     ports: ["127.0.0.1:5432:5432"]
     # A folder the paperclip user owns, so the image's entrypoint runs initdb as that user with no chown.
     volumes: ["${PAPERCLIP_HOME:?}/db:/var/lib/postgresql/data"]

@@ -4,8 +4,9 @@
 # memory cap equal to its swap cap (12,544 MiB in all), a PID limit, no-new-privileges, cap_drop ALL and rotated logs,
 # with capabilities added back to Hermes Agent's init only; off 127.0.0.1 only Caddy's 443, OmniRoute's 20128 and
 # OpenClaw's 18789 are published, each on ${TAILNET_IPV4} only; no Docker socket; only Caddy and OmniRoute on `egress`;
-# each internal network has exactly its two members; `loop` and `egress` set enable_icc false; Paperclip reaches
-# neither Valkey nor OpenClaw nor the internet; every app runs as its own user's uid and gid.
+# each internal network has exactly its two members; `loop` and `egress` set enable_icc false; the two pairs that
+# also share one of those bridges talk by an alias on their internal network (omniroute-edge, paperclip-db-internal);
+# Paperclip reaches neither Valkey nor OpenClaw nor the internet; every app runs as its own user's uid and gid.
 # Usage: .github/hosts-check/tests/test_vps_compose.sh   (needs python3 with yaml)
 set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
@@ -97,6 +98,17 @@ check(set(nets) - internal == {"egress", "loop"} and
 check(members.get("loop") == {n for n, v in s.items() if any(str(p).startswith("127.0.0.1:") for p in v.get("ports", []))
                               and "egress" not in v["networks"]},
       "loop joins exactly the containers with a loopback port and no egress", members.get("loop"))
+# A pair that also shares an enable_icc false bridge talks by an alias on its internal network only, or the peer's
+# container name can resolve to its bridge address, where the traffic is dropped.
+aliases = {n: {net: (cfg or {}).get("aliases") for net, cfg in v["networks"].items() if (cfg or {}).get("aliases")}
+           for n, v in s.items() if isinstance(v.get("networks"), dict)}
+aliases = {n: a for n, a in aliases.items() if a}
+both = {tuple(sorted((a, b))) for net in internal for a in members.get(net, ()) for b in members.get(net, ())
+        if a != b and any(members.get(x, set()) >= {a, b} for x in ("egress", "loop"))}
+check(both == {("caddy", "omniroute"), ("paperclip", "paperclip-db")} and
+      aliases == {"omniroute": {"edge-omniroute": ["omniroute-edge"]}, "paperclip-db": {"paperclip-db": ["paperclip-db-internal"]}},
+      "the two pairs that also share a bridge (Caddy and OmniRoute, Paperclip and its database) talk by an alias on "
+      "their internal network only: omniroute-edge and paperclip-db-internal", (sorted(both), aliases))
 pc = set(s["paperclip"]["networks"])
 check(not pc & {"egress", "valkey", "llm-openclaw", "llm-hermes"} and
       not any(members[n] >= {"paperclip", "openclaw"} or members[n] >= {"paperclip", "hermes"} for n in internal),

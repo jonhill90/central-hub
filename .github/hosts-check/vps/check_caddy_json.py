@@ -5,7 +5,8 @@ so the order and the matchers are judged after Caddy's adapter has sorted the di
 
 - the admin API is off; HTTPS on 8443 with no redirect server; no plain listener but the loopback health answer;
 - the wildcard site's first route that answers is the 403 with the connection closed for any address outside
-  100.64.0.0/10; each app route matches its own name and the range again, and proxies to its container;
+  100.64.0.0/10; each app route matches its own name and the range again, and proxies to its container on its edge
+  network (OmniRoute by its alias there, omniroute-edge);
 - the one certificate is the wildcard, from the ACME directory given, by Cloudflare DNS-01 with the token read at run
   time ({env.CF_DNS_API_TOKEN}), never the stub value the test set.
 
@@ -76,8 +77,11 @@ def main(argv=None):
             if "host" in m:
                 apps[m["host"][0]] = (m.get("remote_ip", {}).get("ranges"), [u["dial"] for h in leaf(r)
                                       if h.get("handler") == "reverse_proxy" for u in h.get("upstreams", [])])
-    want = {f"{a}.{args.domain}": (RANGE, [f"{a}:{p}"]) for a, p in (("omniroute", 20128), ("openclaw", 18789), ("paperclip", 3100))}
-    check(apps == want, "each app route matches its own name and the tailnet range again, and proxies to its container", apps)
+    # OmniRoute by its alias on edge-omniroute: Caddy shares egress with it too, where its name could resolve.
+    upstreams = (("omniroute", "omniroute-edge:20128"), ("openclaw", "openclaw:18789"), ("paperclip", "paperclip:3100"))
+    want = {f"{a}.{args.domain}": (RANGE, [u]) for a, u in upstreams}
+    check(apps == want, "each app route matches its own name and the tailnet range again, and proxies to its container "
+          "on its edge network", apps)
     last = sub[-1] if sub else {}
     check(not last.get("match") and leaf(last) == [{"handler": "static_response", "status_code": 404}],
           "an unknown name under the domain gets 404")

@@ -14,8 +14,9 @@
 #   3. After the guard, DOCKER-USER is exactly the role's chain; from `pub` no published port answers; from `tn` the
 #      tailnet ports answer and the loopback-only ports do not; the host reaches every loopback port.
 #   4. Inside: no container but OmniRoute and Caddy (egress) reaches the outside host; the internal networks join
-#      exactly the containers that talk (Hermes Agent and Paperclip reach OmniRoute; Paperclip reaches its database and
-#      neither Valkey nor OpenClaw); vps-loop carries no traffic between containers (enable_icc false).
+#      exactly the containers that talk (Hermes Agent and Paperclip reach OmniRoute; Paperclip reaches its database by
+#      the alias paperclip-db-internal, and neither Valkey nor OpenClaw; Caddy reaches each app, OmniRoute by the alias
+#      omniroute-edge); vps-loop carries no traffic between containers (enable_icc false).
 # Usage: .github/hosts-check/tests/test_vps_network_smoke.sh   (needs Linux, sudo, docker with compose, iproute2,
 # iptables, python3, curl). It changes the machine's Docker settings, network namespaces and DOCKER-USER chain, so it
 # runs only where CI is true (a throwaway runner) or VPS_SMOKE_OK=1.
@@ -140,7 +141,11 @@ done
 get omniroute "$outside:8080" && ok "omniroute reaches the outside host through vps-egress (the model providers)" || bad "omniroute cannot reach the outside host"
 get hermes omniroute:20128 && ok "hermes reaches omniroute on llm-hermes" || bad "hermes cannot reach omniroute"
 get paperclip omniroute:20128 && ok "paperclip reaches omniroute on llm-paperclip" || bad "paperclip cannot reach omniroute"
-get paperclip paperclip-db:5432 && ok "paperclip reaches its database" || bad "paperclip cannot reach paperclip-db"
+get paperclip paperclip-db-internal:5432 && ok "paperclip reaches its database by its alias on paperclip-db" \
+  || bad "paperclip cannot reach paperclip-db-internal"
+get caddy omniroute-edge:20128 && ok "caddy reaches omniroute by its alias on edge-omniroute" || bad "caddy cannot reach omniroute-edge"
+get caddy openclaw:18789 && ok "caddy reaches openclaw on edge-openclaw" || bad "caddy cannot reach openclaw"
+get caddy paperclip:3100 && ok "caddy reaches paperclip on edge-paperclip" || bad "caddy cannot reach paperclip"
 get omniroute valkey:6379 && ok "omniroute reaches valkey" || bad "omniroute cannot reach valkey"
 get paperclip valkey:6379 && bad "paperclip reaches valkey (D-0046 rule 15)" || ok "paperclip does not reach valkey (D-0046 rule 15)"
 get paperclip openclaw:18789 && bad "paperclip reaches openclaw (D-0046 rule 15)" || ok "paperclip does not reach openclaw (D-0046 rule 15)"

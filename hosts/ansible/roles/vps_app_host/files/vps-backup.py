@@ -52,13 +52,17 @@ ROWS_SQL = ("SELECT table_schema || '.' || table_name || '|' || (xpath('/row/c/t
             "FROM information_schema.tables WHERE table_type = 'BASE TABLE' "
             "AND table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1")
 # Each app's peer address in its secrets file and first-start config (vps-apply's peer()): the name holding it, the
-# text before the host, the peer's container name and the port after it.
+# text before the host, the peer's name under Docker and the port after it.
 ADDRESS = {
     "omniroute": ("REDIS_URL", "@", "valkey", ":6379"),
     "openclaw": ("OPENAI_BASE_URL", "http://", "omniroute", ":20128"),
     "hermes": ("OPENAI_BASE_URL", "http://", "omniroute", ":20128"),
-    "paperclip": ("DATABASE_URL", "@", "paperclip-db", ":5432"),
+    # paperclip-db's alias on its internal network (vps-apply's DOCKER_PEER): the container name could resolve to
+    # its vps-loop address, where the traffic is dropped.
+    "paperclip": ("DATABASE_URL", "@", "paperclip-db-internal", ":5432"),
 }
+# A peer name an earlier version wrote, matched so a run moves it to the name above.
+OLD_PEER = {"paperclip-db-internal": "paperclip-db"}
 CONFIGS = {"openclaw": "data/openclaw.json", "hermes": "data/config.yaml"}
 USAGE = "usage: vps-backup backup | check-recent | proofs | addresses docker|podman | switch docker|podman"
 
@@ -313,7 +317,8 @@ def addresses(rt):
     changed = []
     for app, (name, before, peer, port) in ADDRESS.items():
         host = peer if rt == "docker" else "127.0.0.1"
-        either = rf"(127\.0\.0\.1|{re.escape(peer)})({re.escape(port)})"
+        names = [peer] + ([OLD_PEER[peer]] if peer in OLD_PEER else [])
+        either = rf"(127\.0\.0\.1|{'|'.join(map(re.escape, names))})({re.escape(port)})"
         try:
             base = home(app)
         except KeyError:
