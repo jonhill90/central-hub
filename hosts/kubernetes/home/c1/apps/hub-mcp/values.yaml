@@ -29,8 +29,9 @@ github:
   repos: jonhill90/central-hub,jonhill90/central-hub-app
 
 # Sign-in: every request but /healthz needs a bearer token from Keycloak's realm lab with `hub-mcp` in aud (or as azp) and one of
-# allowedGroups. The issuer names the zone, so it is not here: the root Application passes https://sso.<zone>/realms/lab
-# (zoneParameters). The keys are fetched from Keycloak's Service inside the cluster.
+# allowedGroups. The issuer names the zone, so it is not here: the root Application passes https://sso.<zone>/realms/<realm>
+# (zoneParameters, the realm from its ssoRealm), and the chart refuses an issuer of another realm than `realm`. The keys are
+# fetched from Keycloak's Service inside the cluster, <keycloakURL>/realms/<realm>/protocol/openid-connect/certs.
 #
 # publicURL is the server's public origin, HUB_MCP_PUBLIC_URL (spec 0018 of the app repository): the RFC 9728 metadata at
 # /.well-known/oauth-protected-resource and the resource_metadata of every 401 and 403 name it. It names the zone too, so the root
@@ -45,7 +46,8 @@ github:
 auth:
   issuer: ""
   publicURL: ""
-  jwksUrl: http://sso-service.identity.svc:8080/realms/lab/protocol/openid-connect/certs
+  keycloakURL: http://sso-service.identity.svc:8080
+  realm: lab
   audience: hub-mcp
   allowedGroups: lab-admins,lab-viewers
   identityNamespace: identity

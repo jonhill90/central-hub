@@ -12,7 +12,7 @@
       - opnsense_sso_plugin_sha256 is match('^[0-9a-f]{64}$')
       - opnsense_sso_plugin_url is match('^https://github[.]com/jpawlowski/opnsense-openid-connect/releases/download/[A-Za-z0-9._/-]+[.]pkg$')
       - opnsense_sso_vm | string is match('^[0-9]+$')
-    fail_msg: Set opnsense_sso_issuer (https://sso.<zone>/realms/lab) in the inventory; the package pin is in the role's defaults.
+    fail_msg: Set opnsense_sso_issuer (https://sso.<zone>/realms/<realm>) in the inventory; the package pin is in the role's defaults.
     quiet: true
 
 - name: opnsense_sso | The controller's values file

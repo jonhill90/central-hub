@@ -10,7 +10,19 @@ argument_specs:
       k8s_identity_name: {type: str, default: sso, description: "The Keycloak object's name and the first label of its hostname."}
       k8s_identity_zone: {type: str, required: true, description: "The DNS zone. Private; the inventory template sets it to k8s_gateway_zone."}
       k8s_identity_metrics: {type: bool, default: true, description: "Serve /metrics, with user event counts, for Prometheus (monitoring-extras)."}
-      k8s_identity_realm: {type: str, default: lab, description: The realm lab apps sign in to.}
+      k8s_identity_realm: {type: str, default: lab, description: "The realm the apps sign in to (the root chart's ssoRealm follows it)."}
+      k8s_identity_identity_providers:
+        type: list
+        elements: dict
+        default: []
+        description: >-
+          Brokered sign-in: upstream providers (kind entra, authentik or github) on the realm's page, each {alias, kind, client_id,
+          tenant_id (entra), url and slug (authentik), display_name}. Its client secret comes from OpenBao only
+          (k8s_identity_idp_secret_path), so it needs k8s_identity_secrets_store openbao. Empty: the realm is as before.
+      k8s_identity_idp_secret_path:
+        type: str
+        default: c1/identity-idps
+        description: "The OpenBao key that holds each brokered provider's client secret, property <alias>-client-secret."
       k8s_identity_owner_username: {type: str, required: true, description: "The owner's user name in the realm. Private."}
       k8s_identity_owner_email: {type: str, default: "", description: "The owner's email in the realm. Private, optional."}
       k8s_identity_extra_users:

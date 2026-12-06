@@ -164,7 +164,10 @@ def main():
                 ignores.append((kind_name, path))
         # hosts/kubernetes/<place>/<cluster>/ (D-0011 rule 1); a cluster name is unique across places.
         top = next((root / "hosts/kubernetes").glob(f"*/{cluster}"))
-        entry = yaml.safe_load((top / "root/values.yaml").read_text())["apps"][app]
+        rootvalues = yaml.safe_load((top / "root/values.yaml").read_text())
+        entry = rootvalues["apps"][app]
+        # The root swaps "{ssoRealm}" in zoneParameters for its ssoRealm (lab when unset), as it does "{zone}".
+        realm = str(rootvalues.get("ssoRealm") or "lab")
         ns, release = entry["namespace"], entry.get("releaseName", app)
         case = f"parity.txt:{n} {mode} {app}"
         dest = work / f"parity-{n}"
@@ -187,7 +190,7 @@ def main():
             left = objects(run(["helm", "template", release, path, "-n", ns, "-f", str(out), *kube]))
             sets = []
             for p, text in (entry.get("zoneParameters") or {}).items():
-                sets += ["--set", f"{p}={text.replace('{zone}', ZONE)}"]
+                sets += ["--set", f"{p}={text.replace('{zone}', ZONE).replace('{ssoRealm}', realm)}"]
             for p in params:
                 sets += ["--set", p]
             vals = []

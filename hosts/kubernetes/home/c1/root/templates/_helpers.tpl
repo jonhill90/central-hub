@@ -12,6 +12,8 @@ Helm parameters for one child Application:
   not empty, so a cluster that leaves it empty renders exactly as before.
 - openbaoParameters: value path -> text; passed only when the root's appSecretsStore is openbao (plan step 8a), so a cluster that
   keeps its apps' secrets in store c1 renders exactly as before.
+- realmParameters: value path -> text, with "{ssoRealm}" swapped for the root's ssoRealm; passed only when ssoRealm is not
+  lab, every chart's own default, so a cluster on realm lab renders exactly as before. zoneParameters swap "{ssoRealm}" too.
 Both are private (CLAUDE.md rule 4): they live only in the root Application, set by Ansible.
 */ -}}
 {{- define "c1.parameters" -}}
@@ -40,7 +42,14 @@ Both are private (CLAUDE.md rule 4): they live only in the root Application, set
 {{- $_ := set $fromOpenbao $path (toString $text) }}
 {{- end }}
 {{- end }}
-{{- if or $app.needsZone $app.zoneParameters $switches $offs $fromRoot $fromOpenbao }}
+{{- $fromRealm := dict }}
+{{- $realm := toString $.root.Values.ssoRealm }}
+{{- if ne $realm "lab" }}
+{{- range $path, $text := $app.realmParameters }}
+{{- $_ := set $fromRealm $path (replace "{ssoRealm}" $realm (toString $text)) }}
+{{- end }}
+{{- end }}
+{{- if or $app.needsZone $app.zoneParameters $switches $offs $fromRoot $fromOpenbao $fromRealm }}
 parameters:
 {{- range $path := $switches }}
   - name: {{ $path | quote }}
@@ -58,6 +67,10 @@ parameters:
   - name: {{ $path | quote }}
     value: {{ $value | quote }}
 {{- end }}
+{{- range $path, $value := $fromRealm }}
+  - name: {{ $path | quote }}
+    value: {{ $value | quote }}
+{{- end }}
 {{- end }}
 {{- if or $app.needsZone $app.zoneParameters }}
 {{- $zone := required "zone: the root Application must set it (k8s_gitops_source_zone)" .root.Values.zone }}
@@ -71,7 +84,7 @@ parameters:
 {{- /* HTTPS on, the chart's own default: leave the parameter out, so c1's render is unchanged. */}}
 {{- if not (or (and (contains "{gatewayAddress}" $text) (not $root.Values.gatewayAddress)) (and (contains "{gatewayHttps}" $text) $root.Values.gatewayHttps)) }}
   - name: {{ $path | quote }}
-    value: {{ replace "{gatewayAddress}" ($root.Values.gatewayAddress | default "") $text | replace "{gatewayHttps}" (toString $root.Values.gatewayHttps) | replace "{zone}" $zone | quote }}
+    value: {{ replace "{gatewayAddress}" ($root.Values.gatewayAddress | default "") $text | replace "{gatewayHttps}" (toString $root.Values.gatewayHttps) | replace "{zone}" $zone | replace "{ssoRealm}" (toString $root.Values.ssoRealm) | quote }}
 {{- end }}
 {{- end }}
 {{- end }}

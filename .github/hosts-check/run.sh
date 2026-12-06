@@ -458,6 +458,17 @@ EOF
   # App loop-engine (services/loop-engine's serve) and its two callers' loopControl, on in the live values and off when asked;
   # bad values refused.
   bash "$here/tests/test_loop_engine_chart.sh" "$work/rendered"
+  # loop-engine's workbench vault in OpenBao (secretVault.backend openbao, off on c1) and openbao-store's `clients`; its "on"
+  # renders land in rendered/ for kubeconform.
+  bash "$here/tests/test_loop_engine_openbao_vault.sh" "$work/rendered"
+  # The store's web UI sign-in (openbaoRoute): nothing new off, the exact routes and policies on, the Keycloak client's callback.
+  bash "$here/tests/test_openbao_route.sh" "$work/rendered"
+  # One Keycloak realm name (ssoRealm): no realm lab written out under hosts/ beyond the allowlist, and every sign-in URL
+  # rendered for realm lab and for realm home names only that realm (its renders are not all Kubernetes objects: a temp folder).
+  python3 -I "$here/check-sso-realm.py" .
+  bash "$here/tests/test_sso_realm.sh"
+  # Brokered sign-in (k8s_identity_identity_providers) in realm.yaml.j2: none by default, Entra ID, authentik and GitHub on.
+  bash "$here/tests/test_realm_idps.sh" "$work/rendered"
   # The secret-store app with OpenBao in the cluster turned on (dev first, D-0058), so its `openbao`
   # store and test ExternalSecret are schema-checked too.
   helm template secret-store hosts/kubernetes/home/c1/apps/secret-store --namespace external-secrets \

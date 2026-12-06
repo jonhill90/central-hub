@@ -28,7 +28,16 @@ API's URL, its token file and one egress rule to it.
 {{- $loop := and $on $v.loopControl.enabled }}
 {{- if $on }}
 {{- if not (hasPrefix "https://" (toString $v.auth.issuer)) }}
-{{- fail "auth.confirmed true needs auth.issuer, https://sso.<zone>/realms/lab (the root Application passes it)" }}
+{{- fail "auth.confirmed true needs auth.issuer, https://sso.<zone>/realms/<realm> (the root Application passes it)" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9_-]{0,62}$" (toString $v.auth.realm)) }}
+{{- fail "auth.realm must be a Keycloak realm name (the root Application passes ssoRealm)" }}
+{{- end }}
+{{- if not (regexMatch "^http://[a-z0-9.-]+(:[0-9]+)?$" (toString $v.auth.keycloakURL)) }}
+{{- fail "auth.keycloakURL must be Keycloak's in-cluster origin, http://<service>[:port], with no path" }}
+{{- end }}
+{{- if not (hasSuffix (printf "/realms/%s" $v.auth.realm) (toString $v.auth.issuer)) }}
+{{- fail (printf "auth.issuer must end in /realms/%s, the realm the keys come from (auth.realm)" $v.auth.realm) }}
 {{- end }}
 {{- if not (regexMatch "^[0-9a-f]{40}$" (toString $v.source.commit)) }}
 {{- fail "auth.confirmed true needs source.commit, the full sha of a main commit that holds source.path" }}
@@ -245,7 +254,7 @@ spec:
             - {name: PYTHONUNBUFFERED, value: "1"}
             - {name: HOME, value: /tmp}
             - {name: HUB_MCP_OIDC_ISSUER, value: {{ $v.auth.issuer | quote }}}
-            - {name: HUB_MCP_OIDC_JWKS_URL, value: {{ $v.auth.jwksUrl | quote }}}
+            - {name: HUB_MCP_OIDC_JWKS_URL, value: {{ printf "%s/realms/%s/protocol/openid-connect/certs" $v.auth.keycloakURL $v.auth.realm | quote }}}
             - {name: HUB_MCP_OIDC_AUDIENCE, value: {{ $v.auth.audience | quote }}}
             - {name: HUB_MCP_ALLOWED_GROUPS, value: {{ $v.auth.allowedGroups | quote }}}
 {{- with $v.auth.publicURL }}

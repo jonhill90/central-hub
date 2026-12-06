@@ -46,7 +46,7 @@
 - name: proxmox_host_inventory | The sso settings are complete
   ansible.builtin.assert:
     that: agent_box_proxmox_host_sso.issuer | default('') is match('^https://[A-Za-z0-9.-]+(:[0-9]+)?/realms/[A-Za-z0-9_-]+$')
-    fail_msg: agent_box_proxmox_host_sso needs issuer, https://sso.<zone>/realms/lab
+    fail_msg: agent_box_proxmox_host_sso needs issuer, https://sso.<zone>/realms/<realm>
     quiet: true
   when: agent_box_proxmox_host_sso | length > 0
 
@@ -94,7 +94,7 @@
   ansible.builtin.assert:
     that: agent_box_host_opnsense_issuer is match('^https://[A-Za-z0-9.-]+(:[0-9]+)?/realms/[A-Za-z0-9_-]+$')
     fail_msg: >-
-      agent_box_proxmox_host_opnsense_sso.issuer is set but is not https://sso.<zone>/realms/lab
+      agent_box_proxmox_host_opnsense_sso.issuer is set but is not https://sso.<zone>/realms/<realm>
     quiet: true
   when: agent_box_host_opnsense_issuer | length > 0
 

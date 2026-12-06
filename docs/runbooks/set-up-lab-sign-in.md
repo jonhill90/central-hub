@@ -81,6 +81,38 @@ The sign-in is called "Hub sign-in" (renamed from "Lab sign-in" on 2026-11-24). 
 | Argo CD's button | `k8s_gitops_sso_name` | `c1-ansible apply gitops <id>`; the login probe and the rebuild's `argocd_signin_listed` check look for the same name |
 | Keycloak's own sign-in page | the realm's `displayName` in `k8s_identity` `templates/realm.yaml.j2` | a new realm only: the import never changes a live realm, so a live realm needs `kcadm.sh update realms/lab -s 'displayName=Hub sign-in'` with the admin sign-in |
 
+## Change the realm's name
+
+The realm's name is set in two places, and only there:
+
+- `k8s_identity_realm` in the inventory, for Keycloak and the roles. `k8s_observability`'s Grafana endpoints, `k8s_gitops`' Argo CD issuer and the box's SSH CA issuer follow it.
+- The root chart's `ssoRealm`, for the apps. `k8s_gitops` passes it only when it is not `lab`, from `k8s_gitops_source_sso_realm`, which defaults to `k8s_identity_realm`.
+
+Every issuer, token, userinfo and JWKS URL and every Keycloak metrics label in the charts is built from that value (spec [0015](../specs/0015-one-keycloak-realm-name-brokered-sign-in-and-openbao-vault.md)). CI fails on a `realms/lab` written out under `hosts/` (`.github/hosts-check/check-sso-realm.py`). It also renders every sign-in app for realm `lab` and realm `home` (`.github/hosts-check/tests/test_sso_realm.sh`).
+
+A new name is a new realm. `KeycloakRealmImport` never renames one, so the role imports realm `<new name>` beside the old one, and every client's issuer changes. Every session ends, and each app's own Secret that names the issuer (`central-hub-app-oidc`, `hill90-app-oidc`) is made again by step 2. So the rename is the owner's decision, with a maintenance window. Set both values in one change: the inventory first, then `c1-ansible apply gitops <id>` for the root parameter, then step 2. **Not run on c1**: c1 stays on realm `lab`.
+
+## Sign in with Entra ID, authentik or GitHub
+
+People may also sign in with an upstream account through Keycloak (brokered sign-in), while Keycloak stays the one issuer every app trusts (D-0025). It is off by default: with `k8s_identity_identity_providers: []` the realm has no `identityProviders` and its import is unchanged. **Not run on c1**: CI renders it (`.github/hosts-check/tests/test_realm_idps.sh`) and checks its ExternalSecret against a stand-in cluster (`test_identity_external_secrets.sh`, case 10).
+
+1. The owner registers a client at the provider with the callback `https://sso.<zone>/realms/<realm>/broker/<alias>/endpoint`.
+   - Entra ID: an app registration, a client secret and the tenant ID.
+   - authentik: an OAuth2/OpenID provider and its application's slug.
+   - GitHub: an OAuth app.
+2. The owner writes each client secret to OpenBao: key `c1/identity-idps`, property `<alias>-client-secret` (a secret, rule 1).
+   expect: `secrets-store-prod compare` lists the key.
+3. In the inventory, `k8s_identity_secrets_store` (or `k8s_gitops_source_app_secrets_store`) is `openbao`, and `k8s_identity_identity_providers` has one item per provider:
+   - Entra ID: `{alias: entra, kind: entra, client_id: <id>, tenant_id: <tenant>}`
+   - authentik: `{alias: authentik, kind: authentik, client_id: <id>, url: https://<authentik>, slug: <slug>}`
+   - GitHub: `{alias: github, kind: github, client_id: <id>}`
+
+   Then run step 2 above.
+   expect: ExternalSecret `identity/realm-<realm>-idp-secrets` is Ready, the realm import is `Done`, and the sign-in page shows one button per provider.
+   why: the role refuses the list unless the store is `openbao`, before it makes any Secret. A random value from the values file would be a secret the provider never issued.
+
+A brokered user lands in no group, so it sees nothing until an admin adds it to `lab-admins` or `lab-viewers`. `trustEmail` is off, so an upstream email never links to an account here by itself. A rotated provider secret reaches Keycloak at the next realm import (step 2).
+
 ## Change a password or add a user
 
 - Password: edit its line in `identity.env`, then step 2. The realm is imported again with the new value.

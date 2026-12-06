@@ -100,6 +100,27 @@ The way back: set `factsDb.user: facts_loader` and `factsDb.property: loader-pas
 
 The way back: `secretVault.backend: disabled`. The Role, its binding and the API server egress go, and the server stops reading the vault; the Secret and its keys stay, since Argo CD neither prunes nor deletes it. Deleting it is a delete in prod, so the owner's typed go (rule 1); remove the `ignoreDifferences` entry after that.
 
+### The vault in OpenBao
+
+`secretVault.backend: openbao` keeps each key in OpenBao's KV v2 instead of `workbench-secrets` (D-0010 names this move; spec [0015](../specs/0015-one-keycloak-realm-name-brokered-sign-in-and-openbao-vault.md)). It needs the store in the cluster (root `openbaoInCluster`). c1 stays on `k8s-secret` until the owner moves it. **Not run on c1 yet**: CI renders it (`.github/hosts-check/tests/test_loop_engine_openbao_vault.sh`), and no OpenBao has taken a login from it.
+
+1. The owner writes the policy and the login role in the store, through the admin AppRole from the box (a secrets step, rule 1). The policy `loop-engine-vault` holds `path "kv/data/c1/workbench/*" { capabilities = ["create", "update", "read", "delete"] }` and `path "kv/metadata/c1/workbench/*" { capabilities = ["list", "read", "delete"] }`. The role `auth/kubernetes/role/loop-engine` sets `bound_service_account_names=loop-engine`, `bound_service_account_namespaces=loop-engine`, `token_policies=loop-engine-vault` and `token_ttl=15m`.
+   expect: `bao read auth/kubernetes/role/loop-engine` shows that one account, namespace and policy.
+   why: the server signs in with its own ServiceAccount token at `auth/kubernetes/login` and may touch only `c1/workbench/` (the chart's `secretVault.openbao.prefix`), nothing else in the store.
+
+2. The owner puts the store's CA (public) into ConfigMap `openbao-ca`, key `ca.crt`, in namespace `loop-engine`. The CA is the `ca.crt` of Secret `openbao/openbao-tls`, the same file `openbao-prod ca` copies into `openbao-ca-bundle`.
+   expect: `c1-read get configmap openbao-ca -n loop-engine` lists it.
+   why: the server checks the store's certificate against that CA only. The pod waits for the ConfigMap rather than start a vault it can't check.
+
+3. By pull request: `secretVault.backend: openbao` in `apps/loop-engine/values.yaml`, and `clients: [{namespace: loop-engine, name: loop-engine}]` in `apps/openbao-store/values.yaml`. The test refuses either without the other.
+   expect: after Argo CD's sync the pod is `Running 1/1`, its log has `loop-engine serve: secret vault openbao`, and `c1-read get networkpolicy -n openbao` lists `openbao-clients`.
+   why: the chart gives the server the seven `LOOP_ENGINE_VAULT_*` variables and one egress rule to the store's server pods on 8200, and `openbao-store` lets those pods in. No Secret, Role or API server egress is made for the vault. ※ [values.yaml, secretVault](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
+
+4. The owner saves each key in `/connect` again. Keys saved in `workbench-secrets` don't move by themselves.
+   expect: each `secret_ref` still reads `vault:providers/<slug>` or `vault:connectors/<slug>`, and the key is under `kv/c1/workbench/` in the store.
+
+The way back: `secretVault.backend: k8s-secret` and `clients: []`. The keys in the store stay until the owner deletes them.
+
 ## Part 4: the harness worker on the agent box
 
 The worker (app spec 0044) polls `loop-engine` for queued harness jobs and runs each one through acpx as the box's session user, with that user's own claude and codex logins. It reaches `loop-engine` at `https://loop-worker.apps.c1.prod.<zone>`, the chart's `workerRoute`, which is off until the worker token exists (step 3).

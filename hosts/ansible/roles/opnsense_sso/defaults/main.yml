@@ -4,7 +4,7 @@
 # step 5). The same package and settings script the lab test copy proves (opnsense-test, lab-test signin).
 #
 # Private, no default, from the inventory: Keycloak's issuer for realm lab, the same as k8s_identity_issuer:
-# opnsense_sso_issuer: https://sso.<zone>/realms/lab
+# opnsense_sso_issuer: https://sso.<zone>/realms/<realm>
 
 # The firewall's VM on the Proxmox host.
 opnsense_sso_vm: 100

@@ -16,7 +16,8 @@
 # property; either role with the other's property is refused. secretVault disabled (the default) adds nothing; k8s-secret
 # adds the vault's three variables in the server container, the pod's token, the empty Secret workbench-secrets, a Role that
 # may only get, patch and update that one Secret, its RoleBinding and egress to the API server, and needs the root's
-# ignoreDifferences on that Secret's data; any other backend, or one of the chart's own Secrets as the vault, is refused.
+# ignoreDifferences on that Secret's data; openbao is tested in test_loop_engine_openbao_vault.sh; any other backend, or one
+# of the chart's own Secrets as the vault, is refused.
 # workerToken off (the default) adds nothing; on adds LOOP_ENGINE_WORKER_TOKEN from the existing Secret it names and
 # --worker-token-env, in the server container only, and none of the chart's own Secrets may be it. liveBoxes off (the
 # default) adds nothing; on adds --allow-live-boxes, LOOP_ENGINE_BOX_NAMESPACE, LOOP_ENGINE_BOX_IMAGE (refused unless
@@ -363,7 +364,7 @@ assert (out / "app-c1-loop-engine-loop-app.yaml").read_text().replace("loop_app"
 
 # The workbench's vault (app spec 0045). k8s-secret in the live values. disabled (the baseline): nothing of it renders, and the pod mounts no token (the
 # exact pod above).
-assert le_live["secretVault"] == {"backend": "k8s-secret", "secretName": "workbench-secrets"}, le_live["secretVault"]
+assert {k: le_live["secretVault"][k] for k in ("backend", "secretName")} == {"backend": "k8s-secret", "secretName": "workbench-secrets"}, le_live["secretVault"]
 on_text = (out / "app-c1-loop-engine-on.yaml").read_text()
 for word in ("LOOP_ENGINE_VAULT", "workbench-secrets", "kind: Role", "RoleBinding", "CiliumNetworkPolicy", "kube-apiserver",
              "automountServiceAccountToken: true"):
@@ -838,19 +839,19 @@ fi
 # Live runs and the role refused, each for its own reason: case|the refusal's words.
 for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be a real boolean" \
   "--set-string liveWorkbench.enabled=false|liveWorkbench.enabled must be a real boolean" \
-  "${base[*]} --set liveWorkbench.enabled=true|liveWorkbench.enabled true needs providerSecrets.enabled true, secretVault.backend k8s-secret or workerToken.enabled true" \
-  "--set liveWorkbench.enabled=true --set providerSecrets.enabled=false --set secretVault.backend=disabled --set workerToken.enabled=false|liveWorkbench.enabled true needs providerSecrets.enabled true, secretVault.backend k8s-secret or workerToken.enabled true" \
+  "${base[*]} --set liveWorkbench.enabled=true|liveWorkbench.enabled true needs providerSecrets.enabled true, secretVault.backend k8s-secret or openbao, or workerToken.enabled true" \
+  "--set liveWorkbench.enabled=true --set providerSecrets.enabled=false --set secretVault.backend=disabled --set workerToken.enabled=false|liveWorkbench.enabled true needs providerSecrets.enabled true, secretVault.backend k8s-secret or openbao, or workerToken.enabled true" \
   "--set liveWorkbench.enabled=true --set secretVault.backend=disabled --set-string workerToken.enabled=true|workerToken.enabled must be a real boolean" \
   "--set factsDb.user=loop_app|factsDb.property loader-password is facts_loader's password" \
   "--set factsDb.property=loop-app-password|factsDb.user facts_loader needs factsDb.property loader-password" \
   "--set factsDb.user=loop_app --set factsDb.property=reader-password|factsDb.user loop_app needs factsDb.property loop-app-password" \
   "--set factsDb.user=facts_reader --set factsDb.property=loop-app-password|factsDb.property loop-app-password is loop_app's password" \
-  "--set secretVault.backend=file|secretVault.backend must be disabled or k8s-secret" \
-  "--set secretVault.backend=openbao|secretVault.backend must be disabled or k8s-secret" \
-  "--set secretVault.backend=K8s-Secret|secretVault.backend must be disabled or k8s-secret" \
-  "--set secretVault.backend=|secretVault.backend must be disabled or k8s-secret" \
-  "--set secretVault.backend=true|secretVault.backend must be disabled or k8s-secret" \
-  "--set secretVault.backend=null|secretVault.backend must be disabled or k8s-secret" \
+  "--set secretVault.backend=file|secretVault.backend must be disabled, k8s-secret or openbao" \
+  "--set secretVault.backend=openbao --set secretVault.openbao.address=|needs secretVault.openbao.address" \
+  "--set secretVault.backend=K8s-Secret|secretVault.backend must be disabled, k8s-secret or openbao" \
+  "--set secretVault.backend=|secretVault.backend must be disabled, k8s-secret or openbao" \
+  "--set secretVault.backend=true|secretVault.backend must be disabled, k8s-secret or openbao" \
+  "--set secretVault.backend=null|secretVault.backend must be disabled, k8s-secret or openbao" \
   "--set secretVault.backend=k8s-secret --set secretVault.secretName=|needs secretVault.secretName, a Kubernetes name" \
   "--set secretVault.backend=k8s-secret --set secretVault.secretName=Vault_Keys|needs secretVault.secretName, a Kubernetes name" \
   "--set secretVault.backend=k8s-secret --set secretVault.secretName=-x|needs secretVault.secretName, a Kubernetes name" \

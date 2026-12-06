@@ -5,7 +5,7 @@
 # c1 or Keycloak is down: pick "Linux PAM standard authentication" on the login page, or SSH by key.
 #
 # Private, no default, from the inventory: Keycloak's issuer for realm lab, the same as k8s_identity_issuer:
-# proxmox_sso_issuer: https://sso.<zone>/realms/lab
+# proxmox_sso_issuer: https://sso.<zone>/realms/<realm>
 #
 # The web UI's names, the same as proxmox_proxy_server_names: the first is the redirect the proof asks for.
 # The Keycloak client allows https://<name> for each (k8s_identity_proxmox_hosts), because the UI sends its own

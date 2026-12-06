@@ -27,6 +27,22 @@ k8s_identity_metrics: true
 # The realm lab apps sign in to.
 k8s_identity_realm: lab
 
+# Brokered sign-in (D-0025 keeps Keycloak the one issuer the apps trust): upstream identity providers people may also sign
+# in with on the realm's page. [] (the default): no identityProviders block and no new placeholder, so the realm's import,
+# its Secret and its hash stay exactly as they are. Each item, every value from the private inventory:
+#   alias          a short name, lowercase letters, digits and -, unique (the callback is .../broker/<alias>/endpoint)
+#   kind           entra (Microsoft Entra ID, OIDC v2.0), authentik (OIDC) or github (GitHub's OAuth app)
+#   client_id      the client's ID at that provider
+#   tenant_id      entra only: the directory (tenant) ID
+#   url, slug      authentik only: https://<authentik> and the application's slug
+#   display_name   optional: the button's text
+# Each client secret is property <alias>-client-secret of OpenBao key k8s_identity_idp_secret_path, which an ExternalSecret
+# reads into Secret realm-<realm>-idp-secrets; it is never in git nor in the values file, so the list needs
+# k8s_identity_secrets_store openbao, and the role refuses it otherwise. A rotated secret reaches Keycloak at the next realm
+# import. A brokered user lands in no group (it sees nothing until an admin adds it to one), and trustEmail is off.
+k8s_identity_identity_providers: []
+k8s_identity_idp_secret_path: c1/identity-idps
+
 # The owner's account in that realm, in group lab-admins. The user name is private, no default.
 # Its password is in the values file below (key PASSWORD_<USER NAME>). The email is optional;
 # without one, Grafana uses <user name>@lab.invalid (k8s_observability).

@@ -66,12 +66,31 @@ liveWorkbench:
 # read and merge-patched through the API server with the pod's own ServiceAccount token. The chart makes that Secret empty
 # (Argo CD neither prunes nor deletes it, so turning the vault off keeps the keys), a Role that may get, patch and update that
 # one Secret and nothing else (no list, no create, nothing cluster-wide), its RoleBinding to the ServiceAccount, and a
-# CiliumNetworkPolicy that lets the pod reach the API server. Any other backend (the app's file and openbao too) is refused.
+# CiliumNetworkPolicy that lets the pod reach the API server.
 # Turning it on also gives root/values.yaml's loop-engine app an ignoreDifferences on that Secret's /data, as agent-read's
 # token has, so Argo CD never counts the saved keys as drift; test_loop_engine_chart.sh refuses the one without the other.
+# openbao (with confirmed; off on c1 until the owner moves the vault, D-0010): the server keeps each key in OpenBao's KV v2 at
+# <openbao.kvMount>/data/<openbao.prefix>/<providers|connectors>/<slug>, signed in with the pod's own ServiceAccount token at
+# auth/<openbao.authMount>, role openbao.role; no Kubernetes Secret, Role or API server egress for the vault. The chart adds
+# the vault's seven variables, the pod's token, a read-only mount of ConfigMap openbao.caConfigMap (key ca.crt, the store's
+# CA, which must already exist in this namespace: the pod waits for it), and one egress rule to the store's server pods on
+# openbao.port. The store must let the pod in too: apps/openbao-store's clients lists {namespace: loop-engine, name:
+# loop-engine} (test_loop_engine_chart.sh refuses the one without the other), and the store needs the login role and its
+# policy (docs/runbooks/run-loop-engine-on-c1.md, "The vault in OpenBao"). The chart refuses openbao without an https
+# address, a plain role, mounts and prefix, a CA ConfigMap name or the store's namespace and port. Any other backend (the
+# app's file too) is refused.
 secretVault:
   backend: k8s-secret
   secretName: workbench-secrets
+  openbao:
+    address: https://openbao.openbao.svc:8200
+    namespace: openbao
+    port: 8200
+    role: loop-engine
+    authMount: kubernetes
+    kvMount: kv
+    prefix: c1/workbench
+    caConfigMap: openbao-ca
 
 # The subscription harness queue's worker token (app spec 0044, serve's --worker-token-env), off until the owner turns it on.
 # false (a real boolean): serve gets no worker token, so the worker routes answer no pull worker. true (with confirmed): the
