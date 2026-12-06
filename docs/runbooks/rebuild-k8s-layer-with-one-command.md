@@ -278,6 +278,10 @@ Prod's nodes are then rebuilt and empty, and a backup of them would make the rep
 
 A snapshot can hold several `pvc-<uid>_<namespace>_<claim>` folders for one claim, the leftovers of a claim made again while its volume was kept by reclaim policy `Retain`. The strict plan before a teardown refuses them, so a normal run never meets them. When one does reach the restore (a snapshot taken before the plan existed), `c1-restore-volumes.sh` reads which volume the claim was bound to from the etcd backup taken with that snapshot (`c1-restore-pv-map.sh`: the etcd snapshot of the control plane (`RESTORE_ETCD_HOST`) nearest in time to the volume snapshot and within 15 minutes (a dev cluster restoring prod's snapshot names a control plane that no repository snapshot carries: then another host's etcd snapshot in the window is used only when exactly one host has one, and the log says so; with two hosts it refuses), started as a throwaway one-member etcd on 127.0.0.1, then the `pvc-<uid>` named in the claim's own PersistentVolumeClaim object, `spec.volumeName`) and restores only that folder; the others never move into place, and the log names them (`not restored: ...`). It never guesses by size or time: no etcd snapshot in the window, no record of the claim, a claim whose object names two volumes, or a bound volume with no folder in the snapshot stops it with `DUPLICATE`, nothing written. The reader nodes carry the etcd tools for this (role `k8s_backup`, `install`).
 
+## From the Starter-Hub page
+
+Proposed, not yet run on the lab ([spec 0014](../specs/0014-starter-hub-day0-bootstrap-container.md)). `hosts/starter-hub/` is a local container with the controller's tools at their pins and a page on `127.0.0.1:8088` that runs this same script: the preflight, a dry-run (`bash -n`, on dev `--fit`, and the command an apply would run), then an apply of the chosen stages with `--only`, or of the default list as a full run. It reads the stage list from this script, never runs `--teardown`, runs one run at a time and redacts the output. The private config folder is mounted read-only; the spec says how to lay it out and how to start the container.
+
 ## If it fails
 
 - The script prints the stage, its `rc` and the last 20 lines of the `.raw` file. Fix the cause, then run again from that stage with `--only <stage>,<next>,...`.
@@ -311,6 +315,7 @@ Set `last-tested` after a clean run, and `status: tested` after two clean runs i
 
 - [Rebuild the home lab from bare metal](rebuild-home-lab-from-scratch.md): the whole order, including the layers this script leaves alone.
 - [Move c1's volume provisioner to Argo CD](move-local-path-to-argo-cd.md): why `storage` runs only the `disk` tag.
+- [Spec 0014, Starter-Hub](../specs/0014-starter-hub-day0-bootstrap-container.md): the local page that runs this script.
 - [D-0012](../decisions/0012-sort-docs-by-kind-of-document.md): runbook format.
 
 ### Shipping a fix to prod (owner's order of 2026-11-22)
