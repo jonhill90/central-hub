@@ -3,6 +3,15 @@
 # seeded by hand; none are in git.
 storeName: c1
 sourceNamespace: secret-source
+# The only namespaces whose ExternalSecrets may read through store `c1` (its spec.conditions). With no
+# conditions any namespace could, a sandbox's too. Read from the charts on 2026-12-06: apps alerts,
+# monitoring-extras and share-pod while the root's appSecretsStore is empty or c1. A new reader adds its
+# namespace here in the same PR; CI's test_secret_store_conditions.sh fails until it does. Same list as
+# the Ansible role k8s_secrets (k8s_secrets_store_namespaces), in the same order.
+storeNamespaces:
+  - alerts
+  - monitoring
+  - share-pod
 # The secrets store, OpenBao inside the cluster (D-0058), dev's cluster first. The root chart passes
 # true from its openbaoInCluster (switchParameters); false, as on c1, renders no `openbao` store.
 openbao:
@@ -18,3 +27,28 @@ openbao:
   # One non-secret test value the store side writes, read by one ExternalSecret to prove the store
   # syncs (D-0038 Confirmation 2). Every other ExternalSecret keeps naming store `c1` until then.
   checkKey: c1/check
+  # The only namespaces whose ExternalSecrets may read through store `openbao` (its spec.conditions),
+  # read from the charts and roles on 2026-12-06. external-secrets: openbao-check above. The apps'
+  # charts: alerts, central-hub-app, facts-db, hub-mcp, loop-engine, mealie, media (jellyfin), monitoring
+  # (monitoring-extras), notebook-runner, share-pod, vps-egress (once authKey.confirmed). The roles, with
+  # the store on: k8s_identity (identity, monitoring, argocd, media, central-hub-app, hill90-app, mealie,
+  # headlamp) and k8s_certs (cert-manager). Never a sandbox or an agent's namespace. A new reader adds
+  # its namespace here in the same PR; CI's test_secret_store_conditions.sh fails until it does.
+  namespaces:
+    - alerts
+    - argocd
+    - central-hub-app
+    - cert-manager
+    - external-secrets
+    - facts-db
+    - headlamp
+    - hill90-app
+    - hub-mcp
+    - identity
+    - loop-engine
+    - mealie
+    - media
+    - monitoring
+    - notebook-runner
+    - share-pod
+    - vps-egress

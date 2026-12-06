@@ -427,6 +427,15 @@ Going back to an empty value is a delete: the roles' ExternalSecrets must go, an
 
 On dev, every rebuild makes a fresh store. So the switch stays off there until the rebuild writes the dev values into OpenBao itself before `apps` (`put-apps` needs the hand-over, which waits on the box's path to the store).
 
+### Which namespaces may read each store
+
+Each ClusterSecretStore names the only namespaces whose ExternalSecrets may read through it, in `spec.conditions` (agent pick 269). With no conditions, any namespace could name store `c1` or `openbao` and read every `c1/*` value, a sandbox's or an agent's too. External Secrets v2.14.0 matches each name against the namespace's `kubernetes.io/metadata.name` label, and an ExternalSecret in any other namespace is not Ready, with the message `using cluster store "<store>" is not allowed from namespace "<namespace>": denied by spec.condition` (`errClusterStoreMismatch` in <https://github.com/external-secrets/external-secrets/blob/v2.14.0/pkg/controllers/secretstore/client_manager.go>).
+
+- Store `c1`: `storeNamespaces` in `apps/secret-store/values.yaml`, and the same list in role `k8s_secrets` (`k8s_secrets_store_namespaces`), which the parity check compares.
+- Store `openbao`: `openbao.namespaces` in the same file. It also names the namespaces where roles `k8s_identity` and `k8s_certs` make ExternalSecrets with the store on.
+
+A change that adds an ExternalSecret on a store adds its namespace to that store's list in the same pull request. CI's `test_secret_store_conditions.sh` renders every app as Argo CD does, with the store switches off and on, and fails when an ExternalSecret's namespace is not in its store's list, when a list names `default`, `agent-boxes` or `sandbox`, or when a file under `hosts/ansible` it does not know makes an ExternalSecret. A list goes live when Argo CD syncs app `secret-store`.
+
 ## Off-box copy of the snapshots
 
 Pick 237, proposed D-0038 rule 8. **Not installed yet:** it is a box limit, which needs no card (D-0042 rule 4), and it holds a delete (the daily prune) under D-0042 rule 6, so it waits for the owner's tap. The role installs it only when `agent_box_secrets_store.offbox` is `true` (false by default) and `agent_box_opnsense_offbox` is set: setting the store's `address` alone installs nothing, and while `offbox` is not true a timer left from an earlier run is stopped and disabled. It also waits on the blocker in [the bundle's runbook](make-the-box-secrets-bundle.md#before-you-start): no agent or pipeline identity may hold role-assignment rights on the backup vault or container.

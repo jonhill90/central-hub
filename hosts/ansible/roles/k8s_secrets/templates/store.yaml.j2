@@ -49,6 +49,9 @@ kind: ClusterSecretStore
 metadata:
   name: {{ k8s_secrets_store_name }}
 spec:
+  # Only these namespaces' ExternalSecrets may read through this store (k8s_secrets_store_namespaces).
+  conditions:
+    - namespaces: {{ k8s_secrets_store_namespaces | to_json }}
   provider:
     kubernetes:
       remoteNamespace: {{ k8s_secrets_source_namespace }}
