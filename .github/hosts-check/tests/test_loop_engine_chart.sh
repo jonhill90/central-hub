@@ -19,8 +19,8 @@
 # ignoreDifferences on that Secret's data; any other backend, or one of the chart's own Secrets as the vault, is refused.
 # workerToken off (the default) adds nothing; on adds LOOP_ENGINE_WORKER_TOKEN from the existing Secret it names and
 # --worker-token-env, in the server container only, and none of the chart's own Secrets may be it. liveBoxes off (the
-# default) adds nothing; on adds --allow-live-boxes, LOOP_ENGINE_BOX_NAMESPACE and LOOP_ENGINE_BOX_IMAGE (refused unless
-# pinned by digest), the box namespace (Pod Security restricted), a Role there on Jobs, NetworkPolicies, pods, pods/log and pods/exec only and its RoleBinding, the pod's token
+# default) adds nothing; on adds --allow-live-boxes, LOOP_ENGINE_BOX_NAMESPACE, LOOP_ENGINE_BOX_IMAGE (refused unless
+# pinned by digest) and LOOP_ENGINE_NAMESPACE (the release's own, app spec 0050), the box namespace (Pod Security restricted), a Role there on Jobs, NetworkPolicies, pods, pods/log and pods/exec only and its RoleBinding, the pod's token
 # and egress to the API server, nothing cluster-wide and no Secret; it needs that namespace in the root's
 # c1Project.extraNamespaces, and the release's own namespace, default or a kube- one is refused. scheduler off (the default)
 # adds nothing; on adds --enable-scheduler and --scheduler-tick-seconds (tickSeconds, 1 to 3600) to serve's command and
@@ -203,7 +203,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "930fc68444bd4ad78251fc3b119982d0049a1000", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "1bb850b8181097ff3a49bf15918ae00866c2ea20", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -445,7 +445,7 @@ assert [x for x in wd if x["kind"] != "Deployment"] == [x for x in d if x["kind"
 # The box image is the server's own stock image and digest (no new image on the nodes), pinned as box_runner checks.
 assert le_live["liveBoxes"] == {"enabled": True, "namespace": "hub-agents", "image": le_live["image"]}, le_live["liveBoxes"]
 assert re.fullmatch(r"[a-z0-9][a-z0-9./:_-]{0,200}@sha256:[0-9a-f]{64}", le_live["liveBoxes"]["image"])
-for word in ("hub-agents", "--allow-live-boxes", "LOOP_ENGINE_BOX_", "loop-engine-boxes"):
+for word in ("hub-agents", "--allow-live-boxes", "LOOP_ENGINE_BOX_", "LOOP_ENGINE_NAMESPACE", "loop-engine-boxes"):
     assert word not in on_text, word
 # On: the box namespace, restricted; a Role there on exactly these resources and verbs; its binding to this chart's
 # ServiceAccount; the pod's token, egress to the API server, the flag and the namespace variable. Nothing cluster-wide, no
@@ -477,11 +477,16 @@ bpod = one(bd, "Deployment")["spec"]["template"]["spec"]
 assert bpod["automountServiceAccountToken"] is True
 (bsrv,) = bpod["containers"]
 assert bsrv["command"] == srv["command"] + ["--allow-live-boxes"], bsrv["command"]
-box_env = [e for e in bsrv["env"] if e["name"].startswith("LOOP_ENGINE_BOX_")]
+# LOOP_ENGINE_NAMESPACE (app spec 0050) is the release's own, which box_runner names in a box's HUB_LOOP_ENGINE_URL and
+# egress rule; without it the app falls back to its default.
+box_vars = ("LOOP_ENGINE_BOX_NAMESPACE", "LOOP_ENGINE_BOX_IMAGE", "LOOP_ENGINE_NAMESPACE")
+box_env = [e for e in bsrv["env"] if e["name"] in box_vars]
 assert box_env == [{"name": "LOOP_ENGINE_BOX_NAMESPACE", "value": "hub-agents"},
-                   {"name": "LOOP_ENGINE_BOX_IMAGE", "value": le_live["liveBoxes"]["image"]}], box_env
+                   {"name": "LOOP_ENGINE_BOX_IMAGE", "value": le_live["liveBoxes"]["image"]},
+                   {"name": "LOOP_ENGINE_NAMESPACE", "value": "loop-engine"}], box_env
+assert [e["name"] for e in bsrv["env"]][-3:] == list(box_vars), bsrv["env"]
 for c in bpod["initContainers"]:
-    assert not any(e["name"].startswith("LOOP_ENGINE_BOX_") for e in c.get("env", [])), c["name"]
+    assert not any(e["name"] in box_vars for e in c.get("env", [])), c["name"]
 assert {**bpod, "automountServiceAccountToken": False,
         "containers": [{**bsrv, "command": srv["command"], "env": [e for e in bsrv["env"] if e not in box_env]}]} == pod
 assert [x for x in bd if x["kind"] != "Deployment" and f'{x["kind"]}/{x["metadata"]["name"]}' not in badded] == [
@@ -498,6 +503,7 @@ assert one(bo, "Role")["metadata"]["namespace"] == one(bo, "RoleBinding")["metad
 assert [x["metadata"]["name"] for x in bo if x["kind"] == "Namespace"] == ["other", "boxes"]
 boenv = one(bo, "Deployment")["spec"]["template"]["spec"]["containers"][0]["env"]
 assert {"name": "LOOP_ENGINE_BOX_NAMESPACE", "value": "boxes"} in boenv
+assert [e for e in boenv if e["name"] == "LOOP_ENGINE_NAMESPACE"] == [{"name": "LOOP_ENGINE_NAMESPACE", "value": "other"}], boenv
 assert {"name": "LOOP_ENGINE_WORKER_TOKEN", "valueFrom": {"secretKeyRef": {"name": "wt", "key": "t"}}} in boenv
 # The switch and AppProject c1's destination go together: the project lets the app write to the box namespace only while
 # the boxes are on.
@@ -646,7 +652,7 @@ def hm_parts(path):
     return ds, pod, srv, env, egress
 
 
-pin = "930fc68444bd4ad78251fc3b119982d0049a1000"
+pin = "1bb850b8181097ff3a49bf15918ae00866c2ea20"
 le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin

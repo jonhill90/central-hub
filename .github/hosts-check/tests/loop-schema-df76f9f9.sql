@@ -1,5 +1,5 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at b51b2585, specs
--- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043, 0044, 0045, 0046 and 0047): its statements as they are there, without its BEGIN and COMMIT, then the
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 930fc684, specs
+-- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043, 0044, 0045, 0046, 0047 and 0049): its statements as they are there, without its BEGIN and COMMIT, then the
 -- grants below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so
 -- it applies whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement
 -- creates only what is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK
@@ -40,6 +40,11 @@
 -- latency_ms, measured_at). loop.scheduled_triggers (spec 0047) holds the loops serve's opt-in scheduler starts, changed
 -- in place and deleted by loop-engine; its payload holds a run's inputs and nothing shaped like a key, so facts_reader
 -- reads it. workbench_changes records a trigger made, changed, deleted or run now (its entity_kind CHECK adds 'schedule').
+-- A connector may also be openbao, kubernetes, paperclip or tailscale (spec 0049, workbench_connectors_kind_check, dropped
+-- if it exists and added again). loop.skill_sources (spec 0049) holds the marketplaces, plugin repositories and custom
+-- skills an admin adds beside the pinned catalog (a URL and ref, or a skill's markdown, never a key), changed in place and
+-- deleted by loop-engine; facts_reader reads it. workbench_changes records each as a `skill_source` row (its entity_kind
+-- CHECK adds 'skill_source').
 -- No table needs an extension: embeddings are JSON text. A cost is NULL when it was not reported.
 
 
@@ -323,10 +328,12 @@ CREATE TABLE IF NOT EXISTS loop.workbench_changes (
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON loop.workbench_changes (entity_kind, entity_id, seq);
 -- Spec 0042: connectors and plugins are changed and recorded the same way. Spec 0045: and a vault write or removal, a
 -- `secret` row ("secret saved" or "secret removed", never the value); spec 0047: and a scheduled trigger made, changed,
--- deleted or run now (`schedule`). Replaced with the same text each time.
+-- deleted or run now (`schedule`); spec 0049: and a skill source added, changed or deleted (`skill_source`). Replaced
+-- with the same text each time.
 ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_entity_kind_check;
 ALTER TABLE loop.workbench_changes ADD CONSTRAINT workbench_changes_entity_kind_check
-  CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box', 'schedule'));
+  CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box', 'schedule',
+                         'skill_source'));
 -- Spec 0046: a connector's action run (op executed: its action, status and latency, never its parameters or answer),
 -- and a box launched (created), sent a command (executed) or stopped (updated). Replaced with the same text each time.
 ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_op_check;
@@ -341,7 +348,8 @@ CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
   id              TEXT PRIMARY KEY CHECK (id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
   name            TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
   kind            TEXT NOT NULL CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu',
-                                               'mcp_server', 'git_forge')),
+                                               'mcp_server', 'git_forge', 'openbao', 'kubernetes', 'paperclip',
+                                               'tailscale')),
   endpoint_url    TEXT NOT NULL CHECK (length(endpoint_url) BETWEEN 1 AND 512 AND endpoint_url ~ '^https?://'),
   access_mode     TEXT NOT NULL DEFAULT 'read_only' CHECK (access_mode IN ('read_only', 'approval_gated')),
   secret_ref      TEXT CHECK (secret_ref IS NULL OR secret_ref ~ '^(openbao|env):[A-Za-z0-9/_.-]{1,128}$'),
@@ -355,6 +363,13 @@ CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
   version         INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Spec 0049: the secret store (OpenBao), a Kubernetes cluster's API, a Paperclip instance and the Tailscale API are
+-- kinds too; a database
+-- made before them has the old CHECK, replaced with the same text each time.
+ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_kind_check;
+ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_kind_check
+  CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge',
+                  'openbao', 'kubernetes', 'paperclip', 'tailscale'));
 -- Spec 0045: the column's own shape takes vault: too. Replaced with the same text each time.
 ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_secret_ref_check;
 ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_secret_ref_check
@@ -659,6 +674,27 @@ CREATE TABLE IF NOT EXISTS loop.scheduled_triggers (
 );
 CREATE INDEX IF NOT EXISTS scheduled_triggers_due ON loop.scheduled_triggers (enabled, next_run_at);
 
+-- Spec 0049: the skill sources an admin adds on /connect/extensions beside the pinned jonhill90/skills catalog
+-- (src/loop_engine/skill_sources.py), the same columns as SqliteWorkbenchStore's. A git marketplace or a plugin
+-- repository is an https URL to a named public host and an optional ref; a custom skill is its SKILL.md text and no
+-- URL. Nothing here is a key (the store refuses anything shaped like one), so facts_reader may read it. Configuration,
+-- changed in place.
+CREATE TABLE IF NOT EXISTS loop.skill_sources (
+  source_id      TEXT PRIMARY KEY CHECK (source_id ~ '^src-[0-9a-f]{8,64}$'),
+  name           TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+  kind           TEXT NOT NULL CHECK (kind IN ('git_marketplace', 'plugin_repo', 'custom_skill')),
+  repo_url       TEXT CHECK (repo_url IS NULL OR (length(repo_url) BETWEEN 1 AND 512 AND repo_url ~ '^https://')),
+  ref            TEXT CHECK (ref IS NULL OR ref ~ '^[A-Za-z0-9._/+-]{1,128}$'),
+  description    TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 1000),
+  skill_markdown TEXT CHECK (skill_markdown IS NULL OR length(skill_markdown) BETWEEN 1 AND 65536),
+  enabled        BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by     TEXT NOT NULL CHECK (length(created_by) BETWEEN 1 AND 128),
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((kind = 'custom_skill') = (skill_markdown IS NOT NULL) AND (kind = 'custom_skill') = (repo_url IS NULL)
+         AND (kind <> 'custom_skill' OR ref IS NULL))
+);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -744,16 +780,17 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- the schema by default; facts_reader (hub-mcp and central-hub-app, with the password they already have) reads every
 -- table but /chat's two (spec 0043: a transcript is read only through loop-engine) and the harness queue's jobs (spec
 -- 0044: a job's prompt may be an admin's chat) and the boxes' events (spec 0046: a box's log and terminal lines are read
--- only through loop-engine), so the scheduled triggers too (spec 0047); facts_loader (until loop-engine has a role
+-- only through loop-engine), so the scheduled triggers (spec 0047) and the skill sources (spec 0049) too; facts_loader (until loop-engine has a role
 -- of its own) writes runs and the steer inbox, only adds steps,
 -- events, usage ledger rows, retrieval documents and chunks, retrieval log rows, task events, workbench changes (spec 0040), runtime facts (spec 0041), chat messages (spec 0043) and box events (spec 0046), reads, creates and edits
 -- tasks (never DELETE: a task is closed), chat threads (never DELETE: a thread is archived), the harness queue's
 -- workers and jobs (spec 0044, never DELETE: a worker goes offline, a job ends) and box executions (spec 0046, never
 -- DELETE: a box is stopped), and creates, edits and deletes the
 -- workbench's agents, providers and models (spec 0035), its connectors and plugins (spec 0042), the ontology
--- projection (spec 0045, DELETE so a sync drops a kind or predicate the source no longer has) and the scheduled
--- triggers (spec 0047, DELETE so an admin removes one). No role here gets TRUNCATE, DELETE on anything but the five
--- workbench tables, the three ontology tables and the scheduled triggers, or UPDATE on anything but those, runs, the
+-- projection (spec 0045, DELETE so a sync drops a kind or predicate the source no longer has), the scheduled
+-- triggers (spec 0047, DELETE so an admin removes one) and the skill sources (spec 0049, DELETE likewise). No role here
+-- gets TRUNCATE, DELETE on anything but the five workbench tables, the three ontology tables, the scheduled triggers and
+-- the skill sources, or UPDATE on anything but those, runs, the
 -- steer inbox, tasks, chat threads, the harness queue's workers and jobs and box executions.
 DO $$
 DECLARE
@@ -794,5 +831,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON loop.ontology_meta, loop.ontology_kinds,
 GRANT SELECT, INSERT, UPDATE ON loop.box_executions TO facts_loader;
 GRANT SELECT, INSERT ON loop.box_events TO facts_loader;
 GRANT SELECT, INSERT, UPDATE, DELETE ON loop.scheduled_triggers TO facts_loader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON loop.skill_sources TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;

@@ -639,7 +639,9 @@ else
     GRANT INSERT, UPDATE, DELETE ON loop.scheduled_triggers TO facts_reader, PUBLIC; GRANT SELECT (payload_json) ON loop.scheduled_triggers TO stranger;
     GRANT TRUNCATE, REFERENCES, TRIGGER ON loop.scheduled_triggers TO facts_loader;
     GRANT INSERT, UPDATE, DELETE ON loop.skill_sources TO facts_reader, PUBLIC; GRANT SELECT (skill_markdown) ON loop.skill_sources TO stranger;
-    GRANT TRUNCATE, REFERENCES, TRIGGER ON loop.skill_sources TO facts_loader;"
+    GRANT TRUNCATE, REFERENCES, TRIGGER ON loop.skill_sources TO facts_loader;
+    GRANT INSERT, UPDATE, DELETE ON loop.box_templates TO facts_reader, PUBLIC; GRANT SELECT (command_json) ON loop.box_templates TO stranger;
+    GRANT TRUNCATE, REFERENCES, TRIGGER ON loop.box_templates TO facts_loader;"
   run_sql
   for t in runs steps events steer_inbox; do
     [[ $(q facts_reader -c "SELECT count(*) FROM loop.$t") == 1 ]] || { echo "loop-schema: loop.$t lost its row" >&2; exit 1; }
@@ -1064,6 +1066,64 @@ else
     { echo "loop-schema: facts_loader's rights on loop.skill_sources" >&2; exit 1; }
   [[ $(q postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid = 'loop.skill_sources'::regclass AND NOT tgisinternal") == 0 ]] ||
     { echo "loop-schema: a trigger guards loop.skill_sources" >&2; exit 1; }
+  # Spec 0050: a box template's change row, and the box templates. facts_loader reads, adds, changes and deletes them (no
+  # TRUNCATE); facts_reader reads them (an image, an argv command, bounds and an egress policy, never a key) and nothing
+  # more; no trigger guards them. The image is the server's own stock Python image and digest.
+  img=docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
+  q facts_loader -c "INSERT INTO loop.box_templates (template_id, name, base_image, created_by)
+      VALUES ('bt-0123456789abcdef', 'Default', '$img', 'owner');
+    INSERT INTO loop.box_templates (template_id, name, description, base_image, command_json, cpu_millicores, memory_mb,
+                                    ephemeral_mb, timeout_seconds, egress_policy, allowed_hosts_json, connector_ids_json, created_by)
+      VALUES ('bt-00000000000000aa', 'Fetch', 'd', '$img', '[\"sleep\",\"600\"]', 1000, 1024, 2048, 7200, 'https_allowlist',
+              '[\"example.com\"]', '[\"c1\"]', 'owner'),
+             ('bt-00000000000000bb', 'Sealed', '', '$img', '[\"sleep\",\"60\"]', 100, 128, 128, 60, 'deny_all', '[]', '[]', 'owner'),
+             ('bt-00000000000000ff', 'Gone', '', '$img', '[\"sleep\",\"60\"]', 100, 128, 128, 60, 'deny_all', '[]', '[]', 'owner');
+    UPDATE loop.box_templates SET cpu_millicores = 4000, updated_at = now() WHERE template_id = 'bt-00000000000000aa';
+    INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('box_template', 'bt-0123456789abcdef', 'created', 'owner');
+    DELETE FROM loop.box_templates WHERE template_id = 'bt-00000000000000ff';"
+  [[ $(q facts_reader -c "SELECT format('%s:%s:%s:%s:%s:%s:%s', command_json, cpu_millicores, memory_mb, ephemeral_mb, timeout_seconds,
+      egress_policy, allowed_hosts_json) FROM loop.box_templates WHERE template_id = 'bt-0123456789abcdef'") == \
+     '["sleep","1800"]:500:512:1024:1800:loop_engine_only:[]' ]] ||
+    { echo "loop-schema: a box template's defaults" >&2; exit 1; }
+  bt="INSERT INTO loop.box_templates (template_id, name, base_image, command_json, cpu_millicores, memory_mb, ephemeral_mb,
+                                      timeout_seconds, egress_policy, allowed_hosts_json, connector_ids_json, created_by)"
+  ok="'[\"sleep\",\"60\"]', 500, 512, 1024, 1800"
+  refused facts_loader "$bt VALUES ('bt-xyz', 'N', '$img', $ok, 'deny_all', '[]', '[]', 'o')" "box_templates_template_id_check"
+  refused facts_loader "$bt VALUES ('bt-0000000000000001', 'Default', '$img', $ok, 'deny_all', '[]', '[]', 'o')" "box_templates_name_key"
+  refused facts_loader "$bt VALUES ('bt-0000000000000001', '', '$img', $ok, 'deny_all', '[]', '[]', 'o')" "box_templates_name_check"
+  refused facts_loader "$bt VALUES ('bt-0000000000000001', 'N', 'docker.io/library/python:3.12', $ok, 'deny_all', '[]', '[]', 'o')" \
+    "box_templates_base_image_check"
+  refused facts_loader "$bt VALUES ('bt-0000000000000001', 'N', '$img', 'sleep 60', 500, 512, 1024, 1800, 'deny_all', '[]', '[]', 'o')" \
+    "box_templates_command_json_check"
+  refused facts_loader "$bt VALUES ('bt-0000000000000001', 'N', '$img', '[\"sleep\"]', 99, 512, 1024, 1800, 'deny_all', '[]', '[]', 'o')" \
+    "box_templates_cpu_millicores_check"
+  refused facts_loader "$bt VALUES ('bt-0000000000000001', 'N', '$img', '[\"sleep\"]', 500, 8193, 1024, 1800, 'deny_all', '[]', '[]', 'o')" \
+    "box_templates_memory_mb_check"
+  refused facts_loader "$bt VALUES ('bt-0000000000000001', 'N', '$img', '[\"sleep\"]', 500, 512, 10241, 1800, 'deny_all', '[]', '[]', 'o')" \
+    "box_templates_ephemeral_mb_check"
+  refused facts_loader "$bt VALUES ('bt-0000000000000001', 'N', '$img', '[\"sleep\"]', 500, 512, 1024, 7201, 'deny_all', '[]', '[]', 'o')" \
+    "box_templates_timeout_seconds_check"
+  refused facts_loader "$bt VALUES ('bt-0000000000000001', 'N', '$img', $ok, 'allow_all', '[]', '[]', 'o')" "box_templates_egress_policy_check"
+  refused facts_loader "$bt VALUES ('bt-0000000000000001', 'N', '$img', $ok, 'deny_all', '{}', '[]', 'o')" "box_templates_allowed_hosts_json_check"
+  refused facts_loader "$bt VALUES ('bt-0000000000000001', 'N', '$img', $ok, 'deny_all', '[]', 'c1', 'o')" "box_templates_connector_ids_json_check"
+  refused facts_loader "$bt VALUES ('bt-0000000000000001', 'N', '$img', $ok, 'https_allowlist', '[]', '[]', 'o')" "box_templates_check"
+  refused facts_loader "$bt VALUES ('bt-0000000000000001', 'N', '$img', $ok, 'deny_all', '[\"example.com\"]', '[]', 'o')" "box_templates_check"
+  refused facts_loader "$bt VALUES ('bt-0000000000000001', 'N', '$img', $ok, 'deny_all', '[]', '[]', '')" "box_templates_created_by_check"
+  refused facts_loader "UPDATE loop.box_templates SET description = repeat('x', 1001)" "box_templates_description_check"
+  refused facts_loader "TRUNCATE loop.box_templates" "permission denied for table box_templates"
+  refused facts_reader "DELETE FROM loop.box_templates" "read-only transaction"
+  refused stranger "SELECT * FROM loop.box_templates" "permission denied for schema loop"
+  [[ $(q facts_reader -c "SELECT string_agg(format('%s:%s:%s', template_id, egress_policy, cpu_millicores), ' ' ORDER BY template_id)
+      FROM loop.box_templates") == "bt-00000000000000aa:https_allowlist:4000 bt-00000000000000bb:deny_all:100 bt-0123456789abcdef:loop_engine_only:500" ]] ||
+    { echo "loop-schema: facts_reader does not read the box templates" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT string_agg(p, ',' ORDER BY p) FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p
+      WHERE has_table_privilege('facts_reader', 'loop.box_templates', p)") == SELECT ]] ||
+    { echo "loop-schema: facts_reader's rights on loop.box_templates" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT string_agg(p, ',' ORDER BY p) FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p
+      WHERE has_table_privilege('facts_loader', 'loop.box_templates', p)") == DELETE,INSERT,SELECT,UPDATE ]] ||
+    { echo "loop-schema: facts_loader's rights on loop.box_templates" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid = 'loop.box_templates'::regclass AND NOT tgisinternal") == 0 ]] ||
+    { echo "loop-schema: a trigger guards loop.box_templates" >&2; exit 1; }
   refused facts_loader "DELETE FROM loop.runs" "permission denied for table runs"
   refused facts_loader "UPDATE loop.runs SET status = 'RUNNING'" "a DELIVERED run is final"
   refused facts_loader "UPDATE loop.steer_inbox SET message = 'x'" "consumed once"
@@ -1071,13 +1131,14 @@ else
   refused facts_loader "CREATE TABLE loop.x (a int)" "permission denied for schema loop"
   [[ $(q postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 24 ]] ||
     { echo "loop-schema: not the twenty-four triggers" >&2; exit 1; }
-  [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 28 ]] ||
-    { echo "loop-schema: not the twenty-eight tables" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 29 ]] ||
+    { echo "loop-schema: not the twenty-nine tables" >&2; exit 1; }
   # Exactly these privileges, read from the catalog (facts_reader's read-only default would hide a write grant).
   grants=$(q postgres -c "SELECT string_agg(format('%s:%s:%s', grantee, table_name, privs), ' ' ORDER BY grantee, table_name)
     FROM (SELECT grantee, table_name, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privs
           FROM information_schema.table_privileges WHERE table_schema = 'loop' AND grantee <> 'postgres' GROUP BY 1, 2) s")
   want="facts_loader:box_events:INSERT,SELECT facts_loader:box_executions:INSERT,SELECT,UPDATE"
+  want+=" facts_loader:box_templates:DELETE,INSERT,SELECT,UPDATE"
   want+=" facts_loader:chat_messages:INSERT,SELECT facts_loader:chat_threads:INSERT,SELECT,UPDATE"
   want+=" facts_loader:events:INSERT,SELECT facts_loader:harness_jobs:INSERT,SELECT,UPDATE facts_loader:harness_workers:INSERT,SELECT,UPDATE"
   want+=" facts_loader:ontology_kinds:DELETE,INSERT,SELECT,UPDATE facts_loader:ontology_meta:DELETE,INSERT,SELECT,UPDATE"
@@ -1091,7 +1152,7 @@ else
   want+=" facts_loader:workbench_agents:DELETE,INSERT,SELECT,UPDATE facts_loader:workbench_changes:INSERT,SELECT"
   want+=" facts_loader:workbench_connectors:DELETE,INSERT,SELECT,UPDATE facts_loader:workbench_models:DELETE,INSERT,SELECT,UPDATE"
   want+=" facts_loader:workbench_plugins:DELETE,INSERT,SELECT,UPDATE facts_loader:workbench_providers:DELETE,INSERT,SELECT,UPDATE"
-  want+=" facts_reader:box_executions:SELECT facts_reader:events:SELECT facts_reader:harness_workers:SELECT"
+  want+=" facts_reader:box_executions:SELECT facts_reader:box_templates:SELECT facts_reader:events:SELECT facts_reader:harness_workers:SELECT"
   want+=" facts_reader:ontology_kinds:SELECT facts_reader:ontology_meta:SELECT facts_reader:ontology_predicates:SELECT"
   want+=" facts_reader:rag_chunks:SELECT facts_reader:rag_documents:SELECT"
   want+=" facts_reader:rag_retrievals:SELECT facts_reader:runs:SELECT facts_reader:runtime_facts:SELECT facts_reader:scheduled_triggers:SELECT"
@@ -1141,19 +1202,19 @@ SELECT md5(string_agg(x, E'\n' ORDER BY x)) FROM (
 EOF
   }
   fp=$(digest facts)
-  [[ $fp == c30ba115e30223b2a5aa73fc191006e7 ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
+  [[ $fp == a262821b502236e315dde4401160065b ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
   echo "test_facts_db_charts: loop-schema.sql ran three times on PostgreSQL $(q postgres -c 'SHOW server_version')"
 
-  # The upgrade c1 takes: a database the file before spec 0049 made (main's at d5c18c40, kept beside this test because CI
-  # checks out one commit), with rows in it, then this file twice. It keeps every row, gains the skill sources' table, takes
-  # the skill_source change row and the four connector kinds the old file refused, and ends with the same digest, tables,
-  # triggers and grants as a new one.
-  old_sql=$top/.github/hosts-check/tests/loop-schema-d5c18c40.sql
-  [[ $(sha256sum "$old_sql" 2> /dev/null || shasum -a 256 "$old_sql") == 1d7f3cb34623c195ee85f9aa4c0b38b69b0a603092f077b08cfa51555b9995e2\ * ]] ||
-    { echo "loop-schema: $old_sql is not d5c18c40's loop-schema.sql" >&2; exit 1; }
-  if git -C "$top" cat-file -e d5c18c40 2> /dev/null; then
-    git -C "$top" show d5c18c40:hosts/kubernetes/home/c1/apps/facts-db/files/loop-schema.sql | cmp -s - "$old_sql" ||
-      { echo "loop-schema: $old_sql differs from d5c18c40's" >&2; exit 1; }
+  # The upgrade c1 takes: a database the file before spec 0050 made (main's at df76f9f9, kept beside this test because CI
+  # checks out one commit), with rows in it, then this file twice. It keeps every row, gains the box templates' table, takes
+  # the box_template change row the old file refused, and ends with the same digest, tables, triggers and grants as a new
+  # one.
+  old_sql=$top/.github/hosts-check/tests/loop-schema-df76f9f9.sql
+  [[ $(sha256sum "$old_sql" 2> /dev/null || shasum -a 256 "$old_sql") == c4019ddfceaee7ce602ec4f8f9ddeb34ae398f772630c86602773013a47e4058\ * ]] ||
+    { echo "loop-schema: $old_sql is not df76f9f9's loop-schema.sql" >&2; exit 1; }
+  if git -C "$top" cat-file -e df76f9f9 2> /dev/null; then
+    git -C "$top" show df76f9f9:hosts/kubernetes/home/c1/apps/facts-db/files/loop-schema.sql | cmp -s - "$old_sql" ||
+      { echo "loop-schema: $old_sql differs from df76f9f9's" >&2; exit 1; }
   fi
   qu() { psql -X -q -v ON_ERROR_STOP=1 -At -d upgrade -U "$@"; }
   rows="SELECT md5(string_agg(t, E'\\n' ORDER BY t)) FROM (SELECT r::text AS t FROM loop.runs r UNION ALL SELECT s::text FROM loop.steps s
@@ -1161,13 +1222,14 @@ EOF
     UNION ALL SELECT c::text FROM loop.workbench_connectors c UNION ALL SELECT st::text FROM loop.scheduled_triggers st
     UNION ALL SELECT w::text FROM loop.workbench_changes w UNION ALL SELECT hw::text FROM loop.harness_workers hw
     UNION ALL SELECT format('%s %s', a.agent_id, a.updated_at) FROM loop.workbench_agents a
-    UNION ALL SELECT k::text FROM loop.ontology_kinds k UNION ALL SELECT b::text FROM loop.box_executions b) x"
+    UNION ALL SELECT k::text FROM loop.ontology_kinds k UNION ALL SELECT b::text FROM loop.box_executions b
+    UNION ALL SELECT ss::text FROM loop.skill_sources ss) x"
   psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'CREATE DATABASE upgrade'
   qu postgres -c "REVOKE CONNECT, TEMPORARY ON DATABASE upgrade FROM PUBLIC; GRANT CONNECT ON DATABASE upgrade TO facts_loader, facts_reader;"
   psql -X -q --single-transaction -v ON_ERROR_STOP=1 -U postgres -d upgrade -f "$old_sql"
-  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 27 ]] ||
-    { echo "upgrade: the old file did not make its twenty-seven tables" >&2; exit 1; }
-  [[ $(digest upgrade) == f7b305150301018d9b16f74d7b04d533 ]] || { echo "upgrade: the old file's digest is not d5c18c40's" >&2; exit 1; }
+  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 28 ]] ||
+    { echo "upgrade: the old file did not make its twenty-eight tables" >&2; exit 1; }
+  [[ $(digest upgrade) == c30ba115e30223b2a5aa73fc191006e7 ]] || { echo "upgrade: the old file's digest is not df76f9f9's" >&2; exit 1; }
   qu facts_loader -c "INSERT INTO loop.runs VALUES ('r1', 'g', '$h', '{}', 'RUNNING', NULL, NULL, NULL, now(), now());
     INSERT INTO loop.steps (run_id, step_index, node_id, round_num, status, output, receipt_sha256, created_at)
       VALUES ('r1', 0, 'n', 1, 'ok', '{}', '$h', now());
@@ -1185,44 +1247,42 @@ EOF
     INSERT INTO loop.ontology_kinds (kind, label, description, version) VALUES ('host', 'Host', 'A machine', '1');
     INSERT INTO loop.box_executions (box_id, agent_id, target, k8s_namespace, k8s_job_name, created_by, dry_run)
       VALUES ('bx-0123456789abcdef', 'a1', 'c1', 'hub-agents', 'hub-box-a1-01234567', 'owner', true);
-    INSERT INTO loop.box_events (box_id, kind, line) VALUES ('bx-0123456789abcdef', 'lifecycle', 'dry run');"
+    INSERT INTO loop.box_events (box_id, kind, line) VALUES ('bx-0123456789abcdef', 'lifecycle', 'dry run');
+    INSERT INTO loop.workbench_connectors (id, name, kind, endpoint_url) VALUES ('c2', 'C', 'openbao', 'https://example.invalid');
+    INSERT INTO loop.skill_sources (source_id, name, kind, repo_url, ref, created_by)
+      VALUES ('src-0123456789abcdef', 'M', 'git_marketplace', 'https://git.example.com/marketplace', 'v1', 'owner');
+    INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('skill_source', 'src-0123456789abcdef', 'created', 'owner');"
   if err=$(qu facts_loader -c "INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor)
-      VALUES ('skill_source', 'src-0123456789abcdef', 'created', 'owner')" 2>&1); then
-    echo "upgrade: the old file should refuse a skill_source change row" >&2; exit 1
+      VALUES ('box_template', 'bt-0123456789abcdef', 'created', 'owner')" 2>&1); then
+    echo "upgrade: the old file should refuse a box_template change row" >&2; exit 1
   fi
   [[ $err == *workbench_changes_entity_kind_check* ]] || { echo "upgrade: refused for another reason: $err" >&2; exit 1; }
-  if err=$(qu facts_loader -c "INSERT INTO loop.workbench_connectors (id, name, kind, endpoint_url)
-      VALUES ('c2', 'C', 'openbao', 'https://example.invalid')" 2>&1); then
-    echo "upgrade: the old file should refuse an openbao connector" >&2; exit 1
-  fi
-  [[ $err == *workbench_connectors_kind_check* ]] || { echo "upgrade: refused for another reason: $err" >&2; exit 1; }
+  [[ $(qu postgres -c "SELECT to_regclass('loop.box_templates') IS NULL") == t ]] ||
+    { echo "upgrade: the old file made loop.box_templates" >&2; exit 1; }
   before=$(qu postgres -c "$rows")
   for _ in 1 2; do
     psql -X -q --single-transaction -v ON_ERROR_STOP=1 -U postgres -d upgrade -f "$c1/apps/facts-db/files/loop-schema.sql"
   done
   [[ $(qu postgres -c "$rows") == "$before" ]] || { echo "upgrade: a row changed" >&2; exit 1; }
   [[ $(digest upgrade) == "$fp" ]] || { echo "upgrade: the upgraded digest is not a new database's" >&2; exit 1; }
-  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 28 ]] ||
-    { echo "upgrade: not the twenty-eight tables" >&2; exit 1; }
+  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 29 ]] ||
+    { echo "upgrade: not the twenty-nine tables" >&2; exit 1; }
   [[ $(qu postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 24 ]] ||
     { echo "upgrade: not the twenty-four triggers" >&2; exit 1; }
   ugrants=$(qu postgres -c "SELECT string_agg(format('%s:%s:%s', grantee, table_name, privs), ' ' ORDER BY grantee, table_name)
     FROM (SELECT grantee, table_name, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privs
           FROM information_schema.table_privileges WHERE table_schema = 'loop' AND grantee <> 'postgres' GROUP BY 1, 2) s")
   [[ $ugrants == "$want" ]] || { echo "upgrade: table privileges are $ugrants" >&2; exit 1; }
-  qu facts_loader -c "INSERT INTO loop.workbench_connectors (id, name, kind, endpoint_url)
-      VALUES ('c2', 'C', 'openbao', 'https://example.invalid'), ('c3', 'C', 'kubernetes', 'https://example.invalid'),
-             ('c4', 'C', 'paperclip', 'https://example.invalid'), ('c5', 'C', 'tailscale', 'https://example.invalid');
-    INSERT INTO loop.skill_sources (source_id, name, kind, repo_url, ref, created_by)
-      VALUES ('src-0123456789abcdef', 'M', 'git_marketplace', 'https://git.example.com/marketplace', 'v1', 'owner');
-    INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('skill_source', 'src-0123456789abcdef', 'created', 'owner');"
+  qu facts_loader -c "INSERT INTO loop.box_templates (template_id, name, base_image, created_by) VALUES ('bt-0123456789abcdef', 'B', '$img', 'owner');
+    INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('box_template', 'bt-0123456789abcdef', 'created', 'owner');"
+  [[ $(qu facts_reader -c "SELECT count(*) FROM loop.box_templates") == 1 ]] || { echo "upgrade: facts_reader does not read box_templates" >&2; exit 1; }
   [[ $(qu facts_reader -c "SELECT count(*) FROM loop.skill_sources") == 1 ]] || { echo "upgrade: facts_reader does not read skill_sources" >&2; exit 1; }
   [[ $(qu facts_reader -c "SELECT count(*) FROM loop.scheduled_triggers") == 1 ]] || { echo "upgrade: facts_reader does not read scheduled_triggers" >&2; exit 1; }
   if qu facts_reader -c "SELECT count(*) FROM loop.box_events" > /dev/null 2>&1; then
     echo "upgrade: facts_reader reads loop.box_events" >&2; exit 1
   fi
   psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'DROP DATABASE upgrade'
-  echo "test_facts_db_charts: d5c18c40's loop-schema.sql upgraded in place twice: 27 to 28 loop tables, every row kept, digest $fp"
+  echo "test_facts_db_charts: df76f9f9's loop-schema.sql upgraded in place twice: 28 to 29 loop tables, every row kept, digest $fp"
 
   # loopApp: the Job's one run, loop-schema.sql then files/loop-app.sql, over the database above. The graph's tables in
   # schema public, as init.sql makes them: facts_loader owns them, facts_reader reads them.
@@ -1322,11 +1382,17 @@ EOF
       VALUES ('src-00000000000000a2', 'S', 'custom_skill', '# S', 'owner');
     UPDATE loop.skill_sources SET description = 'd', updated_at = now() WHERE source_id = 'src-00000000000000a2';
     INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('skill_source', 'src-00000000000000a2', 'deleted', 'owner');
-    DELETE FROM loop.skill_sources WHERE source_id = 'src-00000000000000a2';"
+    DELETE FROM loop.skill_sources WHERE source_id = 'src-00000000000000a2';
+    INSERT INTO loop.box_templates (template_id, name, base_image, created_by) VALUES ('bt-00000000000000a2', 'T2', '$img', 'owner');
+    UPDATE loop.box_templates SET egress_policy = 'deny_all', updated_at = now() WHERE template_id = 'bt-00000000000000a2';
+    INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('box_template', 'bt-00000000000000a2', 'deleted', 'owner');
+    DELETE FROM loop.box_templates WHERE template_id = 'bt-00000000000000a2';"
   [[ $(q loop_app -c "SELECT count(*) FROM loop.scheduled_triggers") == 1 ]] || { echo "loop-app: loop_app does not read loop.scheduled_triggers" >&2; exit 1; }
   refused loop_app "TRUNCATE loop.scheduled_triggers" "permission denied for table scheduled_triggers"
   [[ $(q loop_app -c "SELECT count(*) FROM loop.skill_sources") == 3 ]] || { echo "loop-app: loop_app does not read loop.skill_sources" >&2; exit 1; }
   refused loop_app "TRUNCATE loop.skill_sources" "permission denied for table skill_sources"
+  [[ $(q loop_app -c "SELECT count(*) FROM loop.box_templates") == 3 ]] || { echo "loop-app: loop_app does not read loop.box_templates" >&2; exit 1; }
+  refused loop_app "TRUNCATE loop.box_templates" "permission denied for table box_templates"
   [[ $(q loop_app -c "SELECT count(*) FROM loop.ontology_meta") == 1 ]] || { echo "loop-app: loop_app does not read loop.ontology_meta" >&2; exit 1; }
   [[ $(q loop_app -c "SELECT count(*) FROM loop.box_executions") == 2 ]] || { echo "loop-app: loop_app does not read loop.box_executions" >&2; exit 1; }
   [[ $(q loop_app -c "SELECT count(*) FROM loop.box_events") == 4 ]] || { echo "loop-app: loop_app does not read loop.box_events" >&2; exit 1; }
@@ -1456,8 +1522,8 @@ EOF
   fingerprint > "$tmp/after.txt"
   diff "$tmp/before.txt" "$tmp/after.txt" >&2 || { echo "backup: the restore is not the dump's database" >&2; exit 1; }
   if grep '^[a-z_]*\.[a-z_]*|0|' "$tmp/after.txt" >&2; then echo "backup: a table came back with no rows" >&2; exit 1; fi
-  [[ $(grep -cE '^loop\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 28 ]] || { echo "backup: not every loop table came back" >&2; exit 1; }
-  [[ $(grep -cE '^[a-z_]+\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 29 ]] || { echo "backup: not the twenty-nine tables" >&2; exit 1; }
+  [[ $(grep -cE '^loop\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 29 ]] || { echo "backup: not every loop table came back" >&2; exit 1; }
+  [[ $(grep -cE '^[a-z_]+\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 30 ]] || { echo "backup: not the thirty tables" >&2; exit 1; }
   echo "test_facts_db_charts: pg_dumpall -U postgres on the rendered pg_hba.conf, no password, $(wc -c < "$tmp/dump.sql" | tr -d ' ')" \
     "bytes; restored into a fresh PostgreSQL $(psql -X -w -At -U postgres -d facts -c 'SHOW server_version'):" \
     "$(grep -cE '^[a-z_]+\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") tables, $(awk -F'|' 'NF == 3 && $3 ~ /^[0-9a-f]{32}$/ {n += $2} END {print n}' "$tmp/after.txt") rows, their privileges and triggers the same"
