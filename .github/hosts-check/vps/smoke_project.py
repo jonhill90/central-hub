@@ -13,8 +13,9 @@ none of them: builds, env files, mounts, tmpfs, health checks, start order and e
 judges the network the real project makes, not the apps.
 
 Usage: smoke_project.py <render.json|compose.yaml> <out.json> [--extra-unaddressed-port N]
---extra-unaddressed-port adds a service `unaddressed` that publishes N with no host address, on its own bridge, to
-show that daemon.json's "ip": "127.0.0.1" lands such a port on loopback.
+--extra-unaddressed-port adds a service `unaddressed` that publishes N with no host address, on Docker's default
+bridge, to show that daemon.json's "ip": "127.0.0.1" lands such a port on loopback. The default bridge, because "ip"
+sets only that network's binding address: a network Compose makes binds an unaddressed port to every address.
 """
 import argparse
 import json
@@ -54,9 +55,8 @@ def main(argv=None):
         services[name] = s
     out = {"name": doc["name"], "networks": doc["networks"], "services": services}
     if args.extra_unaddressed_port:
-        out["networks"]["unaddressed"] = {"name": f"{doc['name']}_unaddressed"}
         services["unaddressed"] = {"image": BUSYBOX, "command": command([80]), "restart": "no",
-                                   "networks": ["unaddressed"],
+                                   "network_mode": "bridge",
                                    "ports": [{"target": 80, "published": str(args.extra_unaddressed_port), "protocol": "tcp"}]}
     json.dump(out, open(args.out, "w"), indent=1)
 

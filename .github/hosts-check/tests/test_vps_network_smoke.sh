@@ -7,7 +7,8 @@
 # (192.0.2.0/24, RFC 5737) and a web server that plays any outside host. Fails closed:
 #   1. Every published port's address is 127.0.0.1 or the tailnet address, in Compose's view and in the kernel's NAT
 #      rules; a DNAT rule with no address (every address) fails, shown by a planted 0.0.0.0 port that must be caught.
-#      A port published with no address lands on loopback ("ip": "127.0.0.1").
+#      A port published with no address on Docker's default bridge lands on loopback ("ip": "127.0.0.1"); on a
+#      network Compose makes it lands on every address, which is why compose.yaml names an address for every port.
 #   2. Before the guard, a container on vps-loop reaches the outside host and `pub` reaches a tailnet port: the
 #      precondition, so the guard's effect below is measured, not assumed.
 #   3. After the guard, DOCKER-USER is exactly the role's chain; from `pub` no published port answers; from `tn` the
@@ -88,7 +89,7 @@ pubs=$(docker compose -f "$project" --profile edge ps --format json | python3 -I
 import json, sys
 rows = [json.loads(x) for x in sys.stdin.read().splitlines() if x.strip()]
 rows = rows[0] if len(rows) == 1 and isinstance(rows[0], list) else rows
-print(" ".join(sorted(f"{r[\"Service\"]}:{p[\"URL\"]}:{p[\"PublishedPort\"]}" for r in rows for p in r.get("Publishers") or [] if p.get("PublishedPort"))))')
+print(" ".join(sorted("%s:%s:%s" % (r["Service"], p["URL"], p["PublishedPort"]) for r in rows for p in r.get("Publishers") or [] if p.get("PublishedPort"))))')
 want="caddy:$tailnet:443 omniroute:$tailnet:20128 omniroute:127.0.0.1:20128 openclaw:$tailnet:18789 openclaw:127.0.0.1:18789 paperclip-db:127.0.0.1:5432 paperclip:127.0.0.1:3100 unaddressed:127.0.0.1:9999 valkey:127.0.0.1:6379"
 [ "$(tr ' ' '\n' <<<"$pubs" | sort | tr '\n' ' ' | sed 's/ $//')" = "$(tr ' ' '\n' <<<"$want" | sort | tr '\n' ' ' | sed 's/ $//')" ] \
   && ok "Compose publishes exactly the project's ports, each on 127.0.0.1 or the tailnet address" || bad "published: $pubs"

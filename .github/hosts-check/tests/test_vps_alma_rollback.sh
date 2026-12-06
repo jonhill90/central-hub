@@ -89,7 +89,9 @@ runtime() { on sh -c 'cat /var/lib/vps-apply/runtime 2>/dev/null || echo none'; 
 
 # 1
 if play podman "$t/1.log"; then ok "1 podman: the role applies on AlmaLinux 10 ($(grep -oE 'ok=[0-9]+ +changed=[0-9]+' "$t/1.log" | tail -1))"
-else bad "1 podman apply failed"; tail -40 "$t/1.log"; exit 1; fi
+else bad "1 podman apply failed"; tail -40 "$t/1.log"
+  on sh -c 'ls /var/lib/systemd/linger; systemctl status --no-pager "user@*" "user-runtime-dir@*"; journalctl -b --no-pager -u systemd-logind -u "user@*" -u "user-runtime-dir@*" | tail -30' || true
+  exit 1; fi
 [ "$(units)" = 5 ] && generated && ok "1 the five Quadlet units are installed and generated, each with its memory cap" || bad "1 units: $(units)"
 on rpm -q docker-ce >/dev/null 2>&1 && bad "1 docker-ce is installed under podman" || ok "1 no Docker package under podman"
 [ "$(runtime)" = none ] && [ -z "$(standin_log)" ] && ok "1 no runtime file and no switch" || bad "1 runtime $(runtime), log: $(standin_log)"

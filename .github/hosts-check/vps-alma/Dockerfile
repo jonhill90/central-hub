@@ -6,8 +6,9 @@
 FROM docker.io/almalinux/10-init:10.3@sha256:23e971919940bec58a6bd560691f1368ce103ecfb4776386acd5af0c3ad2a549
 # sudo: the playbook runs with become, as on the VPS. The init image masks systemd-logind (a link to /dev/null), so
 # `loginctl enable-linger` finds no org.freedesktop.login1 to activate; unmasked, the systemd package's own
-# multi-user.target.wants link starts it at boot, as on the VPS.
-RUN dnf -y install openssh-server python3 sudo dbus-broker iproute iptables-nft procps-ng shadow-utils util-linux \
+# multi-user.target.wants link starts it at boot, as on the VPS. systemd-pam: the init image leaves it out, and with
+# no systemd-user PAM file user@<uid>.service fails, so linger starts no user systemd and `systemctl --user` finds no bus.
+RUN dnf -y install openssh-server python3 sudo dbus-broker systemd-pam iproute iptables-nft procps-ng shadow-utils util-linux \
  && dnf clean all \
  && systemctl unmask systemd-logind.service \
  && systemctl enable sshd dbus-broker \
