@@ -22,6 +22,8 @@ With it, `serve --allow-live-boxes` applies an agent's box as a Kubernetes Job a
 
 Until this record's pull request, c1's values set no box image, so the app fell back to `registry.invalid/central-hub/agent-box:unpinned`, which no node can pull. The same pull request sets `liveBoxes.image` and makes the chart refuse live boxes without an image pinned by digest.
 
+central-hub-app's spec 0050 (read at `1bb850b8`, the commit c1 now pins) changes what a box is. Its Job runs an argv command, `["sleep", "1800"]` by default, so a box stays up. loop-engine's namespace comes from `LOOP_ENGINE_NAMESPACE`, which the chart sets to its own release namespace. And an admin may build box templates (`loop.box_templates`) that set a box's image, command, bounds and egress.
+
 ## Decision Drivers
 
 - **A box runs untrusted work:** an agent's commands and tools.
@@ -44,26 +46,27 @@ Proposed option: **1**.
 flowchart LR
   L[loop-engine<br/>namespace loop-engine] -->|Role loop-engine-boxes<br/>Jobs, NetworkPolicies, pods/log, pods/exec| N[namespace hub-agents<br/>Pod Security restricted]
   N --> J[Job per box<br/>digest-pinned image]
-  J -->|egress: DNS and loop-engine only<br/>ingress: none| P[NetworkPolicy per box]
+  J -->|egress: DNS and loop-engine by default<br/>ingress: none| P[NetworkPolicy per box]
   E[ClusterSecretStores] -.-x|not listed| N
 ```
 
-*In words:* loop-engine, in its own namespace, holds a Role in `hub-agents` that lets it create, read and delete Jobs and NetworkPolicies, read pods and their logs, and exec into pods. Each box is one Job from a digest-pinned image with its own NetworkPolicy, which lets nothing in and lets out only DNS and loop-engine. No ClusterSecretStore lists `hub-agents`.
+*In words:* loop-engine, in its own namespace, holds a Role in `hub-agents` that lets it create, read and delete Jobs and NetworkPolicies, read pods and their logs, and exec into pods. Each box is one Job from a digest-pinned image with its own NetworkPolicy, which lets nothing in and, by default, lets out only DNS and loop-engine. A box template may narrow that to nothing or widen it to public HTTPS. No ClusterSecretStore lists `hub-agents`.
 
 ### Rules
 
 1. **A namespace of the boxes alone.** `liveBoxes.namespace` (c1: `hub-agents`) is never loop-engine's own, `default` or a `kube-` namespace (the chart refuses each). It enforces, audits and warns at Pod Security `restricted`.
 2. **loop-engine's Role there, nothing cluster-wide.** `create`, `get`, `list`, `watch` and `delete` on Jobs and NetworkPolicies; `get`, `list` and `watch` on pods; `get` on `pods/log`; `create` on `pods/exec`. No Secret, no ConfigMap, no pod `create`, no ClusterRole. AppProject c1 lets the loop-engine app write to the namespace only while the switch is on (`c1Project.extraNamespaces`); the chart test refuses one without the other.
 3. **No secret store.** No ClusterSecretStore lists the box namespace, so no ExternalSecret there can read OpenBao (D-0051); `test_secret_store_conditions.sh` checks it.
-4. **Each box is hardened by the app.** Non-root uid 1000, read-only root filesystem, no privilege escalation, every capability dropped, `RuntimeDefault` seccomp, no ServiceAccount token, no host network, PID or IPC, `emptyDir` workspace only, a 30-minute deadline and a one-hour clean-up after it ends.
-5. **Each box has its own default-deny NetworkPolicy.** No ingress; egress to cluster DNS and to loop-engine's pods on 8090 only.
-6. **The image is pinned by digest.** The chart refuses `liveBoxes.enabled: true` unless `liveBoxes.image` matches `name@sha256:<64 hex>`, the same pattern the app's `box_runner` checks, and passes it as `LOOP_ENGINE_BOX_IMAGE`. On c1 it is the stock Python image loop-engine already runs, so nothing new is pulled.
+4. **Each box is hardened by the app.** Non-root uid 1000, read-only root filesystem, no privilege escalation, every capability dropped, `RuntimeDefault` seccomp, no ServiceAccount token, no host network, PID or IPC, `emptyDir` workspace only, a deadline (30 minutes, or a template's 60 to 7200 seconds) and a one-hour clean-up after it ends. The container runs an argv command, never a shell string: `["sleep", "1800"]`, or a template's, which the app refuses if it starts a shell or hands an interpreter `-c` or `-e`.
+5. **Each box has its own default-deny NetworkPolicy.** No ingress. Egress, by the box's template: `loop_engine_only` (the default, and every box without a template) allows cluster DNS and loop-engine's pods on 8090 in the namespace `LOOP_ENGINE_NAMESPACE` names. `deny_all` allows nothing, not even DNS. `https_allowlist` adds TCP 443 to any address outside the app's private, shared, loopback, link-local and this-network ranges.
+6. **The image is pinned by digest.** The chart refuses `liveBoxes.enabled: true` unless `liveBoxes.image` matches `name@sha256:<64 hex>`, the same pattern the app's `box_runner` checks, and passes it as `LOOP_ENGINE_BOX_IMAGE`. On c1 it is the stock Python image loop-engine already runs, so a box without a template pulls nothing new. A template names its own image, which the app also refuses unless it is pinned by digest.
 7. **A delete of the namespace is a delete in prod.** Turning boxes off prunes the Role, its binding and the namespace with any box in it, so it waits for the owner's go.
 
 ### Known gaps, recorded and not fixed here
 
-- **The box image is a placeholder.** The app's Job sets no command, and the stock Python image's default (`python3`, with no input) exits at once. A launch pulls and passes the pinned-image check, but the box does not stay up. A real box image, built and pinned, is a later change.
-- **A box cannot reach loop-engine on c1.** `box_runner` at `b08a60c4` names loop-engine's namespace as `central-hub`, in both the box's `HUB_LOOP_ENGINE_URL` and its egress rule. On c1, loop-engine runs in namespace `loop-engine`, so the egress rule matches nothing and a box reaches DNS only. That fails closed. The fix belongs in central-hub-app.
+- **The box image is a stock image.** A box without a template runs the stock Python image with `sleep 1800`. It stays up for the terminal until its 30-minute deadline, but it holds no agent tooling. A real box image, built and pinned, is a later change.
+- **loop-engine does not admit a box.** Since `1bb850b8` a box's `HUB_LOOP_ENGINE_URL` and egress rule name loop-engine's namespace from `LOOP_ENGINE_NAMESPACE`, and the chart sets it to `loop-engine`, so a box's own policy now lets it out to loop-engine. loop-engine's NetworkPolicy still admits only its `clients` (`hub-mcp` and `central-hub-app`), so the connection is refused at loop-engine's side. That fails closed. Admitting `hub-agents` is a separate change.
+- **A template widens what a box may do.** An admin's template may name any image pinned by digest, which the nodes then pull from its registry, with no registry allowlist. An `https_allowlist` template lets the box reach TCP 443 on any public address. Its host list is only an annotation and `HUB_BOX_ALLOWED_HOSTS` for an egress proxy, and no proxy is built. Its excepted ranges are the app's seven, fewer than the RFC 6890 list this repository's charts except. A template may also run a box for up to two hours.
 - **`pods/exec` is a strong right.** The app limits it to an allowlist of single commands; the Role cannot.
 
 ### Consequences
@@ -71,11 +74,11 @@ flowchart LR
 - Good: an agent's work runs away from loop-engine, the lab and every secret.
 - Good: loop-engine's reach is one namespace, with no cluster-wide right.
 - Bad: a pod on c1 can create and delete workloads, a new kind of right on the cluster.
-- Bad: the gaps above: until they are fixed, a live box starts and stops at once, and could not reach loop-engine if it stayed up.
+- Bad: the gaps above: a live box stays up but can't reach loop-engine, and a template can give it public HTTPS and an image nobody here reviewed.
 
 ### Confirmation
 
-- `test_loop_engine_chart.sh` checks the namespace's labels, the Role's exact rules, the binding, the image's digest and refusals, and the project's namespace.
+- `test_loop_engine_chart.sh` checks the namespace's labels, the Role's exact rules, the binding, the image's digest and refusals, `LOOP_ENGINE_NAMESPACE` set to the release's namespace, and the project's namespace.
 - `test_secret_store_conditions.sh` checks that no store lists `hub-agents`.
 - On c1: `c1-read get ns hub-agents --show-labels`, `c1-read get role,rolebinding -n hub-agents`.
 
@@ -97,5 +100,5 @@ flowchart LR
 
 ## More Information
 
-- Sources: central-hub-app spec 0046 and `services/loop-engine/src/loop_engine/box_runner.py` at `b08a60c4`; this repository's `hosts/kubernetes/home/c1/apps/loop-engine/` (values, `templates/app.yaml`, `templates/_helpers.tpl`), `hosts/kubernetes/home/c1/root/values.yaml` (`c1Project.extraNamespaces`), `.github/hosts-check/tests/test_loop_engine_chart.sh`, `.github/hosts-check/tests/test_secret_store_conditions.sh`, D-0027 and D-0051.
+- Sources: central-hub-app spec 0046 and `services/loop-engine/src/loop_engine/box_runner.py` at `b08a60c4`; spec 0050 and `box_runner.py`, `box_live.py` and `box_templates.py` at `1bb850b8`; this repository's `hosts/kubernetes/home/c1/apps/loop-engine/` (values, `templates/app.yaml`, `templates/_helpers.tpl`), `hosts/kubernetes/home/c1/root/values.yaml` (`c1Project.extraNamespaces`), `.github/hosts-check/tests/test_loop_engine_chart.sh`, `.github/hosts-check/tests/test_secret_store_conditions.sh`, D-0027 and D-0051.
 - Diagram: above.

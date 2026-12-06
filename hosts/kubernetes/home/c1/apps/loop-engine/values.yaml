@@ -16,7 +16,7 @@ confirmed: true
 # that holds `path`; the chart refuses confirmed without it.
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "930fc68444bd4ad78251fc3b119982d0049a1000"
+  commit: "1bb850b8181097ff3a49bf15918ae00866c2ea20"
   path: services/loop-engine
 
 # Runs the server: the same stock Python image and digest as hub-mcp (no new image on the nodes). An init container installs
@@ -85,7 +85,8 @@ workerToken:
 
 # Live agent boxes (app spec 0046, serve's --allow-live-boxes), on since the owner's go of 2026-12-06. false (a real boolean):
 # serve gets no flag, a box launch is a dry run, and nothing renders for it. true (with confirmed): serve gets
-# --allow-live-boxes and LOOP_ENGINE_BOX_NAMESPACE; the chart makes that namespace with Pod Security restricted, a Role there
+# --allow-live-boxes, LOOP_ENGINE_BOX_NAMESPACE and LOOP_ENGINE_NAMESPACE (this release's namespace, which app spec 0050's
+# box_runner names in a box's HUB_LOOP_ENGINE_URL and egress rule); the chart makes that namespace with Pod Security restricted, a Role there
 # that may only create, read and delete Jobs and NetworkPolicies, read pods and their logs and exec into them, its
 # RoleBinding to this chart's ServiceAccount, the pod's ServiceAccount token and egress to the API server. Nothing cluster-wide,
 # no Secret, and the box namespace is in no ClusterSecretStore's list. Turning it on also adds the namespace to root/values.yaml's
@@ -93,8 +94,9 @@ workerToken:
 # image is each box's container image, given to serve as LOOP_ENGINE_BOX_IMAGE; without it the app falls back to an
 # unpinned placeholder no node can pull. The chart refuses enabled true unless image is pinned by digest (name@sha256:<64
 # hex>, the app's own box_runner check). For now it is the server's own stock Python image and digest, already on the
-# nodes (no new image pull). The app's Job sets no command, so that image's default (python3, no stdin) exits at once:
-# a launch pulls and passes the pinned check, but the box does not stay up until a real box image is built and pinned.
+# nodes (no new image pull). Since app spec 0050 the Job runs the argv ["sleep", "1800"], so a box stays Running for its
+# 30-minute deadline. A box built from one of the app's box templates runs that template's own digest-pinned image,
+# command, bounds and egress policy instead (D-0014).
 liveBoxes:
   enabled: true
   namespace: hub-agents

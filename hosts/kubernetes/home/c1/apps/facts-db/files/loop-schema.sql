@@ -1,5 +1,5 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 930fc684, specs
--- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043, 0044, 0045, 0046, 0047 and 0049): its statements as they are there, without its BEGIN and COMMIT, then the
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 1bb850b8, specs
+-- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043, 0044, 0045, 0046, 0047, 0049 and 0050): its statements as they are there, without its BEGIN and COMMIT, then the
 -- grants below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so
 -- it applies whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement
 -- creates only what is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK
@@ -45,6 +45,10 @@
 -- skills an admin adds beside the pinned catalog (a URL and ref, or a skill's markdown, never a key), changed in place and
 -- deleted by loop-engine; facts_reader reads it. workbench_changes records each as a `skill_source` row (its entity_kind
 -- CHECK adds 'skill_source').
+-- loop.box_templates (spec 0050) holds the agent-box templates an admin builds on /agents (a digest-pinned image, an argv
+-- command and never a shell string, CPU, memory, disk and time bounds, an egress policy and the connectors it names,
+-- never a key), changed in place and deleted by loop-engine; facts_reader reads it. workbench_changes records each as a
+-- `box_template` row (its entity_kind CHECK adds 'box_template').
 -- No table needs an extension: embeddings are JSON text. A cost is NULL when it was not reported.
 
 
@@ -328,12 +332,12 @@ CREATE TABLE IF NOT EXISTS loop.workbench_changes (
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON loop.workbench_changes (entity_kind, entity_id, seq);
 -- Spec 0042: connectors and plugins are changed and recorded the same way. Spec 0045: and a vault write or removal, a
 -- `secret` row ("secret saved" or "secret removed", never the value); spec 0047: and a scheduled trigger made, changed,
--- deleted or run now (`schedule`); spec 0049: and a skill source added, changed or deleted (`skill_source`). Replaced
--- with the same text each time.
+-- deleted or run now (`schedule`); spec 0049: and a skill source added, changed or deleted (`skill_source`); spec 0050:
+-- and a box template added, changed or deleted (`box_template`). Replaced with the same text each time.
 ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_entity_kind_check;
 ALTER TABLE loop.workbench_changes ADD CONSTRAINT workbench_changes_entity_kind_check
   CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box', 'schedule',
-                         'skill_source'));
+                         'skill_source', 'box_template'));
 -- Spec 0046: a connector's action run (op executed: its action, status and latency, never its parameters or answer),
 -- and a box launched (created), sent a command (executed) or stopped (updated). Replaced with the same text each time.
 ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_op_check;
@@ -695,6 +699,32 @@ CREATE TABLE IF NOT EXISTS loop.skill_sources (
          AND (kind <> 'custom_skill' OR ref IS NULL))
 );
 
+-- Spec 0050: the agent-box templates an admin builds on /agents (src/loop_engine/box_templates.py), the same columns as
+-- SqliteWorkbenchStore's. base_image is pinned by digest; command_json is an argv array (never `sh -c` and a string);
+-- the bounds are the Job's CPU, memory, ephemeral disk and deadline; egress_policy is the NetworkPolicy's shape
+-- (deny_all, loop_engine_only, or https_allowlist with the public hosts named in allowed_hosts_json). Nothing here is a
+-- key (the store refuses anything shaped like one), so facts_reader may read it. Configuration, changed in place.
+CREATE TABLE IF NOT EXISTS loop.box_templates (
+  template_id        TEXT PRIMARY KEY CHECK (template_id ~ '^bt-[0-9a-f]{16}$'),
+  name               TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 80),
+  description        TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 1000),
+  base_image         TEXT NOT NULL CHECK (length(base_image) <= 300 AND base_image ~ '@sha256:[0-9a-f]{64}$'),
+  command_json       TEXT NOT NULL DEFAULT '["sleep","1800"]' CHECK (length(command_json) BETWEEN 2 AND 8192
+                                                                     AND command_json LIKE '[%]'),
+  cpu_millicores     INTEGER NOT NULL DEFAULT 500 CHECK (cpu_millicores BETWEEN 100 AND 4000),
+  memory_mb          INTEGER NOT NULL DEFAULT 512 CHECK (memory_mb BETWEEN 128 AND 8192),
+  ephemeral_mb       INTEGER NOT NULL DEFAULT 1024 CHECK (ephemeral_mb BETWEEN 128 AND 10240),
+  timeout_seconds    INTEGER NOT NULL DEFAULT 1800 CHECK (timeout_seconds BETWEEN 60 AND 7200),
+  egress_policy      TEXT NOT NULL DEFAULT 'loop_engine_only'
+                       CHECK (egress_policy IN ('deny_all', 'loop_engine_only', 'https_allowlist')),
+  allowed_hosts_json TEXT NOT NULL DEFAULT '[]' CHECK (length(allowed_hosts_json) <= 8192 AND allowed_hosts_json LIKE '[%]'),
+  connector_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (length(connector_ids_json) <= 4096 AND connector_ids_json LIKE '[%]'),
+  created_by         TEXT NOT NULL CHECK (length(created_by) BETWEEN 1 AND 128),
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((egress_policy = 'https_allowlist') = (allowed_hosts_json <> '[]'))
+);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -780,7 +810,8 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- the schema by default; facts_reader (hub-mcp and central-hub-app, with the password they already have) reads every
 -- table but /chat's two (spec 0043: a transcript is read only through loop-engine) and the harness queue's jobs (spec
 -- 0044: a job's prompt may be an admin's chat) and the boxes' events (spec 0046: a box's log and terminal lines are read
--- only through loop-engine), so the scheduled triggers (spec 0047) and the skill sources (spec 0049) too; facts_loader (until loop-engine has a role
+-- only through loop-engine), so the scheduled triggers (spec 0047), the skill sources (spec 0049) and the box templates
+-- (spec 0050) too; facts_loader (until loop-engine has a role
 -- of its own) writes runs and the steer inbox, only adds steps,
 -- events, usage ledger rows, retrieval documents and chunks, retrieval log rows, task events, workbench changes (spec 0040), runtime facts (spec 0041), chat messages (spec 0043) and box events (spec 0046), reads, creates and edits
 -- tasks (never DELETE: a task is closed), chat threads (never DELETE: a thread is archived), the harness queue's
@@ -788,9 +819,10 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- DELETE: a box is stopped), and creates, edits and deletes the
 -- workbench's agents, providers and models (spec 0035), its connectors and plugins (spec 0042), the ontology
 -- projection (spec 0045, DELETE so a sync drops a kind or predicate the source no longer has), the scheduled
--- triggers (spec 0047, DELETE so an admin removes one) and the skill sources (spec 0049, DELETE likewise). No role here
--- gets TRUNCATE, DELETE on anything but the five workbench tables, the three ontology tables, the scheduled triggers and
--- the skill sources, or UPDATE on anything but those, runs, the
+-- triggers (spec 0047, DELETE so an admin removes one), the skill sources (spec 0049, DELETE likewise) and the box
+-- templates (spec 0050, DELETE likewise). No role here gets TRUNCATE, DELETE on anything but the five workbench tables,
+-- the three ontology tables, the scheduled triggers, the skill sources and the box templates, or UPDATE on anything but
+-- those, runs, the
 -- steer inbox, tasks, chat threads, the harness queue's workers and jobs and box executions.
 DO $$
 DECLARE
@@ -832,5 +864,6 @@ GRANT SELECT, INSERT, UPDATE ON loop.box_executions TO facts_loader;
 GRANT SELECT, INSERT ON loop.box_events TO facts_loader;
 GRANT SELECT, INSERT, UPDATE, DELETE ON loop.scheduled_triggers TO facts_loader;
 GRANT SELECT, INSERT, UPDATE, DELETE ON loop.skill_sources TO facts_loader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON loop.box_templates TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;
