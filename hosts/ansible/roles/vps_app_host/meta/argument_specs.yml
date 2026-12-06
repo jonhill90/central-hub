@@ -21,6 +21,7 @@ argument_specs:
       vps_app_host_tailnet_interface: {type: str, description: "The tailnet's interface, put in firewalld's trusted zone when hardening."}
       vps_app_host_runtime: {type: str, choices: [podman, docker], description: "The apps' runtime; podman until the cutover's typed go."}
       vps_app_host_backup_path: {type: path, description: "Where vps-backup is installed (root only)."}
+      vps_app_host_backup_src: {type: str, description: "The file installed as vps-backup: the role's vps-backup.py, or CI's stand-in in its rehearsal."}
       vps_app_host_guard_path: {type: path, description: "Where the DOCKER-USER guard script is installed."}
       vps_app_host_docker_repo: {type: str, description: "Docker's RHEL package repository."}
       vps_app_host_docker_gpg_key: {type: str, description: "The key Docker's packages are signed with."}

@@ -24,7 +24,8 @@
 		remote_ip 100.64.0.0/10
 	}
 	handle @omniroute {
-		reverse_proxy omniroute:20128
+		# OmniRoute's alias on edge-omniroute: its container name could resolve to its egress address.
+		reverse_proxy omniroute-edge:20128
 	}
 	@openclaw {
 		host openclaw.{$VPS_DOMAIN}

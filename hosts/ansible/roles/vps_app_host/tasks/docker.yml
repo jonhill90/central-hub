@@ -28,8 +28,9 @@
     name: "{{ vps_app_host_docker_packages }}"
     state: present
 
-# "ip": a port published with no address lands on loopback; "userland-proxy": false, every published port goes
-# through the kernel's address translation, where the guard sees it (the spec, security invariant 1).
+# "ip": a port published with no address on Docker's default bridge lands on loopback. It does not cover the
+# networks Compose makes, so compose.yaml names an address on every port. "userland-proxy": false, every published
+# port goes through the kernel's address translation, where the guard sees it (the spec, security invariant 1).
 - name: Docker's daemon settings
   ansible.builtin.template:
     src: docker-daemon.json.j2

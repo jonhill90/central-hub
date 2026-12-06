@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Run the hosts checks (STD-0005). CI runs the same commands.
-# Usage: .github/hosts-check/run.sh [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|all] [K/N]   (default: all)
+# Usage: .github/hosts-check/run.sh [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|vps|vps-alma|starter-hub|all] [K/N]   (default: all)
 # K/N (backup, ansible and proxy only) runs one shard of the job: see the shard note below.
 # Needs: python3 with requirements.txt installed; tofu, tflint, kubeconform and helm on PATH, or
 # TOOLS=<dir> holding them (install-tools.sh builds them); for ansible and manifests, the
 # collections in hosts/ansible/requirements.yml (this script installs them when missing); for
-# identity and proxy, docker (proxy: one that can run a privileged systemd container).
+# identity and proxy, docker (proxy: one that can run a privileged systemd container). vps, vps-alma and starter-hub
+# (docs/specs/0016-vps-ci-rehearsals-and-starter-hub-checks.md) need docker with compose and buildx, and vps and
+# starter-hub sudo: vps changes the machine's Docker settings, network namespaces and DOCKER-USER chain, so it runs on
+# a throwaway CI runner only, and `all` leaves the three out, as it leaves out plugin-pin.
 # TOFU_PLUGIN_DIR=<dir> makes tofu init read providers from that folder instead of the registry,
 # for machines that can't download them; the copies then skip the lock file's hash check.
 set -euo pipefail
@@ -86,6 +89,8 @@ check_terraform() {
       return 1
     fi
   done
+  # The VPS rehearsal folder's real plan, with the real provider and a stand-in endpoint (spec 0016).
+  bash "$here/tests/test_vps_rehearsal_plan.sh"
 }
 
 collections() {
@@ -171,6 +176,7 @@ check_ansible() {
   suite bash "$here/tests/test_vps_docker_user.sh"
   suite bash "$here/tests/test_vps_valkey_conf.sh"
   suite bash "$here/tests/test_vps_rehearsal.sh"
+  suite bash "$here/tests/test_vps_tailnet_draft.sh"
   # A pipeline job's check run changes nothing (D-0041 rule 4): the playbooks the box's host jobs run.
   suite python3 "$here/check-check-mode.py" . playbooks/proxmox-proxy.yml playbooks/proxmox-memory.yml playbooks/proxmox-connector.yml playbooks/proxmox-connector-route.yml playbooks/proxmox-ksm.yml playbooks/proxmox-ksm-off.yml playbooks/proxmox-restic-box.yml
   suite bash "$here/tests/test_check_check_mode.sh"
@@ -860,6 +866,26 @@ check_scripts() {
   echo "scripts: actionlint passed on $(git ls-files -- '.github/workflows/*.yml' | wc -l) workflows"
 }
 
+check_vps() {
+  # The VPS apps' Compose project and Caddy, rendered, built and run on the runner (spec 0016): `docker compose config`
+  # with a stub .env, Caddy's image built with `caddy validate` and `caddy adapt`, and the network smoke test with the
+  # role's daemon.json and DOCKER-USER guard in network namespaces.
+  bash "$here/tests/test_vps_compose_config.sh"
+  bash "$here/tests/test_vps_caddy_validate.sh"
+  bash "$here/tests/test_vps_network_smoke.sh"
+}
+
+check_vps_alma() {
+  # Role vps_app_host on a stand-in AlmaLinux 10 host: the cutover to Docker and the rollback to Podman (spec 0016).
+  collections
+  bash "$here/tests/test_vps_alma_rollback.sh"
+}
+
+check_starter_hub() {
+  # The Starter-Hub image built for linux/amd64 and run against the real rebuild-k8s.sh --fit (spec 0016).
+  bash "$here/tests/test_starter_hub_image.sh"
+}
+
 check_plugin_pin() {
   # The OPNsense proof's plugin package: its pinned SHA-256 and its build provenance (opnsense-plugin-pin.sh).
   bash "$here/opnsense-plugin-pin.sh"
@@ -874,8 +900,11 @@ case "${1:-all}" in
   backup) check_backup ;;
   proxy) check_proxy ;;
   plugin-pin) check_plugin_pin ;;
+  vps) check_vps ;;
+  vps-alma) check_vps_alma ;;
+  starter-hub) check_starter_hub ;;
   all) check_terraform; check_ansible; check_manifests; check_identity; check_scripts; check_backup; check_proxy ;;
-  *) echo "usage: $0 [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|all] [K/N]" >&2; exit 2 ;;
+  *) echo "usage: $0 [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|vps|vps-alma|starter-hub|all] [K/N]" >&2; exit 2 ;;
 esac
 if (( shard_n > 1 )); then
   shard_report

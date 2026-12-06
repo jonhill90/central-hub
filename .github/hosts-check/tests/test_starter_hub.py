@@ -3,13 +3,16 @@
 rebuild-k8s.sh: preflight with and without a mounted config, the stage list read from the real script, the bind and
 sign-in rules, the allowlist (unknown stage, shell characters, teardown, apply without confirmation, prod), one run at
 a time (409), a real dry-run and apply with redacted output, a failed stage's exit code, SIGTERM cancel, the event
-stream, the page (no outside URL) and the Containerfile's pins. Standard library only, no network, no lab.
+stream, the read-only connection check against a stand-in Proxmox API and OpenBao on loopback (GET only, the token
+never returned), the dry-run preview and its last fit answer, the page (no outside URL) and the Containerfile's pins.
+Standard library and curl only, no network beyond loopback, no lab.
 Usage: python3 -I .github/hosts-check/tests/test_starter_hub.py [-v]   (test_starter_hub.sh runs it)
 """
 import http.client
 import importlib.util
 import json
 import os
+import threading
 import re
 import shutil
 import stat
@@ -18,6 +21,7 @@ import sys
 import tempfile
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -80,6 +84,48 @@ for s in $stages; do
 done
 echo "rebuild: all stages passed"
 """
+
+# A Proxmox-shaped API token with a made-up value, for the stand-in only.
+STANDIN_PVE_TOKEN = "ci@pve!starter=0f0e0d0c-0b0a-0908-0706-050403020100"
+
+
+class StandIn:
+    """A stand-in Proxmox API and OpenBao on a free loopback port: GET /api2/json/version answers 200 with the right
+    PVEAPIToken header and 401 otherwise; GET /v1/sys/health answers `health`. Every request is recorded."""
+
+    def __init__(self):
+        self.calls, self.health = [], 200
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def answer(self):
+                outer.calls.append((self.command, self.path, self.headers.get("Authorization", "")))
+                if self.command == "GET" and self.path == "/api2/json/version":
+                    ok = self.headers.get("Authorization") == f"PVEAPIToken={STANDIN_PVE_TOKEN}"
+                    code, body = (200, {"data": {"version": "9.1.2", "release": "9.1"}}) if ok else (401, {"data": None})
+                elif self.command == "GET" and self.path == "/v1/sys/health":
+                    code, body = outer.health, {"sealed": outer.health == 503}
+                else:
+                    code, body = 405, {}
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = do_PUT = do_DELETE = answer
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
 
 TOOL = """#!/bin/sh
 echo "{name} stub 1.0"
@@ -207,8 +253,16 @@ class StarterHubTest(unittest.TestCase):
         (cls.tmp / "state").mkdir(exist_ok=True)
         os.chmod(cls.config, restore)
 
+    @classmethod
+    def set_file(cls, path, text):
+        restore = stat.S_IMODE(cls.config.stat().st_mode)
+        os.chmod(cls.config, 0o755)
+        path.write_text(text)
+        os.chmod(cls.config, restore)
+
     def setUp(self):
         self.set_env("dev")
+        self.set_file(self.config / "dev/tofu.env", "# stub\n")
 
     def run_ok(self, body, status="passed"):
         code, run = self.hub.req("POST", "/api/runs", body)
@@ -460,6 +514,98 @@ class StarterHubTest(unittest.TestCase):
         self.assertEqual(text.count("event: line"), len(run["lines"]))
         self.assertIn('event: end\ndata: {"status": "passed"', text)
 
+    # --- connections and the dry-run preview ------------------------------------------------------
+    def test_connections_proxmox_ok_and_the_token_never_returned(self):
+        px = StandIn()
+        try:
+            self.set_file(self.config / "dev/tofu.env", f"export PROXMOX_VE_ENDPOINT={px.url}/\n"
+                          f"export PROXMOX_VE_API_TOKEN={STANDIN_PVE_TOKEN}\n")
+            code, r, data = self.hub.req("GET", "/api/connections?target=dev", raw=True)
+            self.assertEqual(code, 200)
+            out = json.loads(data)
+            checks = {c["name"]: c for c in out["checks"]}
+            self.assertEqual(checks["Proxmox API"]["status"], "ok", checks)
+            self.assertIn("Proxmox VE 9.1.2", checks["Proxmox API"]["detail"])
+            self.assertEqual(checks["OpenBao"]["status"], "skip")
+            self.assertTrue(out["read_only"])
+            self.assertNotIn(STANDIN_PVE_TOKEN.split("=")[1], data.decode())
+            self.assertEqual([(m, p) for m, p, _ in px.calls], [("GET", "/api2/json/version")], "one GET, nothing else")
+        finally:
+            px.stop()
+
+    def test_connections_token_refused_unreachable_and_missing(self):
+        px = StandIn()
+        try:
+            self.set_file(self.config / "dev/tofu.env", f"PROXMOX_VE_ENDPOINT={px.url}\nPROXMOX_VE_API_TOKEN=ci@pve!starter=wrong\n")
+            _, out = self.hub.req("GET", "/api/connections?target=dev")
+            c = {x["name"]: x for x in out["checks"]}["Proxmox API"]
+            self.assertEqual(c["status"], "fail")
+            self.assertIn("refused (401)", c["detail"])
+            self.assertNotIn("wrong", json.dumps(out))
+        finally:
+            px.stop()
+        # The stand-in is gone: the same port now refuses the connection.
+        _, out = self.hub.req("GET", "/api/connections?target=dev")
+        c = {x["name"]: x for x in out["checks"]}["Proxmox API"]
+        self.assertEqual(c["status"], "fail")
+        self.assertIn("not reachable", c["detail"])
+        for text in ("PROXMOX_VE_API_TOKEN=x\n", f"PROXMOX_VE_ENDPOINT=ftp://pve.invalid\nPROXMOX_VE_API_TOKEN={STANDIN_PVE_TOKEN}\n",
+                     'PROXMOX_VE_ENDPOINT=https://pve.invalid\nPROXMOX_VE_API_TOKEN=a"b\n'):
+            self.set_file(self.config / "dev/tofu.env", text)
+            _, out = self.hub.req("GET", "/api/connections?target=dev")
+            self.assertEqual({x["name"]: x for x in out["checks"]}["Proxmox API"]["status"], "fail", text)
+        self.assertEqual(self.hub.req("GET", "/api/connections?target=staging")[0], 400)
+
+    def test_connections_openbao_health(self):
+        bao = StandIn()
+        try:
+            for health, status, words in ((200, "ok", "active"), (429, "ok", "standby"), (503, "warn", "sealed"),
+                                          (501, "warn", "not initialized"), (500, "fail", "HTTP 500")):
+                bao.health = health
+                self.set_env("dev", f"OPENBAO_ADDR={bao.url}\n")
+                _, out = self.hub.req("GET", "/api/connections?target=dev")
+                c = {x["name"]: x for x in out["checks"]}["OpenBao"]
+                self.assertEqual(c["status"], status, (health, c))
+                self.assertIn(words, c["detail"])
+            self.assertTrue(all(m == "GET" and p == "/v1/sys/health" and not a for m, p, a in bao.calls), bao.calls)
+        finally:
+            bao.stop()
+
+    def test_plan_preview_changes_nothing(self):
+        argv_file = self.tmp / "work/env/dev/logs/argv"
+        before = argv_file.read_text() if argv_file.exists() else None
+        code, p = self.hub.req("GET", "/api/plan?target=dev")
+        self.assertEqual(code, 200, p)
+        self.assertTrue(p["full"] and p["changes_nothing"])
+        self.assertEqual(p["command"], "bash hosts/rebuild-k8s.sh <env-dir>")
+        self.assertEqual([s["name"] for s in p["stages"]], ["vms", "cluster", "storage", "gitops", "apps", "checks"])
+        self.assertEqual(p["never"], ["teardown"])
+        self.assertEqual(p["apply_needs"], "typed confirmation 'dev'")
+        self.assertTrue(any("--fit" in x for x in p["dry_run_steps"]))
+        code, p = self.hub.req("GET", "/api/plan?target=dev&stages=cluster,vms,preflight")
+        self.assertEqual(p["command"], "bash hosts/rebuild-k8s.sh <env-dir> --only vms,cluster,preflight")
+        self.assertEqual([g["group"] for g in p["groups"]], ["Cluster / nodes", "Preflight"])
+        code, p = self.hub.req("GET", "/api/plan?target=prod&stages=vms")
+        self.assertEqual(code, 200)
+        self.assertFalse(any("--fit" in x for x in p["dry_run_steps"]))
+        self.assertIn("--allow-prod-apply", p["apply_needs"])
+        for q, want in (("target=prod&stages=preflight", 400), ("target=dev&stages=teardown", 400),
+                        ("target=dev&stages=vms;id", 400), ("target=dev&stages=nosuch", 400), ("target=staging", 400)):
+            self.assertEqual(self.hub.req("GET", "/api/plan?" + q)[0], want, q)
+        after = argv_file.read_text() if argv_file.exists() else None
+        self.assertEqual(before, after, "the preview started the script")
+
+    def test_preview_shows_the_last_fit_answer(self):
+        self.run_ok({"target": "dev", "mode": "dry-run", "stages": ["vms"]})
+        _, p = self.hub.req("GET", "/api/plan?target=dev")
+        self.assertTrue(p["last_fit"]["fits"])
+        self.assertRegex(p["last_fit"]["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.set_env("dev", "STUB_FIT=no\n")
+        self.run_ok({"target": "dev", "mode": "dry-run", "stages": ["vms"]})
+        _, p = self.hub.req("GET", "/api/plan?target=dev")
+        self.assertFalse(p["last_fit"]["fits"])
+        self.assertIsNone(self.hub.req("GET", "/api/plan?target=prod&stages=vms")[1]["last_fit"])
+
     # --- the page and the image ---------------------------------------------------------------
     def test_ui_renders_offline(self):
         code, r, data = self.hub.req("GET", "/", raw=True)
@@ -474,7 +620,8 @@ class StarterHubTest(unittest.TestCase):
         self.assertIsNone(re.search(r"(?:https?:)?//[A-Za-z0-9-]+\.[A-Za-z]", html), "an outside URL in the page")
         self.assertIsNone(re.search(r"<(?:script|link|img|iframe)[^>]+(?:src|href)=", html, re.I))
         self.assertNotIn("@import", html)
-        for words in ("Preflight", "Target &amp; mode", "Deterministic stage pipeline", "Live run console", "Twin rolling hills"):
+        for words in ("Preflight", "Target &amp; mode", "Deterministic stage pipeline", "Live run console", "Twin rolling hills",
+                      "Connections", "Check connections", "Dry-run preview", "changes nothing", "/api/connections", "/api/plan"):
             self.assertIn(words.lower(), html.lower())
         self.assertEqual(self.hub.req("GET", "/healthz")[0], 200)
 
@@ -525,6 +672,8 @@ class StarterHubTest(unittest.TestCase):
         pinned = re.search(r"docker\.io/library/python:\S+", (ROOT / "hosts/kubernetes/home/c1/apps/hub-mcp/values.yaml").read_text()).group(0)
         self.assertIn(pinned, froms)
         self.assertRegex(cf, r"(?m)^USER\s+10001")
+        # rebuild-k8s.sh's --fit and every Proxmox call use curl, which the slim base image lacks.
+        self.assertRegex(cf, r"apt-get install -y --no-install-recommends [^\n]*\bcurl\b")
         self.assertRegex(cf, r"(?m)^HEALTHCHECK\s")
         self.assertRegex(cf, r"(?m)^ARG TOFU_SHA256_AMD64=8ccbc6f8ee21d2827715f3c6e08a9b3e0209b1e62057c05067ef117e047c1a80$")
         box = (ROOT / "hosts/ansible/roles/agent_box/defaults/main.yml").read_text()

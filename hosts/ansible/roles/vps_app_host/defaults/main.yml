@@ -52,6 +52,9 @@ vps_app_host_units:
 # `docker` is the cutover, and the first with `podman` after it the rollback; vps-backup runs both.
 vps_app_host_runtime: podman
 vps_app_host_backup_path: /usr/local/sbin/vps-backup
+# The file installed there, from the role's files/. Only CI's AlmaLinux rehearsal (tests/test_vps_alma_rollback.sh)
+# names another: a stand-in that switches the runtime without moving app data, which test_vps_backup.sh tests.
+vps_app_host_backup_src: vps-backup.py
 vps_app_host_guard_path: /usr/local/sbin/vps-apps-docker-user
 # Docker's package repository for RHEL, which AlmaLinux 10 uses, and its signing key.
 vps_app_host_docker_repo: https://download.docker.com/linux/rhel/$releasever/$basearch/stable

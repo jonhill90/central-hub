@@ -280,7 +280,12 @@ A snapshot can hold several `pvc-<uid>_<namespace>_<claim>` folders for one clai
 
 ## From the Starter-Hub page
 
-Proposed, not yet run on the lab ([spec 0014](../specs/0014-starter-hub-day0-bootstrap-container.md)). `hosts/starter-hub/` is a local container with the controller's tools at their pins and a page on `127.0.0.1:8088` that runs this same script: the preflight, a dry-run (`bash -n`, on dev `--fit`, and the command an apply would run), then an apply of the chosen stages with `--only`, or of the default list as a full run. It reads the stage list from this script, never runs `--teardown`, runs one run at a time and redacts the output. The private config folder is mounted read-only; the spec says how to lay it out and how to start the container.
+Proposed, not yet run on the lab ([spec 0014](../specs/0014-starter-hub-day0-bootstrap-container.md)). `hosts/starter-hub/` is a local container with the controller's tools at their pins and a page on `127.0.0.1:8088` that runs this same script: the preflight, a dry-run (`bash -n`, on dev `--fit`, and the command an apply would run), then an apply of the chosen stages with `--only`, or of the default list as a full run. It reads the stage list from this script, never runs `--teardown`, runs one run at a time and redacts the output. The private config folder is mounted read-only; the spec says how to lay it out and how to start the container. Two read-only views start no process of the script:
+
+- **Check connections:** one GET to the Proxmox API's version with the token from `TOFU_ENV`, and OpenBao's `sys/health` when `OPENBAO_ADDR` is set.
+- **Dry-run preview:** the command an apply would run, the stages in order, the dry-run's steps and the last `--fit` answer.
+
+CI builds the image for linux/amd64 on every pull request that touches `hosts/`, and runs its entrypoint's dry-runs against the real `--fit` and a stand-in Proxmox API that answers reads only (job `starter-hub`, [spec 0016](../specs/0016-vps-ci-rehearsals-and-starter-hub-checks.md)). The image needs `curl` for `--fit`; it had none until that test.
 
 ## If it fails
 
