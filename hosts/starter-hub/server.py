@@ -93,8 +93,11 @@ TOOLS = [  # name, required, version command
 
 # Secret-looking text in a run's output. The run's own lines are redacted before they are kept, so
 # no page, poll or event stream ever holds them.
+PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
+PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
 REDACTIONS = [
-    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"), "<redacted private key>"),
+    (re.compile(PEM_BEGIN.pattern + r".*?(?:" + PEM_END.pattern + r"|$)"), "<redacted private key>"),
+    (PEM_END, "<redacted private key>"),
     (re.compile(r"(?i)\b(authorization\s*[:=]\s*)(?:bearer|basic|token)?\s*\S+"), r"\1<redacted>"),
     (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"), "Bearer <redacted>"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), "<redacted jwt>"),
@@ -119,6 +122,39 @@ def redact(line: str, extra: tuple = ()) -> str:
     for pattern, repl in REDACTIONS:
         line = pattern.sub(repl, line)
     return line[:MAX_LINE_CHARS]
+
+
+class LineRedactor:
+    """redact() for one output stream, line after line. A private key's body spans lines: from a BEGIN
+    line to its END line, nothing is kept but one '<redacted private key>'. A key that never ends hides
+    the rest of the stream; finish() says so."""
+
+    def __init__(self, extra: tuple = ()):
+        self.extra = extra
+        self.in_pem_block = False
+        self.held = 0
+
+    def __call__(self, line: str):
+        """The line to keep, or None when the whole line is inside a key."""
+        line = ANSI.sub("", line).replace("\r", "")
+        if self.in_pem_block:
+            end = PEM_END.search(line)
+            if not end:
+                self.held += 1
+                return None
+            self.in_pem_block, self.held = False, 0
+            rest = line[end.end():]
+            return self(rest) if rest.strip() else None
+        begin = PEM_BEGIN.search(line)
+        if begin and not PEM_END.search(line, begin.end()):
+            self.in_pem_block = True
+            return (redact(line[:begin.start()], self.extra) + "<redacted private key>")[:MAX_LINE_CHARS]
+        return redact(line, self.extra)
+
+    def finish(self):
+        if self.in_pem_block:
+            return f"starter-hub: {self.held} lines held back after a private key that never ended"
+        return None
 
 
 def is_loopback(host: str) -> bool:
@@ -188,11 +224,14 @@ class Run:
         self.cancel_requested = False
         self.cond = threading.Condition()
 
-    def add(self, text, kind="out", extra=()):
+    def add(self, text, kind="out", extra=(), redactor=None):
+        text = redactor(text) if redactor else redact(text, extra)
+        if text is None:
+            return
         with self.cond:
             if len(self.lines) < MAX_LINES:
                 self.lines.append({"n": len(self.lines), "t": round(time.time() - self.started, 1),
-                                   "kind": kind, "text": redact(text, extra)})
+                                   "kind": kind, "text": text})
             elif len(self.lines) == MAX_LINES:
                 self.lines.append({"n": MAX_LINES, "t": round(time.time() - self.started, 1), "kind": "sys",
                                    "text": f"starter-hub: output cut at {MAX_LINES} lines; the run's own log has the rest"})
@@ -484,9 +523,13 @@ class Hub:
                                             start_new_session=True, text=True, errors="replace", bufsize=1)
                 if run.cancel_requested:  # a cancel that came while this step was starting
                     os.killpg(run.proc.pid, signal.SIGTERM)
+                stream = LineRedactor(secrets_)
                 for line in run.proc.stdout:
-                    run.add(line.rstrip("\n"), "out", secrets_)
+                    run.add(line.rstrip("\n"), "out", redactor=stream)
                 code = run.proc.wait()
+                note = stream.finish()
+                if note:
+                    run.add(note, "sys")
                 if argv[-1] == "--fit" and code == 3:
                     run.add("fit: no. A full dev run's memory preflight would refuse now; the plan below still holds", "sys")
                     code = 0

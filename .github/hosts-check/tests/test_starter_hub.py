@@ -57,7 +57,10 @@ run_stage() {
     vms) echo "tofu: PROXMOX_VE_API_TOKEN=iac@pve!apply=0f0e0d0c-0b0a-0908-0706-050403020100 token=abc123secretvalue" ;;
     cluster) echo "ok: [c1-cp-1] 10.1.2.3 node1.example-tail.ts.net" ;;
     storage) echo "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJlLXg" ;;
-    gitops) echo "gitops: password: hunter2hunter2" ;;
+    gitops) echo "gitops: password: hunter2hunter2"
+      if [ -n "${STUB_PEM:-}" ]; then
+        printf '%s\n' "-----BEGIN OPENSSH PRIVATE KEY-----" "b3BlbnNzaC1rZXktdjEAAAAA" "-----END OPENSSH PRIVATE KEY-----" "gitops: after the key"
+      fi ;;
     apps) if [ -n "${STUB_SLEEP:-}" ]; then echo "apps: waiting"; sleep "$STUB_SLEEP" & wait $!; fi; echo "apps: Synced" ;;
     checks) echo "checks"; [ "${STUB_FAIL:-}" != checks ] ;;
     *) echo "unknown stage: $1"; return 1 ;;
@@ -392,6 +395,20 @@ class StarterHubTest(unittest.TestCase):
         _, part = self.hub.req("GET", f"/api/runs/{run['id']}?after={run['next'] - 2}")
         self.assertEqual(len(part["lines"]), 2)
 
+    def test_multi_line_private_key_is_redacted(self):
+        self.set_env("dev", "STUB_PEM=1\n")
+        run = self.run_ok({"target": "dev", "mode": "apply", "stages": ["gitops"], "confirm_target": "dev"})
+        self.assertEqual(run["status"], "passed", self.texts(run))
+        _, _, events = self.hub.req("GET", f"/api/runs/{run['id']}/events", raw=True)
+        for captured in ("\n".join(self.texts(run)), json.dumps(run), events.decode()):
+            self.assertNotIn("b3BlbnNzaC1rZXktdjEAAAAA", captured)
+            self.assertNotIn("END OPENSSH PRIVATE KEY", captured)
+            self.assertNotIn("BEGIN OPENSSH PRIVATE KEY", captured)
+        t = self.texts(run)
+        self.assertEqual(t.count("<redacted private key>"), 1)
+        self.assertIn("gitops: after the key", t, "output after the key is kept")
+        self.assertTrue(any("gitops end rc=0" in x for x in t))
+
     def test_full_default_list_runs_without_only(self):
         run = self.run_ok({"target": "dev", "mode": "apply", "confirm_target": "dev",
                            "stages": ["vms", "cluster", "storage", "gitops", "apps", "checks"]})
@@ -471,6 +488,30 @@ class StarterHubTest(unittest.TestCase):
         self.assertNotIn("AGE-SECRET-KEY-1", mod.redact("AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQ"))
         self.assertNotIn("MIIE", mod.redact("-----BEGIN OPENSSH PRIVATE KEY----- MIIEabc -----END OPENSSH PRIVATE KEY-----"))
         self.assertEqual(mod.redact("x launch-token-value y", ("launch-token-value",)), "x <redacted> y")
+        self.assertEqual(mod.redact("-----END RSA PRIVATE KEY-----"), "<redacted private key>")
+        self.assertEqual(mod.redact("-----BEGIN PGP PRIVATE KEY BLOCK-----"), "<redacted private key>")
+
+    def test_line_redactor_pem_blocks(self):
+        mod = load_server()
+        for kind in ("", "RSA ", "EC ", "OPENSSH ", "ENCRYPTED "):
+            r = mod.LineRedactor()
+            out = [r(x) for x in (f"key: -----BEGIN {kind}PRIVATE KEY-----", "Proc-Type: 4,ENCRYPTED", "MIIEbody1",
+                                  "MIIEbody2", f"-----END {kind}PRIVATE KEY-----", "next line")]
+            self.assertEqual(out, ["key: <redacted private key>", None, None, None, None, "next line"], kind)
+            self.assertFalse(r.in_pem_block)
+        r = mod.LineRedactor()
+        out = [r(x) for x in ("-----BEGIN PGP PRIVATE KEY BLOCK-----", "", "lQOYBGbody", "=abcd",
+                              "-----END PGP PRIVATE KEY BLOCK----- then -----BEGIN EC PRIVATE KEY-----", "MHcbody",
+                              "-----END EC PRIVATE KEY-----tail")]
+        self.assertEqual(out, ["<redacted private key>", None, None, None, " then <redacted private key>", None, "tail"])
+        r = mod.LineRedactor(("s3cr3tvalue",))
+        self.assertEqual(r("a -----BEGIN OPENSSH PRIVATE KEY----- b3Bl -----END OPENSSH PRIVATE KEY----- s3cr3tvalue"),
+                         "a <redacted private key> <redacted>")
+        self.assertFalse(r.in_pem_block)
+        self.assertIsNone(r.finish())
+        r("-----BEGIN OPENSSH PRIVATE KEY-----")
+        r("b3BlbnNzaC1rZXktdjEAAAAA")
+        self.assertIn("1 lines held back", r.finish())
         self.assertTrue(mod.is_loopback("127.0.0.1") and mod.is_loopback("::1") and mod.is_loopback("localhost"))
         self.assertFalse(mod.is_loopback("0.0.0.0") or mod.is_loopback("192.168.1.10"))
 
