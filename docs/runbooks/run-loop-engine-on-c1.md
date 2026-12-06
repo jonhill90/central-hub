@@ -29,6 +29,32 @@ The owner's go of 2026-12-06 turned on the four switches that need no secret and
 | `providerSecrets.enabled` (Part 1) | `false` | the store key, then a pull request |
 | `workerToken.enabled` (Part 4) | `false` | the owner's Secret, then a pull request |
 | `workerRoute.enabled` (Part 4) | `false` | `workerToken.enabled: true` first; the chart refuses it without |
+| `loopApp.enabled`, in `apps/facts-db` (Part 2) | `false` | the owner's `loop-app-password` in the store, then a pull request |
+| `factsDb.user` (Part 2) | `facts_loader` | `loopApp.enabled: true` first; then `loop_app` |
+
+## The switches in plain words, and what can cost money
+
+**On (4).** These need no secret:
+
+- **The vault** keeps keys the owner saves in `/connect`.
+- **Live workbench runs** may call a model for real. A run is still dry unless it asks to be live.
+- **Live agent boxes** may start a box as a Job in `hub-agents`.
+- **The scheduler** starts each enabled trigger's run on time. That run is dry unless its payload says `"dry_run": false`.
+
+**Off (5).** Each waits for a secret the owner makes, or for the switch before it:
+
+- **Provider keys from OpenBao** (`providerSecrets`).
+- **The worker token** (`workerToken`).
+- **The worker's route** (`workerRoute`). Until it is on, no harness job reaches the agent box.
+- **loop-engine's own role**: `loopApp` in `apps/facts-db`, then `factsDb.user`.
+
+**What c1 costs.** c1 runs on the Proxmox host at home, so it costs nothing beyond the home's electricity. None of the four switches that are on spends money by itself.
+
+**What can cost money.** Each of these is something a person sets up on purpose:
+
+- **A live run on a paid API key.** This is a run that isn't dry, on a model whose key is billed per call, such as an Anthropic or OpenAI API key saved in `/connect` or in OpenBao. An agent's daily dollar ceiling (`daily_cost_usd_limit`) is optional, and with none set there is no cap. Set a ceiling on every agent that uses a paid key, and give its model a price (`input_cost_per_mtok` and `output_cost_per_mtok`). Once a ceiling is set, the policy gate refuses any model with no price.
+- **A subscription harness.** A flat-rate plan run through `acpx` on the agent box's worker, such as `claude-acpx` on Claude Max or `codex-acpx` on Codex Plus, costs nothing beyond the plan's own fee.
+- **A cloud apply.** A cloud resource made on purpose, such as an OpenTofu apply through an Azure connector, is billed by that cloud. Nothing on c1 makes one on its own.
 
 ## Part 1: live model runs
 

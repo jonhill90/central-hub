@@ -1,167 +1,190 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 880" width="1240" height="880" font-family="system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 800" width="1000" height="800" font-family="system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" role="img" aria-labelledby="t d">
 <title id="t">When Argo CD takes over from Ansible</title><desc id="d">Part 1, Ansible and OpenTofu: vms, cluster, storage, gitops. Part 2, Argo CD: the root Application, one child Application per app, auto-sync. Part 3, Ansible: gateway, certs, identity, ui, checks. Below, an app moves from an Ansible role to Argo CD in five steps.</desc>
 <style>
-:root{--plate:#f5f7fb;--tray:#e8eef7;--tray-s:#a3b3cc;--body:#ffffff;--body-s:#9fb0c8;--ink:#14213a;--sub:#475772;
---glyph-bg:#e6edf8;--glyph:#1d3050;--casing:#f5f7fb;--pill:#ffffff;--shadow:#14213a;--risk:#b3261e;
---net:#0b6fb3;--ctl:#b35f00;--git:#6d3fc7;--data:#0a7a54;--id:#b81b55;--gap:#5d6b82}
-@media (prefers-color-scheme: dark){:root{--plate:#0f1b2d;--tray:#16263d;--tray-s:#2c4263;--body:#1d3050;--body-s:#35507a;
---ink:#f1f5fb;--sub:#a9bbd4;--glyph-bg:#eef3fa;--glyph:#16263d;--casing:#050b14;--pill:#050b14;--shadow:#050b14;--risk:#ff6b6b;
---net:#4cc3ff;--ctl:#ffb347;--git:#b48cff;--data:#5be3b0;--id:#ff7a9c;--gap:#8fa3c2}}
+:root{--plate:#f5f7fb;--tray:#e8eef7;--tray-s:#a3b3cc;--body:#ffffff;--body-s:#9fb0c8;--ink:#14213a;--sub:#475772;--glyph-bg:#e6edf8;--glyph:#1d3050;--casing:#f5f7fb;--pill:#ffffff;--shadow:#14213a;--risk:#b3261e;--on-risk:#ffffff;--net:#0b6fb3;--ctl:#a35400;--git:#6d3fc7;--data:#0a7a54;--id:#b81b55;--gap:#5d6b82}
+@media (prefers-color-scheme: dark){:root{--plate:#0f1b2d;--tray:#16263d;--tray-s:#2c4263;--body:#1d3050;--body-s:#35507a;--ink:#f1f5fb;--sub:#a9bbd4;--glyph-bg:#eef3fa;--glyph:#16263d;--casing:#050b14;--pill:#050b14;--shadow:#050b14;--risk:#ff6b6b;--on-risk:#2a0606;--net:#4cc3ff;--ctl:#ffb347;--git:#b48cff;--data:#5be3b0;--id:#ff7a9c;--gap:#8fa3c2}}
 </style>
-<rect width="1240" height="880" rx="18" style="fill:var(--plate)"/>
+<defs><symbol id="bm-ansible" viewBox="0 0 24 24"><path d="M10.617 11.473l4.686 3.695-3.102-7.662zM12 0C5.371 0 0 5.371 0 12s5.371 12 12 12 12-5.371 12-12S18.629 0 12 0zm5.797 17.305c-.011.471-.403.842-.875.83-.236 0-.416-.09-.664-.293l-6.19-5-2.079 5.203H6.191L11.438 5.44c.124-.314.427-.52.764-.506.326-.014.63.189.742.506l4.774 11.494c.045.111.08.234.08.348-.001.009-.001.009-.001.023z" fill="currentColor"/></symbol><symbol id="bm-argocd" viewBox="0 0 24 24"><path d="M12.581 0c.436.037.871.1 1.299.186 1.679.383 3.121 1.213 4.382 2.365 1.161 1.06 1.917 2.372 2.335 3.881.089.321.216.56.586.624.205.035.238.245.239.43.003.646.002 1.294.002 1.94l-.002 1.21c-.001.356-.116.479-.466.474-.211-.003-.293.119-.344.291-.146.489-.33.966-.552 1.426-.818 1.682-2.084 2.938-3.688 3.87-.077.045-.155.088-.233.131-.252.137-.258.146-.155.415.114.299.358.529.664.625.269.096.553.134.827.21a.672.672 0 0 1 .236.094c-.066.082-.156.067-.231.082-.36.073-.713.184-1.086.17a1.275 1.275 0 0 1-.438-.064c-.114-.045-.152-.006-.176.109a5.354 5.354 0 0 0-.084.92c-.015.617-.071 1.23-.112 1.844-.042.598-.018.651.558.842.281.094.563.187.842.286.069.024.15.038.192.117-.04.057-.098.035-.146.035-.493.003-.985.005-1.478.001-.524-.005-.806-.282-.845-.803-.055-.762-.12-1.524-.182-2.286a.947.947 0 0 0-.026-.12c-.079.455-.065.879-.084 1.298-.023.528-.008 1.057-.007 1.584 0 .27.086.388.335.483.359.135.711.295 1.114.262.141-.012.276.062.402.129.032.017.073.033.069.073-.004.043-.049.047-.084.045-.657-.019-1.317.065-1.972-.028-.323-.046-.533-.236-.631-.552-.094-.303-.114-.617-.137-.93-.046-.626-.078-1.253-.116-1.88a.222.222 0 0 0-.061-.171.282.282 0 0 0-.031.193c-.002.956-.002 1.911-.001 2.866 0 .388.123.575.494.708.481.172.976.298 1.47.423.11.028.225.047.242.192h-1.852c-.051-.01-.103-.022-.155-.03-.701-.1-1.001-.372-1.143-1.042l-.067-.331-.226-1.103c-.069.12-.118.25-.144.386-.083.399-.151.802-.243 1.2-.113.493-.444.763-.932.857l-.33.063H8.558c.057-.171.216-.185.355-.221.476-.127.96-.223 1.417-.409a.603.603 0 0 0 .397-.521c.058-.435.002-.865-.013-1.296a1.528 1.528 0 0 0-.078-.315.405.405 0 0 0-.071.207c-.026.296-.049.591-.075.886-.038.432-.273.716-.679.81a1.702 1.702 0 0 1-.37.045c-.557.003-1.115-.001-1.673-.005-.048 0-.109.019-.148-.065.178-.103.377-.168.582-.187a5.67 5.67 0 0 0 .939-.193c.42-.114.522-.249.512-.687-.023-.931-.091-1.86-.069-2.791.004-.184.001-.368.001-.551a2.387 2.387 0 0 0-.05.385 40.299 40.299 0 0 1-.186 2.623c-.052.513-.296.748-.804.805-.446.051-.889.002-1.332-.02-.108-.006-.234.012-.339-.064.043-.066.106-.07.16-.087.362-.115.725-.224 1.086-.344.246-.081.35-.235.355-.492a2.241 2.241 0 0 0-.003-.232 45.315 45.315 0 0 1-.105-2.149 5.487 5.487 0 0 0-.035-.478c-.024-.188-.131-.287-.295-.258-.505.092-.99-.006-1.473-.139-.059-.016-.134-.007-.178-.088a.986.986 0 0 1 .285-.09c.255-.052.507-.121.753-.208.312-.112.564-.347.695-.651.089-.203.056-.317-.112-.398-1.418-.683-2.512-1.73-3.391-3.017a8.152 8.152 0 0 1-1.123-2.447c-.067-.246-.156-.3-.383-.26-.306.053-.401.006-.535-.273v-3.49c.144-.303.205-.341.534-.329.235.01.247-.004.309-.242.396-1.508 1.082-2.861 2.171-3.988C6.9 1.42 8.523.631 10.34.203c.456-.108.922-.15 1.387-.203h.854Zm7.974 8.948a7.34 7.34 0 0 0-.048-.938 8.353 8.353 0 0 0-.099-.65c-.598-2.964-2.344-5.02-5.051-6.268-1.553-.715-3.21-.835-4.878-.511-3.248.633-5.396 2.583-6.539 5.652-.436 1.173-.495 2.406-.37 3.65.087.935.339 1.846.745 2.694.585 1.213 1.444 2.207 2.477 3.058.343.286.719.528 1.121.719.235.111.247.105.245-.146.006-.16.003-.32-.009-.48-.125-1.02-.142-2.045-.169-3.069a.392.392 0 0 0-.184-.353c-.385-.268-.713-.592-.921-1.019-.474-.97-.372-2.361.813-3.215.136-.097.217-.19.198-.373a1.724 1.724 0 0 1 .031-.442c.177-1.187.748-2.138 1.722-2.84.68-.492 1.442-.772 2.286-.782.483-.007.953.11 1.414.244 1.609.467 2.846 2.07 2.845 3.697a.64.64 0 0 0 .268.565c.463.371.821.83.943 1.426.22 1.077-.083 1.982-.979 2.634-.266.194-.347.406-.333.698.002.047 0 .095-.002.142l-.062 1.439c-.025.586-.138 1.165-.117 1.754.008.223.006.226.201.128a7.46 7.46 0 0 0 2.393-1.903c1.32-1.577 2.074-3.372 2.059-5.511ZM9.117 12.102c1.489.021 2.443-1.578 1.716-2.879a1.937 1.937 0 0 0-1.699-.991c-1.094-.004-1.954.822-1.958 1.881-.005 1.148.813 1.985 1.941 1.989Zm5.794 0c1.101.002 1.935-.823 1.935-1.917 0-1.091-.846-1.949-1.92-1.947-1.064.003-1.94.866-1.943 1.915-.003 1.105.831 1.948 1.928 1.949Zm-1.472 1.937c-.208.128-.407.277-.63.384-.536.257-1.063.257-1.579-.048-.158-.094-.308-.201-.464-.298-.047-.028-.092-.103-.15-.062-.044.03-.01.1-.001.151.037.179.064.362.082.544.027.565.293.992.742 1.31a.984.984 0 0 0 .791.186c.565-.119 1.025-.614 1.124-1.218.043-.266.005-.544.109-.803a.133.133 0 0 0-.024-.146Zm-8.78-4.92c-.012-1.102.143-2.055.54-2.961.633-1.443 1.642-2.553 2.98-3.374a.378.378 0 0 1 .459.067c.06.06.036.118.01.178a1.09 1.09 0 0 1-.48.51c-1.079.639-1.829 1.571-2.357 2.688a6.325 6.325 0 0 0-.618 2.986c.055 1.309.439 2.516 1.213 3.588.088.104.148.23.173.365.01.08.059.168-.031.228a.312.312 0 0 1-.288.041.502.502 0 0 1-.234-.185c-.72-.979-1.193-2.056-1.331-3.273-.036-.326-.004-.653-.036-.858ZM8.94 2.34a.373.373 0 0 1 .378-.382c.211.001.409.226.416.473.004.138-.309.39-.476.386-.189-.005-.318-.2-.318-.477Zm-.465 7.48a.609.609 0 0 1 .586-.631c.38-.003.671.271.675.633.004.356-.27.622-.639.621-.38-.002-.621-.241-.622-.623Zm6.496.623c-.381-.002-.625-.255-.621-.646a.635.635 0 0 1 .596-.613.656.656 0 0 1 .669.643c.001.354-.275.618-.644.616Z" fill="currentColor"/></symbol><symbol id="bm-cilium" viewBox="0 0 24 24"><path d="M13.607 14.583h-3.215l-1.626-2.764 1.626-2.802h3.215l1.626 2.802-1.626 2.764ZM14.186 8H9.799l-2.2 3.813 2.2 3.787h4.387l2.213-3.787L14.186 8Zm-4.387 8.4-2.2 3.813L9.799 24h4.387l2.213-3.787-2.213-3.813H9.799Zm-1.034 3.819 1.627-2.802h3.215l1.626 2.802-1.626 2.765h-3.215l-1.627-2.765ZM9.799 0l-2.2 3.813 2.2 3.787h4.387l2.213-3.787L14.186 0H9.799ZM8.765 3.819l1.627-2.802h3.215l1.626 2.802-1.626 2.764h-3.215L8.765 3.819Zm8.234 8.581-2.2 3.813 2.2 3.787h4.388l2.213-3.787-2.213-3.813h-4.388Zm-1.034 3.819 1.627-2.802h3.215l1.626 2.802-1.626 2.765h-3.215l-1.627-2.765ZM16.999 4l-2.2 3.813 2.2 3.787h4.388L23.6 7.813 21.387 4h-4.388Zm-1.034 3.819 1.627-2.802h3.215l1.626 2.802-1.626 2.764h-3.215l-1.627-2.764ZM2.599 12.4l-2.2 3.813L2.599 20h4.387l2.213-3.787L6.986 12.4H2.599Zm-1.034 3.819 1.627-2.802h3.214l1.627 2.802-1.627 2.765H3.192l-1.627-2.765ZM2.599 4l-2.2 3.813 2.2 3.787h4.387l2.213-3.787L6.986 4H2.599ZM1.565 7.819l1.627-2.802h3.214l1.627 2.802-1.627 2.764H3.192L1.565 7.819Z" fill="currentColor"/></symbol><symbol id="bm-github" viewBox="0 0 24 24"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" fill="currentColor"/></symbol><symbol id="bm-keycloak" viewBox="0 0 24 24"><path d="M7.25 3.5h9.5L21.5 12l-4.75 8.5h-9.5L2.5 12Z M10.5 8.5 8.25 12l2.25 3.5 M13.5 8.5 15.75 12l-2.25 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="bm-kubernetes" viewBox="0 0 24 24"><path d="M10.204 14.35l.007.01-.999 2.413a5.171 5.171 0 0 1-2.075-2.597l2.578-.437.004.005a.44.44 0 0 1 .484.606zm-.833-2.129a.44.44 0 0 0 .173-.756l.002-.011L7.585 9.7a5.143 5.143 0 0 0-.73 3.255l2.514-.725.002-.009zm1.145-1.98a.44.44 0 0 0 .699-.337l.01-.005.15-2.62a5.144 5.144 0 0 0-3.01 1.442l2.147 1.523.004-.002zm.76 2.75l.723.349.722-.347.18-.78-.5-.623h-.804l-.5.623.179.779zm1.5-3.095a.44.44 0 0 0 .7.336l.008.003 2.134-1.513a5.188 5.188 0 0 0-2.992-1.442l.148 2.615.002.001zm10.876 5.97l-5.773 7.181a1.6 1.6 0 0 1-1.248.594l-9.261.003a1.6 1.6 0 0 1-1.247-.596l-5.776-7.18a1.583 1.583 0 0 1-.307-1.34L2.1 5.573c.108-.47.425-.864.863-1.073L11.305.513a1.606 1.606 0 0 1 1.385 0l8.345 3.985c.438.209.755.604.863 1.073l2.062 8.955c.108.47-.005.963-.308 1.34zm-3.289-2.057c-.042-.01-.103-.026-.145-.034-.174-.033-.315-.025-.479-.038-.35-.037-.638-.067-.895-.148-.105-.04-.18-.165-.216-.216l-.201-.059a6.45 6.45 0 0 0-.105-2.332 6.465 6.465 0 0 0-.936-2.163c.052-.047.15-.133.177-.159.008-.09.001-.183.094-.282.197-.185.444-.338.743-.522.142-.084.273-.137.415-.242.032-.024.076-.062.11-.089.24-.191.295-.52.123-.736-.172-.216-.506-.236-.745-.045-.034.027-.08.062-.111.088-.134.116-.217.23-.33.35-.246.25-.45.458-.673.609-.097.056-.239.037-.303.033l-.19.135a6.545 6.545 0 0 0-4.146-2.003l-.012-.223c-.065-.062-.143-.115-.163-.25-.022-.268.015-.557.057-.905.023-.163.061-.298.068-.475.001-.04-.001-.099-.001-.142 0-.306-.224-.555-.5-.555-.275 0-.499.249-.499.555l.001.014c0 .041-.002.092 0 .128.006.177.044.312.067.475.042.348.078.637.056.906a.545.545 0 0 1-.162.258l-.012.211a6.424 6.424 0 0 0-4.166 2.003 8.373 8.373 0 0 1-.18-.128c-.09.012-.18.04-.297-.029-.223-.15-.427-.358-.673-.608-.113-.12-.195-.234-.329-.349-.03-.026-.077-.062-.111-.088a.594.594 0 0 0-.348-.132.481.481 0 0 0-.398.176c-.172.216-.117.546.123.737l.007.005.104.083c.142.105.272.159.414.242.299.185.546.338.743.522.076.082.09.226.1.288l.16.143a6.462 6.462 0 0 0-1.02 4.506l-.208.06c-.055.072-.133.184-.215.217-.257.081-.546.11-.895.147-.164.014-.305.006-.48.039-.037.007-.09.02-.133.03l-.004.002-.007.002c-.295.071-.484.342-.423.608.061.267.349.429.645.365l.007-.001.01-.003.129-.029c.17-.046.294-.113.448-.172.33-.118.604-.217.87-.256.112-.009.23.069.288.101l.217-.037a6.5 6.5 0 0 0 2.88 3.596l-.09.218c.033.084.069.199.044.282-.097.252-.263.517-.452.813-.091.136-.185.242-.268.399-.02.037-.045.095-.064.134-.128.275-.034.591.213.71.248.12.556-.007.69-.282v-.002c.02-.039.046-.09.062-.127.07-.162.094-.301.144-.458.132-.332.205-.68.387-.897.05-.06.13-.082.215-.105l.113-.205a6.453 6.453 0 0 0 4.609.012l.106.192c.086.028.18.042.256.155.136.232.229.507.342.84.05.156.074.295.145.457.016.037.043.09.062.129.133.276.442.402.69.282.247-.118.341-.435.213-.71-.02-.039-.045-.096-.065-.134-.083-.156-.177-.261-.268-.398-.19-.296-.346-.541-.443-.793-.04-.13.007-.21.038-.294-.018-.022-.059-.144-.083-.202a6.499 6.499 0 0 0 2.88-3.622c.064.01.176.03.213.038.075-.05.144-.114.28-.104.266.039.54.138.87.256.154.06.277.128.448.173.036.01.088.019.13.028l.009.003.007.001c.297.064.584-.098.645-.365.06-.266-.128-.537-.423-.608zM16.4 9.701l-1.95 1.746v.005a.44.44 0 0 0 .173.757l.003.01 2.526.728a5.199 5.199 0 0 0-.108-1.674A5.208 5.208 0 0 0 16.4 9.7zm-4.013 5.325a.437.437 0 0 0-.404-.232.44.44 0 0 0-.372.233h-.002l-1.268 2.292a5.164 5.164 0 0 0 3.326.003l-1.27-2.296h-.01zm1.888-1.293a.44.44 0 0 0-.27.036.44.44 0 0 0-.214.572l-.003.004 1.01 2.438a5.15 5.15 0 0 0 2.081-2.615l-2.6-.44-.004.005z" fill="currentColor"/></symbol><symbol id="bm-opentofu" viewBox="0 0 24 24"><path d="m10.184 23.25.002-.01-.033-.017-8.388-4.611a1.6841 1.6841 0 0 1-.873-1.475V6.864c0-.614.335-1.18.873-1.476l9.424-5.18a1.6868 1.6868 0 0 1 1.622 0l8.31 4.568.022.012.006.002-.004-.001 1.09.599c.538.296.873.862.873 1.476v10.273c0 .614-.335 1.179-.873 1.475l-8.388 4.611-.03.016-1.006.553c-.505.277-1.117.277-1.622 0l-1.003-.552-.002.01Zm.603-1.158-.005-.001.012.006c.252.123.55-.055.558-.338l.001-9.147c0-.141-.078-.272-.202-.34L2.763 7.661c-.259-.142-.576.045-.576.341v9.135c0 .141.077.272.201.34l8.394 4.613.005.002Zm.556-.327Zm0 0Zm-2.539-4.802-.005.003-1.959-1.031-.003-.004c.001-.003.001-.007.001-.01.023-.305.153-.525.346-.632.194-.107.45-.101.72.041.272.143.508.397.671.691.163.293.252.628.229.935v.007ZM5.71 15.177l-.005.002-1.96-1.031-.002-.004.001-.01c.022-.304.152-.524.346-.632.194-.107.449-.101.72.042.271.143.508.396.671.69.162.294.252.628.229.935v.008Zm14.981-8.999-.003-.018a.382.382 0 0 0-.191-.25l-8.31-4.567a.3883.3883 0 0 0-.374 0L3.503 5.91c-.162.089-.226.265-.193.423l.009.007-.009-.007c.022.1.083.194.183.253l8.32 4.572c.116.064.258.064.374 0l8.321-4.573c.151-.089.212-.256.183-.407Zm-17.37.16Zm-.002.002c0-.001-.003-.003-.005-.006-.002-.002-.004-.004-.004-.003l.009.009Zm-.467-1.56-.003.002c.002.004.005.006.005.006l-.002-.008Zm.007.007c-.001.001-.002.001-.003.001h-.002l.005-.001Z" fill="currentColor"/></symbol><marker id="ah-ctl" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 1L12 6L0 11z" style="fill:var(--ctl)"/></marker><marker id="ah-git" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 1L12 6L0 11z" style="fill:var(--git)"/></marker></defs>
+<rect width="1000" height="800" rx="18" style="fill:var(--plate)"/>
 <text x="28" y="40" font-size="20" font-weight="700" style="fill:var(--ink)">When Argo CD takes over from Ansible</text>
-<text x="28" y="62" font-size="13" style="fill:var(--sub)">A c1 build runs in three parts: Ansible builds what Argo CD stands on, Argo CD installs every app, Ansible finishes from outside.</text>
-<rect x="30" y="104" width="360" height="420" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><text x="46" y="128" font-size="12" font-weight="700" letter-spacing=".05em" style="fill:var(--sub)">1. ANSIBLE AND OPENTOFU BUILD THE BASE</text>
-<rect x="440" y="104" width="360" height="420" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><text x="456" y="128" font-size="12" font-weight="700" letter-spacing=".05em" style="fill:var(--sub)">2. ARGO CD INSTALLS AND KEEPS EVERY APP</text>
-<rect x="850" y="104" width="360" height="520" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><text x="866" y="128" font-size="12" font-weight="700" letter-spacing=".05em" style="fill:var(--sub)">3. ANSIBLE FINISHES FROM OUTSIDE</text>
-<rect x="30" y="664" width="1180" height="150" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><text x="46" y="688" font-size="12" font-weight="700" letter-spacing=".05em" style="fill:var(--sub)">HOW ONE APP MOVES FROM ANSIBLE TO ARGO CD</text>
-<path d="M210.0 208.0 L210.0 236.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M210.0 208.0 L210.0 236.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="210.0" cy="208.0" r="7" style="fill:var(--casing)"/><circle cx="210.0" cy="208.0" r="4" style="fill:var(--ctl)"/>
-<circle cx="210.0" cy="236.0" r="7" style="fill:var(--casing)"/><circle cx="210.0" cy="236.0" r="4" style="fill:var(--ctl)"/>
-<path d="M210.0 304.0 L210.0 332.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M210.0 304.0 L210.0 332.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="210.0" cy="304.0" r="7" style="fill:var(--casing)"/><circle cx="210.0" cy="304.0" r="4" style="fill:var(--ctl)"/>
-<circle cx="210.0" cy="332.0" r="7" style="fill:var(--casing)"/><circle cx="210.0" cy="332.0" r="4" style="fill:var(--ctl)"/>
-<path d="M210.0 400.0 L210.0 428.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M210.0 400.0 L210.0 428.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="210.0" cy="400.0" r="7" style="fill:var(--casing)"/><circle cx="210.0" cy="400.0" r="4" style="fill:var(--ctl)"/>
-<circle cx="210.0" cy="428.0" r="7" style="fill:var(--casing)"/><circle cx="210.0" cy="428.0" r="4" style="fill:var(--ctl)"/>
-<path d="M620.0 216.0 L620.0 250.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M620.0 216.0 L620.0 250.0" fill="none" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="620.0" cy="216.0" r="7" style="fill:var(--casing)"/><circle cx="620.0" cy="216.0" r="4" style="fill:var(--git)"/>
-<circle cx="620.0" cy="250.0" r="7" style="fill:var(--casing)"/><circle cx="620.0" cy="250.0" r="4" style="fill:var(--git)"/>
-<path d="M620.0 346.0 L620.0 380.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M620.0 346.0 L620.0 380.0" fill="none" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="620.0" cy="346.0" r="7" style="fill:var(--casing)"/><circle cx="620.0" cy="346.0" r="4" style="fill:var(--git)"/>
-<circle cx="620.0" cy="380.0" r="7" style="fill:var(--casing)"/><circle cx="620.0" cy="380.0" r="4" style="fill:var(--git)"/>
-<path d="M1030.0 208.0 L1030.0 236.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M1030.0 208.0 L1030.0 236.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="1030.0" cy="208.0" r="7" style="fill:var(--casing)"/><circle cx="1030.0" cy="208.0" r="4" style="fill:var(--ctl)"/>
-<circle cx="1030.0" cy="236.0" r="7" style="fill:var(--casing)"/><circle cx="1030.0" cy="236.0" r="4" style="fill:var(--ctl)"/>
-<path d="M1030.0 304.0 L1030.0 332.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M1030.0 304.0 L1030.0 332.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="1030.0" cy="304.0" r="7" style="fill:var(--casing)"/><circle cx="1030.0" cy="304.0" r="4" style="fill:var(--ctl)"/>
-<circle cx="1030.0" cy="332.0" r="7" style="fill:var(--casing)"/><circle cx="1030.0" cy="332.0" r="4" style="fill:var(--ctl)"/>
-<path d="M1030.0 400.0 L1030.0 428.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M1030.0 400.0 L1030.0 428.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="1030.0" cy="400.0" r="7" style="fill:var(--casing)"/><circle cx="1030.0" cy="400.0" r="4" style="fill:var(--ctl)"/>
-<circle cx="1030.0" cy="428.0" r="7" style="fill:var(--casing)"/><circle cx="1030.0" cy="428.0" r="4" style="fill:var(--ctl)"/>
-<path d="M1030.0 496.0 L1030.0 524.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M1030.0 496.0 L1030.0 524.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="1030.0" cy="496.0" r="7" style="fill:var(--casing)"/><circle cx="1030.0" cy="496.0" r="4" style="fill:var(--ctl)"/>
-<circle cx="1030.0" cy="524.0" r="7" style="fill:var(--casing)"/><circle cx="1030.0" cy="524.0" r="4" style="fill:var(--ctl)"/>
-<path d="M370.0 462.0 L403.0 462.0 Q415.0 462.0 415.0 450.0 L415.0 190.0 Q415.0 178.0 427.0 178.0 L460.0 178.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M370.0 462.0 L403.0 462.0 Q415.0 462.0 415.0 450.0 L415.0 190.0 Q415.0 178.0 427.0 178.0 L460.0 178.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="370.0" cy="462.0" r="7" style="fill:var(--casing)"/><circle cx="370.0" cy="462.0" r="4" style="fill:var(--ctl)"/>
-<circle cx="460.0" cy="178.0" r="7" style="fill:var(--casing)"/><circle cx="460.0" cy="178.0" r="4" style="fill:var(--ctl)"/>
-<path d="M780.0 418.0 L813.0 418.0 Q825.0 418.0 825.0 406.0 L825.0 186.0 Q825.0 174.0 837.0 174.0 L870.0 174.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M780.0 418.0 L813.0 418.0 Q825.0 418.0 825.0 406.0 L825.0 186.0 Q825.0 174.0 837.0 174.0 L870.0 174.0" fill="none" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="780.0" cy="418.0" r="7" style="fill:var(--casing)"/><circle cx="780.0" cy="418.0" r="4" style="fill:var(--git)"/>
-<circle cx="870.0" cy="174.0" r="7" style="fill:var(--casing)"/><circle cx="870.0" cy="174.0" r="4" style="fill:var(--git)"/>
-<path d="M250.0 746.0 L290.0 746.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M250.0 746.0 L290.0 746.0" fill="none" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="250.0" cy="746.0" r="7" style="fill:var(--casing)"/><circle cx="250.0" cy="746.0" r="4" style="fill:var(--ctl)"/>
-<circle cx="290.0" cy="746.0" r="7" style="fill:var(--casing)"/><circle cx="290.0" cy="746.0" r="4" style="fill:var(--ctl)"/>
-<path d="M510.0 746.0 L550.0 746.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M510.0 746.0 L550.0 746.0" fill="none" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="510.0" cy="746.0" r="7" style="fill:var(--casing)"/><circle cx="510.0" cy="746.0" r="4" style="fill:var(--git)"/>
-<circle cx="550.0" cy="746.0" r="7" style="fill:var(--casing)"/><circle cx="550.0" cy="746.0" r="4" style="fill:var(--git)"/>
-<path d="M770.0 746.0 L810.0 746.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M770.0 746.0 L810.0 746.0" fill="none" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="770.0" cy="746.0" r="7" style="fill:var(--casing)"/><circle cx="770.0" cy="746.0" r="4" style="fill:var(--git)"/>
-<circle cx="810.0" cy="746.0" r="7" style="fill:var(--casing)"/><circle cx="810.0" cy="746.0" r="4" style="fill:var(--git)"/>
-<path d="M980.0 746.0 L1020.0 746.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M980.0 746.0 L1020.0 746.0" fill="none" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="980.0" cy="746.0" r="7" style="fill:var(--casing)"/><circle cx="980.0" cy="746.0" r="4" style="fill:var(--git)"/>
-<circle cx="1020.0" cy="746.0" r="7" style="fill:var(--casing)"/><circle cx="1020.0" cy="746.0" r="4" style="fill:var(--git)"/>
-<g><rect x="50" y="144" width="320" height="68" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="50" y="140" width="320" height="68" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M50 152a12 12 0 0 1 12-12h296a12 12 0 0 1 12 12v2H50z" style="fill:var(--ctl)"/>
-<rect x="60" y="162.0" width="38" height="38" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(64.6 166.6) scale(0.602)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="9" width="32" height="9" rx="2"/><rect x="8" y="21" width="32" height="9" rx="2"/><rect x="8" y="33" width="32" height="9" rx="2"/></g></g>
-<text x="108" y="178.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">vms</text>
-<text x="108" y="192.8" font-size="11.5" style="fill:var(--sub)">OpenTofu makes the node VMs</text>
+<text x="28" y="64" font-size="13" style="fill:var(--sub)">A c1 build runs in three parts: Ansible builds what Argo CD stands on, Argo CD installs every app,</text>
+<text x="28" y="82" font-size="13" style="fill:var(--sub)">and Ansible finishes from outside.</text>
+<rect x="14" y="114" width="972" height="128" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>
+<use href="#bm-ansible" x="28" y="125" width="16" height="16" style="color:var(--sub)"/>
+<text x="50" y="138" font-size="13" font-weight="700" style="fill:var(--sub)">1. Ansible and OpenTofu build the base</text>
+<rect x="14" y="282" width="972" height="128" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>
+<use href="#bm-argocd" x="653.6" y="293" width="16" height="16" style="color:var(--sub)"/>
+<text x="675.6" y="306" font-size="13" font-weight="700" style="fill:var(--sub)">2. Argo CD installs and keeps every app</text>
+<rect x="14" y="450" width="972" height="128" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>
+<use href="#bm-ansible" x="706.8" y="461" width="16" height="16" style="color:var(--sub)"/>
+<text x="728.8" y="474" font-size="13" font-weight="700" style="fill:var(--sub)">3. Ansible finishes from outside</text>
+<rect x="14" y="610" width="972" height="128" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>
+<text x="28" y="634" font-size="13" font-weight="700" style="fill:var(--sub)">How one app moves from Ansible to Argo CD</text>
+<path d="M244.0 190.0 L270.0 190.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M244.0 190.0 L270.0 190.0" fill="none" style="stroke:var(--ctl)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-ctl)"/>
+<circle cx="244.0" cy="190.0" r="6" style="fill:var(--casing)"/><circle cx="244.0" cy="190.0" r="3.5" style="fill:var(--ctl)"/>
+<path d="M484.0 190.0 L510.0 190.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M484.0 190.0 L510.0 190.0" fill="none" style="stroke:var(--ctl)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-ctl)"/>
+<circle cx="484.0" cy="190.0" r="6" style="fill:var(--casing)"/><circle cx="484.0" cy="190.0" r="3.5" style="fill:var(--ctl)"/>
+<path d="M724.0 190.0 L750.0 190.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M724.0 190.0 L750.0 190.0" fill="none" style="stroke:var(--ctl)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-ctl)"/>
+<circle cx="724.0" cy="190.0" r="6" style="fill:var(--casing)"/><circle cx="724.0" cy="190.0" r="3.5" style="fill:var(--ctl)"/>
+<path d="M270.0 358.0 L310.0 358.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M270.0 358.0 L310.0 358.0" fill="none" style="stroke:var(--git)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-git)"/>
+<circle cx="270.0" cy="358.0" r="6" style="fill:var(--casing)"/><circle cx="270.0" cy="358.0" r="3.5" style="fill:var(--git)"/>
+<path d="M640.0 358.0 L680.0 358.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M640.0 358.0 L680.0 358.0" fill="none" style="stroke:var(--git)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-git)"/>
+<circle cx="640.0" cy="358.0" r="6" style="fill:var(--casing)"/><circle cx="640.0" cy="358.0" r="3.5" style="fill:var(--git)"/>
+<path d="M202.0 526.0 L222.0 526.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M202.0 526.0 L222.0 526.0" fill="none" style="stroke:var(--ctl)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-ctl)"/>
+<circle cx="202.0" cy="526.0" r="6" style="fill:var(--casing)"/><circle cx="202.0" cy="526.0" r="3.5" style="fill:var(--ctl)"/>
+<path d="M394.0 526.0 L414.0 526.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M394.0 526.0 L414.0 526.0" fill="none" style="stroke:var(--ctl)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-ctl)"/>
+<circle cx="394.0" cy="526.0" r="6" style="fill:var(--casing)"/><circle cx="394.0" cy="526.0" r="3.5" style="fill:var(--ctl)"/>
+<path d="M586.0 526.0 L606.0 526.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M586.0 526.0 L606.0 526.0" fill="none" style="stroke:var(--ctl)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-ctl)"/>
+<circle cx="586.0" cy="526.0" r="6" style="fill:var(--casing)"/><circle cx="586.0" cy="526.0" r="3.5" style="fill:var(--ctl)"/>
+<path d="M778.0 526.0 L798.0 526.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M778.0 526.0 L798.0 526.0" fill="none" style="stroke:var(--ctl)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-ctl)"/>
+<circle cx="778.0" cy="526.0" r="6" style="fill:var(--casing)"/><circle cx="778.0" cy="526.0" r="3.5" style="fill:var(--ctl)"/>
+<path d="M860.0 228.0 L860.0 250.0 Q860.0 262.0 848.0 262.0 L162.0 262.0 Q150.0 262.0 150.0 274.0 L150.0 320.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M860.0 228.0 L860.0 250.0 Q860.0 262.0 848.0 262.0 L162.0 262.0 Q150.0 262.0 150.0 274.0 L150.0 320.0" fill="none" style="stroke:var(--ctl)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-ctl)"/>
+<circle cx="860.0" cy="228.0" r="6" style="fill:var(--casing)"/><circle cx="860.0" cy="228.0" r="3.5" style="fill:var(--ctl)"/>
+<path d="M770.0 396.0 L770.0 418.0 Q770.0 430.0 758.0 430.0 L128.0 430.0 Q116.0 430.0 116.0 442.0 L116.0 488.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M770.0 396.0 L770.0 418.0 Q770.0 430.0 758.0 430.0 L128.0 430.0 Q116.0 430.0 116.0 442.0 L116.0 488.0" fill="none" style="stroke:var(--git)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-git)"/>
+<circle cx="770.0" cy="396.0" r="6" style="fill:var(--casing)"/><circle cx="770.0" cy="396.0" r="3.5" style="fill:var(--git)"/>
+<path d="M202.0 686.0 L222.0 686.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M202.0 686.0 L222.0 686.0" fill="none" style="stroke:var(--ctl)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-ctl)"/>
+<circle cx="202.0" cy="686.0" r="6" style="fill:var(--casing)"/><circle cx="202.0" cy="686.0" r="3.5" style="fill:var(--ctl)"/>
+<path d="M394.0 686.0 L414.0 686.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M394.0 686.0 L414.0 686.0" fill="none" style="stroke:var(--git)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-git)"/>
+<circle cx="394.0" cy="686.0" r="6" style="fill:var(--casing)"/><circle cx="394.0" cy="686.0" r="3.5" style="fill:var(--git)"/>
+<path d="M586.0 686.0 L606.0 686.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M586.0 686.0 L606.0 686.0" fill="none" style="stroke:var(--git)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-git)"/>
+<circle cx="586.0" cy="686.0" r="6" style="fill:var(--casing)"/><circle cx="586.0" cy="686.0" r="3.5" style="fill:var(--git)"/>
+<path d="M778.0 686.0 L798.0 686.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M778.0 686.0 L798.0 686.0" fill="none" style="stroke:var(--git)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-git)"/>
+<circle cx="778.0" cy="686.0" r="6" style="fill:var(--casing)"/><circle cx="778.0" cy="686.0" r="3.5" style="fill:var(--git)"/>
+<g><rect x="30" y="156" width="214" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="30" y="152" width="214" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M30 164a12 12 0 0 1 12-12h190a12 12 0 0 1 12 12v-4H30z" style="fill:var(--ctl)"/>
+<rect x="40" y="180.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<use href="#bm-opentofu" x="46" y="186" width="16" height="16" style="color:var(--glyph)"/>
+<text x="78" y="180.0" font-size="15" font-weight="700" style="fill:var(--ink)">vms</text>
+<text x="78" y="199.0" font-size="13" style="fill:var(--sub)">OpenTofu makes</text>
+<text x="78" y="216.0" font-size="13" style="fill:var(--sub)">the node VMs</text>
 </g>
-<g><rect x="50" y="240" width="320" height="68" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="50" y="236" width="320" height="68" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M50 248a12 12 0 0 1 12-12h296a12 12 0 0 1 12 12v2H50z" style="fill:var(--ctl)"/>
-<rect x="60" y="258.0" width="38" height="38" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(64.6 262.6) scale(0.602)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M24 7l14 7 4 15-9 12H15L6 29l4-15z"/><circle cx="24" cy="25" r="5"/></g></g>
-<text x="108" y="274.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">cluster</text>
-<text x="108" y="288.8" font-size="11.5" style="fill:var(--sub)">kubeadm, Cilium, nodes join</text>
+<g><rect x="270" y="156" width="214" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="270" y="152" width="214" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M270 164a12 12 0 0 1 12-12h190a12 12 0 0 1 12 12v-4H270z" style="fill:var(--ctl)"/>
+<rect x="280" y="180.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<use href="#bm-kubernetes" x="286" y="186" width="16" height="16" style="color:var(--glyph)"/>
+<text x="318" y="180.0" font-size="15" font-weight="700" style="fill:var(--ink)">cluster</text>
+<text x="318" y="199.0" font-size="13" style="fill:var(--sub)">kubeadm, Cilium,</text>
+<text x="318" y="216.0" font-size="13" style="fill:var(--sub)">nodes join</text>
 </g>
-<g><rect x="50" y="336" width="320" height="68" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="50" y="332" width="320" height="68" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M50 344a12 12 0 0 1 12-12h296a12 12 0 0 1 12 12v2H50z" style="fill:var(--ctl)"/>
-<rect x="60" y="354.0" width="38" height="38" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(64.6 358.6) scale(0.602)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="14" width="34" height="20" rx="4"/><circle cx="33" cy="24" r="3"/><path d="M13 24h10"/></g></g>
-<text x="108" y="370.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">storage</text>
-<text x="108" y="384.8" font-size="11.5" style="fill:var(--sub)">format and mount the data disk</text>
+<g><rect x="510" y="156" width="214" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="510" y="152" width="214" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M510 164a12 12 0 0 1 12-12h190a12 12 0 0 1 12 12v-4H510z" style="fill:var(--ctl)"/>
+<rect x="520" y="180.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<g transform="translate(523.0 183.0) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="14" width="34" height="20" rx="4"/><circle cx="33" cy="24" r="3"/><path d="M13 24h10"/></g>
+<text x="558" y="180.0" font-size="15" font-weight="700" style="fill:var(--ink)">storage</text>
+<text x="558" y="199.0" font-size="13" style="fill:var(--sub)">formats and mounts</text>
+<text x="558" y="216.0" font-size="13" style="fill:var(--sub)">the data disk</text>
 </g>
-<g><rect x="50" y="432" width="320" height="68" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="50" y="428" width="320" height="68" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M50 440a12 12 0 0 1 12-12h296a12 12 0 0 1 12 12v2H50z" style="fill:var(--ctl)"/>
-<rect x="60" y="450.0" width="38" height="38" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(64.6 454.6) scale(0.602)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M38 20a14 14 0 0 0-26-4M10 28a14 14 0 0 0 26 4M10 12v6h6M38 36v-6h-6"/></g></g>
-<text x="108" y="466.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">gitops</text>
-<text x="108" y="480.8" font-size="11.5" style="fill:var(--sub)">install Argo CD, make root app c1</text>
+<g><rect x="750" y="156" width="220" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="750" y="152" width="220" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M750 164a12 12 0 0 1 12-12h196a12 12 0 0 1 12 12v-4H750z" style="fill:var(--ctl)"/>
+<rect x="760" y="180.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<use href="#bm-argocd" x="766" y="186" width="16" height="16" style="color:var(--glyph)"/>
+<text x="798" y="180.0" font-size="15" font-weight="700" style="fill:var(--ink)">gitops</text>
+<text x="798" y="199.0" font-size="13" style="fill:var(--sub)">installs Argo CD,</text>
+<text x="798" y="216.0" font-size="13" style="fill:var(--sub)">makes root app c1</text>
 </g>
-<g><rect x="460" y="144" width="320" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="460" y="140" width="320" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M460 152a12 12 0 0 1 12-12h296a12 12 0 0 1 12 12v2H460z" style="fill:var(--git)"/>
-<rect x="470" y="163.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(475.3 168.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="14" cy="12" r="4"/><circle cx="14" cy="36" r="4"/><circle cx="34" cy="18" r="4"/><path d="M14 16v16M34 22c0 8-20 4-20 10"/></g></g>
-<text x="524" y="182.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">Root Application c1</text>
-<text x="524" y="196.8" font-size="11.5" style="fill:var(--sub)">reads the c1 folder on main</text>
+<g><rect x="30" y="324" width="240" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="30" y="320" width="240" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M30 332a12 12 0 0 1 12-12h216a12 12 0 0 1 12 12v-4H30z" style="fill:var(--git)"/>
+<rect x="40" y="348.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<use href="#bm-github" x="46" y="354" width="16" height="16" style="color:var(--glyph)"/>
+<text x="78" y="348.0" font-size="15" font-weight="700" style="fill:var(--ink)">Root Application c1</text>
+<text x="78" y="367.0" font-size="13" style="fill:var(--sub)">reads the c1 folder</text>
+<text x="78" y="384.0" font-size="13" style="fill:var(--sub)">on main</text>
 </g>
-<g><rect x="460" y="254" width="320" height="96" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="460" y="250" width="320" height="96" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M460 262a12 12 0 0 1 12-12h296a12 12 0 0 1 12 12v2H460z" style="fill:var(--git)"/>
-<rect x="470" y="283.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(475.3 288.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M24 6l16 8v20l-16 8-16-8V14zM8 14l16 8 16-8M24 22v20"/></g></g>
-<text x="524" y="296.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">One child per app</text>
-<text x="524" y="310.0" font-size="11.5" style="fill:var(--sub)">local-path, cert-manager, gateway,</text>
-<text x="524" y="323.5" font-size="11.5" style="fill:var(--sub)">monitoring, logging, alerts, Jellyfin...</text>
+<g><rect x="310" y="324" width="330" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="310" y="320" width="330" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M310 332a12 12 0 0 1 12-12h306a12 12 0 0 1 12 12v-4H310z" style="fill:var(--git)"/>
+<rect x="320" y="348.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<use href="#bm-argocd" x="326" y="354" width="16" height="16" style="color:var(--glyph)"/>
+<text x="358" y="348.0" font-size="15" font-weight="700" style="fill:var(--ink)">One child per app</text>
+<text x="358" y="367.0" font-size="13" style="fill:var(--sub)">local-path, cert-manager, gateway,</text>
+<text x="358" y="384.0" font-size="13" style="fill:var(--sub)">monitoring, logging, Jellyfin...</text>
 </g>
-<g><rect x="460" y="384" width="320" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="460" y="380" width="320" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M460 392a12 12 0 0 1 12-12h296a12 12 0 0 1 12 12v2H460z" style="fill:var(--git)"/>
-<rect x="470" y="403.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(475.3 408.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M38 20a14 14 0 0 0-26-4M10 28a14 14 0 0 0 26 4M10 12v6h6M38 36v-6h-6"/></g></g>
-<text x="524" y="422.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">Auto-sync</text>
-<text x="524" y="436.8" font-size="11.5" style="fill:var(--sub)">each app is put back to what git says</text>
+<g><rect x="680" y="324" width="180" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="680" y="320" width="180" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M680 332a12 12 0 0 1 12-12h156a12 12 0 0 1 12 12v-4H680z" style="fill:var(--git)"/>
+<rect x="690" y="348.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<g transform="translate(693.0 351.0) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M38 20a14 14 0 0 0-26-4M10 28a14 14 0 0 0 26 4M10 12v6h6M38 36v-6h-6"/></g>
+<text x="728" y="348.0" font-size="15" font-weight="700" style="fill:var(--ink)">Auto-sync</text>
+<text x="728" y="367.0" font-size="13" style="fill:var(--sub)">each app is put</text>
+<text x="728" y="384.0" font-size="13" style="fill:var(--sub)">back to git</text>
 </g>
-<g><rect x="870" y="144" width="320" height="68" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="870" y="140" width="320" height="68" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M870 152a12 12 0 0 1 12-12h296a12 12 0 0 1 12 12v2H870z" style="fill:var(--ctl)"/>
-<rect x="880" y="162.0" width="38" height="38" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(884.6 166.6) scale(0.602)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12h32v24H8zM8 20h32M8 28h32M20 12v8M32 20v8M20 28v8"/></g></g>
-<text x="928" y="178.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">gateway</text>
-<text x="928" y="192.8" font-size="11.5" style="fill:var(--sub)">checks the Gateway answers</text>
+<g><rect x="30" y="492" width="172" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="30" y="488" width="172" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M30 500a12 12 0 0 1 12-12h148a12 12 0 0 1 12 12v-4H30z" style="fill:var(--ctl)"/>
+<rect x="40" y="516.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<use href="#bm-cilium" x="46" y="522" width="16" height="16" style="color:var(--glyph)"/>
+<text x="78" y="516.0" font-size="15" font-weight="700" style="fill:var(--ink)">gateway</text>
+<text x="78" y="535.0" font-size="13" style="fill:var(--sub)">checks that the</text>
+<text x="78" y="552.0" font-size="13" style="fill:var(--sub)">Gateway answers</text>
 </g>
-<g><rect x="870" y="240" width="320" height="68" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="870" y="236" width="320" height="68" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M870 248a12 12 0 0 1 12-12h296a12 12 0 0 1 12 12v2H870z" style="fill:var(--ctl)"/>
-<rect x="880" y="258.0" width="38" height="38" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(884.6 262.6) scale(0.602)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="11" width="34" height="26" rx="4"/><circle cx="18" cy="24" r="4"/><path d="M26 21h9M26 27h7"/></g></g>
-<text x="928" y="274.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">certs</text>
-<text x="928" y="288.8" font-size="11.5" style="fill:var(--sub)">the lab certificates</text>
+<g><rect x="222" y="492" width="172" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="222" y="488" width="172" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M222 500a12 12 0 0 1 12-12h148a12 12 0 0 1 12 12v-4H222z" style="fill:var(--ctl)"/>
+<rect x="232" y="516.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<g transform="translate(235.0 519.0) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="11" width="34" height="26" rx="4"/><circle cx="18" cy="24" r="4"/><path d="M26 21h9M26 27h7"/></g>
+<text x="270" y="516.0" font-size="15" font-weight="700" style="fill:var(--ink)">certs</text>
+<text x="270" y="535.0" font-size="13" style="fill:var(--sub)">the lab&#x27;s</text>
+<text x="270" y="552.0" font-size="13" style="fill:var(--sub)">certificates</text>
 </g>
-<g><rect x="870" y="336" width="320" height="68" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="870" y="332" width="320" height="68" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M870 344a12 12 0 0 1 12-12h296a12 12 0 0 1 12 12v2H870z" style="fill:var(--ctl)"/>
-<rect x="880" y="354.0" width="38" height="38" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(884.6 358.6) scale(0.602)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="17" cy="24" r="8"/><path d="M25 24h17M36 24v7M42 24v5"/></g></g>
-<text x="928" y="370.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">identity</text>
-<text x="928" y="384.8" font-size="11.5" style="fill:var(--sub)">Keycloak</text>
+<g><rect x="414" y="492" width="172" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="414" y="488" width="172" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M414 500a12 12 0 0 1 12-12h148a12 12 0 0 1 12 12v-4H414z" style="fill:var(--ctl)"/>
+<rect x="424" y="516.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<use href="#bm-keycloak" x="430" y="522" width="16" height="16" style="color:var(--glyph)"/>
+<text x="462" y="524.5" font-size="15" font-weight="700" style="fill:var(--ink)">identity</text>
+<text x="462" y="543.5" font-size="13" style="fill:var(--sub)">Keycloak</text>
 </g>
-<g><rect x="870" y="432" width="320" height="68" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="870" y="428" width="320" height="68" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M870 440a12 12 0 0 1 12-12h296a12 12 0 0 1 12 12v2H870z" style="fill:var(--ctl)"/>
-<rect x="880" y="450.0" width="38" height="38" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(884.6 454.6) scale(0.602)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="10" width="36" height="28" rx="4"/><path d="M13 20l7 5-7 5M24 31h10"/></g></g>
-<text x="928" y="466.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">ui</text>
-<text x="928" y="480.8" font-size="11.5" style="fill:var(--sub)">Argo CD&#x27;s web page and sign-in</text>
+<g><rect x="606" y="492" width="172" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="606" y="488" width="172" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M606 500a12 12 0 0 1 12-12h148a12 12 0 0 1 12 12v-4H606z" style="fill:var(--ctl)"/>
+<rect x="616" y="516.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<g transform="translate(619.0 519.0) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="9" width="36" height="30" rx="4"/><path d="M6 17h36M11 13h1M16 13h1M14 26h20M14 32h12"/></g>
+<text x="654" y="516.0" font-size="15" font-weight="700" style="fill:var(--ink)">ui</text>
+<text x="654" y="535.0" font-size="13" style="fill:var(--sub)">Argo CD&#x27;s page</text>
+<text x="654" y="552.0" font-size="13" style="fill:var(--sub)">and sign-in</text>
 </g>
-<g><rect x="870" y="528" width="320" height="68" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="870" y="524" width="320" height="68" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M870 536a12 12 0 0 1 12-12h296a12 12 0 0 1 12 12v2H870z" style="fill:var(--ctl)"/>
-<rect x="880" y="546.0" width="38" height="38" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(884.6 550.6) scale(0.602)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="24" r="6"/><path d="M24 6v6M24 36v6M6 24h6M36 24h6M11 11l4 4M33 33l4 4M37 11l-4 4M15 33l-4 4"/></g></g>
-<text x="928" y="562.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">checks</text>
-<text x="928" y="576.8" font-size="11.5" style="fill:var(--sub)">the run&#x27;s final checks</text>
+<g><rect x="798" y="492" width="172" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="798" y="488" width="172" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M798 500a12 12 0 0 1 12-12h148a12 12 0 0 1 12 12v-4H798z" style="fill:var(--ctl)"/>
+<rect x="808" y="516.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<g transform="translate(811.0 519.0) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="24" r="6"/><path d="M24 6v6M24 36v6M6 24h6M36 24h6M11 11l4 4M33 33l4 4M37 11l-4 4M15 33l-4 4"/></g>
+<text x="846" y="516.0" font-size="15" font-weight="700" style="fill:var(--ink)">checks</text>
+<text x="846" y="535.0" font-size="13" style="fill:var(--sub)">the run&#x27;s final</text>
+<text x="846" y="552.0" font-size="13" style="fill:var(--sub)">checks</text>
 </g>
-<g><rect x="50" y="708" width="200" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="50" y="704" width="200" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M50 716a12 12 0 0 1 12-12h176a12 12 0 0 1 12 12v2H50z" style="fill:var(--ctl)"/>
-<rect x="60" y="731.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(65.3 736.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="10" width="36" height="28" rx="4"/><path d="M13 20l7 5-7 5M24 31h10"/></g></g>
-<text x="114" y="750.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">Ansible role</text>
-<text x="114" y="764.8" font-size="11.5" style="fill:var(--sub)">applies the app</text>
+<g><rect x="30" y="652" width="172" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="30" y="648" width="172" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M30 660a12 12 0 0 1 12-12h148a12 12 0 0 1 12 12v-4H30z" style="fill:var(--ctl)"/>
+<rect x="40" y="676.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<use href="#bm-ansible" x="46" y="682" width="16" height="16" style="color:var(--glyph)"/>
+<text x="78" y="684.5" font-size="15" font-weight="700" style="fill:var(--ink)">Ansible role</text>
+<text x="78" y="703.5" font-size="13" style="fill:var(--sub)">applies the app</text>
 </g>
-<g><rect x="290" y="708" width="220" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="290" y="704" width="220" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M290 716a12 12 0 0 1 12-12h196a12 12 0 0 1 12 12v2H290z" style="fill:var(--git)"/>
-<rect x="300" y="731.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(305.3 736.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6h18l8 8v28H12zM30 6v8h8M18 24h14M18 31h14"/></g></g>
-<text x="354" y="750.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">Written in git</text>
-<text x="354" y="764.8" font-size="11.5" style="fill:var(--sub)">hosts/kubernetes/home/c1/apps</text>
+<g><rect x="222" y="652" width="172" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="222" y="648" width="172" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M222 660a12 12 0 0 1 12-12h148a12 12 0 0 1 12 12v-4H222z" style="fill:var(--git)"/>
+<rect x="232" y="676.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<use href="#bm-github" x="238" y="682" width="16" height="16" style="color:var(--glyph)"/>
+<text x="270" y="676.0" font-size="15" font-weight="700" style="fill:var(--ink)">Put in git</text>
+<text x="270" y="695.0" font-size="13" style="fill:var(--sub)">hosts/kubernetes</text>
+<text x="270" y="712.0" font-size="13" style="fill:var(--sub)">/home/c1/apps</text>
 </g>
-<g><rect x="550" y="708" width="220" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="550" y="704" width="220" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M550 716a12 12 0 0 1 12-12h196a12 12 0 0 1 12 12v2H550z" style="fill:var(--git)"/>
-<rect x="560" y="731.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(565.3 736.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M38 20a14 14 0 0 0-26-4M10 28a14 14 0 0 0 26 4M10 12v6h6M38 36v-6h-6"/></g></g>
-<text x="614" y="750.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">Synced once by hand</text>
-<text x="614" y="764.8" font-size="11.5" style="fill:var(--sub)">diff shows only labels</text>
+<g><rect x="414" y="652" width="172" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="414" y="648" width="172" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M414 660a12 12 0 0 1 12-12h148a12 12 0 0 1 12 12v-4H414z" style="fill:var(--git)"/>
+<rect x="424" y="676.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<use href="#bm-argocd" x="430" y="682" width="16" height="16" style="color:var(--glyph)"/>
+<text x="462" y="676.0" font-size="15" font-weight="700" style="fill:var(--ink)">Hand sync</text>
+<text x="462" y="695.0" font-size="13" style="fill:var(--sub)">once; the diff</text>
+<text x="462" y="712.0" font-size="13" style="fill:var(--sub)">is labels only</text>
 </g>
-<g><rect x="810" y="708" width="170" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="810" y="704" width="170" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M810 716a12 12 0 0 1 12-12h146a12 12 0 0 1 12 12v2H810z" style="fill:var(--git)"/>
-<rect x="820" y="731.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(825.3 736.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M38 20a14 14 0 0 0-26-4M10 28a14 14 0 0 0 26 4M10 12v6h6M38 36v-6h-6"/></g></g>
-<text x="874" y="757.5" font-size="13.5" font-weight="700" style="fill:var(--ink)">Auto-sync on</text>
+<g><rect x="606" y="652" width="172" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="606" y="648" width="172" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M606 660a12 12 0 0 1 12-12h148a12 12 0 0 1 12 12v-4H606z" style="fill:var(--git)"/>
+<rect x="616" y="676.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<use href="#bm-argocd" x="622" y="682" width="16" height="16" style="color:var(--glyph)"/>
+<text x="654" y="684.5" font-size="15" font-weight="700" style="fill:var(--ink)">Auto-sync on</text>
+<text x="654" y="703.5" font-size="13" style="fill:var(--sub)">Argo CD keeps it</text>
 </g>
-<g><rect x="1020" y="708" width="170" height="84" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="1020" y="704" width="170" height="84" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M1020 716a12 12 0 0 1 12-12h146a12 12 0 0 1 12 12v2H1020z" style="fill:var(--ctl)"/>
-<rect x="1030" y="731.0" width="44" height="44" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(1035.3 736.3) scale(0.697)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="22" width="28" height="18" rx="3"/><path d="M16 22v-6a8 8 0 0 1 16 0v6"/></g></g>
-<text x="1084" y="750.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">Role switch on</text>
-<text x="1084" y="764.8" font-size="11.5" style="fill:var(--sub)">*_by_argocd = true</text>
+<g><rect x="798" y="652" width="172" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="798" y="648" width="172" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M798 660a12 12 0 0 1 12-12h148a12 12 0 0 1 12 12v-4H798z" style="fill:var(--ctl)"/>
+<rect x="808" y="676.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<use href="#bm-ansible" x="814" y="682" width="16" height="16" style="color:var(--glyph)"/>
+<text x="846" y="676.0" font-size="15" font-weight="700" style="fill:var(--ink)">Role switch</text>
+<text x="846" y="695.0" font-size="13" style="fill:var(--sub)">*_by_argocd</text>
+<text x="846" y="712.0" font-size="13" style="fill:var(--sub)">= true</text>
 </g>
-<rect x="368.1" y="310.0" width="93.9" height="20" rx="10" style="fill:var(--pill);stroke:var(--ctl)" stroke-width="1"/><text x="415.0" y="324.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--ctl)">Argo CD is up</text>
-<rect x="784.4" y="286.0" width="81.3" height="20" rx="10" style="fill:var(--pill);stroke:var(--git)" stroke-width="1"/><text x="825.0" y="300.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--git)">apps are in</text>
-<path d="M28 856h28" style="stroke:var(--ctl)" stroke-width="4" stroke-linecap="round"/><text x="64" y="860" font-size="12" style="fill:var(--sub)">control</text>
-<path d="M137.5 856h28" style="stroke:var(--git)" stroke-width="4" stroke-linecap="round"/><text x="173.5" y="860" font-size="12" style="fill:var(--sub)">git</text>
+<rect x="447.5" y="251.0" width="105.0" height="22" rx="11" style="fill:var(--pill);stroke:var(--ctl)" stroke-width="1.2"/><text x="500.0" y="266.5" text-anchor="middle" font-size="12.5" font-weight="600" style="fill:var(--ctl)">Argo CD is up</text>
+<rect x="454.5" y="419.0" width="91.0" height="22" rx="11" style="fill:var(--pill);stroke:var(--git)" stroke-width="1.2"/><text x="500.0" y="434.5" text-anchor="middle" font-size="12.5" font-weight="600" style="fill:var(--git)">apps are in</text>
+<path d="M28 774h30" style="stroke:var(--ctl)" stroke-width="3.5" marker-end="url(#ah-ctl)"/>
+<text x="68" y="779" font-size="13" style="fill:var(--sub)">control</text>
+<path d="M140.3 774h30" style="stroke:var(--git)" stroke-width="3.5" marker-end="url(#ah-git)"/>
+<text x="180.3" y="779" font-size="13" style="fill:var(--sub)">git</text>
 </svg>
