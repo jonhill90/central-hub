@@ -103,8 +103,11 @@ exposed | grep -q -- "--dport 9998 " && ok "a planted 0.0.0.0 port is caught by 
 docker rm -f vps-smoke-plant >/dev/null
 
 # 2
-get openclaw "$outside:8080" && ok "before the guard, a container on vps-loop reaches the outside host (the precondition)" \
-  || bad "before the guard, openclaw could not reach the outside host, so the guard's effect can't be measured"
+# Probe directly from vps-loop with a one-shot container so multi-network default-route order cannot mask the precondition.
+docker run --rm --network vps-apps_loop docker.io/library/busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec \
+  wget -q -T 3 -O - "http://$outside:8080/hostname" >/dev/null 2>&1 \
+  && ok "before the guard, a container on vps-loop reaches the outside host (the precondition)" \
+  || bad "before the guard, a container on vps-loop could not reach the outside host, so the guard's effect can't be measured"
 from_ns pub "$tailnet:20128" && ok "before the guard, the public side reaches a tailnet port (the precondition)" \
   || bad "before the guard, pub could not reach $tailnet:20128, so the guard's effect can't be measured"
 

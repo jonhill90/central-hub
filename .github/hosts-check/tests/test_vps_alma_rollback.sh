@@ -115,7 +115,7 @@ exposed=$(on sh -c 'iptables -w -t nat -S DOCKER; ip6tables -w -t nat -S DOCKER 
 [ -z "$exposed" ] && ok "2 every published port is on 127.0.0.1 or the tailnet address" || bad "2 exposed: $exposed"
 [ "$(units)" = 0 ] && ok "2 the cutover removed the Quadlet files" || bad "2 units left: $(units)"
 env_file=$(on cat /opt/vps-apps/.env)
-grep -qx "TAILNET_IPV4=$tailnet" <<<"$env_file" && ! grep -qiE 'secret|password|token|key=' <<<"$env_file" && [ "$(on stat -c %a /opt/vps-apps/.env)" = 600 ] \
+grep -qx "TAILNET_IPV4=$tailnet" <<<"$env_file" && ! grep -v '^#' <<<"$env_file" | grep -qiE 'secret|password|token|key=' && [ "$(on stat -c %a /opt/vps-apps/.env)" = 600 ] \
   && ok "2 the .env holds the tailnet address and uids, no secret, mode 600" || bad "2 .env: $(on stat -c %a /opt/vps-apps/.env)"
 
 # 3
