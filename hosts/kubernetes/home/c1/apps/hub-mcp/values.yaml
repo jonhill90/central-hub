@@ -6,7 +6,7 @@ name: hub-mcp
 # repository's main that holds `path`; the chart refuses auth.confirmed without it.
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "ed80c0ee58002aacf5fe65915e4e224f2696d266"
+  commit: "b60a2655e8bcf4c2865cb3cb9b68e1fd15c3a2d3"
   path: services/mcp
 
 # Runs the server: the same stock Python image and digest as hill90-app's knowledge manager (no new image on the nodes). An init
