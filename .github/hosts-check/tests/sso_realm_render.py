@@ -74,16 +74,20 @@ def main():
                     problems.append(f"{name}: parameter {p['name']} names another realm: {p['value']}")
         if name == "kube-prometheus-stack":
             sso = yaml.safe_load((c1 / "apps/kube-prometheus-stack/values-sso.yaml").read_text())
-            oauth = dict(sso["grafana"]["grafana.ini"]["auth.generic_oauth"])
+            raw_cfg = sso["grafana"]["grafana.ini"]["auth.generic_oauth"]
+            url_keys = ("auth_url", "token_url", "api_url")
+            endpoints = {k: str(raw_cfg.get(k, "")) for k in url_keys}
             for p in params:
                 prefix = "grafana.grafana\\.ini.auth\\.generic_oauth."
                 if p["name"].startswith(prefix):
-                    oauth[p["name"][len(prefix):]] = p["value"]
-            text = "\n".join(f"{k}: {oauth.get(k, '')}" for k in ("auth_url", "token_url", "api_url"))
+                    field = p["name"][len(prefix):]
+                    if field in endpoints:
+                        endpoints[field] = str(p["value"])
+            text = "\n".join(f"{k}: {endpoints[k]}" for k in url_keys)
             (out / f"{realm}-{name}.yaml").write_text(text + "\n")
-            for key in ("auth_url", "token_url", "api_url"):
-                if f"/realms/{realm}/protocol/openid-connect/" not in str(oauth.get(key)):
-                    problems.append(f"kube-prometheus-stack: grafana {key} is not realm {realm}'s: {oauth.get(key)}")
+            for key in url_keys:
+                if f"/realms/{realm}/protocol/openid-connect/" not in endpoints[key]:
+                    problems.append(f"kube-prometheus-stack: grafana {key} is not realm {realm}'s")
             seen.add(name)
             text_for_lab = text
         elif "source" in spec and source.get("path"):
