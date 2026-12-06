@@ -78,7 +78,7 @@ These were open on 2026-11-08. Until each one merges, the step that names it run
 |---|---|---|
 | #64 (merged) | moves `kubernetes/` to `hosts/kubernetes/`; seven `move-*-to-argo-cd.md` runbooks; check-mode fix for `k8s_gitops` | 15 |
 | #65 | lab PKI: D-0028, spec `0005-lab-pki`, runbooks `create-lab-root-ca.md`, `trust-lab-root-ca-on-mac.md`, `restore-c1-intermediate-ca.md`; on its branch also roles for the `lab-ca` issuer and host certificates | 8 |
-| #66 (merged) | label fixes in D-0003, D-0020 and two roles | none (corrections only) |
+| #66 (merged) | label fixes in D-0003, the folded D-0020 of that time and two roles | none (corrections only) |
 | #67 | lab DNS: `home/tailnet`, role `tailnet_connector`, `dns_proof`, runbook `set-up-lab-dns.md` | 3, 9 |
 | #68 | c1 backups off the box: role `k8s_backup`, runbooks `back-up-c1-off-box.md`, `test-etcd-restore.md` | 11 |
 | #69 | realm `lab` as code, `identity.env`, runbook `set-up-lab-sign-in.md` | 10 |

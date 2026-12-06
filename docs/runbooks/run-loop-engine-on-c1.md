@@ -24,7 +24,7 @@ The owner's go of 2026-12-06 turned on the four switches that need no secret and
 |---|---|---|
 | `secretVault.backend` (Part 3) | `k8s-secret`, with the root's `ignoreDifferences` on `workbench-secrets` `/data` | the owner's keys, saved in `/connect` |
 | `liveWorkbench.enabled` (Part 1, step 3) | `true`, with the vault as its key source | a provider key in the vault or in OpenBao |
-| `liveBoxes.enabled` (Part 5) | `true`, with `hub-agents` in `c1Project.extraNamespaces` | nothing |
+| `liveBoxes.enabled` (Part 5) | `true`, with `hub-agents` in `c1Project.extraNamespaces` and `liveBoxes.image` pinned by digest | a real box image (the stock Python image stands in, step 3) |
 | `scheduler.enabled` (Part 6) | `true`, `tickSeconds: 30` | an enabled trigger |
 | `providerSecrets.enabled` (Part 1) | `false` | the store key, then a pull request |
 | `workerToken.enabled` (Part 4) | `false` | the owner's Secret, then a pull request |
@@ -98,12 +98,16 @@ The way back: `agent_box_harness_worker_enabled: false` stops and disables the u
 
 ## Part 5: live agent boxes
 
-1. By pull request: in `apps/loop-engine/values.yaml`, `liveBoxes.enabled: true`; in `root/values.yaml`, add `hub-agents` to `c1Project.extraNamespaces`. The test refuses either without the other.
+1. By pull request: in `apps/loop-engine/values.yaml`, `liveBoxes.enabled: true` and `liveBoxes.image`, pinned by digest (`name@sha256:<64 hex>`); in `root/values.yaml`, add `hub-agents` to `c1Project.extraNamespaces`. The test refuses either without the other, and the chart refuses the switch without a pinned image.
    expect: after Argo CD's sync, `c1-read get ns hub-agents --show-labels` shows `pod-security.kubernetes.io/enforce=restricted`, `c1-read get role,rolebinding -n hub-agents` lists `loop-engine-boxes` twice, and the pod's log has `loop-engine serve: agent boxes live on c1, namespace hub-agents`.
    why: `serve --allow-live-boxes` applies an agent's hardened Job and default-deny NetworkPolicy in `hub-agents` (app spec 0046). The Role there allows only `create`, `get`, `list`, `watch` and `delete` on Jobs and NetworkPolicies, `get`, `list` and `watch` on pods, `get` on `pods/log` and `create` on `pods/exec`. It grants no Secret, no pod `create`, nothing cluster-wide. No ClusterSecretStore lets `hub-agents` in, and `test_secret_store_conditions.sh` checks that. ※ [values.yaml, liveBoxes](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
 
 2. Launch a dry-run box from the web app's agent page first, then a live one.
    expect: the dry run applies nothing; the live box's Job and NetworkPolicy appear in `c1-read get jobs,networkpolicy -n hub-agents`, and stopping it removes both.
+
+3. Know what the image does. `liveBoxes.image` reaches `serve` as `LOOP_ENGINE_BOX_IMAGE`, and every box runs it. On c1 it is the stock Python image and digest `serve` already runs, so no new image is pulled and the app's pinned-image check passes. The app's Job sets no command, so that image's default (`python3`, with no input) exits at once: the box's pod ends `Completed` within seconds.
+   expect: `c1-read get pods -n hub-agents` shows the box's pod `Completed`, not `ErrImagePull`.
+   why: a box that stays up needs a real box image, built and pinned by digest, which is a later change ([D-0014](../decisions/0014-run-live-agent-boxes-in-their-own-restricted-hub-agents-namespace.md)). The same record notes that the app at the pinned commit points a box at loop-engine in namespace `central-hub`, so on c1 a box's egress reaches DNS only.
 
 The way back: `liveBoxes.enabled: false` stops new live launches. Argo CD then prunes the Role, its binding and the namespace, along with any box still in it. Deleting a namespace is a delete in prod, so do this only with the owner's typed go (rule 1). Remove `hub-agents` from `extraNamespaces` after that.
 

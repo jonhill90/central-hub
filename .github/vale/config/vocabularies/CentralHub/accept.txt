@@ -26,5 +26,9 @@ API token
 (?i)bi-temporal fact graph
 (?i)loop engine
 (?i)hub-mcp
+(?i)loop
+(?i)operational graph
+(?i)knowledge graph
+(?i)coordination graph
 (?i)harness
 (?i)exit path

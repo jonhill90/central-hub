@@ -70,7 +70,7 @@ loop:
   projects:
     agent-notebook: {trigger: trig_01N7hNNHrXz77QFYuv5xrJEZ}
 
-# The VPS egress proxy (apps/vps-egress, D-0066 rule 2): the app's one-way path to Paperclip (3100), OmniRoute (20128) and
+# The VPS egress proxy (apps/vps-egress, D-0046 rule 16): the app's one-way path to Paperclip (3100), OmniRoute (20128) and
 # OpenClaw (18789) on the VPS, through the proxy's HTTP port. enabled false, as now: the egress policy renders exactly as
 # before. Set it true (a real boolean) in the same PR that turns on vpsEgressEnabled and the app's own proxy wiring; it matches
 # vps-egress's allowedClients entry for this app. CI renders both cases (.github/hosts-check/run.sh, "vps-egress").

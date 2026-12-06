@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "standard.schema.json",
-  "$comment": "docs/standards/NNNN-slug.md (docs/standards/README.md field table, D-0009).",
+  "$comment": "docs/standards/NNNN-slug.md (docs/standards/README.md field table, D-0003).",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "title", "status", "scope", "owner-system", "why", "follows", "check"],

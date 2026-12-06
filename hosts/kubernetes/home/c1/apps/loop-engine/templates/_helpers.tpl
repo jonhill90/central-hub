@@ -8,7 +8,7 @@ workerToken.enabled true; factsDb.user facts_loader or loop_app only with its ow
 disabled or k8s-secret, and with k8s-secret a secretName that is a Kubernetes name and none of the chart's own Secrets;
 workerToken.enabled a real boolean, and true only with a secretName that is a Kubernetes name and none of the chart's own
 Secrets and a plain key; liveBoxes.enabled a real boolean, and true only with a namespace that is a Kubernetes name and not
-the release's own, default or a kube- one; scheduler.enabled a real boolean, and true only with a tickSeconds from 1 to 3600;
+the release's own, default or a kube- one, and an image pinned by digest; scheduler.enabled a real boolean, and true only with a tickSeconds from 1 to 3600;
 workerRoute.enabled a real boolean, and true only with workerToken.enabled true, a host that is one DNS label, plain names for
 the Gateway and its hostSuffix, and the zone from the root Application.
 */ -}}
@@ -140,6 +140,10 @@ the Gateway and its hostSuffix, and the zone from the root Application.
 {{- end }}
 {{- if or (eq (toString $lb.namespace) $.Release.Namespace) (eq (toString $lb.namespace) "default") (hasPrefix "kube-" (toString $lb.namespace)) }}
 {{- fail (printf "liveBoxes.namespace %s must be a namespace of the boxes alone" $lb.namespace) }}
+{{- end }}
+{{- /* The app's box_runner pattern: with no image, or one without a digest, a launch would pull a tag that can move. */ -}}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9./:_-]{0,200}@sha256:[0-9a-f]{64}$" (toString $lb.image)) }}
+{{- fail "liveBoxes.enabled true needs liveBoxes.image, pinned by digest (name@sha256:<64 hex>)" }}
 {{- end }}
 {{- end }}
 {{- $sch := $v.scheduler }}

@@ -19,8 +19,8 @@
 # ignoreDifferences on that Secret's data; any other backend, or one of the chart's own Secrets as the vault, is refused.
 # workerToken off (the default) adds nothing; on adds LOOP_ENGINE_WORKER_TOKEN from the existing Secret it names and
 # --worker-token-env, in the server container only, and none of the chart's own Secrets may be it. liveBoxes off (the
-# default) adds nothing; on adds --allow-live-boxes and LOOP_ENGINE_BOX_NAMESPACE, the box namespace (Pod Security
-# restricted), a Role there on Jobs, NetworkPolicies, pods, pods/log and pods/exec only and its RoleBinding, the pod's token
+# default) adds nothing; on adds --allow-live-boxes, LOOP_ENGINE_BOX_NAMESPACE and LOOP_ENGINE_BOX_IMAGE (refused unless
+# pinned by digest), the box namespace (Pod Security restricted), a Role there on Jobs, NetworkPolicies, pods, pods/log and pods/exec only and its RoleBinding, the pod's token
 # and egress to the API server, nothing cluster-wide and no Secret; it needs that namespace in the root's
 # c1Project.extraNamespaces, and the release's own namespace, default or a kube- one is refused. scheduler off (the default)
 # adds nothing; on adds --enable-scheduler and --scheduler-tick-seconds (tickSeconds, 1 to 3600) to serve's command and
@@ -118,6 +118,7 @@ helm template central-hub-app "$ca" --namespace central-hub-app --set loopContro
 python3 -I - "$tmp" "$out" "$c1" <<'EOF'
 import ipaddress
 import pathlib
+import re
 import sys
 
 import yaml
@@ -441,7 +442,9 @@ assert [x for x in wd if x["kind"] != "Deployment"] == [x for x in d if x["kind"
 # Live agent boxes (app spec 0046). On in the live values. Off (the baseline): nothing of them in the on render above, and
 # the root's project
 # has no box namespace.
-assert le_live["liveBoxes"] == {"enabled": True, "namespace": "hub-agents"}, le_live["liveBoxes"]
+# The box image is the server's own stock image and digest (no new image on the nodes), pinned as box_runner checks.
+assert le_live["liveBoxes"] == {"enabled": True, "namespace": "hub-agents", "image": le_live["image"]}, le_live["liveBoxes"]
+assert re.fullmatch(r"[a-z0-9][a-z0-9./:_-]{0,200}@sha256:[0-9a-f]{64}", le_live["liveBoxes"]["image"])
 for word in ("hub-agents", "--allow-live-boxes", "LOOP_ENGINE_BOX_", "loop-engine-boxes"):
     assert word not in on_text, word
 # On: the box namespace, restricted; a Role there on exactly these resources and verbs; its binding to this chart's
@@ -475,7 +478,8 @@ assert bpod["automountServiceAccountToken"] is True
 (bsrv,) = bpod["containers"]
 assert bsrv["command"] == srv["command"] + ["--allow-live-boxes"], bsrv["command"]
 box_env = [e for e in bsrv["env"] if e["name"].startswith("LOOP_ENGINE_BOX_")]
-assert box_env == [{"name": "LOOP_ENGINE_BOX_NAMESPACE", "value": "hub-agents"}], box_env
+assert box_env == [{"name": "LOOP_ENGINE_BOX_NAMESPACE", "value": "hub-agents"},
+                   {"name": "LOOP_ENGINE_BOX_IMAGE", "value": le_live["liveBoxes"]["image"]}], box_env
 for c in bpod["initContainers"]:
     assert not any(e["name"].startswith("LOOP_ENGINE_BOX_") for e in c.get("env", [])), c["name"]
 assert {**bpod, "automountServiceAccountToken": False,
@@ -862,6 +866,12 @@ for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be 
   "--set liveBoxes.enabled=true --set liveBoxes.namespace=loop-engine|must be a namespace of the boxes alone" \
   "--set liveBoxes.enabled=true --set liveBoxes.namespace=default|must be a namespace of the boxes alone" \
   "--set liveBoxes.enabled=true --set liveBoxes.namespace=kube-system|must be a namespace of the boxes alone" \
+  "--set liveBoxes.enabled=true --set liveBoxes.image=|needs liveBoxes.image, pinned by digest" \
+  "--set liveBoxes.enabled=true --set liveBoxes.image=null|needs liveBoxes.image, pinned by digest" \
+  "--set liveBoxes.enabled=true --set liveBoxes.image=docker.io/library/python:3.12.12-slim-bookworm|needs liveBoxes.image, pinned by digest" \
+  "--set liveBoxes.enabled=true --set liveBoxes.image=registry.invalid/central-hub/agent-box:unpinned|needs liveBoxes.image, pinned by digest" \
+  "--set liveBoxes.enabled=true --set liveBoxes.image=python@sha256:abc|needs liveBoxes.image, pinned by digest" \
+  "--set liveBoxes.enabled=true --set liveBoxes.image=Docker.io/python@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c|needs liveBoxes.image, pinned by digest" \
   "--set-string scheduler.enabled=true|scheduler.enabled must be a real boolean" \
   "--set scheduler.enabled=true --set scheduler.tickSeconds=0|needs scheduler.tickSeconds, a whole number from 1 to 3600" \
   "--set scheduler.enabled=true --set scheduler.tickSeconds=3601|needs scheduler.tickSeconds, a whole number from 1 to 3600" \

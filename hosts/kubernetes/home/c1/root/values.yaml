@@ -81,7 +81,7 @@ panelCheckSuspended: false
 # runner under the same name. false renders nothing.
 notebookRunner: false
 
-# The VPS egress proxy (app vps-egress, D-0066 rule 2): central-hub-app reaches Paperclip, OmniRoute and OpenClaw on the VPS
+# The VPS egress proxy (app vps-egress, D-0046 rule 16): central-hub-app reaches Paperclip, OmniRoute and OpenClaw on the VPS
 # through it, one way.
 # false, as now: no Application, no namespace in the project. Set true only with the tailnet policy's vps_egress_enabled applied
 # and c1/vps-egress-authkey in OpenBao; the chart then waits for its own authKey.confirmed too.
@@ -327,7 +327,7 @@ apps:
         jsonPointers: [/data]
     autoSync: true
     prune: true
-  # The VPS egress proxy (D-0066 rule 2): a small pod with its own tailnet identity (tag:c1-vps-egress) whose HTTP proxy lets
+  # The VPS egress proxy (D-0046 rule 16): a small pod with its own tailnet identity (tag:c1-vps-egress) whose HTTP proxy lets
   # central-hub-app (its only client for now) reach the VPS on three ports: Paperclip, OmniRoute and OpenClaw. It holds no
   # lab secret and no Kubernetes credential. Made only with vpsEgressEnabled true.
   vps-egress:

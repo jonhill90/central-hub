@@ -1,4 +1,4 @@
-# The VPS egress proxy (D-0066 rule 2): tailscaled in userspace mode with its HTTP proxy, so central-hub-app reaches
+# The VPS egress proxy (D-0046 rule 16): tailscaled in userspace mode with its HTTP proxy, so central-hub-app reaches
 # Paperclip, OmniRoute and OpenClaw on the VPS over the tailnet. The tailnet policy (hosts/terraform/home/tailnet-policy,
 # vps_egress_enabled) lets tag:c1-vps-egress reach tag:vps on those three ports only and names the tag as no one's
 # destination, so the VPS can't reach back. The pod holds no lab secret and no Kubernetes credential; its one secret is its
