@@ -1,5 +1,5 @@
 {{- /*
-The VPS egress proxy (D-0066 rule 2). No ServiceAccount token is mounted, so the pod can't call the Kubernetes API; the root
+The VPS egress proxy (D-0046 rule 16). No ServiceAccount token is mounted, so the pod can't call the Kubernetes API; the root
 filesystem is read-only; the tailnet state is in memory, so nothing about the pod survives it. Until vpsTailnetHost is set and
 authKey.confirmed is a real true, only the namespace and the ServiceAccount render, so nothing waits on a missing Secret.
 */ -}}

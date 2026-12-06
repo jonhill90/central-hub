@@ -28,7 +28,7 @@ PATH=".venv/bin:$PATH" LYCHEE=/path/to/lychee .github/docs-check/run.sh
 
 lychee 0.24.2 and Vale 3.25.1 come from their releases pages; the workflow checks each file's SHA-256. Vale's settings are in `.github/vale/vale.ini`, passed with `--config` (D-0019 rule 4), and its rules sit beside it.
 
-No settings file sits in the repository root (D-0008, D-0019 rule 4). An editor plugin for markdownlint or Vale needs its settings path pointed at these files.
+No settings file sits in the repository root (D-0007 rule 10, D-0019 rule 4). An editor plugin for markdownlint or Vale needs its settings path pointed at these files.
 
 The Markdown check lints only the files your branch adds or changes, compared with `origin/main` (set `DOCS_BASE` to compare with another commit). An existing decision record is skipped, because those change only by correction (D-0019 rule 3).
 

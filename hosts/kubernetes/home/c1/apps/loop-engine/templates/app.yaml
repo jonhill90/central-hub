@@ -12,7 +12,8 @@ false adds nothing.
 secretVault.backend k8s-secret (app spec 0045) adds the vault's three variables, the pod's ServiceAccount token, the empty vault
 Secret, a Role on that one Secret and its RoleBinding, and egress to the API server; disabled adds nothing.
 workerToken.enabled true (app spec 0044) adds LOOP_ENGINE_WORKER_TOKEN from an existing Secret and --worker-token-env to serve;
-false adds nothing. liveBoxes.enabled true (app spec 0046) adds --allow-live-boxes and LOOP_ENGINE_BOX_NAMESPACE to serve, the
+false adds nothing. liveBoxes.enabled true (app spec 0046) adds --allow-live-boxes, LOOP_ENGINE_BOX_NAMESPACE and
+LOOP_ENGINE_BOX_IMAGE (pinned by digest) to serve, the
 box namespace (Pod Security restricted), a Role there on Jobs, NetworkPolicies and pods only and its RoleBinding, the pod's
 ServiceAccount token and egress to the API server; false adds nothing. scheduler.enabled true (app spec 0047) adds
 --enable-scheduler and --scheduler-tick-seconds to serve and nothing else; false adds nothing. workerRoute.enabled true (with
@@ -185,6 +186,8 @@ spec:
             {{- if $boxes }}
             # Where live boxes go (app spec 0046): one Job and its default-deny NetworkPolicy each, in that namespace only.
             - {name: LOOP_ENGINE_BOX_NAMESPACE, value: {{ $lb.namespace | quote }}}
+            # Each box's image, pinned by digest (the chart refuses one without).
+            - {name: LOOP_ENGINE_BOX_IMAGE, value: {{ $lb.image | quote }}}
             {{- end }}
           ports:
             - {name: http, containerPort: {{ $v.port }}}

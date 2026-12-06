@@ -340,7 +340,7 @@ spec:
         - {protocol: TCP, port: {{ $v.auth.identityPort }}}
 {{- end }}
 {{- if $v.vpsEgress.enabled }}
-    # The VPS egress proxy (apps/vps-egress, D-0066 rule 2): Paperclip, OmniRoute and OpenClaw on the VPS, one way.
+    # The VPS egress proxy (apps/vps-egress, D-0046 rule 16): Paperclip, OmniRoute and OpenClaw on the VPS, one way.
     - to:
         - namespaceSelector:
             matchLabels:

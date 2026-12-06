@@ -287,7 +287,7 @@ PY
   then
     echo "central-hub-app: the app container must mount only the snapshot, never the notebook token" >&2; return 1
   fi
-  # vps-egress (D-0066 rule 2): off by default twice. The root makes its Application and project namespace only with
+  # vps-egress (D-0046 rule 16): off by default twice. The root makes its Application and project namespace only with
   # vpsEgressEnabled true, and the chart renders only its namespace and ServiceAccount until vpsTailnetHost is set and
   # authKey.confirmed is a real true; with both, the ExternalSecret on c1/vps-egress-authkey, the Deployment, the Service and
   # the NetworkPolicy render and are schema-checked below. Its one client is central-hub-app, whose egress policy allows the

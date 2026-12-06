@@ -90,9 +90,15 @@ workerToken:
 # RoleBinding to this chart's ServiceAccount, the pod's ServiceAccount token and egress to the API server. Nothing cluster-wide,
 # no Secret, and the box namespace is in no ClusterSecretStore's list. Turning it on also adds the namespace to root/values.yaml's
 # c1Project.extraNamespaces, so AppProject c1 lets this app write there; test_loop_engine_chart.sh refuses one without the other.
+# image is each box's container image, given to serve as LOOP_ENGINE_BOX_IMAGE; without it the app falls back to an
+# unpinned placeholder no node can pull. The chart refuses enabled true unless image is pinned by digest (name@sha256:<64
+# hex>, the app's own box_runner check). For now it is the server's own stock Python image and digest, already on the
+# nodes (no new image pull). The app's Job sets no command, so that image's default (python3, no stdin) exits at once:
+# a launch pulls and passes the pinned check, but the box does not stay up until a real box image is built and pinned.
 liveBoxes:
   enabled: true
   namespace: hub-agents
+  image: docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
 
 # The loop scheduler (app spec 0047, serve's --enable-scheduler), on since the owner's go of 2026-12-06. false (a real boolean):
 # serve gets no flag, so no scheduled trigger fires on its own (/workbench/schedules says so, and Run Now still starts a
