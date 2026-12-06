@@ -1,0 +1,13 @@
+# The stand-in tailnet interface for CI's AlmaLinux rehearsal: a dummy interface named tailscale0 with a test address
+# inside 100.64.0.0/10, up before Docker, so the role's tailnet port bindings and DOCKER-USER guard have their interface.
+[Unit]
+Description=Stand-in tailnet interface (CI only)
+Before=docker.service network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/bin/sh -c 'ip link show tailscale0 >/dev/null 2>&1 || ip link add tailscale0 type dummy; ip addr replace 100.64.0.10/32 dev tailscale0; ip link set tailscale0 up'
+
+[Install]
+WantedBy=multi-user.target

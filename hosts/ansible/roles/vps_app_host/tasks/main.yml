@@ -68,7 +68,7 @@
 
 - name: vps-backup, the root-only backup, restore and runtime switch (the spec), which the owner runs before a cutover
   ansible.builtin.copy:
-    src: vps-backup.py
+    src: "{{ vps_app_host_backup_src }}"
     dest: "{{ vps_app_host_backup_path }}"
     owner: root
     group: root

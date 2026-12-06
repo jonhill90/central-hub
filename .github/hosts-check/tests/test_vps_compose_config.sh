@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# The VPS apps' Compose project rendered by real Docker Compose (`docker compose config`), with the stub .env of
+# vps/stub-env.sh (docs/specs/0016-vps-ci-rehearsals-and-starter-hub-checks.md). Static YAML reads stay in
+# test_vps_compose.sh; this one checks what Compose itself makes of the file:
+#   1. compose.yaml renders with no error and no warning, with and without Caddy's profile `edge` (seven services and
+#      six), and vps/check_compose_render.py passes it: every published port on 127.0.0.1 or the tailnet address,
+#      exactly Caddy's 443, OmniRoute's 20128 and OpenClaw's 18789 off loopback, digests, caps, egress.
+#   2. Every required variable is required: the render fails, naming it, when any one is left out of the .env.
+#   3. compose.yaml with the tailnet draft (compose.tailnet.draft.yaml) adds Paperclip's 3100 on the tailnet address
+#      only, its allowed origin there, and no network.
+#   4. The checker fails closed: planted copies that publish a port with no address, or on 0.0.0.0, fail it.
+# No daemon is needed: `docker compose config` reads files only.
+# Usage: .github/hosts-check/tests/test_vps_compose_config.sh   (needs docker with the compose plugin, python3)
+set -uo pipefail
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+here=$root/.github/hosts-check
+apps=$root/hosts/vps-apps
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+fail=0
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1"; fail=1; }
+tailnet=100.64.0.10
+base_off=caddy:443,omniroute:20128,openclaw:18789
+
+bash "$here/vps/stub-env.sh" "$t/stub" "$tailnet"
+render() { # <out> <env file> <compose files...> [-- extra args]: the render as JSON in <out>, stderr in <out>.err
+  local out=$1 env=$2; shift 2
+  local files=() extra=()
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do files+=(-f "$1"); shift; done
+  [ "${1:-}" = -- ] && { shift; extra=("$@"); }
+  docker compose "${files[@]}" --env-file "$env" "${extra[@]}" config --format json > "$out" 2> "$out.err"
+}
+checker() { python3 -I "$here/vps/check_compose_render.py" "$1" --tailnet "$tailnet" --off-loopback "$2"; }
+count() { python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["services"]))' "$1"; }
+
+# 1
+if render "$t/edge.json" "$t/stub/env" "$apps/compose.yaml" -- --profile edge; then
+  [ -s "$t/edge.json.err" ] && bad "the render warned: $(cat "$t/edge.json.err")" || ok "compose.yaml renders with profile edge, no warning"
+  [ "$(count "$t/edge.json")" = 7 ] && ok "profile edge renders seven services" || bad "profile edge: $(count "$t/edge.json") services"
+  checker "$t/edge.json" "$base_off" || fail=1
+else bad "compose.yaml (edge) does not render: $(cat "$t/edge.json.err")"; fi
+if render "$t/plain.json" "$t/stub/env" "$apps/compose.yaml"; then
+  if [ "$(count "$t/plain.json")" = 6 ] && ! grep -q '"caddy"' "$t/plain.json"; then
+    ok "without profile edge Caddy is left out (six services), as on a VPS without the owner's private file"
+  else bad "without profile edge: $(count "$t/plain.json") services"; fi
+  checker "$t/plain.json" omniroute:20128,openclaw:18789 > "$t/plain.check" || { cat "$t/plain.check"; fail=1; }
+else bad "compose.yaml does not render: $(cat "$t/plain.json.err")"; fi
+
+# 2
+missing=()
+while IFS='=' read -r key _; do
+  case $key in ''|'#'*|ACME_CA_SERVER) continue ;; esac
+  grep -v "^$key=" "$t/stub/env" > "$t/less.env"
+  if render "$t/less.json" "$t/less.env" "$apps/compose.yaml" -- --profile edge || ! grep -q "$key" "$t/less.json.err"; then
+    missing+=("$key")
+  fi
+done < "$t/stub/env"
+[ ${#missing[@]} = 0 ] && ok "the render fails, naming the variable, when any one required variable is left out" \
+  || bad "the render did not fail for: ${missing[*]}"
+
+# 3
+if render "$t/draft.json" "$t/stub/env" "$apps/compose.yaml" "$apps/compose.tailnet.draft.yaml" -- --profile edge; then
+  checker "$t/draft.json" "$base_off,paperclip:3100" || fail=1
+  if python3 -I - "$t/edge.json" "$t/draft.json" "$tailnet" <<'P'
+import json, sys
+base, draft = (json.load(open(p))["services"] for p in sys.argv[1:3])
+ip = sys.argv[3]
+assert draft["paperclip"]["environment"]["PAPERCLIP_PUBLIC_URL"] == f"http://{ip}:3100"
+for name in base:
+    assert draft[name].get("networks") == base[name].get("networks"), name
+    if name != "paperclip":
+        assert draft[name] == base[name], name
+P
+  then ok "the tailnet draft changes Paperclip's ports and allowed origin only, and no network of any service"
+  else bad "the tailnet draft changes more than Paperclip's ports and origin"; fi
+else bad "compose.yaml with the tailnet draft does not render: $(cat "$t/draft.json.err")"; fi
+
+# 4
+for plant in '"3100:3100"' '"0.0.0.0:6379:6379"'; do
+  mkdir -p "$t/plant"; cp -r "$apps/." "$t/plant/"
+  case $plant in
+    *3100*) sed -i.bak 's|ports: \["127.0.0.1:3100:3100"\]|ports: ["3100:3100"]|' "$t/plant/compose.yaml" ;;
+    *) sed -i.bak 's|ports: \["127.0.0.1:6379:6379"\]|ports: ["0.0.0.0:6379:6379"]|' "$t/plant/compose.yaml" ;;
+  esac
+  if cmp -s "$apps/compose.yaml" "$t/plant/compose.yaml"; then bad "the plant $plant did not apply"; continue; fi
+  render "$t/plant.json" "$t/stub/env" "$t/plant/compose.yaml" -- --profile edge
+  if checker "$t/plant.json" "$base_off" > "$t/plant.out"; then bad "a port published as $plant passed the checker"
+  elif grep -q "FAIL every published port binds" "$t/plant.out"; then ok "a port published as $plant fails the checker (fail closed)"
+  else bad "the plant $plant failed for another reason: $(cat "$t/plant.out")"; fi
+  rm -rf "$t/plant"
+done
+exit $fail
