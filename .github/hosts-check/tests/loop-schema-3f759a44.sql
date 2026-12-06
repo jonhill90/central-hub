@@ -1,5 +1,5 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 4268b654, specs
--- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043, 0044 and 0045): its statements as they are there, without its BEGIN and COMMIT, then the
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at e3ee4138, specs
+-- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043, 0044, 0045 and 0046): its statements as they are there, without its BEGIN and COMMIT, then the
 -- grants below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so
 -- it applies whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement
 -- creates only what is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK
@@ -29,6 +29,12 @@
 -- row, never the value. loop.ontology_meta, loop.ontology_kinds and loop.ontology_predicates (spec 0045) are a generated
 -- projection of ontology.json, replaced whole by loop-engine: facts_loader reads, adds, edits and deletes them, and
 -- facts_reader reads them.
+-- An agent names the connectors bound to it (spec 0046, loop.workbench_agents' connector_ids_json). loop.box_executions
+-- (spec 0046) holds each box launched for an agent, changed in place and never deleted; loop.box_events is its
+-- append-only lifecycle, log and terminal lines. workbench_changes records a connector's action and a box's launch,
+-- command and stop (its entity_kind CHECK adds 'box', its op CHECK 'executed'). A box's log is private: facts_loader
+-- (loop-engine) reads, adds and edits executions and only adds events, and facts_reader reads the executions and never the
+-- events.
 -- No table needs an extension: embeddings are JSON text. A cost is NULL when it was not reported.
 
 
@@ -210,6 +216,10 @@ CREATE TABLE IF NOT EXISTS loop.workbench_agents (
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Spec 0046: the saved connectors (loop.workbench_connectors' ids) bound to the agent, which its prompts list; the store
+-- checks each names a connector that exists, and a bound connector cannot be deleted.
+ALTER TABLE loop.workbench_agents
+  ADD COLUMN IF NOT EXISTS connector_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(connector_ids_json::jsonb) = 'array');
 
 CREATE TABLE IF NOT EXISTS loop.workbench_providers (
   provider_id     TEXT PRIMARY KEY CHECK (provider_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
@@ -296,7 +306,12 @@ CREATE INDEX IF NOT EXISTS workbench_changes_entity ON loop.workbench_changes (e
 -- `secret` row ("secret saved" or "secret removed", never the value). Replaced with the same text each time.
 ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_entity_kind_check;
 ALTER TABLE loop.workbench_changes ADD CONSTRAINT workbench_changes_entity_kind_check
-  CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret'));
+  CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box'));
+-- Spec 0046: a connector's action run (op executed: its action, status and latency, never its parameters or answer),
+-- and a box launched (created), sent a command (executed) or stopped (updated). Replaced with the same text each time.
+ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_op_check;
+ALTER TABLE loop.workbench_changes ADD CONSTRAINT workbench_changes_op_check
+  CHECK (op IN ('created', 'updated', 'deleted', 'executed'));
 
 -- Spec 0042: the systems agents may reach (connectors) and the skills and plugins installed for them. The same columns
 -- as SqliteWorkbenchStore's. Mutable configuration, as the agents are: a row changes in place and its version grows by
@@ -558,6 +573,47 @@ CREATE TABLE IF NOT EXISTS loop.ontology_predicates (
   synced_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Spec 0046: the boxes launched for agents (src/loop_engine/box_live.py), the same columns as SqliteWorkbenchStore's. A
+-- box is one hardened Kubernetes Job and its default-deny NetworkPolicy in k8s_namespace (box_runner.py builds both),
+-- or, with dry_run, the two built and nothing applied. It changes in place (its status, pod, exit code and how many of
+-- its pod's log lines are kept, log_lines_read) and is never deleted. dry_run and log_lines_read are this spec's own
+-- additions to the approved columns: without them a dry run could not be told from a real one, nor a log read again
+-- without repeating lines. Its events are append-only (guarded below), each one line of at most 4,000 characters,
+-- redacted before it is written: lifecycle (what loop-engine did and saw), stdout and stderr (the pod's log and a
+-- command's output) and terminal (a command an admin sent, or a note). facts_reader reads the boxes, never the events.
+CREATE TABLE IF NOT EXISTS loop.box_executions (
+  box_id          TEXT PRIMARY KEY CHECK (box_id ~ '^bx-[0-9a-f]{8,64}$'),
+  agent_id        TEXT NOT NULL CHECK (agent_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  run_id          TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  target          TEXT NOT NULL CHECK (target IN ('c1', 'talos', 'azure', 'local')),
+  k8s_namespace   TEXT NOT NULL CHECK (k8s_namespace ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+  k8s_job_name    TEXT NOT NULL CHECK (k8s_job_name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+  pod_name        TEXT CHECK (pod_name IS NULL OR pod_name ~ '^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$'),
+  status          TEXT NOT NULL DEFAULT 'queued'
+                  CHECK (status IN ('queued', 'creating', 'running', 'succeeded', 'failed', 'stopped')),
+  exit_code       INTEGER CHECK (exit_code IS NULL OR exit_code BETWEEN 0 AND 255),
+  command_summary TEXT NOT NULL DEFAULT '' CHECK (length(command_summary) <= 200),
+  created_by      TEXT NOT NULL CHECK (length(created_by) BETWEEN 1 AND 128),
+  dry_run         BOOLEAN NOT NULL DEFAULT FALSE,
+  log_lines_read  INTEGER NOT NULL DEFAULT 0 CHECK (log_lines_read >= 0),
+  started_at      TIMESTAMPTZ,
+  finished_at     TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((status IN ('succeeded', 'failed', 'stopped')) = (finished_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS box_executions_agent ON loop.box_executions (agent_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS box_executions_status ON loop.box_executions (status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.box_events (
+  seq        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  box_id     TEXT NOT NULL REFERENCES loop.box_executions (box_id) ON DELETE RESTRICT,
+  kind       TEXT NOT NULL CHECK (kind IN ('lifecycle', 'stdout', 'stderr', 'terminal')),
+  line       TEXT NOT NULL CHECK (length(line) <= 4000),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS box_events_box ON loop.box_events (box_id, seq);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -604,6 +660,10 @@ CREATE OR REPLACE TRIGGER chat_messages_append_only BEFORE UPDATE OR DELETE ON l
   FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
 CREATE OR REPLACE TRIGGER chat_messages_no_truncate BEFORE TRUNCATE ON loop.chat_messages
   FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER box_events_append_only BEFORE UPDATE OR DELETE ON loop.box_events
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER box_events_no_truncate BEFORE TRUNCATE ON loop.box_events
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
 
 CREATE OR REPLACE FUNCTION loop.steer_consumed_once() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -638,15 +698,17 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- PUBLIC, loses everything on the schema, its tables (and so their columns), sequences and functions. Then nobody gets
 -- the schema by default; facts_reader (hub-mcp and central-hub-app, with the password they already have) reads every
 -- table but /chat's two (spec 0043: a transcript is read only through loop-engine) and the harness queue's jobs (spec
--- 0044: a job's prompt may be an admin's chat); facts_loader (until loop-engine has a role
+-- 0044: a job's prompt may be an admin's chat) and the boxes' events (spec 0046: a box's log and terminal lines are read
+-- only through loop-engine); facts_loader (until loop-engine has a role
 -- of its own) writes runs and the steer inbox, only adds steps,
--- events, usage ledger rows, retrieval documents and chunks, retrieval log rows, task events, workbench changes (spec 0040), runtime facts (spec 0041) and chat messages (spec 0043), reads, creates and edits
--- tasks (never DELETE: a task is closed), chat threads (never DELETE: a thread is archived) and the harness queue's
--- workers and jobs (spec 0044, never DELETE: a worker goes offline, a job ends), and creates, edits and deletes the
+-- events, usage ledger rows, retrieval documents and chunks, retrieval log rows, task events, workbench changes (spec 0040), runtime facts (spec 0041), chat messages (spec 0043) and box events (spec 0046), reads, creates and edits
+-- tasks (never DELETE: a task is closed), chat threads (never DELETE: a thread is archived), the harness queue's
+-- workers and jobs (spec 0044, never DELETE: a worker goes offline, a job ends) and box executions (spec 0046, never
+-- DELETE: a box is stopped), and creates, edits and deletes the
 -- workbench's agents, providers and models (spec 0035), its connectors and plugins (spec 0042) and the ontology
 -- projection (spec 0045, DELETE so a sync drops a kind or predicate the source no longer has). No role here gets
 -- TRUNCATE, DELETE on anything but the five workbench tables and the three ontology tables, or UPDATE on anything but
--- those, runs, the steer inbox, tasks, chat threads and the harness queue's workers and jobs.
+-- those, runs, the steer inbox, tasks, chat threads, the harness queue's workers and jobs and box executions.
 DO $$
 DECLARE
   who TEXT;
@@ -667,6 +729,7 @@ GRANT USAGE ON SCHEMA loop TO facts_reader, facts_loader;
 GRANT SELECT ON ALL TABLES IN SCHEMA loop TO facts_reader;
 REVOKE ALL ON loop.chat_threads, loop.chat_messages FROM facts_reader;
 REVOKE ALL ON loop.harness_jobs FROM facts_reader;
+REVOKE ALL ON loop.box_events FROM facts_reader;
 GRANT SELECT, INSERT, UPDATE ON loop.runs, loop.steer_inbox TO facts_loader;
 GRANT SELECT, INSERT ON loop.steps, loop.events TO facts_loader;
 GRANT SELECT, INSERT ON loop.usage_ledger, loop.rag_documents, loop.rag_chunks, loop.rag_retrievals TO facts_loader;
@@ -682,4 +745,7 @@ GRANT SELECT, INSERT, UPDATE ON loop.chat_threads TO facts_loader;
 GRANT SELECT, INSERT ON loop.chat_messages TO facts_loader;
 GRANT SELECT, INSERT, UPDATE ON loop.harness_workers, loop.harness_jobs TO facts_loader;
 GRANT SELECT, INSERT, UPDATE, DELETE ON loop.ontology_meta, loop.ontology_kinds, loop.ontology_predicates TO facts_loader;
+GRANT SELECT, INSERT, UPDATE ON loop.box_executions TO facts_loader;
+GRANT SELECT, INSERT ON loop.box_events TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
+GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;

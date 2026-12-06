@@ -2,9 +2,9 @@
 title: Run loop-engine on c1 with live model runs and its own database role
 status: draft
 kind: manual
-trigger: when the owner decides loop-engine should call model providers for real, should stop sharing facts_loader with the graph's load, should keep the keys saved in /connect, should take harness jobs from the agent box's worker, or should launch live agent boxes
+trigger: when the owner decides loop-engine should call model providers for real, should stop sharing facts_loader with the graph's load, should keep the keys saved in /connect, should take harness jobs from the agent box's worker, should launch live agent boxes, or should start scheduled loops on their own
 runner: the owner for each store write (rule 1, a secret); an agent lane for the pull requests and the reads
-outcome: loop-engine starts live runs through its workbench agents (`/healthz` says `live_enabled` true), and connects to facts-db as its own role `loop_app`, which has facts_loader's rights on schema `loop` and none on schema `public`, and keeps the keys saved in `/connect` in its own Secret; the agent box's worker takes its harness jobs through acpx, and agent boxes launch as Jobs in namespace `hub-agents`
+outcome: loop-engine starts live runs through its workbench agents (`/healthz` says `live_enabled` true), and connects to facts-db as its own role `loop_app`, which has facts_loader's rights on schema `loop` and none on schema `public`, and keeps the keys saved in `/connect` in its own Secret; the agent box's worker takes its harness jobs through acpx, and agent boxes launch as Jobs in namespace `hub-agents`; the scheduler starts each enabled scheduled trigger's run every interval
 needs: the agent box's prod store wrapper (`secrets-store-prod`) and read-only c1 account (`c1-read`); c1's Argo CD reading central-hub main
 private-values: [c1/loop-engine-providers, c1/facts-db]
 files: [hosts/kubernetes/home/c1/apps/loop-engine/, hosts/kubernetes/home/c1/apps/facts-db/, hosts/kubernetes/home/c1/root/values.yaml, hosts/ansible/roles/agent_box/templates/central-hub-harness-worker.service.j2, hosts/ansible/roles/agent_box/defaults/main.yml, .github/hosts-check/tests/test_loop_engine_chart.sh, .github/hosts-check/tests/test_facts_db_charts.sh, .github/hosts-check/tests/test_secret_store_conditions.sh]
@@ -89,11 +89,26 @@ The way back: `agent_box_harness_worker_enabled: false` stops and disables the u
 
 The way back: `liveBoxes.enabled: false` stops new live launches. Argo CD then prunes the Role, its binding and the namespace, along with any box still in it. Deleting a namespace is a delete in prod, so do this only with the owner's typed go (rule 1). Remove `hub-agents` from `extraNamespaces` after that.
 
+## Part 6: the loop scheduler
+
+The scheduler (app spec 0047) starts each enabled trigger in `loop.scheduled_triggers` once every `interval_seconds`, through the same dispatcher, slots and checks as `POST /runs`. A trigger's run is a dry run unless its payload says `"dry_run": false` and Part 1 is on. With the scheduler off, nothing starts on its own, and Run Now in the web app still starts a trigger's run.
+
+1. By pull request, in `apps/loop-engine/values.yaml`: `scheduler.enabled: true`. Leave `scheduler.tickSeconds` at `30` unless there is a reason to change it; the chart takes a whole number from 1 to 3600.
+   expect: after Argo CD's sync, the pod is `Running 1/1`, its command ends with `--enable-scheduler --scheduler-tick-seconds 30`, and its log has `loop-engine serve: scheduler on, a tick every 30 s`.
+   why: the switch adds the two flags to `serve` and nothing else: no new object, variable, Secret or egress. `facts-db`'s `files/loop-schema.sql` already makes the table, and `facts_loader` (or `loop_app`) may read, add, change and delete its rows. ※ [values.yaml, scheduler](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
+
+2. Make one trigger in the web app's loops page, on a graph from the pinned commit's `graphs/`, with the shortest interval (60 seconds), and enable it.
+   expect: within one interval and a tick, the trigger's last run shows a run id that starts with its `sch-` id, the run appears in the runs list as a dry run, and `last_error` stays empty. Disable or delete the trigger after that.
+   why: a tick claims a due trigger by compare and set on `next_run_at`, so one firing starts one run, even with two ticks at once. A firing missed while the pod was down isn't repeated; the next one is an interval after the pod is back.
+
+The way back: `scheduler.enabled: false`. The pod restarts without the flags, and no trigger fires on its own. The triggers stay in the table, so turning the scheduler back on fires every enabled one again; disable them first if they shouldn't.
+
 ## If it fails
 
 - The pod waits in `Init` or `ContainerCreating`: an ExternalSecret can't read its property. Read `c1-read describe externalsecret -n loop-engine` (or `-n facts-db`) and check the property's name in the store.
 - The loop-schema Job fails: `c1-read logs -n facts-db job/facts-db-loop-schema`. The run is one transaction, so a failure changes nothing; `loop_app holds a privilege on schema public` means a grant on a `public` table to PUBLIC or to `loop_app` that must go first.
 - The vault's pod log says `the secret vault:` and the pod restarts: the server could not read its ServiceAccount token or reach the API server. Check `c1-read get pod -n loop-engine -o yaml` for `automountServiceAccountToken: true`, and that the CiliumNetworkPolicy `loop-engine-kube-apiserver` exists.
 - The pod restarts with `--worker-token-env` or `the agent boxes:` in its log: Secret `loop-engine-worker-token` or its key `worker-token` is missing, or the API server isn't reachable. Check `c1-read get secret -n loop-engine` and the CiliumNetworkPolicy `loop-engine-kube-apiserver`.
+- The pod restarts with `--enable-scheduler` or `--scheduler-tick-seconds` in its log: `serve` refused the flags. The scheduler needs `--graphs-dir`, which the chart always passes, and a tick from 1 to 3600 seconds. A trigger that never fires but shows `last_error` was refused by the dispatcher, for example with every slot busy or a graph the pinned commit lacks.
 - `central-hub-harness-worker` keeps restarting: `journalctl -u central-hub-harness-worker` names the cause without the token. Usually the token file is readable by group or others, or the hub URL isn't https.
 - A live run fails at its first model call: the workbench provider's `secret_ref` doesn't match a mounted file (`openbao:<key>/<property>`, with each `/` of the path as `__` in `secretKey`), or the provider's address is not public HTTPS.

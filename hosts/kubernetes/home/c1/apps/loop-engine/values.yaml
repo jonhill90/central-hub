@@ -14,7 +14,7 @@ confirmed: true
 # that holds `path`; the chart refuses confirmed without it.
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "e3ee41380c2fdbe678054e152d825cc62704bdc9"
+  commit: "b51b25852699f02762400c49ad63ebe9e0880539"
   path: services/loop-engine
 
 # Runs the server: the same stock Python image and digest as hub-mcp (no new image on the nodes). An init container installs
@@ -90,6 +90,17 @@ workerToken:
 liveBoxes:
   enabled: false
   namespace: hub-agents
+
+# The loop scheduler (app spec 0047, serve's --enable-scheduler), off until the owner turns it on. false (a real boolean):
+# serve gets no flag, so no scheduled trigger fires on its own (/workbench/schedules says so, and Run Now still starts a
+# trigger's run). true (with confirmed): serve gets --enable-scheduler and --scheduler-tick-seconds tickSeconds, and a thread
+# in the server starts each enabled trigger of loop.scheduled_triggers every interval_seconds, through the same dispatcher
+# and --graphs-dir as POST /runs (a dry run unless its payload says dry_run false and liveWorkbench is on). tickSeconds is
+# how often it looks for due triggers, a whole number from 1 to 3600 (serve's own range). Nothing else renders: no new
+# object, variable, Secret or egress.
+scheduler:
+  enabled: false
+  tickSeconds: 30
 
 # Who may reach `port`: each client's own pods in its own namespace, nothing else. No Gateway route, no LoadBalancer.
 # A client still needs its own egress rule to this namespace on `port` (hub-mcp's and central-hub-app's come with their

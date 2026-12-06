@@ -328,16 +328,18 @@ assert lcm["data"] == {"loop-schema.sql": sql}
 # It only adds, and nothing touches schema public. The only ALTERs are of a loop table: ADD COLUMN IF NOT EXISTS, or a CHECK
 # constraint dropped IF EXISTS and added again by the same name (spec 0028's UNKNOWN status, spec 0035's
 # workbench_providers_no_key, spec 0042's workbench_connectors_no_key and workbench_changes' entity kinds, spec 0044's
-# provider kinds and workbench_providers_harness_keyless, spec 0045's secret_ref shapes with vault:); no other DROP or ALTER.
+# provider kinds and workbench_providers_harness_keyless, spec 0045's secret_ref shapes with vault:, spec 0047's
+# workbench_providers_lane_kind); no other DROP or ALTER.
 stmts = [x for x in sql.splitlines() if not x.lstrip().startswith("--")]
 alter_head = re.compile(r"ALTER TABLE loop\.[a-z_]+$")
 add_col = re.compile(r"  ADD COLUMN IF NOT EXISTS [a-z_]+ [^;]*[,;]?$")  # one column; its text is word-checked below
 col_check = re.compile(r"    CHECK \(.*\)[,;]$")  # a column's CHECK on its own line
 drop_con = re.compile(r"ALTER TABLE loop\.([a-z_]+) DROP CONSTRAINT IF EXISTS ([a-z_]+_check|workbench_(?:providers|connectors)_no_key"
-                      r"|workbench_providers_harness_keyless);$")
+                      r"|workbench_providers_harness_keyless|workbench_providers_lane_kind);$")
 add_con = re.compile(r"ALTER TABLE loop\.([a-z_]+) ADD CONSTRAINT ([a-z_]+_check)$"
                      r"|ALTER TABLE loop\.(workbench_(?:providers|connectors)) ADD CONSTRAINT (workbench_(?:providers|connectors)_no_key) CHECK \($"
-                     r"|ALTER TABLE loop\.(workbench_providers) ADD CONSTRAINT (workbench_providers_harness_keyless) CHECK \($")
+                     r"|ALTER TABLE loop\.(workbench_providers) ADD CONSTRAINT (workbench_providers_harness_keyless) CHECK \($"
+                     r"|ALTER TABLE loop\.(workbench_providers) ADD CONSTRAINT (workbench_providers_lane_kind)$")
 dropped, added, rest = [], [], []
 lines = iter(stmts)
 for x in lines:
@@ -633,7 +635,9 @@ else
     GRANT INSERT, UPDATE ON loop.ontology_kinds TO facts_reader, PUBLIC; GRANT SELECT ON loop.ontology_predicates TO stranger;
     GRANT SELECT ON loop.box_events TO facts_reader, PUBLIC; GRANT SELECT (line) ON loop.box_events TO stranger;
     GRANT DELETE, TRUNCATE ON loop.box_executions, loop.box_events TO facts_loader; GRANT UPDATE ON loop.box_events TO facts_loader;
-    GRANT INSERT ON loop.box_executions TO facts_reader;"
+    GRANT INSERT ON loop.box_executions TO facts_reader;
+    GRANT INSERT, UPDATE, DELETE ON loop.scheduled_triggers TO facts_reader, PUBLIC; GRANT SELECT (payload_json) ON loop.scheduled_triggers TO stranger;
+    GRANT TRUNCATE, REFERENCES, TRIGGER ON loop.scheduled_triggers TO facts_loader;"
   run_sql
   for t in runs steps events steer_inbox; do
     [[ $(q facts_reader -c "SELECT count(*) FROM loop.$t") == 1 ]] || { echo "loop-schema: loop.$t lost its row" >&2; exit 1; }
@@ -952,6 +956,66 @@ else
     { echo "loop-schema: without the REVOKE facts_reader should read loop.box_events" >&2; exit 1; }
   [[ $(q postgres -c "SELECT has_table_privilege('facts_reader', 'loop.box_events', 'SELECT')") == f ]] ||
     { echo "loop-schema: the mutation was not rolled back" >&2; exit 1; }
+  # Spec 0047: a provider's lane and a provider's and model's measured speed, a scheduled trigger's change row, and the
+  # scheduled triggers. facts_loader reads, makes, changes and deletes triggers (no TRUNCATE) and claims a due one by compare
+  # and set on next_run_at; facts_reader reads them (a payload holds no key) and nothing more; no trigger guards them.
+  q facts_loader -c "INSERT INTO loop.workbench_providers (provider_id, display_name, kind, base_url, lane, tokens_per_sec, measured_at)
+      VALUES ('p7', 'P', 'openai', 'https://example.invalid', 'open_weight_fast', 812.50, now());
+    INSERT INTO loop.workbench_providers (provider_id, display_name, kind, base_url, lane)
+      VALUES ('p8', 'P', 'acpx_harness', 'acpx://claude-acpx', 'subscription');
+    INSERT INTO loop.workbench_models (model_id, provider_id, display_name, latency_ms, tokens_per_sec, measured_at)
+      VALUES ('m7', 'p7', 'M', 240, 812.50, now());
+    UPDATE loop.workbench_providers SET lane = NULL WHERE provider_id = 'p8';
+    UPDATE loop.workbench_models SET latency_ms = 0, tokens_per_sec = 0 WHERE model_id = 'm7';
+    INSERT INTO loop.scheduled_triggers (schedule_id, name, graph_id, agent_id, interval_seconds, payload_json, enabled, next_run_at, created_by)
+      VALUES ('sch-0123456789abcdef', 'Contradictions', 'contradiction-resolve.json', 'builder', 3600,
+              '{\"inputs\": {}, \"dry_run\": true}', true, now() - interval '1 minute', 'owner'),
+             ('sch-00000000000000ff', 'Off', 'error-recovery.json', NULL, 60, '{}', false, NULL, 'owner');
+    INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('schedule', 'sch-0123456789abcdef', 'created', 'owner');
+    DELETE FROM loop.scheduled_triggers WHERE schedule_id = 'sch-00000000000000ff';"
+  # The claim: an UPDATE naming the next_run_at it read wins once; a second tick that read the same value finds no row.
+  due=$(q facts_loader -c "SELECT next_run_at FROM loop.scheduled_triggers WHERE schedule_id = 'sch-0123456789abcdef' AND next_run_at <= now()")
+  [[ -n $due ]] || { echo "loop-schema: the enabled trigger is not due" >&2; exit 1; }
+  claim="UPDATE loop.scheduled_triggers SET next_run_at = next_run_at + interval '1 hour', last_run_at = now(), last_run_id = 'run-1'
+    WHERE schedule_id = 'sch-0123456789abcdef' AND next_run_at = '$due' RETURNING schedule_id"
+  [[ $(q facts_loader -c "$claim") == sch-0123456789abcdef ]] || { echo "loop-schema: the first claim did not win" >&2; exit 1; }
+  [[ -z $(q facts_loader -c "$claim") ]] || { echo "loop-schema: a second claim of one firing won" >&2; exit 1; }
+  refused facts_loader "UPDATE loop.workbench_providers SET lane = 'subscription' WHERE provider_id = 'p7'" "workbench_providers_lane_kind"
+  refused facts_loader "UPDATE loop.workbench_providers SET lane = 'api' WHERE provider_id = 'p8'" "workbench_providers_lane_kind"
+  refused facts_loader "UPDATE loop.workbench_providers SET lane = 'fast' WHERE provider_id = 'p7'" "workbench_providers_lane_check"
+  refused facts_loader "UPDATE loop.workbench_providers SET tokens_per_sec = -1 WHERE provider_id = 'p7'" "workbench_providers_tokens_per_sec_check"
+  refused facts_loader "UPDATE loop.workbench_models SET latency_ms = -1" "workbench_models_latency_ms_check"
+  refused facts_loader "UPDATE loop.workbench_models SET tokens_per_sec = -0.5" "workbench_models_tokens_per_sec_check"
+  refused facts_loader "INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('cron', 's', 'created', 'owner')" \
+    "workbench_changes_entity_kind_check"
+  st="INSERT INTO loop.scheduled_triggers (schedule_id, name, graph_id, interval_seconds, payload_json, enabled, next_run_at, created_by)"
+  refused facts_loader "$st VALUES ('sch-xyz', 'N', 'g.json', 60, '{}', false, NULL, 'o')" "scheduled_triggers_schedule_id_check"
+  refused facts_loader "$st VALUES ('sch-00000001', 'N', '../g.json', 60, '{}', false, NULL, 'o')" "scheduled_triggers_graph_id_check"
+  refused facts_loader "$st VALUES ('sch-00000001', 'N', 'g.yaml', 60, '{}', false, NULL, 'o')" "scheduled_triggers_graph_id_check"
+  refused facts_loader "$st VALUES ('sch-00000001', 'N', 'g.json', 59, '{}', false, NULL, 'o')" "scheduled_triggers_interval_seconds_check"
+  refused facts_loader "$st VALUES ('sch-00000001', 'N', 'g.json', 604801, '{}', false, NULL, 'o')" "scheduled_triggers_interval_seconds_check"
+  refused facts_loader "$st VALUES ('sch-00000001', 'N', 'g.json', 60, '[]', false, NULL, 'o')" "scheduled_triggers_payload_json_check"
+  refused facts_loader "$st VALUES ('sch-00000001', 'N', 'g.json', 60, '{}', true, NULL, 'o')" "scheduled_triggers_check"
+  refused facts_loader "$st VALUES ('sch-00000001', 'N', 'g.json', 60, '{}', false, now(), 'o')" "scheduled_triggers_check"
+  refused facts_loader "UPDATE loop.scheduled_triggers SET last_error = repeat('x', 501)" "scheduled_triggers_last_error_check"
+  refused facts_loader "TRUNCATE loop.scheduled_triggers" "permission denied for table scheduled_triggers"
+  refused facts_reader "DELETE FROM loop.scheduled_triggers" "read-only transaction"
+  refused stranger "SELECT * FROM loop.scheduled_triggers" "permission denied for schema loop"
+  [[ $(q facts_reader -c "SELECT string_agg(format('%s:%s:%s:%s', schedule_id, enabled, last_run_id, payload_json::jsonb->>'dry_run'), ' ')
+      FROM loop.scheduled_triggers") == sch-0123456789abcdef:t:run-1:true ]] ||
+    { echo "loop-schema: facts_reader does not read the scheduled triggers" >&2; exit 1; }
+  [[ $(q facts_reader -c "SELECT string_agg(format('%s:%s:%s', provider_id, coalesce(lane, '-'), coalesce(tokens_per_sec::text, '-')), ' ' ORDER BY provider_id)
+      FROM loop.workbench_providers") == "p7:open_weight_fast:812.50 p8:-:-" ]] ||
+    { echo "loop-schema: facts_reader does not read the providers' lanes" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT string_agg(p, ',' ORDER BY p) FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p
+      WHERE has_table_privilege('facts_reader', 'loop.scheduled_triggers', p)") == SELECT ]] ||
+    { echo "loop-schema: facts_reader's rights on loop.scheduled_triggers" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT string_agg(p, ',' ORDER BY p) FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p
+      WHERE has_table_privilege('facts_loader', 'loop.scheduled_triggers', p)") == DELETE,INSERT,SELECT,UPDATE ]] ||
+    { echo "loop-schema: facts_loader's rights on loop.scheduled_triggers" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid = 'loop.scheduled_triggers'::regclass AND NOT tgisinternal") == 0 ]] ||
+    { echo "loop-schema: a trigger guards loop.scheduled_triggers" >&2; exit 1; }
+  q facts_loader -c "DELETE FROM loop.workbench_models WHERE model_id = 'm7'; DELETE FROM loop.workbench_providers WHERE provider_id IN ('p7', 'p8')"
   refused facts_loader "DELETE FROM loop.runs" "permission denied for table runs"
   refused facts_loader "UPDATE loop.runs SET status = 'RUNNING'" "a DELIVERED run is final"
   refused facts_loader "UPDATE loop.steer_inbox SET message = 'x'" "consumed once"
@@ -959,8 +1023,8 @@ else
   refused facts_loader "CREATE TABLE loop.x (a int)" "permission denied for schema loop"
   [[ $(q postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 24 ]] ||
     { echo "loop-schema: not the twenty-four triggers" >&2; exit 1; }
-  [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 26 ]] ||
-    { echo "loop-schema: not the twenty-six tables" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 27 ]] ||
+    { echo "loop-schema: not the twenty-seven tables" >&2; exit 1; }
   # Exactly these privileges, read from the catalog (facts_reader's read-only default would hide a write grant).
   grants=$(q postgres -c "SELECT string_agg(format('%s:%s:%s', grantee, table_name, privs), ' ' ORDER BY grantee, table_name)
     FROM (SELECT grantee, table_name, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privs
@@ -972,7 +1036,8 @@ else
   want+=" facts_loader:ontology_predicates:DELETE,INSERT,SELECT,UPDATE"
   want+=" facts_loader:rag_chunks:INSERT,SELECT facts_loader:rag_documents:INSERT,SELECT"
   want+=" facts_loader:rag_retrievals:INSERT,SELECT facts_loader:runs:INSERT,SELECT,UPDATE"
-  want+=" facts_loader:runtime_facts:INSERT,SELECT facts_loader:steer_inbox:INSERT,SELECT,UPDATE facts_loader:steps:INSERT,SELECT facts_loader:usage_ledger:INSERT,SELECT"
+  want+=" facts_loader:runtime_facts:INSERT,SELECT facts_loader:scheduled_triggers:DELETE,INSERT,SELECT,UPDATE"
+  want+=" facts_loader:steer_inbox:INSERT,SELECT,UPDATE facts_loader:steps:INSERT,SELECT facts_loader:usage_ledger:INSERT,SELECT"
   want+=" facts_loader:work_events:INSERT,SELECT facts_loader:work_tasks:INSERT,SELECT,UPDATE"
   want+=" facts_loader:workbench_agents:DELETE,INSERT,SELECT,UPDATE facts_loader:workbench_changes:INSERT,SELECT"
   want+=" facts_loader:workbench_connectors:DELETE,INSERT,SELECT,UPDATE facts_loader:workbench_models:DELETE,INSERT,SELECT,UPDATE"
@@ -980,7 +1045,8 @@ else
   want+=" facts_reader:box_executions:SELECT facts_reader:events:SELECT facts_reader:harness_workers:SELECT"
   want+=" facts_reader:ontology_kinds:SELECT facts_reader:ontology_meta:SELECT facts_reader:ontology_predicates:SELECT"
   want+=" facts_reader:rag_chunks:SELECT facts_reader:rag_documents:SELECT"
-  want+=" facts_reader:rag_retrievals:SELECT facts_reader:runs:SELECT facts_reader:runtime_facts:SELECT facts_reader:steer_inbox:SELECT facts_reader:steps:SELECT"
+  want+=" facts_reader:rag_retrievals:SELECT facts_reader:runs:SELECT facts_reader:runtime_facts:SELECT facts_reader:scheduled_triggers:SELECT"
+  want+=" facts_reader:steer_inbox:SELECT facts_reader:steps:SELECT"
   want+=" facts_reader:usage_ledger:SELECT facts_reader:work_events:SELECT facts_reader:work_tasks:SELECT"
   want+=" facts_reader:workbench_agents:SELECT facts_reader:workbench_changes:SELECT facts_reader:workbench_connectors:SELECT"
   want+=" facts_reader:workbench_models:SELECT facts_reader:workbench_plugins:SELECT facts_reader:workbench_providers:SELECT"
@@ -1026,32 +1092,35 @@ SELECT md5(string_agg(x, E'\n' ORDER BY x)) FROM (
 EOF
   }
   fp=$(digest facts)
-  [[ $fp == 75e3502c3cb4753b8be3e64dff35d756 ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
+  [[ $fp == f7b305150301018d9b16f74d7b04d533 ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
   echo "test_facts_db_charts: loop-schema.sql ran three times on PostgreSQL $(q postgres -c 'SHOW server_version')"
 
-  # The upgrade c1 takes: a database the file before spec 0046 made (main's at 258bb28f, kept beside this test because CI
-  # checks out one commit), with rows in it, then this file twice. It keeps every row, gains the boxes' two tables and an
-  # agent's connector_ids_json ([] for an agent already there), takes the box and executed change rows the old file refused,
-  # and ends with the same digest, tables, triggers and grants as a new one.
-  old_sql=$top/.github/hosts-check/tests/loop-schema-258bb28f.sql
-  [[ $(sha256sum "$old_sql" 2> /dev/null || shasum -a 256 "$old_sql") == ce9869d2e644f01fb25d111fdbde3ef9196086e51602d9be206a4800504f87c0\ * ]] ||
-    { echo "loop-schema: $old_sql is not 258bb28f's loop-schema.sql" >&2; exit 1; }
-  if git -C "$top" cat-file -e 258bb28f 2> /dev/null; then
-    git -C "$top" show 258bb28f:hosts/kubernetes/home/c1/apps/facts-db/files/loop-schema.sql | cmp -s - "$old_sql" ||
-      { echo "loop-schema: $old_sql differs from 258bb28f's" >&2; exit 1; }
+  # The upgrade c1 takes: a database the file before spec 0047 made (main's at 3f759a44, kept beside this test because CI
+  # checks out one commit), with rows in it, then this file twice. It keeps every row, gains the scheduled triggers' table
+  # and a provider's lane and a provider's and model's measured speed (NULL for those already there), takes the schedule
+  # change row the old file refused, and ends with the same digest, tables, triggers and grants as a new one.
+  old_sql=$top/.github/hosts-check/tests/loop-schema-3f759a44.sql
+  [[ $(sha256sum "$old_sql" 2> /dev/null || shasum -a 256 "$old_sql") == 256821d913fdd938e02d040e644950badbdde6d105cead96881a93573975edd9\ * ]] ||
+    { echo "loop-schema: $old_sql is not 3f759a44's loop-schema.sql" >&2; exit 1; }
+  if git -C "$top" cat-file -e 3f759a44 2> /dev/null; then
+    git -C "$top" show 3f759a44:hosts/kubernetes/home/c1/apps/facts-db/files/loop-schema.sql | cmp -s - "$old_sql" ||
+      { echo "loop-schema: $old_sql differs from 3f759a44's" >&2; exit 1; }
   fi
   qu() { psql -X -q -v ON_ERROR_STOP=1 -At -d upgrade -U "$@"; }
+  # A provider's and a model's rows by their columns before spec 0047, since the upgrade adds three to each.
   rows="SELECT md5(string_agg(t, E'\\n' ORDER BY t)) FROM (SELECT r::text AS t FROM loop.runs r UNION ALL SELECT s::text FROM loop.steps s
-    UNION ALL SELECT p::text FROM loop.workbench_providers p UNION ALL SELECT c::text FROM loop.workbench_connectors c
+    UNION ALL SELECT (p.provider_id, p.display_name, p.kind, p.base_url, p.secret_ref, p.key_hint, p.updated_at)::text FROM loop.workbench_providers p
+    UNION ALL SELECT (m.model_id, m.provider_id, m.display_name, m.enabled, m.input_cost_per_mtok)::text FROM loop.workbench_models m
+    UNION ALL SELECT c::text FROM loop.workbench_connectors c
     UNION ALL SELECT w::text FROM loop.workbench_changes w UNION ALL SELECT hw::text FROM loop.harness_workers hw
     UNION ALL SELECT format('%s %s', a.agent_id, a.updated_at) FROM loop.workbench_agents a
-    UNION ALL SELECT k::text FROM loop.ontology_kinds k) x"
+    UNION ALL SELECT k::text FROM loop.ontology_kinds k UNION ALL SELECT b::text FROM loop.box_executions b) x"
   psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'CREATE DATABASE upgrade'
   qu postgres -c "REVOKE CONNECT, TEMPORARY ON DATABASE upgrade FROM PUBLIC; GRANT CONNECT ON DATABASE upgrade TO facts_loader, facts_reader;"
   psql -X -q --single-transaction -v ON_ERROR_STOP=1 -U postgres -d upgrade -f "$old_sql"
-  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 24 ]] ||
-    { echo "upgrade: the old file did not make its twenty-four tables" >&2; exit 1; }
-  [[ $(digest upgrade) == 26903dd43e9e760f626b1ec1fe27d8b5 ]] || { echo "upgrade: the old file's digest is not 258bb28f's" >&2; exit 1; }
+  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 26 ]] ||
+    { echo "upgrade: the old file did not make its twenty-six tables" >&2; exit 1; }
+  [[ $(digest upgrade) == 75e3502c3cb4753b8be3e64dff35d756 ]] || { echo "upgrade: the old file's digest is not 3f759a44's" >&2; exit 1; }
   qu facts_loader -c "INSERT INTO loop.runs VALUES ('r1', 'g', '$h', '{}', 'RUNNING', NULL, NULL, NULL, now(), now());
     INSERT INTO loop.steps (run_id, step_index, node_id, round_num, status, output, receipt_sha256, created_at)
       VALUES ('r1', 0, 'n', 1, 'ok', '{}', '$h', now());
@@ -1059,48 +1128,47 @@ EOF
       VALUES ('p1', 'P', 'openai', 'https://example.invalid', 'vault:providers/p1', '...abcd');
     INSERT INTO loop.workbench_connectors (id, name, kind, endpoint_url, secret_ref)
       VALUES ('c1', 'C', 'grafana', 'https://example.invalid', 'vault:connectors/c1');
-    INSERT INTO loop.workbench_agents (agent_id, display_name, handle) VALUES ('a1', 'A', '@a1');
+    INSERT INTO loop.workbench_models (model_id, provider_id, display_name, input_cost_per_mtok) VALUES ('m1', 'p1', 'M', 0.25);
+    INSERT INTO loop.workbench_agents (agent_id, display_name, handle, connector_ids_json) VALUES ('a1', 'A', '@a1', '[\"c1\"]');
     INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('provider', 'p1', 'created', 'owner');
     INSERT INTO loop.harness_workers (worker_id, display_name) VALUES ('w1', 'W');
-    INSERT INTO loop.ontology_kinds (kind, label, description, version) VALUES ('host', 'Host', 'A machine', '1');"
+    INSERT INTO loop.ontology_kinds (kind, label, description, version) VALUES ('host', 'Host', 'A machine', '1');
+    INSERT INTO loop.box_executions (box_id, agent_id, target, k8s_namespace, k8s_job_name, created_by, dry_run)
+      VALUES ('bx-0123456789abcdef', 'a1', 'c1', 'hub-agents', 'hub-box-a1-01234567', 'owner', true);
+    INSERT INTO loop.box_events (box_id, kind, line) VALUES ('bx-0123456789abcdef', 'lifecycle', 'dry run');"
   if err=$(qu facts_loader -c "INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor)
-      VALUES ('box', 'bx-0123456789abcdef', 'created', 'owner')" 2>&1); then
-    echo "upgrade: the old file should refuse a box change row" >&2; exit 1
+      VALUES ('schedule', 'sch-0123456789abcdef', 'created', 'owner')" 2>&1); then
+    echo "upgrade: the old file should refuse a schedule change row" >&2; exit 1
   fi
   [[ $err == *workbench_changes_entity_kind_check* ]] || { echo "upgrade: refused for another reason: $err" >&2; exit 1; }
-  if err=$(qu facts_loader -c "INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor)
-      VALUES ('connector', 'c1', 'executed', 'owner')" 2>&1); then
-    echo "upgrade: the old file should refuse an executed change row" >&2; exit 1
-  fi
-  [[ $err == *workbench_changes_op_check* ]] || { echo "upgrade: refused for another reason: $err" >&2; exit 1; }
   before=$(qu postgres -c "$rows")
   for _ in 1 2; do
     psql -X -q --single-transaction -v ON_ERROR_STOP=1 -U postgres -d upgrade -f "$c1/apps/facts-db/files/loop-schema.sql"
   done
   [[ $(qu postgres -c "$rows") == "$before" ]] || { echo "upgrade: a row changed" >&2; exit 1; }
   [[ $(digest upgrade) == "$fp" ]] || { echo "upgrade: the upgraded digest is not a new database's" >&2; exit 1; }
-  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 26 ]] ||
-    { echo "upgrade: not the twenty-six tables" >&2; exit 1; }
+  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 27 ]] ||
+    { echo "upgrade: not the twenty-seven tables" >&2; exit 1; }
   [[ $(qu postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 24 ]] ||
     { echo "upgrade: not the twenty-four triggers" >&2; exit 1; }
   ugrants=$(qu postgres -c "SELECT string_agg(format('%s:%s:%s', grantee, table_name, privs), ' ' ORDER BY grantee, table_name)
     FROM (SELECT grantee, table_name, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privs
           FROM information_schema.table_privileges WHERE table_schema = 'loop' AND grantee <> 'postgres' GROUP BY 1, 2) s")
   [[ $ugrants == "$want" ]] || { echo "upgrade: table privileges are $ugrants" >&2; exit 1; }
-  [[ $(qu facts_reader -c "SELECT connector_ids_json FROM loop.workbench_agents WHERE agent_id = 'a1'") == '[]' ]] ||
-    { echo "upgrade: the agent already there did not get connector_ids_json []" >&2; exit 1; }
-  qu facts_loader -c "UPDATE loop.workbench_agents SET connector_ids_json = '[\"c1\"]' WHERE agent_id = 'a1';
-    INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('connector', 'c1', 'executed', 'owner');
-    INSERT INTO loop.box_executions (box_id, agent_id, target, k8s_namespace, k8s_job_name, created_by, dry_run)
-      VALUES ('bx-0123456789abcdef', 'a1', 'c1', 'hub-agents', 'hub-box-a1-01234567', 'owner', true);
-    INSERT INTO loop.box_events (box_id, kind, line) VALUES ('bx-0123456789abcdef', 'lifecycle', 'dry run');
-    INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('box', 'bx-0123456789abcdef', 'created', 'owner');"
-  [[ $(qu facts_reader -c "SELECT count(*) FROM loop.box_executions") == 1 ]] || { echo "upgrade: facts_reader does not read box_executions" >&2; exit 1; }
+  [[ $(qu facts_reader -c "SELECT format('%s|%s|%s|%s|%s', p.lane IS NULL, p.tokens_per_sec IS NULL, p.measured_at IS NULL,
+        m.latency_ms IS NULL, m.measured_at IS NULL) FROM loop.workbench_providers p JOIN loop.workbench_models m USING (provider_id)") == "t|t|t|t|t" ]] ||
+    { echo "upgrade: the provider and model already there did not get NULL lane and speed" >&2; exit 1; }
+  qu facts_loader -c "UPDATE loop.workbench_providers SET lane = 'api', tokens_per_sec = 95.10, measured_at = now() WHERE provider_id = 'p1';
+    UPDATE loop.workbench_models SET latency_ms = 420, tokens_per_sec = 95.10, measured_at = now() WHERE model_id = 'm1';
+    INSERT INTO loop.scheduled_triggers (schedule_id, name, graph_id, interval_seconds, payload_json, enabled, next_run_at, created_by)
+      VALUES ('sch-0123456789abcdef', 'S', 'task-dag-execute.json', 900, '{}', true, now(), 'owner');
+    INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('schedule', 'sch-0123456789abcdef', 'created', 'owner');"
+  [[ $(qu facts_reader -c "SELECT count(*) FROM loop.scheduled_triggers") == 1 ]] || { echo "upgrade: facts_reader does not read scheduled_triggers" >&2; exit 1; }
   if qu facts_reader -c "SELECT count(*) FROM loop.box_events" > /dev/null 2>&1; then
     echo "upgrade: facts_reader reads loop.box_events" >&2; exit 1
   fi
   psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'DROP DATABASE upgrade'
-  echo "test_facts_db_charts: 258bb28f's loop-schema.sql upgraded in place twice: 24 to 26 loop tables, every row kept, digest $fp"
+  echo "test_facts_db_charts: 3f759a44's loop-schema.sql upgraded in place twice: 26 to 27 loop tables, every row kept, digest $fp"
 
   # loopApp: the Job's one run, loop-schema.sql then files/loop-app.sql, over the database above. The graph's tables in
   # schema public, as init.sql makes them: facts_loader owns them, facts_reader reads them.
@@ -1188,7 +1256,14 @@ EOF
       VALUES ('bx-00000000000000a2', 'a2', 'c1', 'hub-agents', 'hub-box-a2-000000a2', 'owner');
     UPDATE loop.box_executions SET status = 'failed', exit_code = 1, finished_at = now() WHERE box_id = 'bx-00000000000000a2';
     INSERT INTO loop.box_events (box_id, kind, line) VALUES ('bx-00000000000000a2', 'stderr', 'boom');
-    INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('box', 'bx-00000000000000a2', 'created', 'owner');"
+    INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('box', 'bx-00000000000000a2', 'created', 'owner');
+    INSERT INTO loop.scheduled_triggers (schedule_id, name, graph_id, interval_seconds, enabled, next_run_at, created_by)
+      VALUES ('sch-00000000000000a2', 'S', 'error-recovery.json', 300, true, now(), 'owner');
+    UPDATE loop.scheduled_triggers SET enabled = false, next_run_at = NULL WHERE schedule_id = 'sch-00000000000000a2';
+    INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('schedule', 'sch-00000000000000a2', 'deleted', 'owner');
+    DELETE FROM loop.scheduled_triggers WHERE schedule_id = 'sch-00000000000000a2';"
+  [[ $(q loop_app -c "SELECT count(*) FROM loop.scheduled_triggers") == 1 ]] || { echo "loop-app: loop_app does not read loop.scheduled_triggers" >&2; exit 1; }
+  refused loop_app "TRUNCATE loop.scheduled_triggers" "permission denied for table scheduled_triggers"
   [[ $(q loop_app -c "SELECT count(*) FROM loop.ontology_meta") == 1 ]] || { echo "loop-app: loop_app does not read loop.ontology_meta" >&2; exit 1; }
   [[ $(q loop_app -c "SELECT count(*) FROM loop.box_executions") == 2 ]] || { echo "loop-app: loop_app does not read loop.box_executions" >&2; exit 1; }
   [[ $(q loop_app -c "SELECT count(*) FROM loop.box_events") == 4 ]] || { echo "loop-app: loop_app does not read loop.box_events" >&2; exit 1; }
@@ -1318,8 +1393,8 @@ EOF
   fingerprint > "$tmp/after.txt"
   diff "$tmp/before.txt" "$tmp/after.txt" >&2 || { echo "backup: the restore is not the dump's database" >&2; exit 1; }
   if grep '^[a-z_]*\.[a-z_]*|0|' "$tmp/after.txt" >&2; then echo "backup: a table came back with no rows" >&2; exit 1; fi
-  [[ $(grep -cE '^loop\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 26 ]] || { echo "backup: not every loop table came back" >&2; exit 1; }
-  [[ $(grep -cE '^[a-z_]+\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 27 ]] || { echo "backup: not the twenty-seven tables" >&2; exit 1; }
+  [[ $(grep -cE '^loop\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 27 ]] || { echo "backup: not every loop table came back" >&2; exit 1; }
+  [[ $(grep -cE '^[a-z_]+\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 28 ]] || { echo "backup: not the twenty-eight tables" >&2; exit 1; }
   echo "test_facts_db_charts: pg_dumpall -U postgres on the rendered pg_hba.conf, no password, $(wc -c < "$tmp/dump.sql" | tr -d ' ')" \
     "bytes; restored into a fresh PostgreSQL $(psql -X -w -At -U postgres -d facts -c 'SHOW server_version'):" \
     "$(grep -cE '^[a-z_]+\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") tables, $(awk -F'|' 'NF == 3 && $3 ~ /^[0-9a-f]{32}$/ {n += $2} END {print n}' "$tmp/after.txt") rows, their privileges and triggers the same"

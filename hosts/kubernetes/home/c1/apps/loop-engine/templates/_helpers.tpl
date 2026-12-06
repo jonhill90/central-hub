@@ -7,7 +7,7 @@ providerSecrets.enabled true; factsDb.user facts_loader or loop_app only with it
 disabled or k8s-secret, and with k8s-secret a secretName that is a Kubernetes name and none of the chart's own Secrets;
 workerToken.enabled a real boolean, and true only with a secretName that is a Kubernetes name and none of the chart's own
 Secrets and a plain key; liveBoxes.enabled a real boolean, and true only with a namespace that is a Kubernetes name and not
-the release's own, default or a kube- one.
+the release's own, default or a kube- one; scheduler.enabled a real boolean, and true only with a tickSeconds from 1 to 3600.
 */ -}}
 {{- define "loopengine.checks" -}}
 {{- $v := .Values }}
@@ -136,6 +136,17 @@ the release's own, default or a kube- one.
 {{- end }}
 {{- if or (eq (toString $lb.namespace) $.Release.Namespace) (eq (toString $lb.namespace) "default") (hasPrefix "kube-" (toString $lb.namespace)) }}
 {{- fail (printf "liveBoxes.namespace %s must be a namespace of the boxes alone" $lb.namespace) }}
+{{- end }}
+{{- end }}
+{{- $sch := $v.scheduler }}
+{{- if not (kindIs "bool" $sch.enabled) }}
+{{- fail "scheduler.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if $sch.enabled }}
+{{- $t := $sch.tickSeconds }}
+{{- /* A whole number from values.yaml (float64) or --set (int64); a quoted string or a fraction is refused. */ -}}
+{{- if not (and (or (kindIs "float64" $t) (kindIs "int64" $t)) (eq (float64 (int $t)) (float64 $t)) (ge (int $t) 1) (le (int $t) 3600)) }}
+{{- fail "scheduler.enabled true needs scheduler.tickSeconds, a whole number from 1 to 3600" }}
 {{- end }}
 {{- end }}
 {{- end }}
