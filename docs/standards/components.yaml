@@ -749,6 +749,28 @@ components:
     sources:
       - image:docker.io/nousresearch/hermes-agent
     checked: 2026-11-18
+  - name: Simple Icons
+    kind: software
+    used-for: brand marks in the reference drawings, path data copied into docs/reference/images/brand_marks.json (docs/reference/brand-icons-provenance.md)
+    licence: CC0-1.0 (release 16.37.0; only marks the release's data file gives no licence of their own)
+    licence-source: https://raw.githubusercontent.com/simple-icons/simple-icons/16.37.0/LICENSE.md
+    paid-edition: none found; every icon is free on the site and in the release
+    paid-edition-source: https://simpleicons.org/
+    verdict: pass
+    sources: []
+    not-detected: path data copied once into docs/reference/images/brand_marks.json, which the scanner does not read; nothing is downloaded at build or run time
+    checked: 2026-12-06
+  - name: Lobe Icons
+    kind: software
+    used-for: the Codex and OpenAI marks in brand_marks.json, which Simple Icons lacks (docs/reference/brand-icons-provenance.md)
+    licence: MIT (@lobehub/icons-static-svg 1.104.0)
+    licence-source: https://raw.githubusercontent.com/lobehub/lobe-icons/master/LICENSE
+    paid-edition: none found; the repository offers every icon under MIT with no paid tier
+    paid-edition-source: https://github.com/lobehub/lobe-icons
+    verdict: pass
+    sources: []
+    not-detected: path data copied once into docs/reference/images/brand_marks.json, which the scanner does not read; nothing is downloaded at build or run time
+    checked: 2026-12-06
   # Hosted services (STD-0006 rule 3).
   - name: GitHub
     kind: hosted

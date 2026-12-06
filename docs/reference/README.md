@@ -36,7 +36,18 @@ There is no `docs/plans/` folder: a plan for one change is a spec in [specs/](..
 | [Argo CD and Ansible](argo-cd-and-ansible.md) | Which part of a c1 build each tool does, in what order, and how an app moves from Ansible to Argo CD |
 | [DNS and Tailscale](dns-and-tailscale.md) | The public zone at Cloudflare with DNS-01 certificates, the lab's own DNS, and Tailscale as the stopgap way in |
 | [Secrets and the VPS](secrets-and-vps.md) | OpenBao inside c1 with a SOPS copy of every secret, and how the VPS apps and Paperclip are laid out |
+| [Brand icon provenance](brand-icons-provenance.md) | Where each product mark in the drawings comes from, and its licence |
 
 ## How the drawings are made
 
-The figures in [images/](images/) are SVG files drawn by `images/build.py` from the box and cable lists inside it. To change one, edit the lists, run `python3 -I docs/reference/images/build.py` and commit the SVGs it writes. The docs workflow runs it with `--check`, which writes nothing and fails, naming each file, when a committed SVG differs from what the lists draw. Each figure carries a light and a dark palette and its own opaque plate, so it reads on either page theme. Boxes use symbols drawn for this repository, not vendor logos: a plain labelled block says the same thing and carries no trademark question.
+The figures in [images/](images/) are SVG files drawn by `images/build.py` from the box and cable lists inside it. To change one, edit the lists, run `python3 -I docs/reference/images/build.py` and commit the SVGs it writes. The docs workflow runs it with `--check`, which writes nothing and fails, naming each file, when a committed SVG differs from what the lists draw. Each figure carries a light and a dark palette and its own opaque plate, so it reads on either page theme.
+
+The layout is checked before anything is written, and any problem fails the build, with or without `--check`:
+
+- **Size.** A figure is at most 1000 px wide, so GitHub shows it near full size. Block titles are 15 px and every other line is 13 px.
+- **Fit.** No text overflows its block, no two blocks overlap, and no block straddles a tray's border.
+- **Connectors.** A connector touches only its own two ends: never another block, a tray's label or another connector's label. A `via` elbow has two horizontal or two vertical ends. A connector leaves and enters a block the way its side faces. Every directed connector ends in an arrowhead in its own colour, and its label sits on a straight stretch, clear of that arrowhead.
+- **Contrast.** Text and its ground reach 4.5:1 in both themes. A risk badge's number is drawn in `--on-risk`, dark in the dark theme.
+- **Counts.** A retired count, such as hub-mcp's old tool count, fails the build.
+
+**Brand marks.** A block for a product carries that product's mark, 16 by 16 px, drawn in one colour (`currentColor`) on the block's light tile. The marks are path data in [images/brand_marks.json](images/brand_marks.json), copied unchanged from Simple Icons 16.37.0 (CC0-1.0) or Lobe Icons 1.104.0 (MIT). Keycloak, OpenBao, OmniRoute and Paperclip use plain drawings from central-hub-app instead, because they have no free file or their file carries other terms. [Brand icon provenance](brand-icons-provenance.md) names every mark's source, licence and upstream file. A mark only names the product the block stands for, never this repository's own branding, and its trademark stays with its owner. Every figure must carry at least one mark. A block with no product, such as a disk or a folder, keeps a symbol drawn for this repository.

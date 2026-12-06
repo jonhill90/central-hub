@@ -1,120 +1,111 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1220 720" width="1220" height="720" font-family="system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" role="img" aria-labelledby="t d">
-<title id="t">How c1 keeps its data</title><desc id="d">The Proxmox VM disk is formatted ext4 and mounted on the worker VM, where each volume is a folder. In Kubernetes a pod mounts a claim; the default StorageClass local-path and the Local Path Provisioner make the folder and bind a volume to the claim. Backups of the VM and restic snapshots protect the folders.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 708" width="1000" height="708" font-family="system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" role="img" aria-labelledby="t d">
+<title id="t">How c1 keeps its data</title><desc id="d">In Kubernetes a pod mounts a claim. The claim names the default StorageClass, local-path, whose Local Path Provisioner makes a volume and binds it to the claim. The volume is a folder on the worker VM&#x27;s ext4 filesystem, which is the Proxmox VM disk mounted as the c1 data folder. Nightly Proxmox backups of the VM and restic snapshots of every folder protect the data.</desc>
 <style>
-:root{--plate:#f5f7fb;--tray:#e8eef7;--tray-s:#a3b3cc;--body:#ffffff;--body-s:#9fb0c8;--ink:#14213a;--sub:#475772;
---glyph-bg:#e6edf8;--glyph:#1d3050;--casing:#f5f7fb;--pill:#ffffff;--shadow:#14213a;--risk:#b3261e;
---net:#0b6fb3;--ctl:#b35f00;--git:#6d3fc7;--data:#0a7a54;--id:#b81b55;--gap:#5d6b82}
-@media (prefers-color-scheme: dark){:root{--plate:#0f1b2d;--tray:#16263d;--tray-s:#2c4263;--body:#1d3050;--body-s:#35507a;
---ink:#f1f5fb;--sub:#a9bbd4;--glyph-bg:#eef3fa;--glyph:#16263d;--casing:#050b14;--pill:#050b14;--shadow:#050b14;--risk:#ff6b6b;
---net:#4cc3ff;--ctl:#ffb347;--git:#b48cff;--data:#5be3b0;--id:#ff7a9c;--gap:#8fa3c2}}
+:root{--plate:#f5f7fb;--tray:#e8eef7;--tray-s:#a3b3cc;--body:#ffffff;--body-s:#9fb0c8;--ink:#14213a;--sub:#475772;--glyph-bg:#e6edf8;--glyph:#1d3050;--casing:#f5f7fb;--pill:#ffffff;--shadow:#14213a;--risk:#b3261e;--on-risk:#ffffff;--net:#0b6fb3;--ctl:#a35400;--git:#6d3fc7;--data:#0a7a54;--id:#b81b55;--gap:#5d6b82}
+@media (prefers-color-scheme: dark){:root{--plate:#0f1b2d;--tray:#16263d;--tray-s:#2c4263;--body:#1d3050;--body-s:#35507a;--ink:#f1f5fb;--sub:#a9bbd4;--glyph-bg:#eef3fa;--glyph:#16263d;--casing:#050b14;--pill:#050b14;--shadow:#050b14;--risk:#ff6b6b;--on-risk:#2a0606;--net:#4cc3ff;--ctl:#ffb347;--git:#b48cff;--data:#5be3b0;--id:#ff7a9c;--gap:#8fa3c2}}
 </style>
-<rect width="1220" height="720" rx="18" style="fill:var(--plate)"/>
+<defs><symbol id="bm-kubernetes" viewBox="0 0 24 24"><path d="M10.204 14.35l.007.01-.999 2.413a5.171 5.171 0 0 1-2.075-2.597l2.578-.437.004.005a.44.44 0 0 1 .484.606zm-.833-2.129a.44.44 0 0 0 .173-.756l.002-.011L7.585 9.7a5.143 5.143 0 0 0-.73 3.255l2.514-.725.002-.009zm1.145-1.98a.44.44 0 0 0 .699-.337l.01-.005.15-2.62a5.144 5.144 0 0 0-3.01 1.442l2.147 1.523.004-.002zm.76 2.75l.723.349.722-.347.18-.78-.5-.623h-.804l-.5.623.179.779zm1.5-3.095a.44.44 0 0 0 .7.336l.008.003 2.134-1.513a5.188 5.188 0 0 0-2.992-1.442l.148 2.615.002.001zm10.876 5.97l-5.773 7.181a1.6 1.6 0 0 1-1.248.594l-9.261.003a1.6 1.6 0 0 1-1.247-.596l-5.776-7.18a1.583 1.583 0 0 1-.307-1.34L2.1 5.573c.108-.47.425-.864.863-1.073L11.305.513a1.606 1.606 0 0 1 1.385 0l8.345 3.985c.438.209.755.604.863 1.073l2.062 8.955c.108.47-.005.963-.308 1.34zm-3.289-2.057c-.042-.01-.103-.026-.145-.034-.174-.033-.315-.025-.479-.038-.35-.037-.638-.067-.895-.148-.105-.04-.18-.165-.216-.216l-.201-.059a6.45 6.45 0 0 0-.105-2.332 6.465 6.465 0 0 0-.936-2.163c.052-.047.15-.133.177-.159.008-.09.001-.183.094-.282.197-.185.444-.338.743-.522.142-.084.273-.137.415-.242.032-.024.076-.062.11-.089.24-.191.295-.52.123-.736-.172-.216-.506-.236-.745-.045-.034.027-.08.062-.111.088-.134.116-.217.23-.33.35-.246.25-.45.458-.673.609-.097.056-.239.037-.303.033l-.19.135a6.545 6.545 0 0 0-4.146-2.003l-.012-.223c-.065-.062-.143-.115-.163-.25-.022-.268.015-.557.057-.905.023-.163.061-.298.068-.475.001-.04-.001-.099-.001-.142 0-.306-.224-.555-.5-.555-.275 0-.499.249-.499.555l.001.014c0 .041-.002.092 0 .128.006.177.044.312.067.475.042.348.078.637.056.906a.545.545 0 0 1-.162.258l-.012.211a6.424 6.424 0 0 0-4.166 2.003 8.373 8.373 0 0 1-.18-.128c-.09.012-.18.04-.297-.029-.223-.15-.427-.358-.673-.608-.113-.12-.195-.234-.329-.349-.03-.026-.077-.062-.111-.088a.594.594 0 0 0-.348-.132.481.481 0 0 0-.398.176c-.172.216-.117.546.123.737l.007.005.104.083c.142.105.272.159.414.242.299.185.546.338.743.522.076.082.09.226.1.288l.16.143a6.462 6.462 0 0 0-1.02 4.506l-.208.06c-.055.072-.133.184-.215.217-.257.081-.546.11-.895.147-.164.014-.305.006-.48.039-.037.007-.09.02-.133.03l-.004.002-.007.002c-.295.071-.484.342-.423.608.061.267.349.429.645.365l.007-.001.01-.003.129-.029c.17-.046.294-.113.448-.172.33-.118.604-.217.87-.256.112-.009.23.069.288.101l.217-.037a6.5 6.5 0 0 0 2.88 3.596l-.09.218c.033.084.069.199.044.282-.097.252-.263.517-.452.813-.091.136-.185.242-.268.399-.02.037-.045.095-.064.134-.128.275-.034.591.213.71.248.12.556-.007.69-.282v-.002c.02-.039.046-.09.062-.127.07-.162.094-.301.144-.458.132-.332.205-.68.387-.897.05-.06.13-.082.215-.105l.113-.205a6.453 6.453 0 0 0 4.609.012l.106.192c.086.028.18.042.256.155.136.232.229.507.342.84.05.156.074.295.145.457.016.037.043.09.062.129.133.276.442.402.69.282.247-.118.341-.435.213-.71-.02-.039-.045-.096-.065-.134-.083-.156-.177-.261-.268-.398-.19-.296-.346-.541-.443-.793-.04-.13.007-.21.038-.294-.018-.022-.059-.144-.083-.202a6.499 6.499 0 0 0 2.88-3.622c.064.01.176.03.213.038.075-.05.144-.114.28-.104.266.039.54.138.87.256.154.06.277.128.448.173.036.01.088.019.13.028l.009.003.007.001c.297.064.584-.098.645-.365.06-.266-.128-.537-.423-.608zM16.4 9.701l-1.95 1.746v.005a.44.44 0 0 0 .173.757l.003.01 2.526.728a5.199 5.199 0 0 0-.108-1.674A5.208 5.208 0 0 0 16.4 9.7zm-4.013 5.325a.437.437 0 0 0-.404-.232.44.44 0 0 0-.372.233h-.002l-1.268 2.292a5.164 5.164 0 0 0 3.326.003l-1.27-2.296h-.01zm1.888-1.293a.44.44 0 0 0-.27.036.44.44 0 0 0-.214.572l-.003.004 1.01 2.438a5.15 5.15 0 0 0 2.081-2.615l-2.6-.44-.004.005z" fill="currentColor"/></symbol><symbol id="bm-proxmox" viewBox="0 0 24 24"><path d="M4.928 1.825c-1.09.553-1.09.64-.07 1.78 5.655 6.295 7.004 7.782 7.107 7.782.139.017 7.971-8.542 8.058-8.801.034-.07-.208-.312-.519-.536-.415-.312-.864-.433-1.712-.467-1.59-.104-2.144.242-4.115 2.455-.899 1.003-1.66 1.833-1.66 1.833-.017 0-.76-.813-1.642-1.798S8.473 2.1 8.127 1.91c-.796-.45-2.421-.484-3.2-.086zM1.297 4.367C.45 4.695 0 5.007 0 5.248c0 .121 1.331 1.678 2.94 3.459 1.625 1.78 2.939 3.268 2.939 3.302 0 .035-1.331 1.522-2.94 3.303C1.314 17.11.017 18.683.035 18.822c.086.467 1.504 1.055 2.541 1.055 1.678-.018 2.058-.312 5.603-4.202 1.78-1.954 3.233-3.614 3.233-3.666 0-.069-1.435-1.694-3.199-3.63-2.3-2.508-3.423-3.632-3.96-3.874-.812-.398-2.126-.467-2.956-.138zm18.467.12c-.502.26-1.764 1.505-3.943 3.891-1.763 1.937-3.199 3.562-3.199 3.631 0 .07 1.453 1.712 3.234 3.666 3.544 3.89 3.925 4.184 5.602 4.202 1.038 0 2.455-.588 2.542-1.055.017-.156-1.28-1.712-2.905-3.493-1.608-1.78-2.94-3.285-2.94-3.32 0-.034 1.332-1.539 2.94-3.32C22.72 6.91 24.017 5.352 24 5.214c-.087-.45-1.366-.968-2.473-1.038-.795-.034-1.21.035-1.763.312zM7.954 16.973c-2.144 2.369-3.908 4.374-3.943 4.46-.034.07.208.312.52.537.414.311.864.432 1.711.467 1.574.103 2.161-.26 4.15-2.508.864-.968 1.608-1.78 1.625-1.78s.761.812 1.643 1.798c2.023 2.248 2.559 2.576 4.132 2.49.848-.035 1.297-.156 1.712-.467.311-.225.553-.467.519-.536-.087-.26-7.92-8.819-8.058-8.801-.069 0-1.867 1.954-4.011 4.34z" fill="currentColor"/></symbol><marker id="ah-net" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 1L12 6L0 11z" style="fill:var(--net)"/></marker><marker id="ah-data" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 1L12 6L0 11z" style="fill:var(--data)"/></marker></defs>
+<rect width="1000" height="708" rx="18" style="fill:var(--plate)"/>
 <text x="28" y="40" font-size="20" font-weight="700" style="fill:var(--ink)">How c1 keeps its data</text>
-<text x="28" y="62" font-size="13" style="fill:var(--sub)">An app asks for a volume. The volume is a plain folder on the worker&#x27;s data disk. Copies are the backups.</text>
-<rect x="30" y="104" width="250" height="270" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><text x="46" y="128" font-size="12" font-weight="700" letter-spacing=".05em" style="fill:var(--sub)">PROXMOX HOST</text>
-<rect x="310" y="104" width="380" height="370" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><text x="326" y="128" font-size="12" font-weight="700" letter-spacing=".05em" style="fill:var(--sub)">WORKER VM</text>
-<rect x="720" y="104" width="470" height="370" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/><text x="736" y="128" font-size="12" font-weight="700" letter-spacing=".05em" style="fill:var(--sub)">KUBERNETES OBJECTS</text>
-<path d="M260.0 216.0 L283.0 216.0 Q295.0 216.0 295.0 204.0 L295.0 198.0 Q295.0 186.0 307.0 186.0 L330.0 186.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M260.0 216.0 L283.0 216.0 Q295.0 216.0 295.0 204.0 L295.0 198.0 Q295.0 186.0 307.0 186.0 L330.0 186.0" fill="none" style="stroke:var(--data)" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 7"/>
-<circle cx="260.0" cy="216.0" r="7" style="fill:var(--casing)"/><circle cx="260.0" cy="216.0" r="4" style="fill:var(--data)"/>
-<circle cx="330.0" cy="186.0" r="7" style="fill:var(--casing)"/><circle cx="330.0" cy="186.0" r="4" style="fill:var(--data)"/>
-<path d="M500.0 222.0 L500.0 249.0 Q500.0 261.0 488.0 261.0 L430.0 261.0 Q418.0 261.0 418.0 273.0 L418.0 300.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M500.0 222.0 L500.0 249.0 Q500.0 261.0 488.0 261.0 L430.0 261.0 Q418.0 261.0 418.0 273.0 L418.0 300.0" fill="none" style="stroke:var(--data)" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 7"/>
-<circle cx="500.0" cy="222.0" r="7" style="fill:var(--casing)"/><circle cx="500.0" cy="222.0" r="4" style="fill:var(--data)"/>
-<circle cx="418.0" cy="300.0" r="7" style="fill:var(--casing)"/><circle cx="418.0" cy="300.0" r="4" style="fill:var(--data)"/>
-<path d="M500.0 222.0 L500.0 249.0 Q500.0 261.0 512.0 261.0 L583.0 261.0 Q595.0 261.0 595.0 273.0 L595.0 300.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M500.0 222.0 L500.0 249.0 Q500.0 261.0 512.0 261.0 L583.0 261.0 Q595.0 261.0 595.0 273.0 L595.0 300.0" fill="none" style="stroke:var(--data)" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 7"/>
-<circle cx="500.0" cy="222.0" r="7" style="fill:var(--casing)"/><circle cx="500.0" cy="222.0" r="4" style="fill:var(--data)"/>
-<circle cx="595.0" cy="300.0" r="7" style="fill:var(--casing)"/><circle cx="595.0" cy="300.0" r="4" style="fill:var(--data)"/>
-<path d="M840.0 222.0 L840.0 260.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M840.0 222.0 L840.0 260.0" fill="none" style="stroke:var(--net)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="840.0" cy="222.0" r="7" style="fill:var(--casing)"/><circle cx="840.0" cy="222.0" r="4" style="fill:var(--net)"/>
-<circle cx="840.0" cy="260.0" r="7" style="fill:var(--casing)"/><circle cx="840.0" cy="260.0" r="4" style="fill:var(--net)"/>
-<path d="M840.0 332.0 L840.0 370.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M840.0 332.0 L840.0 370.0" fill="none" style="stroke:var(--net)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="840.0" cy="332.0" r="7" style="fill:var(--casing)"/><circle cx="840.0" cy="332.0" r="4" style="fill:var(--net)"/>
-<circle cx="840.0" cy="370.0" r="7" style="fill:var(--casing)"/><circle cx="840.0" cy="370.0" r="4" style="fill:var(--net)"/>
-<path d="M940.0 296.0 L960.0 296.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M940.0 296.0 L960.0 296.0" fill="none" style="stroke:var(--net)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="940.0" cy="296.0" r="7" style="fill:var(--casing)"/><circle cx="940.0" cy="296.0" r="4" style="fill:var(--net)"/>
-<circle cx="960.0" cy="296.0" r="7" style="fill:var(--casing)"/><circle cx="960.0" cy="296.0" r="4" style="fill:var(--net)"/>
-<path d="M1065.0 332.0 L1065.0 370.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M1065.0 332.0 L1065.0 370.0" fill="none" style="stroke:var(--net)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="1065.0" cy="332.0" r="7" style="fill:var(--casing)"/><circle cx="1065.0" cy="332.0" r="4" style="fill:var(--net)"/>
-<circle cx="1065.0" cy="370.0" r="7" style="fill:var(--casing)"/><circle cx="1065.0" cy="370.0" r="4" style="fill:var(--net)"/>
-<path d="M960.0 406.0 L940.0 406.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M960.0 406.0 L940.0 406.0" fill="none" style="stroke:var(--net)" stroke-width="4" stroke-linecap="round"/>
-<circle cx="960.0" cy="406.0" r="7" style="fill:var(--casing)"/><circle cx="960.0" cy="406.0" r="4" style="fill:var(--net)"/>
-<circle cx="940.0" cy="406.0" r="7" style="fill:var(--casing)"/><circle cx="940.0" cy="406.0" r="4" style="fill:var(--net)"/>
-<path d="M740.0 406.0 L717.0 406.0 Q705.0 406.0 705.0 394.0 L705.0 348.0 Q705.0 336.0 693.0 336.0 L670.0 336.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M740.0 406.0 L717.0 406.0 Q705.0 406.0 705.0 394.0 L705.0 348.0 Q705.0 336.0 693.0 336.0 L670.0 336.0" fill="none" style="stroke:var(--data)" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 7"/>
-<circle cx="740.0" cy="406.0" r="7" style="fill:var(--casing)"/><circle cx="740.0" cy="406.0" r="4" style="fill:var(--data)"/>
-<circle cx="670.0" cy="336.0" r="7" style="fill:var(--casing)"/><circle cx="670.0" cy="336.0" r="4" style="fill:var(--data)"/>
-<path d="M418.0 372.0 L418.0 459.0 Q418.0 471.0 430.0 471.0 L458.0 471.0 Q470.0 471.0 470.0 483.0 L470.0 570.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M418.0 372.0 L418.0 459.0 Q418.0 471.0 430.0 471.0 L458.0 471.0 Q470.0 471.0 470.0 483.0 L470.0 570.0" fill="none" style="stroke:var(--data)" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 7"/>
-<circle cx="418.0" cy="372.0" r="7" style="fill:var(--casing)"/><circle cx="418.0" cy="372.0" r="4" style="fill:var(--data)"/>
-<circle cx="470.0" cy="570.0" r="7" style="fill:var(--casing)"/><circle cx="470.0" cy="570.0" r="4" style="fill:var(--data)"/>
-<path d="M595.0 372.0 L595.0 463.5 Q595.0 471.0 602.5 471.0 L602.5 471.0 Q610.0 471.0 610.0 478.5 L610.0 570.0" fill="none" style="stroke:var(--casing)" stroke-width="9" stroke-linecap="round"/>
-<path d="M595.0 372.0 L595.0 463.5 Q595.0 471.0 602.5 471.0 L602.5 471.0 Q610.0 471.0 610.0 478.5 L610.0 570.0" fill="none" style="stroke:var(--data)" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 7"/>
-<circle cx="595.0" cy="372.0" r="7" style="fill:var(--casing)"/><circle cx="595.0" cy="372.0" r="4" style="fill:var(--data)"/>
-<circle cx="610.0" cy="570.0" r="7" style="fill:var(--casing)"/><circle cx="610.0" cy="570.0" r="4" style="fill:var(--data)"/>
-<g><rect x="50" y="184" width="210" height="72" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="50" y="180" width="210" height="72" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M50 192a12 12 0 0 1 12-12h186a12 12 0 0 1 12 12v2H50z" style="fill:var(--data)"/>
-<rect x="60" y="202.0" width="42" height="42" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(65.0 207.0) scale(0.665)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="14" width="34" height="20" rx="4"/><circle cx="33" cy="24" r="3"/><path d="M13 24h10"/></g></g>
-<text x="112" y="220.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">VM disk</text>
-<text x="112" y="234.8" font-size="11.5" style="fill:var(--sub)">the worker&#x27;s data disk</text>
+<text x="28" y="64" font-size="13" style="fill:var(--sub)">An app asks for a volume. The volume is a plain folder on the worker&#x27;s data disk. Copies are the backups.</text>
+<rect x="14" y="96" width="972" height="252" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>
+<use href="#bm-kubernetes" x="28" y="107" width="16" height="16" style="color:var(--sub)"/>
+<text x="50" y="120" font-size="13" font-weight="700" style="fill:var(--sub)">Kubernetes objects</text>
+<rect x="14" y="372" width="220" height="170" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>
+<use href="#bm-proxmox" x="28" y="383" width="16" height="16" style="color:var(--sub)"/>
+<text x="50" y="396" font-size="13" font-weight="700" style="fill:var(--sub)">Proxmox host</text>
+<rect x="254" y="372" width="732" height="170" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>
+<text x="268" y="396" font-size="13" font-weight="700" style="fill:var(--sub)">Worker VM</text>
+<rect x="270" y="408" width="700" height="118" rx="16" style="fill:var(--tray);stroke:var(--tray-s)" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>
+<text x="690" y="432" font-size="13" font-weight="700" style="fill:var(--sub)">ext4 filesystem: the c1 data folder</text>
+<path d="M230.0 168.0 L330.0 168.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M230.0 168.0 L330.0 168.0" fill="none" style="stroke:var(--net)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-net)"/>
+<circle cx="230.0" cy="168.0" r="6" style="fill:var(--casing)"/><circle cx="230.0" cy="168.0" r="3.5" style="fill:var(--net)"/>
+<path d="M435.0 200.0 L435.0 268.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M435.0 200.0 L435.0 268.0" fill="none" style="stroke:var(--net)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-net)"/>
+<circle cx="435.0" cy="200.0" r="6" style="fill:var(--casing)"/><circle cx="435.0" cy="200.0" r="3.5" style="fill:var(--net)"/>
+<path d="M540.0 168.0 L640.0 168.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M540.0 168.0 L640.0 168.0" fill="none" style="stroke:var(--net)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-net)"/>
+<circle cx="540.0" cy="168.0" r="6" style="fill:var(--casing)"/><circle cx="540.0" cy="168.0" r="3.5" style="fill:var(--net)"/>
+<path d="M775.0 212.0 L775.0 262.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M775.0 212.0 L775.0 262.0" fill="none" style="stroke:var(--net)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-net)"/>
+<circle cx="775.0" cy="212.0" r="6" style="fill:var(--casing)"/><circle cx="775.0" cy="212.0" r="3.5" style="fill:var(--net)"/>
+<path d="M640.0 300.0 L540.0 300.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M640.0 300.0 L540.0 300.0" fill="none" style="stroke:var(--net)" stroke-width="3.5" stroke-linecap="round" marker-end="url(#ah-net)"/>
+<circle cx="640.0" cy="300.0" r="6" style="fill:var(--casing)"/><circle cx="640.0" cy="300.0" r="3.5" style="fill:var(--net)"/>
+<path d="M435.0 332.0 L435.0 448.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M435.0 332.0 L435.0 448.0" fill="none" style="stroke:var(--data)" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="10 7" marker-end="url(#ah-data)"/>
+<circle cx="435.0" cy="332.0" r="6" style="fill:var(--casing)"/><circle cx="435.0" cy="332.0" r="3.5" style="fill:var(--data)"/>
+<path d="M218.0 470.0 L270.0 470.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M218.0 470.0 L270.0 470.0" fill="none" style="stroke:var(--data)" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="10 7" marker-end="url(#ah-data)"/>
+<circle cx="218.0" cy="470.0" r="6" style="fill:var(--casing)"/><circle cx="218.0" cy="470.0" r="3.5" style="fill:var(--data)"/>
+<path d="M870.0 526.0 L870.0 576.0" fill="none" style="stroke:var(--casing)" stroke-width="8" stroke-linecap="round"/>
+<path d="M870.0 526.0 L870.0 576.0" fill="none" style="stroke:var(--data)" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="10 7" marker-end="url(#ah-data)"/>
+<circle cx="870.0" cy="526.0" r="6" style="fill:var(--casing)"/><circle cx="870.0" cy="526.0" r="3.5" style="fill:var(--data)"/>
+<g><rect x="30" y="140" width="200" height="64" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="30" y="136" width="200" height="64" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M30 148a12 12 0 0 1 12-12h176a12 12 0 0 1 12 12v-4H30z" style="fill:var(--net)"/>
+<rect x="40" y="158.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<g transform="translate(43.0 161.0) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M24 6l16 8v20l-16 8-16-8V14zM8 14l16 8 16-8M24 22v20"/></g>
+<text x="78" y="166.5" font-size="15" font-weight="700" style="fill:var(--ink)">Pod</text>
+<text x="78" y="185.5" font-size="13" style="fill:var(--sub)">mounts the claim</text>
 </g>
-<g><rect x="330" y="154" width="340" height="72" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="330" y="150" width="340" height="72" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M330 162a12 12 0 0 1 12-12h316a12 12 0 0 1 12 12v2H330z" style="fill:var(--data)"/>
-<rect x="340" y="172.0" width="42" height="42" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(345.0 177.0) scale(0.665)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 14h13l4 5h19v19H6z"/></g></g>
-<text x="392" y="190.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">ext4 filesystem</text>
-<text x="392" y="204.8" font-size="11.5" style="fill:var(--sub)">mounted as the c1 data folder</text>
+<g><rect x="330" y="140" width="210" height="64" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="330" y="136" width="210" height="64" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M330 148a12 12 0 0 1 12-12h186a12 12 0 0 1 12 12v-4H330z" style="fill:var(--net)"/>
+<rect x="340" y="158.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<g transform="translate(343.0 161.0) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6h18l8 8v28H12zM30 6v8h8M18 24h14M18 31h14"/></g>
+<text x="378" y="166.5" font-size="15" font-weight="700" style="fill:var(--ink)">Claim (PVC)</text>
+<text x="378" y="185.5" font-size="13" style="fill:var(--sub)">&#x27;I need 10 GiB&#x27;</text>
 </g>
-<g><rect x="330" y="304" width="176" height="72" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="330" y="300" width="176" height="72" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M330 312a12 12 0 0 1 12-12h152a12 12 0 0 1 12 12v2H330z" style="fill:var(--data)"/>
-<rect x="340" y="322.0" width="42" height="42" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(345.0 327.0) scale(0.665)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 14h13l4 5h19v19H6z"/></g></g>
-<text x="392" y="340.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">Folder</text>
-<text x="392" y="354.8" font-size="11.5" style="fill:var(--sub)">monitoring/grafana</text>
+<g><rect x="640" y="140" width="270" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="640" y="136" width="270" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M640 148a12 12 0 0 1 12-12h246a12 12 0 0 1 12 12v-4H640z" style="fill:var(--net)"/>
+<rect x="650" y="164.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<g transform="translate(653.0 167.0) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="9" width="32" height="9" rx="2"/><rect x="8" y="21" width="32" height="9" rx="2"/><rect x="8" y="33" width="32" height="9" rx="2"/></g>
+<text x="688" y="164.0" font-size="15" font-weight="700" style="fill:var(--ink)">StorageClass</text>
+<text x="688" y="183.0" font-size="13" style="fill:var(--sub)">local-path, the default</text>
+<text x="688" y="200.0" font-size="13" style="fill:var(--sub)">keeps the folder (Retain)</text>
 </g>
-<g><rect x="520" y="304" width="150" height="72" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="520" y="300" width="150" height="72" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M520 312a12 12 0 0 1 12-12h126a12 12 0 0 1 12 12v2H520z" style="fill:var(--data)"/>
-<rect x="530" y="322.0" width="42" height="42" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(535.0 327.0) scale(0.665)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 14h13l4 5h19v19H6z"/></g></g>
-<text x="582" y="340.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">Folder</text>
-<text x="582" y="354.8" font-size="11.5" style="fill:var(--sub)">media/config</text>
+<g><rect x="330" y="272" width="210" height="64" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="330" y="268" width="210" height="64" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M330 280a12 12 0 0 1 12-12h186a12 12 0 0 1 12 12v-4H330z" style="fill:var(--data)"/>
+<rect x="340" y="290.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<g transform="translate(343.0 293.0) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="14" width="34" height="20" rx="4"/><circle cx="33" cy="24" r="3"/><path d="M13 24h10"/></g>
+<text x="378" y="298.5" font-size="15" font-weight="700" style="fill:var(--ink)">Volume (PV)</text>
+<text x="378" y="317.5" font-size="13" style="fill:var(--sub)">bound to the claim</text>
 </g>
-<g><rect x="740" y="154" width="200" height="72" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="740" y="150" width="200" height="72" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M740 162a12 12 0 0 1 12-12h176a12 12 0 0 1 12 12v2H740z" style="fill:var(--net)"/>
-<rect x="750" y="172.0" width="42" height="42" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(755.0 177.0) scale(0.665)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M24 6l16 8v20l-16 8-16-8V14zM8 14l16 8 16-8M24 22v20"/></g></g>
-<text x="802" y="190.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">Pod</text>
-<text x="802" y="204.8" font-size="11.5" style="fill:var(--sub)">mounts the claim</text>
+<g><rect x="640" y="266" width="270" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="640" y="262" width="270" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M640 274a12 12 0 0 1 12-12h246a12 12 0 0 1 12 12v-4H640z" style="fill:var(--net)"/>
+<rect x="650" y="290.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<g transform="translate(653.0 293.0) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="24" r="6"/><path d="M24 6v6M24 36v6M6 24h6M36 24h6M11 11l4 4M33 33l4 4M37 11l-4 4M15 33l-4 4"/></g>
+<text x="688" y="290.0" font-size="15" font-weight="700" style="fill:var(--ink)">Provisioner</text>
+<text x="688" y="309.0" font-size="13" style="fill:var(--sub)">Local Path: a folder</text>
+<text x="688" y="326.0" font-size="13" style="fill:var(--sub)">for each new claim</text>
 </g>
-<g><rect x="740" y="264" width="200" height="72" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="740" y="260" width="200" height="72" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M740 272a12 12 0 0 1 12-12h176a12 12 0 0 1 12 12v2H740z" style="fill:var(--net)"/>
-<rect x="750" y="282.0" width="42" height="42" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(755.0 287.0) scale(0.665)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6h18l8 8v28H12zM30 6v8h8M18 24h14M18 31h14"/></g></g>
-<text x="802" y="300.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">Claim (PVC)</text>
-<text x="802" y="314.8" font-size="11.5" style="fill:var(--sub)">&#x27;I need 10 GiB&#x27;</text>
+<g><rect x="30" y="436" width="188" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="30" y="432" width="188" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M30 444a12 12 0 0 1 12-12h164a12 12 0 0 1 12 12v-4H30z" style="fill:var(--data)"/>
+<rect x="40" y="460.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<g transform="translate(43.0 463.0) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="14" width="34" height="20" rx="4"/><circle cx="33" cy="24" r="3"/><path d="M13 24h10"/></g>
+<text x="78" y="460.0" font-size="15" font-weight="700" style="fill:var(--ink)">VM disk</text>
+<text x="78" y="479.0" font-size="13" style="fill:var(--sub)">the worker&#x27;s</text>
+<text x="78" y="496.0" font-size="13" style="fill:var(--sub)">data disk</text>
 </g>
-<g><rect x="740" y="374" width="200" height="72" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="740" y="370" width="200" height="72" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M740 382a12 12 0 0 1 12-12h176a12 12 0 0 1 12 12v2H740z" style="fill:var(--data)"/>
-<rect x="750" y="392.0" width="42" height="42" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(755.0 397.0) scale(0.665)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="14" width="34" height="20" rx="4"/><circle cx="33" cy="24" r="3"/><path d="M13 24h10"/></g></g>
-<text x="802" y="410.8" font-size="13.5" font-weight="700" style="fill:var(--ink)">Volume (PV)</text>
-<text x="802" y="424.8" font-size="11.5" style="fill:var(--sub)">bound to the claim</text>
+<g><rect x="340" y="452" width="190" height="64" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="340" y="448" width="190" height="64" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M340 460a12 12 0 0 1 12-12h166a12 12 0 0 1 12 12v-4H340z" style="fill:var(--data)"/>
+<rect x="350" y="470.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<g transform="translate(353.0 473.0) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 14h13l4 5h19v19H6z"/></g>
+<text x="388" y="478.5" font-size="15" font-weight="700" style="fill:var(--ink)">Folder</text>
+<text x="388" y="497.5" font-size="13" style="fill:var(--sub)">media/config</text>
 </g>
-<g><rect x="960" y="264" width="210" height="72" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="960" y="260" width="210" height="72" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M960 272a12 12 0 0 1 12-12h186a12 12 0 0 1 12 12v2H960z" style="fill:var(--net)"/>
-<rect x="970" y="282.0" width="42" height="42" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(975.0 287.0) scale(0.665)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="9" width="32" height="9" rx="2"/><rect x="8" y="21" width="32" height="9" rx="2"/><rect x="8" y="33" width="32" height="9" rx="2"/></g></g>
-<text x="1022" y="294.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">StorageClass</text>
-<text x="1022" y="308.0" font-size="11.5" style="fill:var(--sub)">local-path, the default</text>
-<text x="1022" y="321.5" font-size="11.5" style="fill:var(--sub)">keeps the folder (Retain)</text>
+<g><rect x="570" y="452" width="200" height="64" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="570" y="448" width="200" height="64" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M570 460a12 12 0 0 1 12-12h176a12 12 0 0 1 12 12v-4H570z" style="fill:var(--data)"/>
+<rect x="580" y="470.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<g transform="translate(583.0 473.0) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 14h13l4 5h19v19H6z"/></g>
+<text x="618" y="478.5" font-size="15" font-weight="700" style="fill:var(--ink)">Folder</text>
+<text x="618" y="497.5" font-size="13" style="fill:var(--sub)">monitoring/grafana</text>
 </g>
-<g><rect x="960" y="374" width="210" height="72" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="960" y="370" width="210" height="72" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M960 382a12 12 0 0 1 12-12h186a12 12 0 0 1 12 12v2H960z" style="fill:var(--net)"/>
-<rect x="970" y="392.0" width="42" height="42" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(975.0 397.0) scale(0.665)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="24" r="6"/><path d="M24 6v6M24 36v6M6 24h6M36 24h6M11 11l4 4M33 33l4 4M37 11l-4 4M15 33l-4 4"/></g></g>
-<text x="1022" y="404.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">Provisioner</text>
-<text x="1022" y="418.0" font-size="11.5" style="fill:var(--sub)">Local Path: a folder</text>
-<text x="1022" y="431.5" font-size="11.5" style="fill:var(--sub)">for each new claim</text>
+<g><rect x="254" y="580" width="732" height="76" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="254" y="576" width="732" height="76" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M254 588a12 12 0 0 1 12-12h708a12 12 0 0 1 12 12v-4H254z" style="fill:var(--data)"/>
+<rect x="264" y="604.0" width="28" height="28" rx="7" style="fill:var(--glyph-bg)"/>
+<g transform="translate(267.0 607.0) scale(0.458)" fill="none" style="stroke:var(--glyph)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="24" cy="13" rx="14" ry="5"/><path d="M10 13v22c0 3 6 5 14 5s14-2 14-5V13"/></g>
+<text x="302" y="604.0" font-size="15" font-weight="700" style="fill:var(--ink)">Backups</text>
+<text x="302" y="623.0" font-size="13" style="fill:var(--sub)">nightly Proxmox backup of the VM</text>
+<text x="302" y="640.0" font-size="13" style="fill:var(--sub)">restic snapshots of every folder, weekly restore test</text>
 </g>
-<g><rect x="330" y="574" width="520" height="72" rx="12" style="fill:var(--shadow)" opacity=".22"/><rect x="330" y="570" width="520" height="72" rx="12" style="fill:var(--body);stroke:var(--body-s)" stroke-width="1.5"/><path d="M330 582a12 12 0 0 1 12-12h496a12 12 0 0 1 12 12v2H330z" style="fill:var(--data)"/>
-<rect x="340" y="592.0" width="42" height="42" rx="9" style="fill:var(--glyph-bg)"/><g transform="translate(345.0 597.0) scale(0.665)"><g fill="none" stroke="var(--glyph)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="24" cy="13" rx="14" ry="5"/><path d="M10 13v22c0 3 6 5 14 5s14-2 14-5V13"/></g></g>
-<text x="392" y="604.0" font-size="13.5" font-weight="700" style="fill:var(--ink)">Backups</text>
-<text x="392" y="618.0" font-size="11.5" style="fill:var(--sub)">nightly Proxmox backup of the VM</text>
-<text x="392" y="631.5" font-size="11.5" style="fill:var(--sub)">restic snapshots of every folder, weekly restore test</text>
-</g>
-<rect x="815.1" y="231.0" width="49.8" height="20" rx="10" style="fill:var(--pill);stroke:var(--net)" stroke-width="1"/><text x="840.0" y="245.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--net)">mounts</text>
-<rect x="818.2" y="341.0" width="43.5" height="20" rx="10" style="fill:var(--pill);stroke:var(--net)" stroke-width="1"/><text x="840.0" y="355.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--net)">bound</text>
-<rect x="928.2" y="396.0" width="43.5" height="20" rx="10" style="fill:var(--pill);stroke:var(--net)" stroke-width="1"/><text x="950.0" y="410.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--net)">makes</text>
-<rect x="664.4" y="356.0" width="81.3" height="20" rx="10" style="fill:var(--pill);stroke:var(--data)" stroke-width="1"/><text x="705.0" y="370.0" text-anchor="middle" font-size="11.5" font-weight="600" style="fill:var(--data)">is a folder</text>
-<path d="M28 696h28" style="stroke:var(--net)" stroke-width="4" stroke-linecap="round"/><text x="64" y="700" font-size="12" style="fill:var(--sub)">network</text>
-<path d="M137.5 696h28" style="stroke:var(--data)" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 7"/><text x="173.5" y="700" font-size="12" style="fill:var(--sub)">data and backup</text>
+<rect x="243.0" y="157.0" width="56.0" height="22" rx="11" style="fill:var(--pill);stroke:var(--net)" stroke-width="1.2"/><text x="271.0" y="172.5" text-anchor="middle" font-size="12.5" font-weight="600" style="fill:var(--net)">mounts</text>
+<rect x="410.5" y="214.0" width="49.0" height="22" rx="11" style="fill:var(--pill);stroke:var(--net)" stroke-width="1.2"/><text x="435.0" y="229.5" text-anchor="middle" font-size="12.5" font-weight="600" style="fill:var(--net)">bound</text>
+<rect x="574.5" y="289.0" width="49.0" height="22" rx="11" style="fill:var(--pill);stroke:var(--net)" stroke-width="1.2"/><text x="599.0" y="304.5" text-anchor="middle" font-size="12.5" font-weight="600" style="fill:var(--net)">makes</text>
+<rect x="389.5" y="370.0" width="91.0" height="22" rx="11" style="fill:var(--pill);stroke:var(--data)" stroke-width="1.2"/><text x="435.0" y="385.5" text-anchor="middle" font-size="12.5" font-weight="600" style="fill:var(--data)">is a folder</text>
+<path d="M28 682h30" style="stroke:var(--net)" stroke-width="3.5" marker-end="url(#ah-net)"/>
+<text x="68" y="687" font-size="13" style="fill:var(--sub)">network</text>
+<path d="M140.3 682h30" style="stroke:var(--data)" stroke-width="3.5" stroke-dasharray="10 7" marker-end="url(#ah-data)"/>
+<text x="180.3" y="687" font-size="13" style="fill:var(--sub)">data and backup</text>
 </svg>
