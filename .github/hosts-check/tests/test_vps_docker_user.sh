@@ -2,9 +2,9 @@
 # The VPS apps' DOCKER-USER guard (hosts/ansible/roles/vps_app_host/files/vps-apps-docker-user.sh, the spec's security
 # invariant 2), run against stand-in systemctl, iptables(-restore) and ip6tables(-restore) that keep each table's
 # chain in a file and load it the way `iptables-restore --noflush` does (the chain line empties DOCKER-USER only). It
-# builds the chain in the spec's order for IPv4 and IPv6 (established, drop vps-loop, return the tailnet's interface and
-# vps-egress, drop the rest), replaces what Docker put there, keeps the same chain on a second run, uses the interface it
-# is given, does nothing when Docker is not running, and fails when a chain does not end in its drop. Then the unit and
+# builds the chain in the spec's order for IPv4 and IPv6 (established, drop vps-loop, return bridged traffic, return the
+# tailnet's interface and vps-egress, drop the rest), replaces what Docker put there, keeps the same chain on a second
+# run, uses the interface it is given, does nothing when Docker is not running, and fails when a chain does not end in its drop. Then the unit and
 # Docker's settings: daemon.json sets "ip": "127.0.0.1" and "userland-proxy": false, the unit runs after Docker and
 # again on each Docker restart, and Docker starts after the tailnet's address exists.
 # Usage: .github/hosts-check/tests/test_vps_docker_user.sh   (needs python3)
@@ -57,6 +57,7 @@ run() {  # run <docker state> [interface]: the guard with the stand-ins first on
 want="-N DOCKER-USER
 -A DOCKER-USER -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
 -A DOCKER-USER -i vps-loop -j DROP
+-A DOCKER-USER -m physdev --physdev-is-bridged -j RETURN
 -A DOCKER-USER -i tailscale0 -j RETURN
 -A DOCKER-USER -i vps-egress -j RETURN
 -A DOCKER-USER -j DROP"

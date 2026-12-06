@@ -43,8 +43,10 @@ ssh-keygen -q -t ed25519 -N '' -f "$t/key"
 docker run -d --name "$name" --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
   -v "$name-docker:/var/lib/docker" --tmpfs /run --tmpfs /run/lock "$image" >/dev/null
 docker exec -i "$name" sh -c 'umask 077; cat > /root/.ssh/authorized_keys' < "$t/key.pub"
-for _ in $(seq 1 60); do on systemctl is-active -q sshd dbus-broker systemd-logind tailnet-standin 2>/dev/null && break; sleep 1; done
-on systemctl is-active -q sshd systemd-logind tailnet-standin || { on systemctl --failed; bad "the stand-in host did not boot"; exit 1; }
+# One unit per call: `systemctl is-active` with several units succeeds when any one of them is active.
+booted() { local u; for u in sshd dbus-broker systemd-logind tailnet-standin; do on systemctl is-active -q "$u" || return 1; done; }
+for _ in $(seq 1 60); do booted 2>/dev/null && break; sleep 1; done
+booted || { on systemctl --failed; on systemctl status --no-pager systemd-logind || true; bad "the stand-in host did not boot"; exit 1; }
 [ "$(on tailscale ip -4)" = "$tailnet" ] && ok "the stand-in host is up: AlmaLinux $(on sh -c '. /etc/os-release; echo $VERSION_ID'), systemd, sshd, logind, tailscale0" \
   || bad "the stand-in tailscale answers $(on tailscale ip -4)"
 # The real vps-backup, for the stand-in's `addresses`.
@@ -100,7 +102,7 @@ calls=$(standin_log | grep -vE '^(switch docker: pass|proofs \(docker\): pass)$'
 [ "$(runtime)" = docker ] && ok "2 the runtime file says docker" || bad "2 runtime: $(runtime)"
 [ "$(on rpm -q --qf '%{VERSION}-%{RELEASE}\n' docker-ce)" = "$(sed -n 's/^  - docker-ce-\([0-9].*\)$/\1/p' "$root/hosts/ansible/roles/vps_app_host/defaults/main.yml")" ] \
   && ok "2 docker-ce is the role's pinned version" || bad "2 docker-ce: $(on rpm -q docker-ce)"
-on systemctl is-active -q docker vps-apps-docker-user && ok "2 Docker and the guard unit are active" || bad "2 docker or guard inactive"
+on systemctl is-active -q docker && on systemctl is-active -q vps-apps-docker-user && ok "2 Docker and the guard unit are active" || bad "2 docker or guard inactive"
 on iptables -w -S DOCKER-USER | tail -1 | grep -qx -- '-A DOCKER-USER -j DROP' && on iptables -w -S DOCKER-USER | grep -qx -- '-A DOCKER-USER -i vps-loop -j DROP' \
   && ok "2 DOCKER-USER drops vps-loop and ends in its drop" || bad "2 DOCKER-USER: $(on iptables -w -S DOCKER-USER)"
 running=$(on docker compose --project-directory /opt/vps-apps ps --status running --services | sort | tr '\n' ' ')

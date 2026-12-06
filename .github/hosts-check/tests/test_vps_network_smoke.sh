@@ -114,6 +114,7 @@ else bad "the guard: $(cat "$t/guard.log")"; fi
 chain="-N DOCKER-USER
 -A DOCKER-USER -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
 -A DOCKER-USER -i vps-loop -j DROP
+-A DOCKER-USER -m physdev --physdev-is-bridged -j RETURN
 -A DOCKER-USER -i tailscale0 -j RETURN
 -A DOCKER-USER -i vps-egress -j RETURN
 -A DOCKER-USER -j DROP"

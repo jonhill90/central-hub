@@ -45,12 +45,14 @@ else bad "the image does not build: $(tail -30 "$t/build.log")"; exit 1; fi
   || bad "the image is $(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$image")"
 
 # 2
-in_image() { docker run --rm --read-only --tmpfs /tmp "$image" "$@"; }
+# HOME on the tmpfs: the image user's home is in the work folder, which only the entrypoint's run line mounts, and
+# server.py gives every tool it runs a writable HOME too (ansible-playbook exits 5 when it cannot make ~/.ansible/tmp).
+in_image() { docker run --rm --read-only --tmpfs /tmp -e HOME=/tmp "$image" "$@"; }
 [ "$(in_image id -u)" = 10001 ] && ok "the image runs as uid 10001" || bad "uid $(in_image id -u)"
 in_image tofu version | grep -q '^OpenTofu v1.13.1$' && ok "tofu is 1.13.1" || bad "tofu: $(in_image tofu version | head -1)"
 for tool in "bash --version" "curl --version" "ssh -V" "ansible-playbook --version" "git --version"; do
   # shellcheck disable=SC2086
-  in_image $tool >/dev/null 2>&1 && ok "the image has ${tool%% *}" || bad "the image lacks ${tool%% *}"
+  in_image $tool > "$t/tool.log" 2>&1 && ok "the image has ${tool%% *}" || bad "the image lacks ${tool%% *}: $(tail -3 "$t/tool.log")"
 done
 [ "$(in_image cat /opt/central-hub/.starter-hub-commit)" = "$sha" ] && ok "the image carries the commit it was built from" || bad "commit file"
 in_image bash -n hosts/rebuild-k8s.sh && ok "the image's rebuild-k8s.sh passes bash -n" || bad "bash -n failed in the image"
