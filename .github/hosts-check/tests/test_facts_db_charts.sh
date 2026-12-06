@@ -1025,8 +1025,8 @@ else
       VALUES ('c9a', 'C', 'openbao', 'https://example.invalid'), ('c9b', 'C', 'kubernetes', 'https://example.invalid'),
              ('c9c', 'C', 'paperclip', 'https://example.invalid'), ('c9d', 'C', 'tailscale', 'https://example.invalid');
     INSERT INTO loop.skill_sources (source_id, name, kind, repo_url, ref, description, created_by)
-      VALUES ('src-0123456789abcdef', 'Marketplace', 'git_marketplace', 'https://github.com/example/marketplace', 'main', 'd', 'owner'),
-             ('src-00000000000000aa', 'Plugins', 'plugin_repo', 'https://github.com/example/plugins', NULL, '', 'owner');
+      VALUES ('src-0123456789abcdef', 'Marketplace', 'git_marketplace', 'https://git.example.com/marketplace', 'main', 'd', 'owner'),
+             ('src-00000000000000aa', 'Plugins', 'plugin_repo', 'https://git.example.com/plugins', NULL, '', 'owner');
     INSERT INTO loop.skill_sources (source_id, name, kind, skill_markdown, created_by)
       VALUES ('src-00000000000000bb', 'Custom', 'custom_skill', '# A skill', 'owner'),
              ('src-00000000000000ff', 'Gone', 'custom_skill', '# Gone', 'owner');
@@ -1214,7 +1214,7 @@ EOF
       VALUES ('c2', 'C', 'openbao', 'https://example.invalid'), ('c3', 'C', 'kubernetes', 'https://example.invalid'),
              ('c4', 'C', 'paperclip', 'https://example.invalid'), ('c5', 'C', 'tailscale', 'https://example.invalid');
     INSERT INTO loop.skill_sources (source_id, name, kind, repo_url, ref, created_by)
-      VALUES ('src-0123456789abcdef', 'M', 'git_marketplace', 'https://github.com/example/marketplace', 'v1', 'owner');
+      VALUES ('src-0123456789abcdef', 'M', 'git_marketplace', 'https://git.example.com/marketplace', 'v1', 'owner');
     INSERT INTO loop.workbench_changes (entity_kind, entity_id, op, actor) VALUES ('skill_source', 'src-0123456789abcdef', 'created', 'owner');"
   [[ $(qu facts_reader -c "SELECT count(*) FROM loop.skill_sources") == 1 ]] || { echo "upgrade: facts_reader does not read skill_sources" >&2; exit 1; }
   [[ $(qu facts_reader -c "SELECT count(*) FROM loop.scheduled_triggers") == 1 ]] || { echo "upgrade: facts_reader does not read scheduled_triggers" >&2; exit 1; }
