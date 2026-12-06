@@ -10,7 +10,9 @@ provider keys (app spec 0038), read-only in the server container only; false add
 (app spec 0040, with providerSecrets, the vault or the worker token) adds --allow-live-workbench to serve and nothing else;
 false adds nothing.
 secretVault.backend k8s-secret (app spec 0045) adds the vault's three variables, the pod's ServiceAccount token, the empty vault
-Secret, a Role on that one Secret and its RoleBinding, and egress to the API server; disabled adds nothing.
+Secret, a Role on that one Secret and its RoleBinding, and egress to the API server; openbao adds the vault's seven variables,
+the pod's ServiceAccount token (its OpenBao login), a read-only mount of the store's CA from an existing ConfigMap and egress to
+the store's server pods on its port, and no Secret, Role or API server egress; disabled adds nothing.
 workerToken.enabled true (app spec 0044) adds LOOP_ENGINE_WORKER_TOKEN from an existing Secret and --worker-token-env to serve;
 false adds nothing. liveBoxes.enabled true (app spec 0046) adds --allow-live-boxes, LOOP_ENGINE_BOX_NAMESPACE,
 LOOP_ENGINE_BOX_IMAGE (pinned by digest) and LOOP_ENGINE_NAMESPACE (the release's own, app spec 0050) to serve, the
@@ -28,6 +30,8 @@ and ingress on `port` from the Gateway; false adds nothing.
 {{- $live := and (kindIs "bool" $v.liveWorkbench.enabled) $v.liveWorkbench.enabled }}
 {{- $sv := $v.secretVault }}
 {{- $vault := eq (toString $sv.backend) "k8s-secret" }}
+{{- $bao := eq (toString $sv.backend) "openbao" }}
+{{- $ob := $sv.openbao | default dict }}
 {{- $wt := $v.workerToken }}
 {{- $worker := and (kindIs "bool" $wt.enabled) $wt.enabled }}
 {{- $lb := $v.liveBoxes }}
@@ -82,6 +86,9 @@ spec:
       {{- if $kubeApi }}
       # The token only with secretVault k8s-secret or liveBoxes, for the Roles below; the server reads it from the standard
       # path each call.
+      automountServiceAccountToken: true
+      {{- else if $bao }}
+      # The token only as the OpenBao login (secretVault openbao); the server reads it from the standard path at each login.
       automountServiceAccountToken: true
       {{- else }}
       automountServiceAccountToken: false
@@ -177,6 +184,16 @@ spec:
             - {name: LOOP_ENGINE_VAULT_K8S_SECRET, value: {{ $sv.secretName | quote }}}
             - {name: LOOP_ENGINE_VAULT_K8S_NAMESPACE, value: {{ $ns | quote }}}
             {{- end }}
+            {{- if $bao }}
+            # The workbench's vault (app spec 0045) in OpenBao's KV v2, signed in with the pod's own ServiceAccount token; never a key.
+            - {name: LOOP_ENGINE_VAULT_BACKEND, value: openbao}
+            - {name: LOOP_ENGINE_VAULT_ADDR, value: {{ $ob.address | quote }}}
+            - {name: LOOP_ENGINE_VAULT_CA_FILE, value: /var/run/loop-engine/openbao-ca/ca.crt}
+            - {name: LOOP_ENGINE_VAULT_ROLE, value: {{ $ob.role | quote }}}
+            - {name: LOOP_ENGINE_VAULT_AUTH_MOUNT, value: {{ $ob.authMount | quote }}}
+            - {name: LOOP_ENGINE_VAULT_KV_MOUNT, value: {{ $ob.kvMount | quote }}}
+            - {name: LOOP_ENGINE_VAULT_PREFIX, value: {{ $ob.prefix | quote }}}
+            {{- end }}
             {{- if $worker }}
             # The harness queue's worker token (app spec 0044), from a Secret that already exists here; only the worker routes.
             - name: LOOP_ENGINE_WORKER_TOKEN
@@ -219,6 +236,9 @@ spec:
             {{- if $ps.enabled }}
             - {name: providers, mountPath: {{ $ps.mountPath | quote }}, readOnly: true}
             {{- end }}
+            {{- if $bao }}
+            - {name: openbao-ca, mountPath: /var/run/loop-engine/openbao-ca, readOnly: true}
+            {{- end }}
       volumes:
         - name: fetch-script
           configMap: {name: {{ $v.name }}-fetch}
@@ -244,6 +264,14 @@ spec:
           secret:
             secretName: {{ $v.name }}-providers
             defaultMode: 0400
+        {{- end }}
+        {{- if $bao }}
+        # The store's CA (public), from a ConfigMap that must already exist here. Not optional: without it the server could not
+        # check the store's certificate, so the pod waits rather than start a vault it can't reach.
+        - name: openbao-ca
+          configMap:
+            name: {{ $ob.caConfigMap }}
+            items: [{key: ca.crt, path: ca.crt}]
         {{- end }}
 ---
 # Inside the cluster only: no LoadBalancer, no NodePort. The Gateway reaches it only through workerRoute, below.
@@ -300,6 +328,19 @@ spec:
               app.kubernetes.io/name: {{ $f.name }}
       ports:
         - {protocol: TCP, port: {{ $f.port }}}
+    {{- if $bao }}
+    # The vault (secretVault openbao): the store's server pods on their port only.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $ob.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: openbao
+              component: server
+      ports:
+        - {protocol: TCP, port: {{ int $ob.port }}}
+    {{- end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

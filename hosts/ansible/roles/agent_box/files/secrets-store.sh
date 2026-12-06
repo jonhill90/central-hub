@@ -421,8 +421,10 @@ case $action in
       if SSH_CA_ZONE=$(plain_inventory_value "$k"); then SSH_CA_ZONE_KEY=$k; break; fi
       SSH_CA_ZONE=''
     done
+    # The realm the identity role makes (k8s_identity_realm), lab when the inventory names none.
+    SSH_CA_REALM=$(plain_inventory_value k8s_identity_realm) || SSH_CA_REALM=lab
     SSH_CA_ISSUER=''
-    [[ -z $SSH_CA_ZONE ]] || SSH_CA_ISSUER="https://sso.$SSH_CA_ZONE/realms/lab"
+    [[ -z $SSH_CA_ZONE ]] || SSH_CA_ISSUER="https://sso.$SSH_CA_ZONE/realms/$SSH_CA_REALM"
     export SSH_CA_ZONE SSH_CA_ZONE_KEY SSH_CA_ISSUER
     "$libexec/secrets-store-ssh.sh" "$named" "$(addr)" "$cacert" "$env_keys" "$settings" "$libexec" "${ssh_args[@]}" ;;
   compare) compare ;;

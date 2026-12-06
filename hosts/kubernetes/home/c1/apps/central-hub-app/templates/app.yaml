@@ -17,6 +17,12 @@ loop-engine API's URL, its token file and one egress rule to it.
 {{- end }}
 {{- $feed := and (eq $v.auth.mode "oidc") $v.feed.enabled }}
 {{- $loop := and $feed $v.loop.enabled }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9_-]{0,62}$" (toString $v.auth.realm)) }}
+{{- fail "auth.realm must be a Keycloak realm name (the root Application passes ssoRealm)" }}
+{{- end }}
+{{- if not (regexMatch "^http://[a-z0-9.-]+(:[0-9]+)?$" (toString $v.auth.keycloakURL)) }}
+{{- fail "auth.keycloakURL must be Keycloak's in-cluster origin, http://<service>[:port], with no path" }}
+{{- end }}
 {{- include "hub.factsDbChecks" (dict "v" $v "file" $v.feed.factsFile "fileKey" "feed.factsFile") }}
 {{- $factsFile := and $feed $v.feed.factsFile }}
 {{- $facts := and (eq $v.auth.mode "oidc") $v.factsDb.enabled }}
@@ -159,7 +165,7 @@ spec:
             - {name: HUB_AUTH, value: {{ $v.auth.mode | quote }}}
 {{- if eq $v.auth.mode "oidc" }}
             - {name: HUB_OIDC_DIR, value: /var/run/hub/oidc}
-            - {name: HUB_OIDC_INTERNAL_URL, value: {{ $v.auth.internalURL | quote }}}
+            - {name: HUB_OIDC_INTERNAL_URL, value: {{ printf "%s/realms/%s" $v.auth.keycloakURL $v.auth.realm | quote }}}
             - {name: HUB_OIDC_ALLOWED_GROUPS, value: {{ $v.auth.allowedGroups | quote }}}
 {{- end }}
 {{- if $feed }}

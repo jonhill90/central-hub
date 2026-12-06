@@ -31,7 +31,10 @@ port: 3000
 auth:
   mode: oidc
   secretsConfirmed: true
-  internalURL: http://sso-service.identity.svc:8080/realms/lab
+  # Keycloak's Service inside the cluster and the realm, which the server joins as <keycloakURL>/realms/<realm>
+  # (HUB_OIDC_INTERNAL_URL). The root Application passes another realm from its ssoRealm.
+  keycloakURL: http://sso-service.identity.svc:8080
+  realm: lab
   allowedGroups: lab-admins,lab-viewers
   identityNamespace: identity
   identityPort: 8080

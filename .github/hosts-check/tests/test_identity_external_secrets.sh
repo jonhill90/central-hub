@@ -12,6 +12,9 @@
 #   5. No value from the values file shows in the output or in an ExternalSecret.
 #   8. Store openbao with an ExternalSecret that says SecretSyncedError (a key OpenBao lacks): the run stops after the 30 s look with the
 #      key names and the put-apps hint, without the longer wait; with another reason it waits on (90 s more) and the error is the wait's.
+#  10. Brokered sign-in (k8s_identity_identity_providers) with store openbao: one more ExternalSecret, realm-lab-idp-secrets, one key
+#      <alias>-client-secret per provider from c1/identity-idps, store openbao, Owner; nothing else changes. With the store off,
+#      or an item without its kind's fields, the run stops before it makes any Secret.
 #   6. Store openbao: Grafana is restarted once when grafana-sso's version is new to the role (and not while the Secret
 #      isn't there yet), not again on a run with nothing new, and once more when its data changes, not when only its metadata does.
 # Usage: .github/hosts-check/tests/test_identity_external_secrets.sh   (needs ansible-playbook with community.general)
@@ -183,5 +186,25 @@ else bad "9. kubectl got: $(grep -m1 'conditions' "$t/log" | cut -c1-300)"; fi
 if grep -A8 'Reason it is not Ready' hosts/ansible/roles/k8s_identity/tasks/external-secret.yml | grep -q 'failed_when: false'; then
   ok "9b. the reason task cannot fail the run by itself"
 else bad "9b. no failed_when: false on the reason task"; fi
+
+# 10
+idps='{"k8s_identity_identity_providers":[{"alias":"entra","kind":"entra","client_id":"c1","tenant_id":"t1"},{"alias":"authentik","kind":"authentik","client_id":"c2","url":"https://authentik.example.com","slug":"hub"},{"alias":"github","kind":"github","client_id":"c3"}]}'
+fresh; run -e k8s_gitops_source_app_secrets_store=openbao -e "$idps"; r10=$rc w10=$(what)
+idp=$(es ExternalSecret/identity/realm-lab-idp-secrets 2>/dev/null)
+idp_keys=$(python3 -I -c 'import json, sys; d = json.loads(sys.argv[1])["spec"]
+print(d["secretStoreRef"]["name"], d["target"]["creationPolicy"], d["target"]["name"],
+      ",".join(sorted(e["secretKey"] + "=" + e["remoteRef"]["key"] + ":" + e["remoteRef"]["property"] for e in d["data"])))' "$idp" 2>/dev/null)
+want_idp="openbao Owner realm-lab-idp-secrets authentik-client-secret=c1/identity-idps:authentik-client-secret,entra-client-secret=c1/identity-idps:entra-client-secret,github-client-secret=c1/identity-idps:github-client-secret"
+if [[ $r10 -eq 0 && $idp_keys == "$want_idp" && $w10 == "${want_w1/ExternalSecret\/identity\/realm-lab-secrets/ExternalSecret/identity/realm-lab-idp-secrets ExternalSecret/identity/realm-lab-secrets}" ]]; then
+  ok "10. brokered sign-in, store openbao: ExternalSecret realm-lab-idp-secrets reads each provider's client secret from c1/identity-idps, nothing else changes"
+else bad "10. rc=$r10 [$idp_keys] [$w10] $(tail -n 15 "$t/out")"; fi
+fresh; run -e "$idps"; r10b=$rc o10b=$out c10b=$(grep -c '"args": \["create"' "$t/log")
+fresh; run -e k8s_gitops_source_app_secrets_store=openbao \
+  -e '{"k8s_identity_identity_providers":[{"alias":"entra","kind":"entra","client_id":"c1"}]}'; r10c=$rc o10c=$out
+fresh; run -e k8s_gitops_source_app_secrets_store=openbao \
+  -e '{"k8s_identity_identity_providers":[{"alias":"a","kind":"github","client_id":"c"},{"alias":"a","kind":"github","client_id":"d"}]}'; r10d=$rc
+if [[ $r10b -ne 0 && $o10b == *"needs k8s_identity_secrets_store openbao"* && $c10b -eq 0 && $r10c -ne 0 && $o10c == *"tenant_id for entra"* && $r10d -ne 0 ]]; then
+  ok "10b. brokered sign-in refused with the store off (before any Secret), an entra item without tenant_id, and a repeated alias"
+else bad "10b. store off rc=$r10b creates=$c10b; no tenant rc=$r10c; twice rc=$r10d"; fi
 
 exit "$fail"

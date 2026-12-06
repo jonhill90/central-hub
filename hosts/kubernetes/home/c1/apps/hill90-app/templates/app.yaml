@@ -6,6 +6,12 @@ security, no ServiceAccount token, egress only to what each pod needs, ingress o
 */ -}}
 {{- $v := .Values }}
 {{- $ns := .Release.Namespace }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9_-]{0,62}$" (toString $v.auth.realm)) }}
+{{- fail "auth.realm must be a Keycloak realm name (the root Application passes ssoRealm)" }}
+{{- end }}
+{{- if not (regexMatch "^http://[a-z0-9.-]+(:[0-9]+)?$" (toString $v.auth.keycloakURL)) }}
+{{- fail "auth.keycloakURL must be Keycloak's in-cluster origin, http://<service>[:port], with no path" }}
+{{- end }}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -390,7 +396,7 @@ spec:
             - {name: OTEL_SDK_DISABLED, value: "true"}
 {{- if eq $svc "api" }}
             - {name: DATABASE_URL, value: postgresql://hill90@{{ $v.name }}-db:5432/hill90_api}
-            - {name: KEYCLOAK_JWKS_URI, value: {{ $v.auth.internalURL }}/protocol/openid-connect/certs}
+            - {name: KEYCLOAK_JWKS_URI, value: {{ $v.auth.keycloakURL }}/realms/{{ $v.auth.realm }}/protocol/openid-connect/certs}
             - {name: API_INTERNAL_URL, value: http://{{ $v.name }}-api:3000}
             # The API reads roles from resource_access[KEYCLOAK_CLIENT_ID], which defaults to hill90-ui; the lab's client is hill90-app.
             - {name: KEYCLOAK_CLIENT_ID, value: {{ $v.auth.clientId }}}
@@ -406,13 +412,13 @@ spec:
             # The MCP gateway runs in the API's pod; the dashboard pings its /health.
             - {name: MCP_URL, value: http://{{ $v.name }}-api:{{ $v.mcp.port }}}
             # The model router is a sidecar of the API's pod too. These three feed only the dashboard's health panel: the
-            # router's address, and Keycloak's address without the realm path (internalURL ends in it) plus the realm's name.
+            # router's address, and Keycloak's address without the realm path plus the realm's name.
             - {name: AI_URL, value: http://{{ $v.name }}-api:{{ $v.modelRouter.port }}}
-            - {name: KEYCLOAK_INTERNAL_URL, value: {{ regexReplaceAll "/realms/[^/]+$" $v.auth.internalURL "" | quote }}}
-            - {name: KC_REALM, value: {{ regexFind "[^/]+$" $v.auth.internalURL | quote }}}
+            - {name: KEYCLOAK_INTERNAL_URL, value: {{ $v.auth.keycloakURL | quote }}}
+            - {name: KC_REALM, value: {{ $v.auth.realm | quote }}}
             - {name: AUTH_TRUST_HOST, value: "true"}
             - {name: AUTH_KEYCLOAK_ID, value: {{ $v.auth.clientId }}}
-            - {name: KEYCLOAK_INTERNAL_ISSUER, value: {{ $v.auth.internalURL }}}
+            - {name: KEYCLOAK_INTERNAL_ISSUER, value: {{ $v.auth.keycloakURL }}/realms/{{ $v.auth.realm }}}
 {{- end }}
           ports:
             - {name: http, containerPort: {{ $port }}}
@@ -507,7 +513,7 @@ spec:
             - {name: HOME, value: /tmp}
             - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
             - {name: OTEL_SDK_DISABLED, value: "true"}
-            - {name: KEYCLOAK_JWKS_URI, value: {{ $v.auth.internalURL }}/protocol/openid-connect/certs}
+            - {name: KEYCLOAK_JWKS_URI, value: {{ $v.auth.keycloakURL }}/realms/{{ $v.auth.realm }}/protocol/openid-connect/certs}
           ports:
             - {name: mcp, containerPort: {{ $v.mcp.port }}}
           # No readiness probe on purpose (a sidecar must not take the API out of its Service).

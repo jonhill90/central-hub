@@ -46,6 +46,11 @@ argument_specs:
         type: bool
         default: false
         description: "Run the agent notebook's CI runner as a pod: pass notebookRunner true to the root chart (prod only)."
+      k8s_gitops_source_sso_realm:
+        type: str
+        description: >-
+          The Keycloak realm the apps sign in to, passed to the root chart as ssoRealm only when it is not lab (the root's own
+          default), so a cluster on realm lab renders as before. Default: k8s_identity_realm, else lab.
       k8s_gitops_source_openbao_seal_node:
         type: str
         description: "Node that holds the seal key's folder, passed as openbaoSealNode. Private; read only with the switch on."
@@ -138,7 +143,9 @@ argument_specs:
         default: false
         description: "Sign-in to Argo CD through Keycloak realm lab (tag sso). Needs the UI route and Secret argocd/argocd-sso."
       k8s_gitops_sso_name: {type: str, default: Hub sign-in, description: Button text on Argo CD's sign-in page.}
-      k8s_gitops_sso_issuer: {type: str, description: "Issuer URL. Default: realm lab on sso.<zone> (on sso.apps.<cluster>.<env>.<zone> without short names)."}
+      k8s_gitops_sso_issuer:
+        type: str
+        description: "Issuer URL. Default: realm k8s_gitops_source_sso_realm on sso.<zone> (on sso.apps.<cluster>.<env>.<zone> without short names)."
       k8s_gitops_sso_client_id: {type: str, default: argocd, description: Keycloak client for the web UI.}
       k8s_gitops_sso_cli_client_id: {type: str, default: argocd-cli, description: "Public Keycloak client for argocd login --sso."}
       k8s_gitops_sso_root_ca_file:

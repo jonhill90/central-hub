@@ -14,6 +14,13 @@ run on dev's cluster first while c1, which leaves the value false, renders as be
 {{- if and (eq $secretsStore "openbao") (ne (toString .Values.openbaoInCluster) "true") }}
 {{- fail "appSecretsStore openbao needs openbaoInCluster true: store openbao exists only then" }}
 {{- end }}
+{{- /* One Keycloak realm name for every app: a plain name that sits in a URL path as it is, never empty. */ -}}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9_-]{0,62}$" (toString .Values.ssoRealm)) }}
+{{- fail "ssoRealm must be a Keycloak realm name: lowercase letters, digits, _ and -, 1 to 63 characters" }}
+{{- end }}
+{{- if and (eq (toString .Values.openbaoRoute) "true") (ne (toString .Values.openbaoInCluster) "true") }}
+{{- fail "openbaoRoute true needs openbaoInCluster true: the route is to the store in this cluster" }}
+{{- end }}
 {{- if not (kindIs "bool" .Values.loopEngineEnabled) }}
 {{- fail "loopEngineEnabled must be a real boolean (true or false), not a quoted string" }}
 {{- end }}

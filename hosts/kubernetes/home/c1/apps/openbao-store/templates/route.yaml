@@ -10,6 +10,20 @@ so the ConfigMap coming later does not stall the sync. The admin AppRole stays b
 OpenBao does not see on this path, so it is refused here: the UI and API are for other logins.
 */ -}}
 {{- $zone := required "zone: set by the root Application (k8s_gitops_source_zone)" .Values.zone }}
+{{- /* Fail closed: plain DNS labels for the names, Kubernetes names for the Gateway and the CA ConfigMap. */ -}}
+{{- if not .Values.routeNames }}
+{{- fail "route true needs routeNames, at least one name" }}
+{{- end }}
+{{- range .Values.routeNames }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString .)) }}
+{{- fail (printf "routeNames: %v is not one DNS label" .) }}
+{{- end }}
+{{- end }}
+{{- range $key, $name := dict "gateway.name" .Values.gateway.name "gateway.namespace" .Values.gateway.namespace "caConfigMap" .Values.caConfigMap }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" (toString $name)) }}
+{{- fail (printf "route true needs %s, a Kubernetes name" $key) }}
+{{- end }}
+{{- end }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:

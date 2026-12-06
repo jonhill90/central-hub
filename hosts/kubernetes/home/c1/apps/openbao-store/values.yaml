@@ -59,3 +59,9 @@ route: false
 zone: ""
 routeNames: [openbao, vault]
 caConfigMap: openbao-ca-bundle
+# Apps that call the store themselves on 8200 (not through External Secrets), each {namespace, name}: its own pods only
+# (label app.kubernetes.io/name <name> in namespace <namespace>). [] (the default): nothing renders, and OpenBao's own
+# NetworkPolicy (apps/openbao, networkPolicy) lets in only External Secrets, its own namespace and Prometheus. loop-engine's
+# vault in OpenBao (its secretVault.backend openbao) needs {namespace: loop-engine, name: loop-engine} here; each app still
+# needs its own login role and policy in the store. test_loop_engine_chart.sh refuses the one without the other.
+clients: []

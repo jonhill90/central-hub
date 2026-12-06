@@ -3,9 +3,11 @@ The guards, before anything renders: confirmed a real boolean; with it, the full
 from 1 to 65535, a run limit from 1 to 64 (dispatch.MAX_CONCURRENT), plain names for every store and connection value, and at
 least one client; with providerSecrets.enabled (a real boolean) true, a store, an absolute mountPath and at least one entry,
 each a distinct secretKey with no / and a plain key and property; liveWorkbench.enabled a real boolean, and true only with
-at least one source of a live key or worker: providerSecrets.enabled true, secretVault.backend k8s-secret or
+at least one source of a live key or worker: providerSecrets.enabled true, secretVault.backend k8s-secret or openbao, or
 workerToken.enabled true; factsDb.user facts_loader or loop_app only with its own password property; secretVault.backend
-disabled or k8s-secret, and with k8s-secret a secretName that is a Kubernetes name and none of the chart's own Secrets;
+disabled, k8s-secret or openbao, with k8s-secret a secretName that is a Kubernetes name and none of the chart's own Secrets,
+and with openbao an https address, a plain role, auth and KV mounts, a prefix of 1 to 8 plain segments, a CA ConfigMap that
+is a Kubernetes name, and the store's namespace and port;
 workerToken.enabled a real boolean, and true only with a secretName that is a Kubernetes name and none of the chart's own
 Secrets and a plain key; liveBoxes.enabled a real boolean, and true only with a namespace that is a Kubernetes name and not
 the release's own, default or a kube- one, and an image pinned by digest; scheduler.enabled a real boolean, and true only with a tickSeconds from 1 to 3600;
@@ -97,8 +99,36 @@ the Gateway and its hostSuffix, and the zone from the root Application.
 {{- end }}
 {{- end }}
 {{- $sv := $v.secretVault }}
-{{- if not (and (kindIs "string" $sv.backend) (has $sv.backend (list "disabled" "k8s-secret"))) }}
-{{- fail "secretVault.backend must be disabled or k8s-secret" }}
+{{- if not (and (kindIs "string" $sv.backend) (has $sv.backend (list "disabled" "k8s-secret" "openbao"))) }}
+{{- fail "secretVault.backend must be disabled, k8s-secret or openbao" }}
+{{- end }}
+{{- if eq $sv.backend "openbao" }}
+{{- $ob := $sv.openbao | default dict }}
+{{- /* The app's own checks (secret_vault.py): https only, plain mount and role names, a prefix of at most 8 segments. */ -}}
+{{- if not (regexMatch "^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$" (toString $ob.address)) }}
+{{- fail "secretVault.backend openbao needs secretVault.openbao.address, the store's https origin (https://host[:port], no path)" }}
+{{- end }}
+{{- range $key := list "role" "authMount" "kvMount" }}
+{{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$" (toString (index $ob $key))) }}
+{{- fail (printf "secretVault.backend openbao needs secretVault.openbao.%s, a plain name (letters, digits, _ . -)" $key) }}
+{{- end }}
+{{- end }}
+{{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}(/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}){0,7}$" (toString $ob.prefix)) }}
+{{- fail "secretVault.backend openbao needs secretVault.openbao.prefix, 1 to 8 plain segments joined by /" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" (toString $ob.caConfigMap)) }}
+{{- fail "secretVault.backend openbao needs secretVault.openbao.caConfigMap, the name of a ConfigMap here with the store's ca.crt" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString $ob.namespace)) }}
+{{- fail "secretVault.backend openbao needs secretVault.openbao.namespace, the store's namespace" }}
+{{- end }}
+{{- if eq (toString $ob.namespace) $.Release.Namespace }}
+{{- fail "secretVault.openbao.namespace is this release's own; the store runs in its own namespace" }}
+{{- end }}
+{{- $p := $ob.port }}
+{{- if not (and (or (kindIs "float64" $p) (kindIs "int64" $p)) (eq (float64 (int $p)) (float64 $p)) (gt (int $p) 0) (lt (int $p) 65536)) }}
+{{- fail "secretVault.backend openbao needs secretVault.openbao.port, a whole number from 1 to 65535" }}
+{{- end }}
 {{- end }}
 {{- if eq $sv.backend "k8s-secret" }}
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" (toString $sv.secretName)) }}
@@ -127,8 +157,8 @@ the Gateway and its hostSuffix, and the zone from the root Application.
 {{- end }}
 {{- end }}
 {{- /* A live run calls its provider with a key from the OpenBao mount or the vault, or hands its turn to the worker. */ -}}
-{{- if and $v.liveWorkbench.enabled (not (or $ps.enabled (eq $sv.backend "k8s-secret") $wt.enabled)) }}
-{{- fail "liveWorkbench.enabled true needs providerSecrets.enabled true, secretVault.backend k8s-secret or workerToken.enabled true: a live run needs a provider key or a harness worker" }}
+{{- if and $v.liveWorkbench.enabled (not (or $ps.enabled (has $sv.backend (list "k8s-secret" "openbao")) $wt.enabled)) }}
+{{- fail "liveWorkbench.enabled true needs providerSecrets.enabled true, secretVault.backend k8s-secret or openbao, or workerToken.enabled true: a live run needs a provider key or a harness worker" }}
 {{- end }}
 {{- $lb := $v.liveBoxes }}
 {{- if not (kindIs "bool" $lb.enabled) }}

@@ -1,4 +1,6 @@
 # Each file in dashboards/ becomes one ConfigMap that Grafana's sidecar loads (label grafana_dashboard).
+{{- /* A file is pasted as Grafana exports it, so its Keycloak panels say realm="lab"; that label is swapped for keycloak.realm
+here (the root's ssoRealm), and realm lab renders the file unchanged. */}}
 {{- range $path, $_ := .Files.Glob "dashboards/*.json" }}
 ---
 apiVersion: v1
@@ -10,5 +12,5 @@ metadata:
     grafana_dashboard: "1"
 data:
   {{ base $path }}: |-
-{{ $.Files.Get $path | indent 4 }}
+{{ $.Files.Get $path | replace "realm=\\\"lab\\\"" (printf "realm=\\\"%s\\\"" $.Values.keycloak.realm) | indent 4 }}
 {{- end }}

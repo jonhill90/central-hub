@@ -41,6 +41,9 @@ k8s_gitops_cluster_labels:
 # Private, no default, needed only with the source on; the inventory template sets it to
 # k8s_gateway_zone. It is passed to the root chart as its `zone` value.
 # k8s_gitops_source_zone: <zone>
+# The Keycloak realm the apps sign in to, passed to the root chart as `ssoRealm` only when it is not lab (the root's
+# own default), so a cluster on realm lab renders exactly as before. It follows the identity role's realm.
+k8s_gitops_source_sso_realm: "{{ k8s_identity_realm | default('lab') }}"
 # Private, no default: the Gateway's address, passed to the root chart as `gatewayAddress` for the
 # gateway app (spec step 9). The inventory template sets it to k8s_gateway_address. Left unset, only
 # the gateway app fails to render.
@@ -152,7 +155,7 @@ k8s_gitops_sso: false
 k8s_gitops_sso_name: Hub sign-in
 k8s_gitops_sso_issuer: >-
   https://sso.{{ '' if k8s_gitops_ui_short_names | bool else 'apps.' ~ k8s_gitops_ui_cluster ~ '.' ~ k8s_gitops_ui_env ~ '.'
-  }}{{ k8s_gitops_ui_zone | default('') }}/realms/lab
+  }}{{ k8s_gitops_ui_zone | default('') }}/realms/{{ k8s_gitops_source_sso_realm }}
 k8s_gitops_sso_client_id: argocd
 k8s_gitops_sso_cli_client_id: argocd-cli
 # A PEM file on the controller with the CA that signed Keycloak's certificate, for when that is the

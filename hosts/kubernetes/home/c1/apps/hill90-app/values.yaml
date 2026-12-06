@@ -49,7 +49,10 @@ postgresUid: 999
 # groups lab-admins and lab-viewers). The issuer and public origins come from Secret hill90-app-oidc and the client secret from
 # hill90-app-sso, both made by the identity role, so this public chart names no host. Until they exist the UI pod waits.
 auth:
-  internalURL: http://sso-service.identity.svc:8080/realms/lab
+  # Keycloak's Service inside the cluster and the realm; the templates join them as <keycloakURL>/realms/<realm>. The root
+  # Application passes another realm from its ssoRealm.
+  keycloakURL: http://sso-service.identity.svc:8080
+  realm: lab
   identityNamespace: identity
   identityPort: 8080
   clientId: hill90-app

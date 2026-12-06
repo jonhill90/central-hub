@@ -53,6 +53,11 @@ spec:
     {{ key }}:
       secret: {name: {{ k8s_identity_realm_secret }}, key: {{ key }}}
 {% endfor %}
+{% for idp in k8s_identity_identity_providers %}
+    # Brokered sign-in {{ idp.alias }}: its client secret from OpenBao only (ExternalSecret {{ k8s_identity_idp_secret }}).
+    {{ k8s_identity_idp_secret_keys[loop.index0] }}:
+      secret: {name: {{ k8s_identity_idp_secret }}, key: {{ idp.alias }}-client-secret}
+{% endfor %}
   realm:
     realm: {{ k8s_identity_realm }}
     displayName: Hub sign-in
@@ -114,6 +119,58 @@ spec:
             credentialData: '{"subType":"totp","digits":{{ k8s_identity_otp_digits }},"counter":0,"period":{{ k8s_identity_otp_period }},"algorithm":"HmacSHA1","secretEncoding":"BASE32"}'
 {% endif %}
 {% endfor %}
+{% if k8s_identity_identity_providers | length > 0 %}
+    # Brokered sign-in (k8s_identity_identity_providers): people may sign in with an upstream account, and Keycloak stays the
+    # one issuer every app trusts. trustEmail is off, so an upstream email never links to an account here by itself, and
+    # a brokered user lands in no group, so it sees nothing until an admin adds it to one. PKCE on every OIDC one.
+    identityProviders:
+{% for idp in k8s_identity_identity_providers %}
+{% set secret = '${' ~ k8s_identity_idp_secret_keys[loop.index0] ~ '}' %}
+      - alias: {{ idp.alias }}
+        displayName: {{ (idp.display_name | default({'entra': 'Microsoft Entra ID', 'authentik': 'authentik', 'github': 'GitHub'}[idp.kind] | default(undef(hint='identity provider ' ~ idp.alias ~ ': kind must be entra, authentik or github')))) | to_json }}
+        providerId: {{ 'github' if idp.kind == 'github' else 'oidc' }}
+        enabled: true
+        trustEmail: false
+        storeToken: false
+        addReadTokenRoleOnCreate: false
+        linkOnly: false
+        firstBrokerLoginFlowAlias: first broker login
+        config:
+          clientId: {{ idp.client_id | default(undef(hint='identity provider ' ~ idp.alias ~ ' needs client_id')) | string | to_json }}
+          clientSecret: "{{ secret }}"
+          syncMode: IMPORT
+          guiOrder: "{{ loop.index }}"
+{% if idp.kind == 'github' %}
+          defaultScope: user:email
+{% else %}
+{% if idp.kind == 'entra' %}
+{% set base = 'https://login.microsoftonline.com/' ~ (idp.tenant_id | default(undef(hint='identity provider ' ~ idp.alias ~ ' (entra) needs tenant_id'))) %}
+          issuer: {{ (base ~ '/v2.0') | to_json }}
+          authorizationUrl: {{ (base ~ '/oauth2/v2.0/authorize') | to_json }}
+          tokenUrl: {{ (base ~ '/oauth2/v2.0/token') | to_json }}
+          jwksUrl: {{ (base ~ '/discovery/v2.0/keys') | to_json }}
+          userInfoUrl: https://graph.microsoft.com/oidc/userinfo
+          logoutUrl: {{ (base ~ '/oauth2/v2.0/logout') | to_json }}
+{% elif idp.kind == 'authentik' %}
+{% set base = (idp.url | default(undef(hint='identity provider ' ~ idp.alias ~ ' (authentik) needs url, https://<authentik>'))) | regex_replace('/+$', '') %}
+{% set slug = idp.slug | default(undef(hint='identity provider ' ~ idp.alias ~ ' (authentik) needs slug, its application')) %}
+          issuer: {{ (base ~ '/application/o/' ~ slug ~ '/') | to_json }}
+          authorizationUrl: {{ (base ~ '/application/o/authorize/') | to_json }}
+          tokenUrl: {{ (base ~ '/application/o/token/') | to_json }}
+          jwksUrl: {{ (base ~ '/application/o/' ~ slug ~ '/jwks/') | to_json }}
+          userInfoUrl: {{ (base ~ '/application/o/userinfo/') | to_json }}
+          logoutUrl: {{ (base ~ '/application/o/' ~ slug ~ '/end-session/') | to_json }}
+{% endif %}
+          clientAuthMethod: client_secret_post
+          defaultScope: openid profile email
+          validateSignature: "true"
+          useJwksUrl: "true"
+          pkceEnabled: "true"
+          pkceMethod: S256
+          backchannelSupported: "false"
+{% endif %}
+{% endfor %}
+{% endif %}
     clients:
       # Grafana (k8s_observability): a confidential client with the authorization code flow
       # (Grafana docs, "Configure Keycloak OAuth2 authentication") and PKCE S256 (Grafana docs,

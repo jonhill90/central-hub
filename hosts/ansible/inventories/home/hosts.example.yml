@@ -35,7 +35,7 @@ all:
           # playbooks/proxmox-cert.yml (D-0028): the web UI certificate from the lab CA on c1
           proxmox_cert_names: []   # e.g. ["<host>.<zone>"]; private
           # playbooks/proxmox-sso.yml (docs/runbooks/sign-in-to-proxmox-through-keycloak.md)
-          proxmox_sso_issuer: ""   # https://sso.<zone>/realms/lab, Keycloak's issuer; private
+          proxmox_sso_issuer: ""   # https://sso.<zone>/realms/<realm>, Keycloak's issuer; private
           proxmox_sso_address: ""   # c1's Gateway address, for the issuer's /etc/hosts line, e.g. "{{ k8s_gateway_address }}"
           # playbooks/tailnet-connector.yml (docs/runbooks/set-up-lab-dns.md): CT 900 advertises
           # every lab VLAN plus these; the same list as home/tailnet's connector_extra_routes.

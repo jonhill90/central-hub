@@ -3,6 +3,15 @@
 # The lab DNS zone. Ansible sets it as a Helm parameter on the root Application, from the private
 # inventory (k8s_gitops_source_zone). Children that need a hostname get it as their own `zone`.
 zone: ""
+# The Keycloak realm every app signs in to: the one place its name is set for the apps (role k8s_identity's
+# k8s_identity_realm makes the realm itself). Every issuer, auth, token, userinfo and JWKS URL is built from it:
+# zoneParameters swap "{ssoRealm}" for it, and realmParameters pass it to the charts that name it. lab, as on c1:
+# every chart's own default is lab too, so realmParameters pass nothing and c1 renders exactly as before. Ansible
+# sets it from k8s_gitops_source_sso_realm, only when that is not lab. A new name is a new realm: KeycloakRealmImport
+# never renames one, so it is a delete and import that ends every session (hosts/ansible/README.md, "Realm lab").
+# CI renders lab and a second name (.github/hosts-check/tests/test_sso_realm.sh) and fails on a realm path written
+# out with the name lab anywhere in hosts/ outside its allowlist (.github/hosts-check/check-sso-realm.py).
+ssoRealm: lab
 # The Gateway's address, also private and also set by Ansible (k8s_gitops_source_gateway_address);
 # only the gateway app uses it.
 gatewayAddress: ""
@@ -169,7 +178,10 @@ c1Project:
 #   releaseName  the Helm release name today, so the objects keep their names (default: the key)
 #   needsZone    pass `zone` to the chart as a value
 #   zoneParameters  value path -> text with "{zone}" in it, passed as a Helm parameter (the zone is
-#                private, so a URL that holds it can't sit in a values file)
+#                private, so a URL that holds it can't sit in a values file); "{ssoRealm}" is swapped
+#                for ssoRealm
+#   realmParameters  value path -> text with "{ssoRealm}" in it; passed as a Helm parameter only when
+#                ssoRealm is not lab, every chart's own default, so a cluster on realm lab renders as before
 #   switchParameters  value path -> name of a true/false root value; the parameter "true" is passed
 #                only when that root value is true, so a cluster that leaves it false renders as before
 #   switchOffParameters  value path -> name of a true/false root value; the parameter "false" is passed
@@ -215,6 +227,8 @@ apps:
     namespace: media
     local: true
     needsZone: true
+    realmParameters:
+      sso.realm: "{ssoRealm}"
     zoneParameters:
       gateway.https: "{gatewayHttps}"
     # No ClusterIssuer lab-ca (dev): read the lab root from its optional Secret instead, which is not there,
@@ -235,6 +249,8 @@ apps:
     namespace: mealie
     local: true
     needsZone: true
+    realmParameters:
+      sso.realm: "{ssoRealm}"
     zoneParameters:
       gateway.https: "{gatewayHttps}"
     rootParameters:
@@ -250,6 +266,8 @@ apps:
     namespace: headlamp
     local: true
     needsZone: true
+    realmParameters:
+      sso.realm: "{ssoRealm}"
     zoneParameters:
       gateway.https: "{gatewayHttps}"
     switchOffParameters:
@@ -262,6 +280,8 @@ apps:
     namespace: home
     local: true
     needsZone: true
+    realmParameters:
+      sso.realm: "{ssoRealm}"
     # No ClusterIssuer lab-ca (dev): skip the small Certificate that delivers the lab root; sign-in then waits for it.
     switchOffParameters:
       sso.labRoot.certificate: labCaIssuer
@@ -272,6 +292,8 @@ apps:
   central-hub-app:
     namespace: central-hub-app
     local: true
+    realmParameters:
+      auth.realm: "{ssoRealm}"
     # No feed on a cluster the box's timer does not write for (dev, hubFeed false): its ExternalSecrets would never be Ready.
     switchOffParameters:
       feed.enabled: hubFeed
@@ -284,6 +306,8 @@ apps:
   hill90-app:
     namespace: hill90-app
     local: true
+    realmParameters:
+      auth.realm: "{ssoRealm}"
     autoSync: true
     prune: false
   # The read-only hub MCP server (services/mcp in jonhill90/central-hub-app): notebook, c1 and GitHub reads over streamable HTTP
@@ -294,9 +318,11 @@ apps:
     local: true
     enabledBy: hubMcpEnabled
     zoneParameters:
-      auth.issuer: "https://sso.{zone}/realms/lab"
+      auth.issuer: "https://sso.{zone}/realms/{ssoRealm}"
       # The public origin of its OAuth metadata (spec 0018 of the app repository): the gateway's route mcp.
       auth.publicURL: "https://mcp.{zone}"
+    realmParameters:
+      auth.realm: "{ssoRealm}"
     # No feed on a cluster the box's timer does not write for (dev, hubFeed false), as central-hub-app.
     switchOffParameters:
       feed.enabled: hubFeed
@@ -380,7 +406,11 @@ apps:
     zoneParameters:
       # Short aliases (STD-0001 rules 5 and 7), as k8s_observability_short_names.
       grafana.grafana\.ini.server.root_url: "https://grafana.{zone}/"
-      grafana.grafana\.ini.auth\.generic_oauth.auth_url: "https://sso.{zone}/realms/lab/protocol/openid-connect/auth"
+      grafana.grafana\.ini.auth\.generic_oauth.auth_url: "https://sso.{zone}/realms/{ssoRealm}/protocol/openid-connect/auth"
+    # values-sso.yaml names realm lab for the two in-cluster URLs; another realm replaces both.
+    realmParameters:
+      grafana.grafana\.ini.auth\.generic_oauth.token_url: "http://sso-service.identity.svc:8080/realms/{ssoRealm}/protocol/openid-connect/token"
+      grafana.grafana\.ini.auth\.generic_oauth.api_url: "http://sso-service.identity.svc:8080/realms/{ssoRealm}/protocol/openid-connect/userinfo"
     # The CRDs are too large for a client-side apply's annotation.
     syncOptions: [ServerSideApply=true, RespectIgnoreDifferences=true]
     # Grafana's chart makes a new random admin password at every render; keep the one on the cluster.
@@ -440,6 +470,8 @@ apps:
     local: true
     enabledBy: loginProbe
     needsZone: true
+    realmParameters:
+      realm: "{ssoRealm}"
     autoSync: true
     prune: false
   # A small pod with its own tailnet identity (tag:share-pod) that forwards one port to a node another
@@ -500,6 +532,9 @@ apps:
   monitoring-extras:
     namespace: monitoring
     local: true
+    # Keycloak's login alerts and panels count one realm's events.
+    realmParameters:
+      keycloak.realm: "{ssoRealm}"
     # The OpenBao alerts only where the store is in the cluster (D-0058).
     switchParameters:
       openbao.inCluster: openbaoInCluster

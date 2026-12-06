@@ -1,0 +1,38 @@
+{{- /*
+The apps that call OpenBao themselves (values `clients`): one NetworkPolicy beside OpenBao's own (apps/openbao), which adds
+ingress on 8200 from each client's own pods only. NetworkPolicies add up, so this opens nothing else. [] renders nothing.
+*/ -}}
+{{- if .Values.clients }}
+{{- range .Values.clients }}
+{{- if not (and (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString .namespace)) (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" (toString .name))) }}
+{{- fail "each entry of clients needs namespace, a namespace name, and name, the pods' app.kubernetes.io/name" }}
+{{- end }}
+{{- if has (toString .namespace) (list $.Release.Namespace "default" "agent-boxes" "sandbox" "hub-agents") }}
+{{- fail (printf "clients: namespace %s may not call the store" .namespace) }}
+{{- end }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: openbao-clients
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: openbao
+      app.kubernetes.io/instance: openbao
+      component: server
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+{{- range .Values.clients }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .name }}
+{{- end }}
+      ports:
+        - {protocol: TCP, port: 8200}
+{{- end }}

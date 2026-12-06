@@ -47,7 +47,7 @@
       ansible.builtin.set_fact:
         proof_kc_base: "{{ proof_facts.stdout_lines[0] }}"
         proof_kc_host: "{{ proof_facts.stdout_lines[0] | regex_replace('^https://', '') | regex_replace('/.*$', '') }}"
-        proof_issuer: "{{ proof_facts.stdout_lines[0] }}/realms/lab"
+        proof_issuer: "{{ proof_facts.stdout_lines[0] }}/realms/{{ k8s_identity_realm | default('lab') }}"
         proof_gateway: "{{ proof_facts.stdout_lines[1] }}"
         proof_verify: "{{ proof_facts.stdout_lines[2] not in ['letsencrypt-staging', 'dev-ca'] }}"
         proof_redirect: "https://{{ proof_facts.stdout_lines[3] }}/login/generic_oauth"

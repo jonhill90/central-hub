@@ -6,7 +6,7 @@ argument_specs:
       opnsense_sso_issuer:
         type: str
         required: true
-        description: Keycloak's issuer for realm lab, https://sso.<zone>/realms/lab. Private.
+        description: Keycloak's issuer for the realm (k8s_identity_realm), https://sso.<zone>/realms/<realm>. Private.
       opnsense_sso_vm: {type: int, default: 100, description: "The firewall's VM ID."}
       opnsense_sso_plugin_url: {type: str, description: "The pinned package's release URL."}
       opnsense_sso_plugin_sha256: {type: str, description: "The package's SHA-256, checked on the firewall before pkg add."}

@@ -54,6 +54,12 @@ k8s_identity_theme_files: []
 k8s_identity_theme_sha256: "{{ k8s_identity_theme_files | map(attribute='b64') | join('\n') | hash('sha256') }}"
 k8s_identity_db_secret: "{{ k8s_identity_name }}-db"
 k8s_identity_realm_secret: realm-{{ k8s_identity_realm }}-secrets
+# The brokered sign-ins' client secrets (k8s_identity_identity_providers): their own Secret, from OpenBao only, and one
+# placeholder each, IDP_ and the alias in capitals with - as _.
+k8s_identity_idp_secret: realm-{{ k8s_identity_realm }}-idp-secrets
+k8s_identity_idp_secret_keys: >-
+  {{ k8s_identity_identity_providers | map(attribute='alias') | map('upper') | map('regex_replace', '[^A-Z0-9]', '_')
+  | map('regex_replace', '^', 'IDP_') | map('regex_replace', '$', '_CLIENT_SECRET') | list }}
 
 # The groups in realm lab and the realm role each gives. Apps read both claims: `groups` (Argo CD,
 # the Jellyfin plugin) and `roles` (Grafana).
