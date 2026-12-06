@@ -3,7 +3,8 @@ The guards, before anything renders: confirmed a real boolean; with it, the full
 from 1 to 65535, a run limit from 1 to 64 (dispatch.MAX_CONCURRENT), plain names for every store and connection value, and at
 least one client; with providerSecrets.enabled (a real boolean) true, a store, an absolute mountPath and at least one entry,
 each a distinct secretKey with no / and a plain key and property; liveWorkbench.enabled a real boolean, and true only with
-providerSecrets.enabled true; factsDb.user facts_loader or loop_app only with its own password property.
+providerSecrets.enabled true; factsDb.user facts_loader or loop_app only with its own password property; secretVault.backend
+disabled or k8s-secret, and with k8s-secret a secretName that is a Kubernetes name and none of the chart's own Secrets.
 */ -}}
 {{- define "loopengine.checks" -}}
 {{- $v := .Values }}
@@ -90,6 +91,20 @@ providerSecrets.enabled true; factsDb.user facts_loader or loop_app only with it
 {{- end }}
 {{- if and (eq (toString $v.factsDb.property) $prop) (ne (toString $v.factsDb.user) $user) }}
 {{- fail (printf "factsDb.property %s is %s's password; set factsDb.user %s with it" $prop $user $user) }}
+{{- end }}
+{{- end }}
+{{- $sv := $v.secretVault }}
+{{- if not (and (kindIs "string" $sv.backend) (has $sv.backend (list "disabled" "k8s-secret"))) }}
+{{- fail "secretVault.backend must be disabled or k8s-secret" }}
+{{- end }}
+{{- if eq $sv.backend "k8s-secret" }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" (toString $sv.secretName)) }}
+{{- fail "secretVault.backend k8s-secret needs secretVault.secretName, a Kubernetes name" }}
+{{- end }}
+{{- range $own := list "api-token" "facts-db" "facts-db-ca" "providers" }}
+{{- if eq (toString $sv.secretName) (printf "%s-%s" $v.name $own) }}
+{{- fail (printf "secretVault.secretName %s is the chart's own Secret; name one only the vault uses" $sv.secretName) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

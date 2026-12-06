@@ -2,19 +2,19 @@
 title: Run loop-engine on c1 with live model runs and its own database role
 status: draft
 kind: manual
-trigger: when the owner decides loop-engine should call model providers for real, or should stop sharing facts_loader with the graph's load
+trigger: when the owner decides loop-engine should call model providers for real, should stop sharing facts_loader with the graph's load, or should keep the keys saved in /connect
 runner: the owner for each store write (rule 1, a secret); an agent lane for the pull requests and the reads
-outcome: loop-engine starts live runs through its workbench agents (`/healthz` says `live_enabled` true), and connects to facts-db as its own role `loop_app`, which has facts_loader's rights on schema `loop` and none on schema `public`
+outcome: loop-engine starts live runs through its workbench agents (`/healthz` says `live_enabled` true), and connects to facts-db as its own role `loop_app`, which has facts_loader's rights on schema `loop` and none on schema `public`, and keeps the keys saved in `/connect` in its own Secret
 needs: the agent box's prod store wrapper (`secrets-store-prod`) and read-only c1 account (`c1-read`); c1's Argo CD reading central-hub main
 private-values: [c1/loop-engine-providers, c1/facts-db]
-files: [hosts/kubernetes/home/c1/apps/loop-engine/, hosts/kubernetes/home/c1/apps/facts-db/, .github/hosts-check/tests/test_loop_engine_chart.sh, .github/hosts-check/tests/test_facts_db_charts.sh]
+files: [hosts/kubernetes/home/c1/apps/loop-engine/, hosts/kubernetes/home/c1/apps/facts-db/, hosts/kubernetes/home/c1/root/values.yaml, .github/hosts-check/tests/test_loop_engine_chart.sh, .github/hosts-check/tests/test_facts_db_charts.sh]
 last-tested: never, written with the change; CI renders every switch on and off and runs files/loop-app.sql on PostgreSQL 16
 superseded-by:
 ---
 
 # Run loop-engine on c1 with live model runs and its own database role
 
-`loop-engine` (namespace `loop-engine`, [its chart](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)) starts with every switch below off: dry runs only, no provider key, and checkpoints in `facts-db`'s schema `loop` as `facts_loader`, the role that also owns the graph's tables in schema `public`. Each part below is one switch, opt-in and reversible, and changes nothing until its pull request merges. The two parts are independent; do either first.
+`loop-engine` (namespace `loop-engine`, [its chart](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)) starts with every switch below off: dry runs only, no provider key, and checkpoints in `facts-db`'s schema `loop` as `facts_loader`, the role that also owns the graph's tables in schema `public`. Each part below is one switch, opt-in and reversible, and changes nothing until its pull request merges. The parts are independent; do any first.
 
 ## Part 1: live model runs
 
@@ -48,8 +48,21 @@ The way back: `liveWorkbench.enabled: false` (dry runs again), then `providerSec
 
 The way back: set `factsDb.user: facts_loader` and `factsDb.property: loader-password` first, then `loopApp.enabled: false`. The next loop-schema run takes every right on `loop` from `loop_app` and `pg_hba.conf` no longer lets it in; the role itself stays, with no rights, until someone drops it by hand.
 
+## Part 3: the workbench's secret vault
+
+1. By pull request: in `apps/loop-engine/values.yaml`, `secretVault.backend: k8s-secret`; in `root/values.yaml`, under `apps.loop-engine`, `ignoreDifferences: [{kind: Secret, name: workbench-secrets, namespace: loop-engine, jsonPointers: [/data]}]`. The test refuses either without the other.
+   expect: after Argo CD's sync, `c1-read get role,rolebinding,ciliumnetworkpolicy -n loop-engine` lists `loop-engine-vault` twice and `loop-engine-kube-apiserver`, the pod is `Running 1/1`, and its log has `loop-engine serve: secret vault k8s-secret`.
+   why: the server keeps each key saved in `/connect` as one entry of Secret `workbench-secrets` in its own namespace, through the API server with its ServiceAccount token (app spec 0045). The chart makes the Secret empty and gives that account `get`, `patch` and `update` on it alone: no `list`, no `create`, no other Secret, nothing cluster-wide. A CiliumNetworkPolicy lets the pod reach the API server, as hub-mcp's does. Argo CD writes no data into the Secret, and `ignoreDifferences` keeps it from counting the saved keys as drift. ※ [values.yaml, secretVault](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
+
+2. The owner saves each key in the web app's `/connect`, on a provider or connector.
+   expect: the key field reads as saved, never the value; the provider's or connector's `secret_ref` is `vault:providers/<slug>` or `vault:connectors/<slug>`, and `loop.workbench_changes` has a `secret` row with no value in it.
+   why: a key is a secret, so saving one is the owner's own (rule 1).
+
+The way back: `secretVault.backend: disabled`. The Role, its binding and the API server egress go, and the server stops reading the vault; the Secret and its keys stay, since Argo CD neither prunes nor deletes it. Deleting it is a delete in prod, so the owner's typed go (rule 1); remove the `ignoreDifferences` entry after that.
+
 ## If it fails
 
 - The pod waits in `Init` or `ContainerCreating`: an ExternalSecret can't read its property. Read `c1-read describe externalsecret -n loop-engine` (or `-n facts-db`) and check the property's name in the store.
 - The loop-schema Job fails: `c1-read logs -n facts-db job/facts-db-loop-schema`. The run is one transaction, so a failure changes nothing; `loop_app holds a privilege on schema public` means a grant on a `public` table to PUBLIC or to `loop_app` that must go first.
+- The vault's pod log says `the secret vault:` and the pod restarts: the server could not read its ServiceAccount token or reach the API server. Check `c1-read get pod -n loop-engine -o yaml` for `automountServiceAccountToken: true`, and that the CiliumNetworkPolicy `loop-engine-kube-apiserver` exists.
 - A live run fails at its first model call: the workbench provider's `secret_ref` doesn't match a mounted file (`openbao:<key>/<property>`, with each `/` of the path as `__` in `secretKey`), or the provider's address is not public HTTPS.

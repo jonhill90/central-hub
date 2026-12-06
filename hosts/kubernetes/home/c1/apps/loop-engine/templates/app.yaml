@@ -8,6 +8,8 @@ only from `clients`; egress to DNS, the facts-db pods on their port and public H
 confirmed is a real true, only the namespace and the ServiceAccount render. providerSecrets.enabled true adds the model
 provider keys (app spec 0038), read-only in the server container only; false adds nothing. liveWorkbench.enabled true
 (app spec 0040, with providerSecrets) adds --allow-live-workbench to serve and nothing else; false adds nothing.
+secretVault.backend k8s-secret (app spec 0045) adds the vault's three variables, the pod's ServiceAccount token, the empty vault
+Secret, a Role on that one Secret and its RoleBinding, and egress to the API server; disabled adds nothing.
 */ -}}
 {{- include "loopengine.checks" . }}
 {{- $v := .Values }}
@@ -15,6 +17,8 @@ provider keys (app spec 0038), read-only in the server container only; false add
 {{- $f := $v.factsDb }}
 {{- $ps := $v.providerSecrets }}
 {{- $live := and (kindIs "bool" $v.liveWorkbench.enabled) $v.liveWorkbench.enabled }}
+{{- $sv := $v.secretVault }}
+{{- $vault := eq (toString $sv.backend) "k8s-secret" }}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -56,7 +60,12 @@ spec:
       labels: {app.kubernetes.io/name: {{ $v.name }}}
     spec:
       serviceAccountName: {{ $v.name }}
+      {{- if $vault }}
+      # The token only with secretVault k8s-secret, for the Role below; the server reads it from the standard path each call.
+      automountServiceAccountToken: true
+      {{- else }}
       automountServiceAccountToken: false
+      {{- end }}
       # No legacy service env: the Service loop-engine would add LOOP_ENGINE_PORT=tcp://... and the like.
       enableServiceLinks: false
       securityContext:
@@ -141,6 +150,12 @@ spec:
             {{- if $ps.enabled }}
             # The folder of provider keys a secret_ref of openbao:<path> reads (app spec 0038); never a key itself.
             - {name: LOOP_ENGINE_PROVIDER_SECRETS_DIR, value: {{ $ps.mountPath | quote }}}
+            {{- end }}
+            {{- if $vault }}
+            # The workbench's vault (app spec 0045): Secret secretName in this namespace, through the API server; never a key.
+            - {name: LOOP_ENGINE_VAULT_BACKEND, value: k8s-secret}
+            - {name: LOOP_ENGINE_VAULT_K8S_SECRET, value: {{ $sv.secretName | quote }}}
+            - {name: LOOP_ENGINE_VAULT_K8S_NAMESPACE, value: {{ $ns | quote }}}
             {{- end }}
           ports:
             - {name: http, containerPort: {{ $v.port }}}
@@ -342,5 +357,63 @@ spec:
     - secretKey: {{ .secretKey }}
       remoteRef: {key: {{ .key }}, property: {{ .property }}}
 {{- end }}
+{{- end }}
+{{- if $vault }}
+---
+# The workbench's vault (app spec 0045), made empty here so the Role below never needs create (RBAC can't bound create by
+# name). The server adds and removes one entry per key with a merge patch; Argo CD never writes data here, and neither prunes
+# nor deletes this Secret, so turning the vault off or removing the app keeps the keys.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $sv.secretName }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: Opaque
+---
+# Only that one Secret: read it, and patch or update it to add or remove a key. No list or watch, no create or delete, no
+# other Secret, nothing outside this namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $v.name }}-vault
+  namespace: {{ $ns }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ $sv.secretName | quote }}]
+    verbs: [get, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $v.name }}-vault
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $v.name }}-vault
+subjects:
+  - kind: ServiceAccount
+    name: {{ $v.name }}
+    namespace: {{ $ns }}
+---
+# The API server is Cilium's reserved "kube-apiserver" entity, which the NetworkPolicy above can't select (its public-HTTPS
+# rule excepts every lab range), as hub-mcp's. Egress to it alone; Cilium adds this to that policy's rules.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $v.name }}-kube-apiserver
+  namespace: {{ $ns }}
+spec:
+  endpointSelector:
+    matchLabels: {app.kubernetes.io/name: {{ $v.name }}}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - {port: "443", protocol: TCP}
+            - {port: "6443", protocol: TCP}
 {{- end }}
 {{- end }}
