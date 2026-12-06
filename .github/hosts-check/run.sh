@@ -700,6 +700,9 @@ EOF
   fi
   # The keys those charts read, the names dev's secret-source file holds and the runbook's list agree.
   bash "$here/tests/test_app_secrets_contract.sh"
+  # Which namespaces may read through each ClusterSecretStore (spec.conditions): every ExternalSecret the apps and roles make
+  # is allowed, and default, agent-boxes and sandbox are not.
+  bash "$here/tests/test_secret_store_conditions.sh"
   if helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
     --set appSecretsStore=openbao >/dev/null 2>&1; then
     echo "manifests: the root rendered appSecretsStore openbao without openbaoInCluster" >&2

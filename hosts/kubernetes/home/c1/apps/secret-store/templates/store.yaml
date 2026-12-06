@@ -47,11 +47,18 @@ subjects:
 ---
 # The only object that names a backend. Swapping the backend replaces this object; every
 # ExternalSecret and every app Secret keeps its name (RB-0012 exit path).
+{{- if not .Values.storeNamespaces }}
+{{- fail "storeNamespaces must list at least one namespace: a store with no conditions serves every namespace" }}
+{{- end }}
 apiVersion: external-secrets.io/v1
 kind: ClusterSecretStore
 metadata:
   name: {{ .Values.storeName }}
 spec:
+  # Only these namespaces' ExternalSecrets may read through this store (values.yaml, storeNamespaces).
+  conditions:
+    - namespaces:
+        {{- toYaml .Values.storeNamespaces | nindent 8 }}
   provider:
     kubernetes:
       remoteNamespace: {{ .Values.sourceNamespace }}

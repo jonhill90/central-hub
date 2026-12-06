@@ -84,6 +84,7 @@ Everything after the first `=` is the value. Add it to the rebuild runbook's tab
 ## If it fails
 
 - `SecretSyncedError` with "not found": the ExternalSecret's `remoteRef.key` is not a line in the file, or the name differs. Fix the line and run step 2 again.
+- `SecretSyncedError` with "denied by spec.condition": the ExternalSecret's namespace is not in store `c1`'s list. Add it in a pull request ([Which namespaces may read each store](set-up-the-secrets-store.md#which-namespaces-may-read-each-store)).
 - A Secret that should be gone: this runbook only adds and updates. Delete it with `kubectl -n secret-source delete secret <name>` and take its line out of the file.
 
 ## Afterwards

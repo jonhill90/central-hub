@@ -6,6 +6,9 @@ checked against the openbao namespace's own CA, which cert-manager writes into t
 certificate's Secret as ca.crt (the openbao-store app).
 */ -}}
 {{- if .Values.openbao.inCluster }}
+{{- if not .Values.openbao.namespaces }}
+{{- fail "openbao.namespaces must list at least one namespace: a store with no conditions serves every namespace" }}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -17,6 +20,10 @@ kind: ClusterSecretStore
 metadata:
   name: openbao
 spec:
+  # Only these namespaces' ExternalSecrets may read through this store (values.yaml, openbao.namespaces).
+  conditions:
+    - namespaces:
+        {{- toYaml .Values.openbao.namespaces | nindent 8 }}
   provider:
     vault:
       server: {{ .Values.openbao.address | quote }}
