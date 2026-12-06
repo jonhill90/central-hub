@@ -3,7 +3,7 @@
 # namespace's ExternalSecret can name store `c1` or `openbao` and read every c1/* secret, a sandbox's or an agent's too.
 #   1. Each ClusterSecretStore the secret-store app renders (store `c1`, and `openbao` with openbao.inCluster) has conditions
 #      that name namespaces, and only by name (no namespaceSelector or namespaceRegexes, which a new namespace could match).
-#   2. No store lets in `default`, `agent-boxes` or `sandbox`.
+#   2. No store lets in `default`, `agent-boxes`, `sandbox` or `hub-agents` (loop-engine's live boxes, app spec 0046).
 #   3. Every ExternalSecret the c1 apps render, on every root setting that changes which store they read (the root rendered
 #      as on c1, with OpenBao on, with appSecretsStore openbao, and with every switch on), is in a namespace its store
 #      allows. Each child is rendered with the Helm parameters its Application carries, as Argo CD renders it. An
@@ -43,7 +43,7 @@ for path, want in ((sys.argv[1], {"c1", "openbao"}), (sys.argv[2], {"c1"})):
             bad.append(f"{name}: no spec.conditions[*].namespaces")
         if any(set(c) - {"namespaces"} for c in conds):
             bad.append(f"{name}: a condition other than namespaces by name")
-        for n in sorted({"default", "agent-boxes", "sandbox"} & set(names)):
+        for n in sorted({"default", "agent-boxes", "sandbox", "hub-agents"} & set(names)):
             bad.append(f"{name}: allows {n}")
     if seen != want:
         bad.append(f"{path}: stores {sorted(seen)}, want {sorted(want)}")
@@ -52,7 +52,7 @@ sys.exit(1 if bad else 0)
 PY
 ); then
   ok "1. every ClusterSecretStore names its namespaces in spec.conditions, by name only"
-  ok "2. no store allows default, agent-boxes or sandbox"
+  ok "2. no store allows default, agent-boxes, sandbox or hub-agents"
 else
   bad "1-2. $out"
 fi

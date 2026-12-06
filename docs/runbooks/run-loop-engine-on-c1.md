@@ -2,12 +2,12 @@
 title: Run loop-engine on c1 with live model runs and its own database role
 status: draft
 kind: manual
-trigger: when the owner decides loop-engine should call model providers for real, should stop sharing facts_loader with the graph's load, or should keep the keys saved in /connect
+trigger: when the owner decides loop-engine should call model providers for real, should stop sharing facts_loader with the graph's load, should keep the keys saved in /connect, should take harness jobs from the agent box's worker, or should launch live agent boxes
 runner: the owner for each store write (rule 1, a secret); an agent lane for the pull requests and the reads
-outcome: loop-engine starts live runs through its workbench agents (`/healthz` says `live_enabled` true), and connects to facts-db as its own role `loop_app`, which has facts_loader's rights on schema `loop` and none on schema `public`, and keeps the keys saved in `/connect` in its own Secret
+outcome: loop-engine starts live runs through its workbench agents (`/healthz` says `live_enabled` true), and connects to facts-db as its own role `loop_app`, which has facts_loader's rights on schema `loop` and none on schema `public`, and keeps the keys saved in `/connect` in its own Secret; the agent box's worker takes its harness jobs through acpx, and agent boxes launch as Jobs in namespace `hub-agents`
 needs: the agent box's prod store wrapper (`secrets-store-prod`) and read-only c1 account (`c1-read`); c1's Argo CD reading central-hub main
 private-values: [c1/loop-engine-providers, c1/facts-db]
-files: [hosts/kubernetes/home/c1/apps/loop-engine/, hosts/kubernetes/home/c1/apps/facts-db/, hosts/kubernetes/home/c1/root/values.yaml, .github/hosts-check/tests/test_loop_engine_chart.sh, .github/hosts-check/tests/test_facts_db_charts.sh]
+files: [hosts/kubernetes/home/c1/apps/loop-engine/, hosts/kubernetes/home/c1/apps/facts-db/, hosts/kubernetes/home/c1/root/values.yaml, hosts/ansible/roles/agent_box/templates/central-hub-harness-worker.service.j2, hosts/ansible/roles/agent_box/defaults/main.yml, .github/hosts-check/tests/test_loop_engine_chart.sh, .github/hosts-check/tests/test_facts_db_charts.sh, .github/hosts-check/tests/test_secret_store_conditions.sh]
 last-tested: never, written with the change; CI renders every switch on and off and runs files/loop-app.sql on PostgreSQL 16
 superseded-by:
 ---
@@ -60,9 +60,40 @@ The way back: set `factsDb.user: facts_loader` and `factsDb.property: loader-pas
 
 The way back: `secretVault.backend: disabled`. The Role, its binding and the API server egress go, and the server stops reading the vault; the Secret and its keys stay, since Argo CD neither prunes nor deletes it. Deleting it is a delete in prod, so the owner's typed go (rule 1); remove the `ignoreDifferences` entry after that.
 
+## Part 4: the harness worker on the agent box
+
+The worker (app spec 0044) polls `loop-engine` for queued harness jobs and runs each one through acpx as the box's session user, with that user's own claude and codex logins. Before you start, make sure the worker can reach `loop-engine` at an https address. Today `loop-engine` is a ClusterIP Service with no route, and its NetworkPolicy lets in only `hub-mcp` and `central-hub-app`, so that path is a separate change.
+
+1. The owner makes the worker token: Secret `loop-engine-worker-token`, key `worker-token`, in namespace `loop-engine`, with at least 32 random characters that differ from the API token, sent on stdin and never as an argument. The owner writes the same value to `/var/lib/agent-box-harness-worker/worker-token` on the box, owned by the session user, mode `0600`.
+   expect: `c1-read get secret -n loop-engine loop-engine-worker-token` lists the Secret (never its value).
+   why: a token is a secret, so this is the owner's own, with a typed go (rule 1). The chart reads an existing Secret and makes none.
+
+2. By pull request, in `apps/loop-engine/values.yaml`: `workerToken.enabled: true`.
+   expect: after Argo CD's sync, the pod is `Running 1/1`, and its command ends with `--worker-token-env LOOP_ENGINE_WORKER_TOKEN`.
+   why: the server container alone gets `LOOP_ENGINE_WORKER_TOKEN`, which reaches only the worker routes. The chart refuses its own Secrets as the source, so the worker token never equals the API token. ※ [values.yaml, workerToken](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
+
+3. In the box's private inventory: `agent_box_harness_worker_enabled: true` and `agent_box_harness_worker_hub_url` (https only). Then apply the `agent_box` role from the controller, or run `box-apply` once an approval line covers the change, since the role is one of the box's limits.
+   expect: `systemctl status central-hub-harness-worker` is `active (running)`, and the worker shows online in `/connect`.
+   why: the unit runs `python3 -m loop_engine worker --harnesses claude-acpx,codex-acpx` from a root-owned clone at the pinned commit, as the session user, with `NoNewPrivileges`, `PrivateTmp` and `ProtectSystem=strict`. It may write only its own folder and the session user's home. Without the token file it doesn't start. ※ [central-hub-harness-worker.service.j2](../../hosts/ansible/roles/agent_box/templates/central-hub-harness-worker.service.j2)
+
+The way back: `agent_box_harness_worker_enabled: false` stops and disables the unit on the next apply. Then set `workerToken.enabled: false`. Deleting the Secret is a delete in prod, so it needs the owner's typed go (rule 1).
+
+## Part 5: live agent boxes
+
+1. By pull request: in `apps/loop-engine/values.yaml`, `liveBoxes.enabled: true`; in `root/values.yaml`, add `hub-agents` to `c1Project.extraNamespaces`. The test refuses either without the other.
+   expect: after Argo CD's sync, `c1-read get ns hub-agents --show-labels` shows `pod-security.kubernetes.io/enforce=restricted`, `c1-read get role,rolebinding -n hub-agents` lists `loop-engine-boxes` twice, and the pod's log has `loop-engine serve: agent boxes live on c1, namespace hub-agents`.
+   why: `serve --allow-live-boxes` applies an agent's hardened Job and default-deny NetworkPolicy in `hub-agents` (app spec 0046). The Role there allows only `create`, `get`, `list`, `watch` and `delete` on Jobs and NetworkPolicies, `get`, `list` and `watch` on pods, `get` on `pods/log` and `create` on `pods/exec`. It grants no Secret, no pod `create`, nothing cluster-wide. No ClusterSecretStore lets `hub-agents` in, and `test_secret_store_conditions.sh` checks that. ※ [values.yaml, liveBoxes](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
+
+2. Launch a dry-run box from the web app's agent page first, then a live one.
+   expect: the dry run applies nothing; the live box's Job and NetworkPolicy appear in `c1-read get jobs,networkpolicy -n hub-agents`, and stopping it removes both.
+
+The way back: `liveBoxes.enabled: false` stops new live launches. Argo CD then prunes the Role, its binding and the namespace, along with any box still in it. Deleting a namespace is a delete in prod, so do this only with the owner's typed go (rule 1). Remove `hub-agents` from `extraNamespaces` after that.
+
 ## If it fails
 
 - The pod waits in `Init` or `ContainerCreating`: an ExternalSecret can't read its property. Read `c1-read describe externalsecret -n loop-engine` (or `-n facts-db`) and check the property's name in the store.
 - The loop-schema Job fails: `c1-read logs -n facts-db job/facts-db-loop-schema`. The run is one transaction, so a failure changes nothing; `loop_app holds a privilege on schema public` means a grant on a `public` table to PUBLIC or to `loop_app` that must go first.
 - The vault's pod log says `the secret vault:` and the pod restarts: the server could not read its ServiceAccount token or reach the API server. Check `c1-read get pod -n loop-engine -o yaml` for `automountServiceAccountToken: true`, and that the CiliumNetworkPolicy `loop-engine-kube-apiserver` exists.
+- The pod restarts with `--worker-token-env` or `the agent boxes:` in its log: Secret `loop-engine-worker-token` or its key `worker-token` is missing, or the API server isn't reachable. Check `c1-read get secret -n loop-engine` and the CiliumNetworkPolicy `loop-engine-kube-apiserver`.
+- `central-hub-harness-worker` keeps restarting: `journalctl -u central-hub-harness-worker` names the cause without the token. Usually the token file is readable by group or others, or the hub URL isn't https.
 - A live run fails at its first model call: the workbench provider's `secret_ref` doesn't match a mounted file (`openbao:<key>/<property>`, with each `/` of the path as `__` in `secretKey`), or the provider's address is not public HTTPS.

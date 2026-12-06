@@ -726,6 +726,89 @@
   when: not ansible_check_mode
   tags: [wrappers]
 
+# loop-engine's subscription harness pull worker (central-hub-app spec 0044), off unless agent_box_harness_worker_enabled
+# (docs/runbooks/run-loop-engine-on-c1.md). It runs services/loop-engine from a root-owned clone at a pinned commit, standard
+# library only, as the session user through the acpx above. The worker token is the owner's to put in place (a secret).
+- name: The harness worker's settings hold
+  ansible.builtin.assert:
+    that:
+      - agent_box_harness_worker_hub_url is match('^https://[^\s/@]+(/\S*)?$')
+      - agent_box_harness_worker_id is match('^[a-z0-9][a-z0-9._-]{0,63}$')
+      - agent_box_harness_worker_harnesses | length > 0
+      - agent_box_harness_worker_harnesses | difference(['claude-acpx', 'codex-acpx', 'gemini-acpx']) | length == 0
+      - agent_box_harness_worker_commit is match('^[0-9a-f]{40}$')
+    fail_msg: >-
+      agent_box_harness_worker_enabled needs hub_url (https), an id (a-z, 0-9, . _ -), harnesses from claude-acpx,
+      codex-acpx and gemini-acpx, and the full sha of a central-hub-app commit
+    quiet: true
+  when: agent_box_harness_worker_enabled | bool
+  tags: [wrappers, harness_worker]
+
+- name: central-hub-app at the harness worker's pinned commit
+  ansible.builtin.git:
+    repo: https://github.com/jonhill90/central-hub-app.git
+    dest: "{{ agent_box_libexec_dir }}/central-hub-app"
+    version: "{{ agent_box_harness_worker_commit }}"
+    umask: "0022"
+  when: agent_box_harness_worker_enabled | bool and not ansible_check_mode
+  tags: [wrappers, harness_worker]
+
+- name: The session user's home, for the harness worker
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ agent_box_user }}"
+  when: agent_box_harness_worker_enabled | bool
+  tags: [wrappers, harness_worker]
+
+- name: The harness worker's own folder (the session user's, 0700)
+  ansible.builtin.file:
+    path: "{{ agent_box_harness_worker_dir }}"
+    state: directory
+    owner: "{{ agent_box_user }}"
+    group: "{{ agent_box_user }}"
+    mode: "0700"
+  when: agent_box_harness_worker_enabled | bool
+  tags: [wrappers, harness_worker]
+
+- name: The harness worker's unit
+  ansible.builtin.template:
+    src: central-hub-harness-worker.service.j2
+    dest: /etc/systemd/system/central-hub-harness-worker.service
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    agent_box_harness_worker_home: "{{ ansible_facts.getent_passwd[agent_box_user][4] }}"
+  register: agent_box_harness_worker_unit
+  when: agent_box_harness_worker_enabled | bool
+  tags: [wrappers, harness_worker]
+
+- name: The harness worker on
+  ansible.builtin.systemd_service:
+    name: central-hub-harness-worker.service
+    enabled: true
+    state: started
+    daemon_reload: "{{ agent_box_harness_worker_unit is changed }}"
+  when: agent_box_harness_worker_enabled | bool and not (ansible_check_mode and agent_box_harness_worker_unit is changed)
+  tags: [wrappers, harness_worker]
+
+- name: Is the harness worker's unit there
+  ansible.builtin.stat:
+    path: /etc/systemd/system/central-hub-harness-worker.service
+  register: agent_box_harness_worker_unit_file
+  when: not agent_box_harness_worker_enabled | bool
+  tags: [wrappers, harness_worker]
+
+- name: The harness worker off, while it is not turned on
+  ansible.builtin.systemd_service:
+    name: central-hub-harness-worker.service
+    enabled: false
+    state: stopped
+  when:
+    - not agent_box_harness_worker_enabled | bool
+    - agent_box_harness_worker_unit_file.stat.exists | default(false)
+  tags: [wrappers, harness_worker]
+
 - name: The Ansible collections the playbooks pin, from the keys user's checkout
   ansible.builtin.command:
     cmd: >-

@@ -1,5 +1,5 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at d5c439c3, specs
--- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043 and 0044): its statements as they are there, without its BEGIN and COMMIT, then the
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 4268b654, specs
+-- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043, 0044 and 0045): its statements as they are there, without its BEGIN and COMMIT, then the
 -- grants below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so
 -- it applies whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement
 -- creates only what is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK
@@ -24,6 +24,11 @@
 -- workers and jobs (spec 0044, loop.harness_workers and loop.harness_jobs) change in place and are never deleted; an
 -- acpx_harness provider holds no key and no URL. A job's prompt may be an admin's chat: facts_loader (loop-engine) reads,
 -- adds and edits both tables, and facts_reader reads the workers and never the jobs.
+-- A provider's or connector's secret_ref may also be vault:providers/<slug> or vault:connectors/<slug> (spec 0045), a key
+-- the workbench's own vault holds, never this database; workbench_changes records a vault write or removal as a `secret`
+-- row, never the value. loop.ontology_meta, loop.ontology_kinds and loop.ontology_predicates (spec 0045) are a generated
+-- projection of ontology.json, replaced whole by loop-engine: facts_loader reads, adds, edits and deletes them, and
+-- facts_reader reads them.
 -- No table needs an extension: embeddings are JSON text. A cost is NULL when it was not reported.
 
 
@@ -237,13 +242,18 @@ ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_harness_
        OR (base_url IN ('acpx://claude-acpx', 'acpx://codex-acpx', 'acpx://gemini-acpx')
            AND secret_ref IS NULL AND key_hint IS NULL))
 );
--- The store's rule again, so a row written around it cannot hold a key either: a reference is an upper-case variable
--- or a path of segments, neither holds a key's prefix or a long hex or token run, and a hint shows at most 6 letters
--- or digits. Replaced with the same text each time.
+-- Spec 0045: the column's own shape takes vault: too. Replaced with the same text each time.
+ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_secret_ref_check;
+ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_secret_ref_check
+  CHECK (secret_ref IS NULL OR secret_ref ~ '^(openbao|env|vault):[A-Za-z0-9/_.-]{1,128}$');
+-- The store's rule again, so a row written around it cannot hold a key either: a reference is an upper-case variable,
+-- a path of segments or (spec 0045) vault:providers/<slug>, none holds a key's prefix or a long hex or token run, and a
+-- hint shows at most 6 letters or digits. Replaced with the same text each time.
 ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_no_key;
 ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_no_key CHECK (
   (secret_ref IS NULL
-   OR ((secret_ref ~ '^env:[A-Z_][A-Z0-9_]*$' OR secret_ref ~ '^openbao:[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$')
+   OR ((secret_ref ~ '^env:[A-Z_][A-Z0-9_]*$' OR secret_ref ~ '^openbao:[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$'
+        OR secret_ref ~ '^vault:providers/[a-z0-9][a-z0-9_-]{0,63}$')
        AND secret_ref !~ '[:/]\.\.?(/|$)'
        AND secret_ref !~* '[:/](sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-)'
        AND secret_ref !~ '[0-9a-fA-F]{32}' AND secret_ref !~ '[A-Za-z0-9+_=-]{40}'))
@@ -282,10 +292,11 @@ CREATE TABLE IF NOT EXISTS loop.workbench_changes (
   created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS workbench_changes_entity ON loop.workbench_changes (entity_kind, entity_id, seq);
--- Spec 0042: connectors and plugins are changed and recorded the same way. Replaced with the same text each time.
+-- Spec 0042: connectors and plugins are changed and recorded the same way. Spec 0045: and a vault write or removal, a
+-- `secret` row ("secret saved" or "secret removed", never the value). Replaced with the same text each time.
 ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_entity_kind_check;
 ALTER TABLE loop.workbench_changes ADD CONSTRAINT workbench_changes_entity_kind_check
-  CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin'));
+  CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret'));
 
 -- Spec 0042: the systems agents may reach (connectors) and the skills and plugins installed for them. The same columns
 -- as SqliteWorkbenchStore's. Mutable configuration, as the agents are: a row changes in place and its version grows by
@@ -309,14 +320,19 @@ CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
   version         INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
--- workbench_providers_no_key's rule again, for a connector, and for its endpoint_url too (a key in a URL's path is still
--- a key). Replaced with the same text each time.
+-- Spec 0045: the column's own shape takes vault: too. Replaced with the same text each time.
+ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_secret_ref_check;
+ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_secret_ref_check
+  CHECK (secret_ref IS NULL OR secret_ref ~ '^(openbao|env|vault):[A-Za-z0-9/_.-]{1,128}$');
+-- workbench_providers_no_key's rule again, for a connector (its vault: references under connectors/), and for its
+-- endpoint_url too (a key in a URL's path is still a key). Replaced with the same text each time.
 ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_no_key;
 ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_no_key CHECK (
   endpoint_url !~* '[:/=](sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-)'
   AND endpoint_url !~ '[0-9a-fA-F]{32}' AND endpoint_url !~ '[A-Za-z0-9+_=-]{40}'
   AND (secret_ref IS NULL
-   OR ((secret_ref ~ '^env:[A-Z_][A-Z0-9_]*$' OR secret_ref ~ '^openbao:[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$')
+   OR ((secret_ref ~ '^env:[A-Z_][A-Z0-9_]*$' OR secret_ref ~ '^openbao:[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$'
+        OR secret_ref ~ '^vault:connectors/[a-z0-9][a-z0-9_-]{0,63}$')
        AND secret_ref !~ '[:/]\.\.?(/|$)'
        AND secret_ref !~* '[:/](sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-)'
        AND secret_ref !~ '[0-9a-fA-F]{32}' AND secret_ref !~ '[A-Za-z0-9+_=-]{40}'))
@@ -514,6 +530,34 @@ CREATE INDEX IF NOT EXISTS harness_jobs_queue ON loop.harness_jobs (status, harn
 CREATE INDEX IF NOT EXISTS harness_jobs_thread ON loop.harness_jobs (thread_id);
 CREATE INDEX IF NOT EXISTS harness_jobs_run ON loop.harness_jobs (run_id);
 
+-- Spec 0045: a generated projection of ontology.json (src/loop_engine/ontology.py, sync_ontology_projection), the
+-- same columns as SqliteWorkbenchStore's. The file in git is the source; these rows are replaced whole, in one
+-- transaction, whenever its sha256 or any row differs, so they change in place and no trigger guards them.
+CREATE TABLE IF NOT EXISTS loop.ontology_meta (
+  version         TEXT PRIMARY KEY CHECK (length(version) BETWEEN 1 AND 16),
+  sha256          TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  kind_count      INTEGER NOT NULL CHECK (kind_count >= 0),
+  predicate_count INTEGER NOT NULL CHECK (predicate_count >= 0),
+  synced_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS loop.ontology_kinds (
+  kind        TEXT PRIMARY KEY CHECK (kind ~ '^[a-z][a-z-]{0,15}$'),
+  label       TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 64),
+  description TEXT NOT NULL CHECK (length(description) <= 500),
+  version     TEXT NOT NULL CHECK (length(version) BETWEEN 1 AND 16),
+  synced_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS loop.ontology_predicates (
+  predicate          TEXT PRIMARY KEY CHECK (predicate ~ '^[a-z][a-z_]{0,31}$'),
+  subject_kinds_json TEXT NOT NULL CHECK (jsonb_typeof(subject_kinds_json::jsonb) IN ('array', 'string')),
+  object_kinds_json  TEXT NOT NULL CHECK (jsonb_typeof(object_kinds_json::jsonb) IN ('array', 'string')),
+  object_scalar      BOOLEAN NOT NULL DEFAULT FALSE,
+  cardinality        TEXT NOT NULL CHECK (cardinality IN ('one', 'many')),
+  description        TEXT NOT NULL CHECK (length(description) <= 500),
+  version            TEXT NOT NULL CHECK (length(version) BETWEEN 1 AND 16),
+  synced_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -599,9 +643,10 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- events, usage ledger rows, retrieval documents and chunks, retrieval log rows, task events, workbench changes (spec 0040), runtime facts (spec 0041) and chat messages (spec 0043), reads, creates and edits
 -- tasks (never DELETE: a task is closed), chat threads (never DELETE: a thread is archived) and the harness queue's
 -- workers and jobs (spec 0044, never DELETE: a worker goes offline, a job ends), and creates, edits and deletes the
--- workbench's agents, providers and models (spec 0035) and its connectors and plugins (spec 0042). No role here gets
--- TRUNCATE, DELETE on anything but the five workbench tables, or UPDATE on anything but those, runs, the steer inbox,
--- tasks, chat threads and the harness queue's workers and jobs.
+-- workbench's agents, providers and models (spec 0035), its connectors and plugins (spec 0042) and the ontology
+-- projection (spec 0045, DELETE so a sync drops a kind or predicate the source no longer has). No role here gets
+-- TRUNCATE, DELETE on anything but the five workbench tables and the three ontology tables, or UPDATE on anything but
+-- those, runs, the steer inbox, tasks, chat threads and the harness queue's workers and jobs.
 DO $$
 DECLARE
   who TEXT;
@@ -636,4 +681,5 @@ GRANT SELECT, INSERT ON loop.runtime_facts TO facts_loader;
 GRANT SELECT, INSERT, UPDATE ON loop.chat_threads TO facts_loader;
 GRANT SELECT, INSERT ON loop.chat_messages TO facts_loader;
 GRANT SELECT, INSERT, UPDATE ON loop.harness_workers, loop.harness_jobs TO facts_loader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON loop.ontology_meta, loop.ontology_kinds, loop.ontology_predicates TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;

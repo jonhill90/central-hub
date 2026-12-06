@@ -562,3 +562,17 @@ agent_box_self_apply_interval: 10min
 # that starts stops VM 300 for its length under ephemeral-dev, as a hand run does.
 agent_box_rebuild_auto: false
 agent_box_rebuild_auto_interval: 24h
+
+# loop-engine's subscription harness pull worker (central-hub-app spec 0044, run from that repository's
+# services/loop-engine at agent_box_harness_worker_commit, standard library only): the unit
+# central-hub-harness-worker.service runs `python3 -m loop_engine worker` as the session user, so acpx reaches claude and
+# codex with that user's own logins, polls loop-engine for its harnesses' jobs and runs each one through the acpx installed
+# above. Off until the owner turns it on (docs/runbooks/run-loop-engine-on-c1.md): false stops and disables the unit if it is
+# there. hub_url is private (an address), through the inventory; https only. The worker token is a secret: the role never
+# writes it, the owner puts it in <dir>/worker-token (0600, the session user's), and the unit does not start without it.
+agent_box_harness_worker_enabled: false
+agent_box_harness_worker_hub_url: ""
+agent_box_harness_worker_id: agent-box-1
+agent_box_harness_worker_harnesses: [claude-acpx, codex-acpx]
+agent_box_harness_worker_commit: e3ee41380c2fdbe678054e152d825cc62704bdc9
+agent_box_harness_worker_dir: /var/lib/agent-box-harness-worker

@@ -1,0 +1,50 @@
+# Managed by the agent_box role (central-hub hosts/ansible). loop-engine's subscription harness pull worker
+# (central-hub-app spec 0044, services/loop-engine at {{ agent_box_harness_worker_commit[:8] }}): it polls loop-engine for its
+# harnesses' jobs and runs each through acpx, the prompt on stdin, never through a shell. It runs as the session user, so
+# acpx reaches claude and codex with that user's own logins, and may write only its own folder and that user's home.
+[Unit]
+Description=Central Hub harness worker: loop-engine's queued harness jobs through acpx
+Wants=network-online.target
+After=network-online.target
+# The owner puts the worker token here (a secret: the role never writes it); without it the unit does not start.
+ConditionPathExists={{ agent_box_harness_worker_dir }}/worker-token
+
+[Service]
+Type=simple
+User={{ agent_box_user }}
+Group={{ agent_box_user }}
+WorkingDirectory={{ agent_box_harness_worker_dir }}
+Environment=HOME={{ agent_box_harness_worker_home }}
+Environment=PATH={{ agent_box_front_dir }}:/usr/bin
+Environment=PYTHONPATH={{ agent_box_libexec_dir }}/central-hub-app/services/loop-engine/src
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m loop_engine worker --hub-url {{ agent_box_harness_worker_hub_url }} --token-file {{ agent_box_harness_worker_dir }}/worker-token --worker-id {{ agent_box_harness_worker_id }} --harnesses {{ agent_box_harness_worker_harnesses | join(',') }} --host-label agent-box
+# SIGTERM stops a running job and reports it failed, then the worker registers itself offline.
+KillSignal=SIGTERM
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=30
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths={{ agent_box_harness_worker_dir }} {{ agent_box_harness_worker_home }}
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+# No RestrictNamespaces: claude's and codex's own sandboxes may use unprivileged user namespaces.
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
