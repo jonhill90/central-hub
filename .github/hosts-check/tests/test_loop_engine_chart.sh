@@ -9,7 +9,11 @@
 # read-only mount and LOOP_ENGINE_PROVIDER_SECRETS_DIR, in the server container only. liveWorkbench off (the default) adds
 # nothing; on (only with providerSecrets) adds --allow-live-workbench to serve's command and nothing else, no egress either.
 # factsDb.user loop_app with property loop-app-password changes only the DSN's user and the password file's line and
-# property; either role with the other's property is refused. Bad values are refused. facts-db's live clients list loop-engine. Its client hub-mcp: loopControl on (the
+# property; either role with the other's property is refused. secretVault disabled (the default) adds nothing; k8s-secret
+# adds the vault's three variables in the server container, the pod's token, the empty Secret workbench-secrets, a Role that
+# may only get, patch and update that one Secret, its RoleBinding and egress to the API server, and needs the root's
+# ignoreDifferences on that Secret's data; any other backend, or one of the chart's own Secrets as the vault, is refused.
+# Bad values are refused. facts-db's live clients list loop-engine. Its client hub-mcp: loopControl on (the
 # default), the token ExternalSecret, the read-only mount, the three HUB_MCP_* variables and one egress rule to the loop-engine
 # pods on 8090; off adds nothing; both charts pin one commit. Its client central-hub-app (app spec 0025): the same, with the
 # three LOOP_ENGINE_* variables, in the app container only. Every 0.0.0.0/0 egress block in loop-engine, hub-mcp,
@@ -44,6 +48,10 @@ helm template loop-engine "$chart" --namespace loop-engine "${providers[@]}" --s
   > "$out/app-c1-loop-engine-live-workbench.yaml"
 helm template loop-engine "$chart" --namespace loop-engine --set factsDb.user=loop_app --set factsDb.property=loop-app-password \
   > "$out/app-c1-loop-engine-loop-app.yaml"
+helm template loop-engine "$chart" --namespace loop-engine --set secretVault.backend=k8s-secret > "$out/app-c1-loop-engine-vault.yaml"
+helm template loop-engine "$chart" --namespace loop-engine --set secretVault.backend=k8s-secret \
+  --set secretVault.secretName=vault-keys > "$tmp/le-vault-name.yaml"
+helm template loop-engine "$chart" --namespace other --set secretVault.backend=k8s-secret > "$tmp/le-vault-other-ns.yaml"
 hm=$c1/apps/hub-mcp
 hmon=(--set auth.issuer=https://sso.example.com/realms/lab)
 helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" > "$tmp/hm-default.yaml"
@@ -141,7 +149,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "d5c439c39a7dc2965b5ebdfa784929784fedffb5", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "4268b654c42fadb333950212d6e122a5e1d3a99c", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -298,6 +306,66 @@ assert "loader-password" not in (out / "app-c1-loop-engine-loop-app.yaml").read_
 assert (out / "app-c1-loop-engine-loop-app.yaml").read_text().replace("loop_app", "facts_loader").replace(
     "loop-app-password", "loader-password") == (out / "app-c1-loop-engine-on.yaml").read_text()
 
+# The workbench's vault (app spec 0045). disabled (the live values): nothing of it renders, and the pod mounts no token (the
+# exact pod above).
+assert le_live["secretVault"] == {"backend": "disabled", "secretName": "workbench-secrets"}, le_live["secretVault"]
+on_text = (out / "app-c1-loop-engine-on.yaml").read_text()
+for word in ("LOOP_ENGINE_VAULT", "workbench-secrets", "kind: Role", "RoleBinding", "CiliumNetworkPolicy", "kube-apiserver",
+             "automountServiceAccountToken: true"):
+    assert word not in on_text, word
+# k8s-secret: the on render plus the empty Secret, a Role on that one Secret, its binding and egress to the API server; the
+# pod gets its ServiceAccount token and the server container alone the three variables. Nothing else changes.
+vd = docs(out / "app-c1-loop-engine-vault.yaml")
+added = ["Secret/workbench-secrets", "Role/loop-engine-vault", "RoleBinding/loop-engine-vault",
+         "CiliumNetworkPolicy/loop-engine-kube-apiserver"]
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in vd) == sorted(kinds + added)
+assert not any(x["kind"] in ("ClusterRole", "ClusterRoleBinding") for x in vd)
+assert one(vd, "Secret", "workbench-secrets") == {
+    "apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+    "metadata": {"name": "workbench-secrets", "namespace": "loop-engine",
+                 "annotations": {"argocd.argoproj.io/sync-options": "Prune=false,Delete=false"}}}
+# Only get, patch and update, only on that name: RBAC can't bound create, list or watch by name, so none is granted.
+assert one(vd, "Role", "loop-engine-vault")["rules"] == [{
+    "apiGroups": [""], "resources": ["secrets"], "resourceNames": ["workbench-secrets"], "verbs": ["get", "patch", "update"]}]
+rb = one(vd, "RoleBinding", "loop-engine-vault")
+assert rb["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "loop-engine-vault"}, rb
+assert rb["subjects"] == [{"kind": "ServiceAccount", "name": "loop-engine", "namespace": "loop-engine"}], rb
+assert one(vd, "CiliumNetworkPolicy")["spec"] == {
+    "endpointSelector": {"matchLabels": {"app.kubernetes.io/name": "loop-engine"}},
+    "egress": [{"toEntities": ["kube-apiserver"],
+                "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}, {"port": "6443", "protocol": "TCP"}]}]}]}
+vpod = one(vd, "Deployment")["spec"]["template"]["spec"]
+assert vpod["automountServiceAccountToken"] is True
+(vsrv,) = vpod["containers"]
+vault_env = [e for e in vsrv["env"] if e["name"].startswith("LOOP_ENGINE_VAULT_")]
+assert vault_env == [{"name": "LOOP_ENGINE_VAULT_BACKEND", "value": "k8s-secret"},
+                     {"name": "LOOP_ENGINE_VAULT_K8S_SECRET", "value": "workbench-secrets"},
+                     {"name": "LOOP_ENGINE_VAULT_K8S_NAMESPACE", "value": "loop-engine"}], vault_env
+for c in vpod["initContainers"]:
+    assert not any(e["name"].startswith("LOOP_ENGINE_VAULT_") for e in c.get("env", [])), c["name"]
+assert {**vpod, "automountServiceAccountToken": False,
+        "containers": [{**vsrv, "env": [e for e in vsrv["env"] if e not in vault_env]}]} == pod
+assert [x for x in vd if x["kind"] != "Deployment" and f'{x["kind"]}/{x["metadata"]["name"]}' not in added] == [
+    x for x in d if x["kind"] != "Deployment"]
+assert one(vd, "ServiceAccount")["automountServiceAccountToken"] is False
+# Another name moves the Secret, the Role's one resourceName and the variable together; another namespace moves the variable
+# and the binding's subject with the release.
+vn = docs(tmp / "le-vault-name.yaml")
+assert one(vn, "Role")["rules"][0]["resourceNames"] == ["vault-keys"]
+assert {"name": "LOOP_ENGINE_VAULT_K8S_SECRET", "value": "vault-keys"} in one(vn, "Deployment")["spec"]["template"]["spec"]["containers"][0]["env"]
+assert [x["metadata"]["name"] for x in vn if x["kind"] == "Secret"] == ["vault-keys"]
+vo = docs(tmp / "le-vault-other-ns.yaml")
+assert {"name": "LOOP_ENGINE_VAULT_K8S_NAMESPACE", "value": "other"} in one(vo, "Deployment")["spec"]["template"]["spec"]["containers"][0]["env"]
+assert one(vo, "RoleBinding")["subjects"] == [{"kind": "ServiceAccount", "name": "loop-engine", "namespace": "other"}]
+assert all(x["metadata"].get("namespace", "other") == "other" for x in vo)
+# The switch and the root's ignoreDifferences on the vault's data go together, so Argo CD never counts a saved key as drift.
+root_le = root_values["apps"]["loop-engine"]
+vault_ignore = {"kind": "Secret", "name": le_live["secretVault"]["secretName"], "namespace": "loop-engine", "jsonPointers": ["/data"]}
+if le_live["secretVault"]["backend"] == "k8s-secret":
+    assert vault_ignore in root_le.get("ignoreDifferences", []), root_le
+else:
+    assert "ignoreDifferences" not in root_le, root_le
+
 
 # hub-mcp, the loop-engine API's client. Both charts (and central-hub-app's, below) run one commit of the app repository.
 def hm_parts(path):
@@ -309,7 +377,7 @@ def hm_parts(path):
     return ds, pod, srv, env, egress
 
 
-pin = "d5c439c39a7dc2965b5ebdfa784929784fedffb5"
+pin = "4268b654c42fadb333950212d6e122a5e1d3a99c"
 le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
@@ -500,7 +568,20 @@ for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be 
   "--set factsDb.user=loop_app|factsDb.property loader-password is facts_loader's password" \
   "--set factsDb.property=loop-app-password|factsDb.user facts_loader needs factsDb.property loader-password" \
   "--set factsDb.user=loop_app --set factsDb.property=reader-password|factsDb.user loop_app needs factsDb.property loop-app-password" \
-  "--set factsDb.user=facts_reader --set factsDb.property=loop-app-password|factsDb.property loop-app-password is loop_app's password"; do
+  "--set factsDb.user=facts_reader --set factsDb.property=loop-app-password|factsDb.property loop-app-password is loop_app's password" \
+  "--set secretVault.backend=file|secretVault.backend must be disabled or k8s-secret" \
+  "--set secretVault.backend=openbao|secretVault.backend must be disabled or k8s-secret" \
+  "--set secretVault.backend=K8s-Secret|secretVault.backend must be disabled or k8s-secret" \
+  "--set secretVault.backend=|secretVault.backend must be disabled or k8s-secret" \
+  "--set secretVault.backend=true|secretVault.backend must be disabled or k8s-secret" \
+  "--set secretVault.backend=null|secretVault.backend must be disabled or k8s-secret" \
+  "--set secretVault.backend=k8s-secret --set secretVault.secretName=|needs secretVault.secretName, a Kubernetes name" \
+  "--set secretVault.backend=k8s-secret --set secretVault.secretName=Vault_Keys|needs secretVault.secretName, a Kubernetes name" \
+  "--set secretVault.backend=k8s-secret --set secretVault.secretName=-x|needs secretVault.secretName, a Kubernetes name" \
+  "--set secretVault.backend=k8s-secret --set secretVault.secretName=loop-engine-api-token|is the chart's own Secret" \
+  "--set secretVault.backend=k8s-secret --set secretVault.secretName=loop-engine-facts-db|is the chart's own Secret" \
+  "--set secretVault.backend=k8s-secret --set secretVault.secretName=loop-engine-facts-db-ca|is the chart's own Secret" \
+  "--set secretVault.backend=k8s-secret --set secretVault.secretName=loop-engine-providers|is the chart's own Secret"; do
   b=${c%%|*} want=${c#*|}
   # shellcheck disable=SC2086 # $b is a list of words on purpose
   if err=$(helm template loop-engine "$chart" --namespace loop-engine $b 2>&1 > /dev/null); then

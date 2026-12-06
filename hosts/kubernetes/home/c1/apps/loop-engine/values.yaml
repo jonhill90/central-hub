@@ -14,7 +14,7 @@ confirmed: true
 # that holds `path`; the chart refuses confirmed without it.
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "d5c439c39a7dc2965b5ebdfa784929784fedffb5"
+  commit: "4268b654c42fadb333950212d6e122a5e1d3a99c"
   path: services/loop-engine
 
 # Runs the server: the same stock Python image and digest as hub-mcp (no new image on the nodes). An init container installs
@@ -56,6 +56,19 @@ providerSecrets:
 # so a provider at a public HTTPS address needs no new rule; one at a lab address is blocked on purpose.
 liveWorkbench:
   enabled: false
+
+# The workbench's write-only secret vault (app spec 0045, serve's LOOP_ENGINE_VAULT_BACKEND), off until the owner turns it on.
+# disabled (the default): serve gets no vault variable, a vault: reference resolves to nothing, and nothing renders for it.
+# k8s-secret (with confirmed): the server keeps each key /connect saves as one entry of Secret secretName in this namespace,
+# read and merge-patched through the API server with the pod's own ServiceAccount token. The chart makes that Secret empty
+# (Argo CD neither prunes nor deletes it, so turning the vault off keeps the keys), a Role that may get, patch and update that
+# one Secret and nothing else (no list, no create, nothing cluster-wide), its RoleBinding to the ServiceAccount, and a
+# CiliumNetworkPolicy that lets the pod reach the API server. Any other backend (the app's file and openbao too) is refused.
+# Turning it on also gives root/values.yaml's loop-engine app an ignoreDifferences on that Secret's /data, as agent-read's
+# token has, so Argo CD never counts the saved keys as drift; test_loop_engine_chart.sh refuses the one without the other.
+secretVault:
+  backend: disabled
+  secretName: workbench-secrets
 
 # Who may reach `port`: each client's own pods in its own namespace, nothing else. No Gateway route, no LoadBalancer.
 # A client still needs its own egress rule to this namespace on `port` (hub-mcp's and central-hub-app's come with their
