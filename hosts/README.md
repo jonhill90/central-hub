@@ -6,7 +6,7 @@ Code for every machine below Kubernetes ([D-0011](../docs/decisions/0011-keep-ma
 |---|---|
 | [terraform/](terraform/) | Creates Proxmox objects: the lab SDN, the OPNsense VM, the connector container and the c1 node VMs. Also the Cloudflare API token cert-manager uses (`home/certificates/`). |
 | [ansible/](ansible/) | Configures the Proxmox host's network and safety net (host firewall, backups, notifications) and the OPNsense firewall's settings. |
-| [starter-hub/](starter-hub/) | A local container and web page that checks, dry-runs and runs `rebuild-k8s.sh`, the Kubernetes-layer rebuild ([spec 0014](../docs/specs/0014-starter-hub-day0-bootstrap-container.md)). |
+| [jonhill90/starter-hub](https://github.com/jonhill90/starter-hub) | Not a folder here: Starter-Hub, a local container and web page that checks, dry-runs and runs `rebuild-k8s.sh`, the Kubernetes-layer rebuild, lives in its own repository ([D-0067](../docs/decisions/0067-move-starter-hub-out-of-central-hub-into-its-own-repository.md), [spec 0014](../docs/specs/0014-starter-hub-day0-bootstrap-container.md)). |
 
 Status: first draft. The Terraform run folders have been applied to the home lab ([terraform/README.md](terraform/README.md)).
 

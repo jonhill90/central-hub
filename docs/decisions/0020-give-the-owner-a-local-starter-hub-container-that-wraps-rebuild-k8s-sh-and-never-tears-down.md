@@ -26,7 +26,7 @@ revisit-when: Starter-Hub needs to run anything other than hosts/rebuild-k8s.sh;
 
 The Kubernetes layer of a cluster is rebuilt by one script, `hosts/rebuild-k8s.sh` ([its runbook](../runbooks/rebuild-k8s-layer-with-one-command.md)). It runs from the agent box's `rebuild` and `rebuild-prod` wrappers, or from a controller set up by hand. To rebuild from a fresh machine, the owner first needs the controller tools at the pinned versions and the script's arguments.
 
-On 2026-12-06 the owner's decision 4A asked for a starting point that does this. Spec [0014](../specs/0014-starter-hub-day0-bootstrap-container.md) describes Starter-Hub, and PR #1116 (merged as `de135b0c`) built it under `hosts/starter-hub/`. The spec is still `proposed`, and no record says what Starter-Hub may and may not do: it is a new place from which a rebuild of prod could start.
+On 2026-12-06 the owner's decision 4A asked for a starting point that does this. Spec [0014](../specs/0014-starter-hub-day0-bootstrap-container.md) describes Starter-Hub, and PR #1116 (merged as `de135b0c`) built it under `hosts/starter-hub/`; since 2026-12-07 it lives in its own public repository, [jonhill90/starter-hub](https://github.com/jonhill90/starter-hub), and these rules moved with it unchanged ([D-0067](0067-move-starter-hub-out-of-central-hub-into-its-own-repository.md)). The spec is still `proposed`, and no record says what Starter-Hub may and may not do: it is a new place from which a rebuild of prod could start.
 
 ## Decision Drivers
 
@@ -76,12 +76,12 @@ flowchart LR
 
 ### Confirmation
 
-- `.github/hosts-check/tests/test_starter_hub.sh` and `test_starter_hub.py` check the stage parsing, the fixed argv, the refusals (teardown, unknown stage, prod apply without the flag), the bind and token rules and the redaction.
+- The unit tests in [jonhill90/starter-hub](https://github.com/jonhill90/starter-hub) (moved there from `.github/hosts-check/tests/test_starter_hub.py`, D-0067) check the stage parsing, the fixed argv, the refusals (teardown, unknown stage, prod apply without the flag), the bind and token rules and the redaction; `.github/hosts-check/tests/test_rebuild_k8s_fit_contract.sh` here checks that the script still has the shape that parsing reads (D-0067 rule 6).
 - Spec 0014's done evidence records a dev run from Starter-Hub.
 
 ### Exit path
 
-Stop using the container; the agent box's `rebuild` and `rebuild-prod` wrappers and a hand-set controller still run the same script. Deleting `hosts/starter-hub/` removes it with nothing else to change.
+Stop using the container; the agent box's `rebuild` and `rebuild-prod` wrappers and a hand-set controller still run the same script. Archiving the `jonhill90/starter-hub` repository removes it with nothing to change here: central-hub keeps only the tests of the script's stage list and `--fit` (D-0067 rule 6).
 
 ## Pros and Cons of the Options
 
@@ -97,5 +97,5 @@ Stop using the container; the agent box's `rebuild` and `rebuild-prod` wrappers 
 
 ## More Information
 
-- Sources: spec [0014](../specs/0014-starter-hub-day0-bootstrap-container.md); `hosts/starter-hub/`; PR #1116; [the rebuild runbook](../runbooks/rebuild-k8s-layer-with-one-command.md); `AGENTS.md` rule 1; D-0048.
+- Sources: spec [0014](../specs/0014-starter-hub-day0-bootstrap-container.md); `hosts/starter-hub/` until 2026-12-07, then [jonhill90/starter-hub](https://github.com/jonhill90/starter-hub) (D-0067); PR #1116; [the rebuild runbook](../runbooks/rebuild-k8s-layer-with-one-command.md); `AGENTS.md` rule 1; D-0048.
 - Diagram: above.

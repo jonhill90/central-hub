@@ -280,12 +280,9 @@ A snapshot can hold several `pvc-<uid>_<namespace>_<claim>` folders for one clai
 
 ## From the Starter-Hub page
 
-Proposed, not yet run on the lab ([spec 0014](../specs/0014-starter-hub-day0-bootstrap-container.md)). `hosts/starter-hub/` is a local container with the controller's tools at their pins and a page on `127.0.0.1:8088` that runs this same script: the preflight, a dry-run (`bash -n`, on dev `--fit`, and the command an apply would run), then an apply of the chosen stages with `--only`, or of the default list as a full run. It reads the stage list from this script, never runs `--teardown`, runs one run at a time and redacts the output. The private config folder is mounted read-only; the spec says how to lay it out and how to start the container. Two read-only views start no process of the script:
+Starter-Hub lives in its own public repository, [jonhill90/starter-hub](https://github.com/jonhill90/starter-hub) ([D-0067](../decisions/0067-move-starter-hub-out-of-central-hub-into-its-own-repository.md)); its README says how to build and start it. It is a local container with the controller's tools at their pins and a page on `127.0.0.1:8088` that runs this same script: the preflight, a dry-run (`bash -n`, on dev `--fit`, and the command an apply would run), then an apply of the chosen stages with `--only`, or of the default list as a full run. It reads the stage list from this script as text, never runs `--teardown`, runs one run at a time and redacts the output ([D-0020](../decisions/0020-give-the-owner-a-local-starter-hub-container-that-wraps-rebuild-k8s-sh-and-never-tears-down.md), [spec 0014](../specs/0014-starter-hub-day0-bootstrap-container.md)). Not yet run on the lab.
 
-- **Check connections:** one GET to the Proxmox API's version with the token from `TOFU_ENV`, and OpenBao's `sys/health` when `OPENBAO_ADDR` is set.
-- **Dry-run preview:** the command an apply would run, the stages in order, the dry-run's steps and the last `--fit` answer.
-
-CI builds the image for linux/amd64 on every pull request that touches `hosts/`, and runs its entrypoint's dry-runs against the real `--fit` and a stand-in Proxmox API that answers reads only (job `starter-hub`, [spec 0016](../specs/0016-vps-ci-rehearsals-and-starter-hub-checks.md)). The image needs `curl` for `--fit`; it had none until that test.
+Its page tests, its browser test and its linux/amd64 image with the `--fit` dry-runs run in that repository's CI. This repository's CI keeps proving what the page reads from this script (D-0067 rule 6): `--fit` itself in `tests/test_rebuild_preflight.sh`, and the stage list, the dev-only stages and the `--fit` answers in `tests/test_rebuild_k8s_fit_contract.sh` (both under `.github/hosts-check/`, run by job `backup`), so a change here that would break the page fails a check here first ([spec 0022](../specs/0022-remove-starter-hub-after-standalone-repo-ci-pass.md)).
 
 ## If it fails
 
@@ -320,7 +317,7 @@ Set `last-tested` after a clean run, and `status: tested` after two clean runs i
 
 - [Rebuild the home lab from bare metal](rebuild-home-lab-from-scratch.md): the whole order, including the layers this script leaves alone.
 - [Move c1's volume provisioner to Argo CD](move-local-path-to-argo-cd.md): why `storage` runs only the `disk` tag.
-- [Spec 0014, Starter-Hub](../specs/0014-starter-hub-day0-bootstrap-container.md): the local page that runs this script.
+- [Spec 0014, Starter-Hub](../specs/0014-starter-hub-day0-bootstrap-container.md) and [jonhill90/starter-hub](https://github.com/jonhill90/starter-hub): the local page that runs this script.
 - [D-0012](../decisions/0012-sort-docs-by-kind-of-document.md): runbook format.
 
 ### Shipping a fix to prod (owner's order of 2026-11-22)

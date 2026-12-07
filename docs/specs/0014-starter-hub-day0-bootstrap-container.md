@@ -13,6 +13,8 @@ superseded-by:
 
 ## What and why
 
+> **Moved, 2026-12-07.** Starter-Hub's code, tests and CI now live in their own public repository, [jonhill90/starter-hub](https://github.com/jonhill90/starter-hub), made from `git subtree split --prefix=hosts/starter-hub` ([D-0067](../decisions/0067-move-starter-hub-out-of-central-hub-into-its-own-repository.md)); [spec 0022](0022-remove-starter-hub-after-standalone-repo-ci-pass.md) removed `hosts/starter-hub/` from this repository. The paths below under `hosts/starter-hub/` and its tests name that repository's files as they were here; the rules and the API are unchanged.
+
 The Kubernetes layer of a cluster is rebuilt by one script, `hosts/rebuild-k8s.sh` ([its runbook](../runbooks/rebuild-k8s-layer-with-one-command.md)). Today it runs from the agent box's `rebuild` and `rebuild-prod` wrappers, or from a controller set up by hand ([set-up-lab-controller.md](../runbooks/set-up-lab-controller.md)). To start a rebuild from a fresh machine, the owner first needs a controller with Ansible, OpenTofu and ssh at the pinned versions, and then needs to know the script's arguments and its stage names.
 
 Starter-Hub is a small container the owner runs on their own machine. It holds the controller tools at the pinned versions and this repository's `hosts/` folder at one commit, and serves a web page on `127.0.0.1` with four parts:
@@ -56,15 +58,7 @@ Each rule below names the code that holds it.
 
 ### Run it
 
-```sh
-git archive --format=tar HEAD | docker build -f hosts/starter-hub/Containerfile \
-  --build-arg CENTRAL_HUB_COMMIT="$(git rev-parse HEAD)" -t starter-hub -
-docker run --rm --read-only --tmpfs /tmp --tmpfs /run/starter-hub/work:uid=10001,gid=10001,mode=0700 \
-  -p 127.0.0.1:8088:8088 -v <private-config>:/run/starter-hub/config:ro starter-hub
-docker logs <container>   # the one-time launch URL
-```
-
-Outside a container, `python3 hosts/starter-hub/server.py --config <dir> --work <dir>` runs the same page on a machine that already has the tools.
+The build and run commands are in the README of [jonhill90/starter-hub](https://github.com/jonhill90/starter-hub): the image fetches this repository at one pinned commit, given as a build argument (D-0067 rule 3), and runs with the private config folder mounted read-only at `/run/starter-hub/config`, a tmpfs work folder and the page published on `127.0.0.1:8088` only. `docker logs <container>` prints the one-time launch URL. Outside a container, that repository's `server.py --config <dir> --work <dir>` runs the same page on a machine that already has the tools.
 
 ### API
 
@@ -95,7 +89,8 @@ Outside a container, `python3 hosts/starter-hub/server.py --config <dir> --work 
 
 ### Automated
 
-- [ ] `bash .github/hosts-check/tests/test_starter_hub.sh`: all cases pass. They cover preflight with and without a config; the stages read from the real script; the non-loopback, token and one-time-token rules; Host, Origin and content-type refusals; every allowlist refusal; 409 for a second run; a dry-run that starts no stage; an apply whose output has no stub secret, address or tailnet name; a failed stage's exit code; SIGTERM cancel; the event stream; the page with no outside URL; and the Containerfile's pins.
+- [ ] Starter-Hub's unit tests pass in [jonhill90/starter-hub](https://github.com/jonhill90/starter-hub)'s CI (they moved there with the code, D-0067). They cover preflight with and without a config; the stages read from the real script; the non-loopback, token and one-time-token rules; Host, Origin and content-type refusals; every allowlist refusal; 409 for a second run; a dry-run that starts no stage; an apply whose output has no stub secret, address or tailnet name; a failed stage's exit code; SIGTERM cancel; the event stream; the page with no outside URL; and the Containerfile's pins.
+- [ ] `bash .github/hosts-check/tests/test_rebuild_k8s_fit_contract.sh` in this repository: the stage list, the dev-only stages and the `--fit` answers the page reads from `hosts/rebuild-k8s.sh` are unchanged (D-0067 rule 6).
 - [ ] `python3 .github/hosts-check/check_hosts.py .`, `python3 -I .github/foss-check/check_components.py .` and the `hosts`, `foss`, `docs`, `gate` and `spec-line` workflows pass.
 
 ### Manual (what the owner checks)
@@ -109,7 +104,7 @@ Outside a container, `python3 hosts/starter-hub/server.py --config <dir> --work 
 
 - [Rebuild one cluster's Kubernetes layer with one command](../runbooks/rebuild-k8s-layer-with-one-command.md): read for what each stage does and how a run fails.
 - `hosts/rebuild.env.example`: read when writing the config folder's `rebuild.env`.
-- `hosts/starter-hub/server.py` and `ui.html`: read when changing the API or the page.
+- `server.py` and `ui.html` in [jonhill90/starter-hub](https://github.com/jonhill90/starter-hub): read when changing the API or the page.
 - [Rebuild prod from the box](../runbooks/rebuild-k8s-layer-with-one-command.md#rebuild-prod-from-the-box): read before turning on an apply on prod.
 
 ## Decision log
@@ -119,3 +114,4 @@ Outside a container, `python3 hosts/starter-hub/server.py --config <dir> --work 
 - 2026-12-06: the env folder is a symlink in a tmpfs, because the script writes `logs/` beside `rebuild.env` and the config is mounted read-only.
 - 2026-12-06: the image installs `openssh-client` and `git` from the base image's Debian sources at build time; their versions follow the base digest, not a pin of their own.
 - 2026-12-06: a full run is offered only when the chosen stages are exactly the default list; any other choice runs with `--only`.
+- 2026-12-07: the code, its tests and its CI moved to [jonhill90/starter-hub](https://github.com/jonhill90/starter-hub) (D-0067, [spec 0022](0022-remove-starter-hub-after-standalone-repo-ci-pass.md)); this spec keeps its number and file name, and this repository keeps testing the script's stage list and `--fit`.

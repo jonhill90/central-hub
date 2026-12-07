@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Run the hosts checks (STD-0005). CI runs the same commands.
-# Usage: .github/hosts-check/run.sh [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|vps|vps-alma|starter-hub|openbao|all] [K/N]   (default: all)
+# Usage: .github/hosts-check/run.sh [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|vps|vps-alma|openbao|all] [K/N]   (default: all)
 # K/N (backup, ansible and proxy only) runs one shard of the job: see the shard note below.
 # Needs: python3 with requirements.txt installed; tofu, tflint, kubeconform and helm on PATH, or
 # TOOLS=<dir> holding them (install-tools.sh builds them); for ansible and manifests, the
 # collections in hosts/ansible/requirements.yml (this script installs them when missing); for
-# identity and proxy, docker (proxy: one that can run a privileged systemd container). vps, vps-alma and starter-hub
-# (docs/specs/0016-vps-ci-rehearsals-and-starter-hub-checks.md) need docker with compose and buildx, and vps and
-# starter-hub sudo: vps changes the machine's Docker settings, network namespaces and DOCKER-USER chain, so it runs on
-# a throwaway CI runner only, and `all` leaves the three out, as it leaves out plugin-pin. openbao (spec 0018) needs docker,
+# identity and proxy, docker (proxy: one that can run a privileged systemd container). vps and vps-alma
+# (docs/specs/0016-vps-ci-rehearsals-and-starter-hub-checks.md) need docker with compose and buildx, and vps
+# sudo: vps changes the machine's Docker settings, network namespaces and DOCKER-USER chain, so it runs on
+# a throwaway CI runner only, and `all` leaves the two out, as it leaves out plugin-pin. openbao (spec 0018) needs docker,
 # or OPENBAO_BIN=<bao binary> to run the store without it, and helm (spec 0019); it fetches the app's vault code from
-# GitHub unless APP_SRC is set. starter-hub also needs Playwright for Python and its Chromium (spec 0019).
+# GitHub unless APP_SRC is set. Starter-Hub's own checks live in its repository (D-0067).
 # TOFU_PLUGIN_DIR=<dir> makes tofu init read providers from that folder instead of the registry,
 # for machines that can't download them; the copies then skip the lock file's hash check.
 set -euo pipefail
@@ -829,7 +829,7 @@ check_backup() {
   suite bash "$here/tests/test_rebuild_pin.sh"
   suite bash "$here/tests/test_rebuild_auto.sh"
   suite bash "$here/tests/test_rebuild_diag_vms.sh"
-  suite bash "$here/tests/test_starter_hub.sh"
+  suite bash "$here/tests/test_rebuild_k8s_fit_contract.sh"
   suite bash "$here/tests/test_opnsense_test.sh"
   suite_in 3 bash "$here/tests/test_lab_test.sh"
   suite bash "$here/tests/test_notebook_runner.sh"
@@ -883,13 +883,6 @@ check_vps_alma() {
   bash "$here/tests/test_vps_alma_rollback.sh"
 }
 
-check_starter_hub() {
-  # The Connections card driven in headless Chromium against the live server.py (spec 0019), then the Starter-Hub
-  # image built for linux/amd64 and run against the real rebuild-k8s.sh --fit (spec 0016).
-  python3 -I "$here/tests/test_starter_hub_connect_ui.py"
-  bash "$here/tests/test_starter_hub_image.sh"
-}
-
 check_openbao() {
   # loop-engine's workbench vault against a real OpenBao: c1's pinned image in dev TLS mode, the runbook's policy and
   # login role, and the app's own OpenBaoVault at the pinned commit storing and reading a value; the denials (spec 0018).
@@ -913,10 +906,9 @@ case "${1:-all}" in
   plugin-pin) check_plugin_pin ;;
   vps) check_vps ;;
   vps-alma) check_vps_alma ;;
-  starter-hub) check_starter_hub ;;
   openbao) check_openbao ;;
   all) check_terraform; check_ansible; check_manifests; check_identity; check_scripts; check_backup; check_proxy ;;
-  *) echo "usage: $0 [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|vps|vps-alma|starter-hub|openbao|all] [K/N]" >&2; exit 2 ;;
+  *) echo "usage: $0 [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|vps|vps-alma|openbao|all] [K/N]" >&2; exit 2 ;;
 esac
 if (( shard_n > 1 )); then
   shard_report
