@@ -17,7 +17,10 @@ workerToken.enabled true (app spec 0044) adds LOOP_ENGINE_WORKER_TOKEN from an e
 false adds nothing. liveBoxes.enabled true (app spec 0046) adds --allow-live-boxes, LOOP_ENGINE_BOX_NAMESPACE,
 LOOP_ENGINE_BOX_IMAGE (pinned by digest) and LOOP_ENGINE_NAMESPACE (the release's own, app spec 0050) to serve, the
 box namespace (Pod Security restricted), a Role there on Jobs, NetworkPolicies and pods only and its RoleBinding, the pod's
-ServiceAccount token and egress to the API server; false adds nothing. scheduler.enabled true (app spec 0047) adds
+ServiceAccount token and egress to the API server; false adds nothing. With it, liveBoxes.boxTokens true (app spec 0058)
+adds LOOP_ENGINE_BOX_TOKENS and create and delete on Secrets to that Role, and liveBoxes.tty k8s adds LOOP_ENGINE_BOX_TTY
+k8s; off adds nothing. paperclip.enabled true (app spec 0059) adds LOOP_ENGINE_PAPERCLIP_ENABLED and nothing else; false
+adds nothing. scheduler.enabled true (app spec 0047) adds
 --enable-scheduler and --scheduler-tick-seconds to serve and nothing else; false adds nothing. workerRoute.enabled true (with
 workerToken) adds an HTTPRoute on the shared Gateway's https listener for the harness worker's POSTs and GET /healthz only,
 and ingress on `port` from the Gateway; false adds nothing.
@@ -36,6 +39,9 @@ and ingress on `port` from the Gateway; false adds nothing.
 {{- $worker := and (kindIs "bool" $wt.enabled) $wt.enabled }}
 {{- $lb := $v.liveBoxes }}
 {{- $boxes := and (kindIs "bool" $lb.enabled) $lb.enabled }}
+{{- $boxTokens := and $boxes (kindIs "bool" $lb.boxTokens) $lb.boxTokens }}
+{{- $tty := and $boxes (eq (toString $lb.tty) "k8s") }}
+{{- $paperclip := and (kindIs "bool" $v.paperclip.enabled) $v.paperclip.enabled }}
 {{- $sch := $v.scheduler }}
 {{- $scheduler := and (kindIs "bool" $sch.enabled) $sch.enabled }}
 {{- $wr := $v.workerRoute }}
@@ -207,6 +213,18 @@ spec:
             - {name: LOOP_ENGINE_BOX_IMAGE, value: {{ $lb.image | quote }}}
             # This release's own namespace (app spec 0050), which a box's HUB_LOOP_ENGINE_URL and egress rule name.
             - {name: LOOP_ENGINE_NAMESPACE, value: {{ .Release.Namespace | quote }}}
+            {{- if $boxTokens }}
+            # Each live box's own short-lived token (app spec 0058), keyed from the bearer token; never a token itself.
+            - {name: LOOP_ENGINE_BOX_TOKENS, value: "1"}
+            {{- end }}
+            {{- if $tty }}
+            # The box terminal (app spec 0058) through the box pod's exec subresource.
+            - {name: LOOP_ENGINE_BOX_TTY, value: k8s}
+            {{- end }}
+            {{- end }}
+            {{- if $paperclip }}
+            # The Paperclip adapter (app spec 0059): its connector's actions; a call to the VPS still needs the egress proxy.
+            - {name: LOOP_ENGINE_PAPERCLIP_ENABLED, value: "1"}
             {{- end }}
           ports:
             - {name: http, containerPort: {{ $v.port }}}
@@ -495,8 +513,9 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
 ---
 # Only in the boxes' namespace: create, read and delete a box's Job and its NetworkPolicy, read its pod and log, and exec into
-# it (a WebSocket exec needs create on pods/exec). No Secret, no ConfigMap, no ServiceAccount, no pod create, nothing
-# cluster-wide.
+# it (a WebSocket exec needs create on pods/exec). With boxTokens only, create and delete on Secrets (a box token's
+# <job>-token; RBAC can't bound create by name, and the server never gets, lists or watches one). No ConfigMap, no
+# ServiceAccount, no pod create, no pods/portforward, nothing cluster-wide.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -518,6 +537,11 @@ rules:
   - apiGroups: [""]
     resources: [pods/exec]
     verbs: [create]
+  {{- if $boxTokens }}
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, delete]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

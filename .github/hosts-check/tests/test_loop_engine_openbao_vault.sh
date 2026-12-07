@@ -39,6 +39,7 @@ c1=$top/hosts/kubernetes/home/c1
 chart=$c1/apps/loop-engine
 store=$c1/apps/openbao-store
 off=(--set secretVault.backend=disabled --set liveWorkbench.enabled=false --set liveBoxes.enabled=false
+  --set liveBoxes.boxTokens=false --set liveBoxes.tty=off --set paperclip.enabled=false
   --set scheduler.enabled=false)
 le() { helm template loop-engine "$chart" --namespace loop-engine "$@"; }
 

@@ -10,7 +10,8 @@ and with openbao an https address, a plain role, auth and KV mounts, a prefix of
 is a Kubernetes name, and the store's namespace and port;
 workerToken.enabled a real boolean, and true only with a secretName that is a Kubernetes name and none of the chart's own
 Secrets and a plain key; liveBoxes.enabled a real boolean, and true only with a namespace that is a Kubernetes name and not
-the release's own, default or a kube- one, and an image pinned by digest; scheduler.enabled a real boolean, and true only with a tickSeconds from 1 to 3600;
+the release's own, default or a kube- one, and an image pinned by digest; liveBoxes.boxTokens a real boolean and liveBoxes.tty
+off or k8s, each on only with liveBoxes.enabled true; paperclip.enabled a real boolean; scheduler.enabled a real boolean, and true only with a tickSeconds from 1 to 3600;
 workerRoute.enabled a real boolean, and true only with workerToken.enabled true, a host that is one DNS label, plain names for
 the Gateway and its hostSuffix, and the zone from the root Application.
 */ -}}
@@ -175,6 +176,22 @@ the Gateway and its hostSuffix, and the zone from the root Application.
 {{- if not (regexMatch "^[a-z0-9][a-z0-9./:_-]{0,200}@sha256:[0-9a-f]{64}$" (toString $lb.image)) }}
 {{- fail "liveBoxes.enabled true needs liveBoxes.image, pinned by digest (name@sha256:<64 hex>)" }}
 {{- end }}
+{{- end }}
+{{- /* App spec 0058's box tokens and terminal act on live boxes only; the app's tty `local` runs a shell on the server. */ -}}
+{{- if not (kindIs "bool" $lb.boxTokens) }}
+{{- fail "liveBoxes.boxTokens must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if and $lb.boxTokens (not $lb.enabled) }}
+{{- fail "liveBoxes.boxTokens true needs liveBoxes.enabled true: a box token is minted for a live box only" }}
+{{- end }}
+{{- if not (and (kindIs "string" $lb.tty) (has $lb.tty (list "off" "k8s"))) }}
+{{- fail "liveBoxes.tty must be off or k8s" }}
+{{- end }}
+{{- if and (eq $lb.tty "k8s") (not $lb.enabled) }}
+{{- fail "liveBoxes.tty k8s needs liveBoxes.enabled true: the terminal is a live box's pod exec" }}
+{{- end }}
+{{- if not (kindIs "bool" $v.paperclip.enabled) }}
+{{- fail "paperclip.enabled must be a real boolean (true or false), not a quoted string" }}
 {{- end }}
 {{- $sch := $v.scheduler }}
 {{- if not (kindIs "bool" $sch.enabled) }}
