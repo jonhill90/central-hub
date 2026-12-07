@@ -204,7 +204,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "f4fb05550c8582bcd3e1e07feab369d157356e03", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "935a43392081638ededd7a2b682bc5521949d96f", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -653,7 +653,7 @@ def hm_parts(path):
     return ds, pod, srv, env, egress
 
 
-pin = "f4fb05550c8582bcd3e1e07feab369d157356e03"
+pin = "935a43392081638ededd7a2b682bc5521949d96f"
 le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
