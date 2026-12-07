@@ -228,7 +228,8 @@ check(r == 2 and "usage:" in out, "an unknown action prints the usage", out)
 defaults = yaml.safe_load((role / "defaults/main.yml").read_text())
 docker = yaml.safe_load((role / "tasks/docker.yml").read_text())
 cmds = [x.get("ansible.builtin.command") for x in docker]
-check(defaults["vps_app_host_runtime"] == "podman", "the role's runtime is podman by default, so merging changes nothing")
+check(defaults["vps_app_host_runtime"] == "docker",
+      "the role's runtime is docker by default since the owner's GO-VPS (spec 0023), behind the backup guard below")
 check(cmds[0] == "{{ vps_app_host_backup_path }} check-recent" and docker[0].get("when") == "vps_app_host_runtime_now == 'podman'" and
       cmds.index("{{ vps_app_host_backup_path }} switch docker") > 0 and
       cmds[-1] == "{{ vps_app_host_backup_path }} proofs",

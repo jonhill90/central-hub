@@ -4,10 +4,11 @@
 # test_vps_compose.sh; this one checks what Compose itself makes of the file:
 #   1. compose.yaml renders with no error and no warning, with and without Caddy's profile `edge` (seven services and
 #      six), and vps/check_compose_render.py passes it: every published port on 127.0.0.1 or the tailnet address,
-#      exactly Caddy's 443, OmniRoute's 20128 and OpenClaw's 18789 off loopback, digests, caps, egress.
+#      exactly Caddy's 443, OmniRoute's 20128, OpenClaw's 18789 and Paperclip's 3100 off loopback, digests, caps,
+#      egress.
 #   2. Every required variable is required: the render fails, naming it, when any one is left out of the .env.
-#   3. compose.yaml with the tailnet draft (compose.tailnet.draft.yaml) adds Paperclip's 3100 on the tailnet address
-#      only, its allowed origin there, and no network.
+#   3. Paperclip's 3100 on the tailnet address (spec 0023, which retired spec 0016's draft override): rendered on
+#      127.0.0.1 and the tailnet address only, with its allowed origin there, and no egress.
 #   4. The checker fails closed: planted copies that publish a port with no address, or on 0.0.0.0, fail it.
 # No daemon is needed: `docker compose config` reads files only.
 # Usage: .github/hosts-check/tests/test_vps_compose_config.sh   (needs docker with the compose plugin, python3)
@@ -21,7 +22,7 @@ fail=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 tailnet=100.64.0.10
-base_off=caddy:443,omniroute:20128,openclaw:18789
+base_off=caddy:443,omniroute:20128,openclaw:18789,paperclip:3100
 
 bash "$here/vps/stub-env.sh" "$t/stub" "$tailnet"
 render() { # <out> <env file> <compose files...> [-- extra args]: the render as JSON in <out>, stderr in <out>.err
@@ -44,7 +45,7 @@ if render "$t/plain.json" "$t/stub/env" "$apps/compose.yaml"; then
   if [ "$(count "$t/plain.json")" = 6 ] && ! grep -q '"caddy"' "$t/plain.json"; then
     ok "without profile edge Caddy is left out (six services), as on a VPS without the owner's private file"
   else bad "without profile edge: $(count "$t/plain.json") services"; fi
-  checker "$t/plain.json" omniroute:20128,openclaw:18789 > "$t/plain.check" || { cat "$t/plain.check"; fail=1; }
+  checker "$t/plain.json" omniroute:20128,openclaw:18789,paperclip:3100 >"$t/plain.check" || { cat "$t/plain.check"; fail=1; }
 else bad "compose.yaml does not render: $(cat "$t/plain.json.err")"; fi
 
 # 2
@@ -60,27 +61,22 @@ done < "$t/stub/env"
   || bad "the render did not fail for: ${missing[*]}"
 
 # 3
-if render "$t/draft.json" "$t/stub/env" "$apps/compose.yaml" "$apps/compose.tailnet.draft.yaml" -- --profile edge; then
-  checker "$t/draft.json" "$base_off,paperclip:3100" || fail=1
-  if python3 -I - "$t/edge.json" "$t/draft.json" "$tailnet" <<'P'
+if [ -s "$t/edge.json" ] && python3 -I - "$t/edge.json" "$tailnet" <<'P'
 import json, sys
-base, draft = (json.load(open(p))["services"] for p in sys.argv[1:3])
-ip = sys.argv[3]
-assert draft["paperclip"]["environment"]["PAPERCLIP_PUBLIC_URL"] == f"http://{ip}:3100"
-for name in base:
-    assert draft[name].get("networks") == base[name].get("networks"), name
-    if name != "paperclip":
-        assert draft[name] == base[name], name
+pc = json.load(open(sys.argv[1]))["services"]["paperclip"]
+ip = sys.argv[2]
+assert pc["environment"]["PAPERCLIP_PUBLIC_URL"] == f"http://{ip}:3100", pc["environment"]
+assert sorted(p.get("host_ip") for p in pc["ports"]) == sorted(["127.0.0.1", ip]), pc["ports"]
+assert {p.get("published") for p in pc["ports"]} == {"3100"} and "egress" not in pc["networks"], pc
 P
-  then ok "the tailnet draft changes Paperclip's ports and allowed origin only, and no network of any service"
-  else bad "the tailnet draft changes more than Paperclip's ports and origin"; fi
-else bad "compose.yaml with the tailnet draft does not render: $(cat "$t/draft.json.err")"; fi
+then ok "Paperclip renders on 127.0.0.1 and the tailnet address only, with its allowed origin there and no egress"
+else bad "Paperclip's tailnet listener or allowed origin does not render as spec 0023 says"; fi
 
 # 4
 for plant in '"3100:3100"' '"0.0.0.0:6379:6379"'; do
   mkdir -p "$t/plant"; cp -r "$apps/." "$t/plant/"
   case $plant in
-    *3100*) sed -i.bak 's|ports: \["127.0.0.1:3100:3100"\]|ports: ["3100:3100"]|' "$t/plant/compose.yaml" ;;
+    *3100*) sed -i.bak 's|"${TAILNET_IPV4:?}:3100:3100"|"3100:3100"|' "$t/plant/compose.yaml" ;;
     *) sed -i.bak 's|ports: \["127.0.0.1:6379:6379"\]|ports: ["0.0.0.0:6379:6379"]|' "$t/plant/compose.yaml" ;;
   esac
   if cmp -s "$apps/compose.yaml" "$t/plant/compose.yaml"; then bad "the plant $plant did not apply"; continue; fi

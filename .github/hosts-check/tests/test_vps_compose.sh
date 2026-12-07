@@ -2,8 +2,9 @@
 # hosts/vps-apps/compose.yaml, the VPS apps' Docker Compose project (docs/specs/0011-vps-docker-compose-caddy.md):
 # the seven services; every pulled image pinned by digest and Caddy's built under a localhost/ name; every service a
 # memory cap equal to its swap cap (12,544 MiB in all), a PID limit, no-new-privileges, cap_drop ALL and rotated logs,
-# with capabilities added back to Hermes Agent's init only; off 127.0.0.1 only Caddy's 443, OmniRoute's 20128 and
-# OpenClaw's 18789 are published, each on ${TAILNET_IPV4} only; no Docker socket; only Caddy and OmniRoute on `egress`;
+# with capabilities added back to Hermes Agent's init only; off 127.0.0.1 only Caddy's 443, OmniRoute's 20128,
+# OpenClaw's 18789 and Paperclip's 3100 (spec 0023) are published, each on ${TAILNET_IPV4} only, and nothing on
+# 0.0.0.0 or with no address; Paperclip's allowed origin is that address; no Docker socket; only Caddy and OmniRoute on `egress`;
 # each internal network has exactly its two members; `loop` and `egress` set enable_icc false; the two pairs that
 # also share one of those bridges talk by an alias on their internal network (omniroute-edge, paperclip-db-internal);
 # Paperclip reaches neither Valkey nor OpenClaw nor the internet; every app runs as its own user's uid and gid.
@@ -71,10 +72,19 @@ for n, v in s.items():
         else:
             bad_ports.append((n, p))
 check(not bad_ports, "every published port names an address, 127.0.0.1 or the tailnet address", bad_ports)
-check(published == {("caddy", "443:8443"), ("omniroute", "20128:20128"), ("openclaw", "18789:18789")},
-      "off loopback only Caddy's 443, OmniRoute's 20128 and OpenClaw's 18789, each on ${TAILNET_IPV4} only", published)
-check(s["paperclip"]["ports"] == ["127.0.0.1:3100:3100"] and "ports" not in s["hermes"],
-      "Paperclip's 3100 is on loopback only and Hermes Agent publishes nothing")
+check(published == {("caddy", "443:8443"), ("omniroute", "20128:20128"), ("openclaw", "18789:18789"),
+                    ("paperclip", "3100:3100")},
+      "off loopback only Caddy's 443, OmniRoute's 20128, OpenClaw's 18789 and Paperclip's 3100, each on "
+      "${TAILNET_IPV4} only", published)
+check(s["paperclip"]["ports"] == ["127.0.0.1:3100:3100", "${TAILNET_IPV4:?}:3100:3100"] and "ports" not in s["hermes"],
+      "Paperclip's 3100 is on loopback and the tailnet address only (spec 0023), and Hermes Agent publishes nothing",
+      s["paperclip"]["ports"])
+check(s["paperclip"]["environment"]["PAPERCLIP_PUBLIC_URL"] == "http://${TAILNET_IPV4:?}:3100",
+      "Paperclip's allowed origin is the tailnet address, so its UI answers there (spec 0023)",
+      s["paperclip"]["environment"]["PAPERCLIP_PUBLIC_URL"])
+every = [(n, p) for n, v in s.items() for p in v.get("ports", []) if str(p).startswith(("0.0.0.0:", "[::]:", "::"))
+         or str(p).count(":") < 2]
+check(not every, "no port is published on 0.0.0.0, ::, or with no host address", every)
 socks = [(n, vol) for n, v in s.items() for vol in v.get("volumes", []) if "docker.sock" in str(vol)]
 check(not socks, "no service mounts the Docker socket", socks)
 

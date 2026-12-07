@@ -1,0 +1,35 @@
+---
+# The host's STD-0001 hostname (docs/specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md), opt-in:
+# the inventory's vps_app_host_hostname, or else the owner's root-only file, which is what `vps-apply host` reads since
+# it passes no variables. With neither, nothing here changes the host. Tailscale is never touched: the tailnet name
+# stays as it is, or the owner moves it with the box's agent_box_vps_host (the runbook's "Rename the host").
+
+- name: Read the owner's hostname file when the inventory names no hostname
+  ansible.builtin.slurp:
+    src: "{{ vps_app_host_hostname_file }}"
+  register: vps_app_host_hostname_read
+  failed_when: false
+  when: vps_app_host_hostname | length == 0
+
+- name: Note the hostname asked for
+  ansible.builtin.set_fact:
+    vps_app_host_hostname_want: >-
+      {{ vps_app_host_hostname if vps_app_host_hostname | length > 0
+         else (vps_app_host_hostname_read.content | default('') | b64decode | trim) }}
+
+# STD-0001: <env><os><role><what><nn>, lowercase letters and digits only, 15 characters or fewer. This role runs on
+# AlmaLinux only (`al`) and the host is an app machine, not a Kubernetes node (`ap`).
+- name: Refuse a hostname that is not STD-0001's form for an AlmaLinux app machine
+  ansible.builtin.assert:
+    that:
+      - vps_app_host_hostname_want is match('\\A[dqspn]alap[a-z]{3,8}[0-9]{2}\\Z')
+      - vps_app_host_hostname_want | length <= 15
+    fail_msg: The hostname asked for is not STD-0001's <env>alap<what><nn>; the host was left as it is.
+    quiet: true
+  when: vps_app_host_hostname_want | length > 0
+
+- name: The host's STD-0001 hostname
+  ansible.builtin.hostname:
+    name: "{{ vps_app_host_hostname_want }}"
+    use: systemd
+  when: vps_app_host_hostname_want | length > 0

@@ -55,7 +55,6 @@ docker cp "$root/hosts/ansible/roles/vps_app_host/files/vps-backup.py" "$name:/u
 # The apps' folder as the role reads it: the real Quadlet files and valkey.conf and Caddy's files, the stand-in compose.yaml.
 mkdir -p "$t/apps"
 cp -r "$root/hosts/vps-apps/." "$t/apps/"
-rm -f "$t/apps/compose.tailnet.draft.yaml"
 python3 -I "$here/vps/smoke_project.py" "$root/hosts/vps-apps/compose.yaml" "$t/apps/compose.yaml"
 ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name")
 cat > "$t/inv.yml" <<INV

@@ -17,6 +17,9 @@
     fail_msg: The VPS apps host role is written for AlmaLinux 10 only.
     quiet: true
 
+- name: The host's STD-0001 hostname, only when the inventory or the owner's file names one
+  ansible.builtin.include_tasks: hostname.yml
+
 - name: Packages from AlmaLinux's own repositories
   ansible.builtin.dnf:
     name: "{{ vps_app_host_packages }}"
