@@ -128,7 +128,7 @@ flowchart LR
 4. **The proxy is Caddy unless the owner picks Traefik.** Either way it listens on the VPS's tailnet address only, admits `100.64.0.0/10` only, and serves one wildcard certificate from Cloudflare's DNS-01 challenge. Picking Traefik needs a STD-0006 row that passes, and changes D-0046 and spec 0011 in place.
 5. **Paperclip on the tailnet.** After the cutover, Paperclip gets a route on the proxy and `PAPERCLIP_PUBLIC_URL` names its HTTPS name. This lifts spec 0011's non-goal for Paperclip. No worker takes work from Paperclip until a pull adapter exists (D-0046 rule 14).
 6. **OpenBao stays off the VPS** (D-0038, D-0046 rule 3).
-7. **D-0046 is tidied in place on acceptance** (D-0006): its filename follows its title (D-0008 rule 9), and rule 16 says what is live. Rule 14 is not tidied here: it was changed on 2026-12-07 so that the `acpx` builders take their work from loop-engine's harness queue (D-0009).
+7. **D-0046 is tidied in place on acceptance** (D-0006): its filename follows its title (part C32), and rule 16 says what is live. Rule 14 is not tidied here: it was changed on 2026-12-07 so that the `acpx` builders take their work from loop-engine's harness queue (D-0009).
 
 ### Consequences
 

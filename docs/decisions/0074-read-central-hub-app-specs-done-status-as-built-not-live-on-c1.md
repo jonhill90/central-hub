@@ -6,7 +6,7 @@ date: 2026-12-06
 decision-makers: [owner]
 proposed-by: drafting-agent
 consulted: []
-waits-on: [D-0007, D-0008]
+waits-on: [D-0007]
 supersedes: []
 superseded-by:
 accepted-evidence:
@@ -34,7 +34,7 @@ Three facts at `b60a265` show that `done` there means built and merged, not prov
 - **Not tested on a real system.** Each spec lists `[not tested]` items, such as a deployed facts-db, a real Kubernetes API server or a real provider.
 - **No commit named.** Specs 0045 to 0050 give their `done-evidence` as "This spec's pull request" and a branch name, not a commit.
 
-For this repository's own specs, D-0007 rule 11 says `done` means the change is finished and its acceptance criteria pass. Rule 12 says only the owner's accepted pull request moves a status past `proposed`. D-0007 does not govern central-hub-app's specs, and D-0008 (proposed) covers decision records only. A reader of a `done` spec on c1 cannot tell whether it runs there.
+For this repository's own specs, D-0007 rule 11 says `done` means the change is finished and its acceptance criteria pass. Rule 12 says only the owner's accepted pull request moves a status past `proposed`. D-0007 does not govern central-hub-app's specs, and D-0008, which covered decision records only, was rejected on 2026-12-07. A reader of a `done` spec on c1 cannot tell whether it runs there.
 
 ## Decision Drivers
 
@@ -100,5 +100,5 @@ Option 2 or 3 can replace this at any time: they need only a status rule in cent
 
 ## More Information
 
-- Sources: `central-hub-app` `docs/specs/0045-ui-secret-vault-and-ontology-projection.md` and the front matter and manual check lists of `docs/specs/0039-multi-agent-work-coordination-and-task-board.md` to `docs/specs/0050-living-knowledge-graph-visual-dictionary-box-builder-and-execution.md`, read at commit `b60a265`; this repository's [run-loop-engine-on-c1.md](../runbooks/run-loop-engine-on-c1.md), D-0007 rules 11 to 13 and D-0008.
+- Sources: `central-hub-app` `docs/specs/0045-ui-secret-vault-and-ontology-projection.md` and the front matter and manual check lists of `docs/specs/0039-multi-agent-work-coordination-and-task-board.md` to `docs/specs/0050-living-knowledge-graph-visual-dictionary-box-builder-and-execution.md`, read at commit `b60a265`; this repository's [run-loop-engine-on-c1.md](../runbooks/run-loop-engine-on-c1.md), D-0007 rules 11 to 13.
 - Diagram: above.
