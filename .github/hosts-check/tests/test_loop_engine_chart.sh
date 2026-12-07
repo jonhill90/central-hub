@@ -4,7 +4,7 @@
 # Root: loopEngineEnabled true (the default since the owner's go of 2026-12-03) makes the loop-engine Application (with the
 # zone and the vault's ignoreDifferences) and project namespace; false makes neither, and nothing named loop-engine; a quoted
 # "true" is refused. c1's live values (the owner's go of 2026-12-06, and spec 0020's) are the baseline plus secretVault
-# k8s-secret, liveWorkbench, liveBoxes (with boxTokens and tty k8s), paperclip and scheduler, byte for byte, with
+# k8s-secret, liveWorkbench, liveBoxes (with boxTokens and tty k8s), paperclip, scheduler and starterSeed, byte for byte, with
 # maxConcurrentRuns 8, and no route. Chart, baseline: confirmed true
 # renders the exact Deployment (no service links, restricted, the token and DSN by variable name only), a ClusterIP-only
 # Service, the NetworkPolicy (8090 from hub-mcp and central-hub-app only; DNS, facts-db on 5432 and public HTTPS out), the
@@ -30,7 +30,9 @@
 # boxes, a quoted boxTokens and a tty other than off or k8s are refused. paperclip on (app spec 0059) adds
 # LOOP_ENGINE_PAPERCLIP_ENABLED and nothing else. scheduler off (the default)
 # adds nothing; on adds --enable-scheduler and --scheduler-tick-seconds (tickSeconds, 1 to 3600) to serve's command and
-# nothing else. workerRoute off (the live value) adds nothing; on (only with workerToken and the zone) adds HTTPRoute
+# nothing else. starterSeed off adds nothing; on (app spec 0053) adds init container starter-seed after facts-pgpass, running
+# `seed-starter --pg-dsn-env LOOP_ENGINE_PG_DSN` with serve's image, workingDir, securityContext, mounts and PYTHONPATH, DSN
+# and password-file variables (never the API token), and nothing else. workerRoute off (the live value) adds nothing; on (only with workerToken and the zone) adds HTTPRoute
 # loop-engine-worker on the Gateway's https listener, matching POST under /workbench/harness and GET /healthz only, and a
 # CiliumNetworkPolicy that lets the Gateway reach 8090; no other path, no http route and nothing else changes.
 # Bad values are refused. facts-db's live clients list loop-engine. Its client hub-mcp: loopControl on (the
@@ -56,12 +58,12 @@ helm template root "$c1/root" "${root[@]}" --set loopEngineEnabled=true > "$out/
 # Every switch off: the baseline each switch below is checked against, one at a time.
 base=(--namespace loop-engine --set secretVault.backend=disabled --set liveWorkbench.enabled=false
   --set liveBoxes.enabled=false --set liveBoxes.boxTokens=false --set liveBoxes.tty=off --set paperclip.enabled=false
-  --set scheduler.enabled=false)
+  --set scheduler.enabled=false --set starterSeed.enabled=false)
 # c1's live values (the default render) and the same switches turned on over the baseline by hand.
 helm template loop-engine "$chart" --namespace loop-engine > "$out/app-c1-loop-engine-live.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set secretVault.backend=k8s-secret --set liveWorkbench.enabled=true \
   --set liveBoxes.enabled=true --set liveBoxes.boxTokens=true --set liveBoxes.tty=k8s --set paperclip.enabled=true \
-  --set scheduler.enabled=true > "$tmp/le-live-by-hand.yaml"
+  --set scheduler.enabled=true --set starterSeed.enabled=true > "$tmp/le-live-by-hand.yaml"
 helm template loop-engine "$chart" --namespace loop-engine --set confirmed=false > "$tmp/le-off.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set confirmed=false > "$tmp/le-off-base.yaml"
 helm template loop-engine "$chart" "${base[@]}" > "$tmp/le-base.yaml"
@@ -101,6 +103,7 @@ helm template loop-engine "$chart" "${base[@]}" --set liveBoxes.enabled=true --s
   > "$out/app-c1-loop-engine-box-tty.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set paperclip.enabled=true > "$out/app-c1-loop-engine-paperclip.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set scheduler.enabled=true > "$out/app-c1-loop-engine-scheduler.yaml"
+helm template loop-engine "$chart" "${base[@]}" --set starterSeed.enabled=true > "$out/app-c1-loop-engine-starter-seed.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set scheduler.enabled=true --set scheduler.tickSeconds=3600 \
   > "$tmp/le-scheduler-tick.yaml"
 helm template loop-engine "$chart" "${base[@]}" "${providers[@]}" --set liveWorkbench.enabled=true \
@@ -583,6 +586,34 @@ assert {**spod, "containers": [{**ssrv, "command": srv["command"]}]} == pod
 assert [x for x in sd if x["kind"] != "Deployment"] == [x for x in d if x["kind"] != "Deployment"]
 st = one(docs(tmp / "le-scheduler-tick.yaml"), "Deployment")["spec"]["template"]["spec"]["containers"][0]["command"]
 assert st[-3:] == ["--enable-scheduler", "--scheduler-tick-seconds", "3600"], st
+# The starter seed (app spec 0053). On in the live values. Off (the baseline): no init container of it in the on render.
+assert le_live["starterSeed"] == {"enabled": True}, le_live["starterSeed"]
+for word in ("starter-seed", "seed-starter"):
+    assert word not in on_text, word
+# On: one more init container, last, with serve's own image, user, code, DSN and password file (never the API token), and
+# nothing else in any object.
+kd = docs(out / "app-c1-loop-engine-starter-seed.yaml")
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in kd) == kinds
+kpod = one(kd, "Deployment")["spec"]["template"]["spec"]
+assert [c["name"] for c in kpod["initContainers"]] == ["fetch", "deps", "facts-pgpass", "starter-seed"], kpod["initContainers"]
+seed = kpod["initContainers"][-1]
+assert seed["command"] == ["python", "-m", "loop_engine", "seed-starter", "--pg-dsn-env", "LOOP_ENGINE_PG_DSN"], seed["command"]
+assert seed["image"] == srv["image"] == py and seed["workingDir"] == srv["workingDir"] == "/tmp"
+assert seed["securityContext"] == srv["securityContext"]
+assert seed["env"] == [e for e in srv["env"] if e["name"] != "LOOP_ENGINE_API_TOKEN"], seed["env"]
+assert [e["name"] for e in seed["env"]] == ["PYTHONPATH", "PYTHONDONTWRITEBYTECODE", "PYTHONUNBUFFERED", "HOME",
+                                            "LOOP_ENGINE_PG_DSN", "PGPASSFILE"], seed["env"]
+assert not any("valueFrom" in e for e in seed["env"]) and "password" not in str(seed["env"])
+assert seed["volumeMounts"] == srv["volumeMounts"], seed["volumeMounts"]
+assert all(m.get("readOnly") for m in seed["volumeMounts"] if m["name"] != "tmp"), seed["volumeMounts"]
+assert seed["resources"] == srv["resources"]
+assert set(seed) == {"name", "image", "command", "workingDir", "env", "resources", "securityContext", "volumeMounts"}, set(seed)
+assert {**kpod, "initContainers": kpod["initContainers"][:-1]} == pod
+assert [x for x in kd if x["kind"] != "Deployment"] == [x for x in d if x["kind"] != "Deployment"]
+# Live: the same init container, last, over the live render's own pod.
+lseed = one(docs(out / "app-c1-loop-engine-live.yaml"), "Deployment")["spec"]["template"]["spec"]["initContainers"]
+assert [c["name"] for c in lseed] == ["fetch", "deps", "facts-pgpass", "starter-seed"] and lseed[-1] == seed, lseed
+
 # Every switch on: serve's flags in order, and the scheduler adds no object to the others'.
 xd = docs(out / "app-c1-loop-engine-all-switches.yaml")
 assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in xd) == sorted(
@@ -958,6 +989,9 @@ for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be 
   "--set scheduler.enabled=true --set scheduler.tickSeconds=-30|needs scheduler.tickSeconds, a whole number from 1 to 3600" \
   "--set scheduler.enabled=true --set scheduler.tickSeconds=null|needs scheduler.tickSeconds, a whole number from 1 to 3600" \
   "--set scheduler.enabled=true --set-string scheduler.tickSeconds=30|needs scheduler.tickSeconds, a whole number from 1 to 3600" \
+  "--set-string starterSeed.enabled=true|starterSeed.enabled must be a real boolean" \
+  "--set-string starterSeed.enabled=false|starterSeed.enabled must be a real boolean" \
+  "--set starterSeed.enabled=null|starterSeed.enabled must be a real boolean" \
   "--set-string workerRoute.enabled=true|workerRoute.enabled must be a real boolean" \
   "--set-string workerRoute.enabled=false|workerRoute.enabled must be a real boolean" \
   "--set workerRoute.enabled=true --set zone=example.com|workerRoute.enabled true needs workerToken.enabled true" \

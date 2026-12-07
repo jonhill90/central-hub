@@ -21,7 +21,9 @@ ServiceAccount token and egress to the API server; false adds nothing. With it, 
 adds LOOP_ENGINE_BOX_TOKENS and create and delete on Secrets to that Role, and liveBoxes.tty k8s adds LOOP_ENGINE_BOX_TTY
 k8s; off adds nothing. paperclip.enabled true (app spec 0059) adds LOOP_ENGINE_PAPERCLIP_ENABLED and nothing else; false
 adds nothing. scheduler.enabled true (app spec 0047) adds
---enable-scheduler and --scheduler-tick-seconds to serve and nothing else; false adds nothing. workerRoute.enabled true (with
+--enable-scheduler and --scheduler-tick-seconds to serve and nothing else; false adds nothing. starterSeed.enabled true (app
+spec 0053) adds init container starter-seed, `seed-starter` as serve's own role, after facts-pgpass and nothing else; false
+adds nothing. workerRoute.enabled true (with
 workerToken) adds an HTTPRoute on the shared Gateway's https listener for the harness worker's POSTs and GET /healthz only,
 and ingress on `port` from the Gateway; false adds nothing.
 */ -}}
@@ -44,6 +46,7 @@ and ingress on `port` from the Gateway; false adds nothing.
 {{- $paperclip := and (kindIs "bool" $v.paperclip.enabled) $v.paperclip.enabled }}
 {{- $sch := $v.scheduler }}
 {{- $scheduler := and (kindIs "bool" $sch.enabled) $sch.enabled }}
+{{- $seed := and (kindIs "bool" $v.starterSeed.enabled) $v.starterSeed.enabled }}
 {{- $wr := $v.workerRoute }}
 {{- $route := and (kindIs "bool" $wr.enabled) $wr.enabled }}
 {{- /* The pod's own ServiceAccount token and egress to the API server: for the vault, the boxes, or both. */ -}}
@@ -162,6 +165,34 @@ spec:
           volumeMounts:
             - {name: facts-db-secret, mountPath: /var/run/loop-engine/facts-db-secret, readOnly: true}
             - {name: facts-pgpass, mountPath: /var/run/loop-engine/facts-db}
+        {{- if $seed }}
+        # The starter workbench (app spec 0053): keyless rows, each INSERT ... ON CONFLICT DO NOTHING in one transaction, so
+        # a second start writes nothing and an admin's edits stay. serve's image, user, code, DSN and password file; exit 1
+        # (the database refused, nothing written) keeps serve from starting, as serve itself stops without its store.
+        - name: starter-seed
+          image: {{ $v.image }}
+          command: [python, -m, loop_engine, seed-starter, --pg-dsn-env, LOOP_ENGINE_PG_DSN]
+          workingDir: /tmp
+          env:
+            - {name: PYTHONPATH, value: /app/lib:/app/src}
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            - {name: PYTHONUNBUFFERED, value: "1"}
+            - {name: HOME, value: /tmp}
+            - {name: LOOP_ENGINE_PG_DSN, value: {{ printf "host=%s port=%d dbname=%s user=%s sslmode=verify-full sslrootcert=/var/run/loop-engine/facts-db-ca/ca.crt" $f.host (int $f.port) $f.database $f.user | quote }}}
+            - {name: PGPASSFILE, value: /var/run/loop-engine/facts-db/pgpass}
+          resources:
+            requests: {cpu: {{ $v.resources.run.requests.cpu }}, memory: {{ $v.resources.run.requests.memory }}}
+            limits: {memory: {{ $v.resources.run.limits.memory }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: app, mountPath: /app, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: facts-pgpass, mountPath: /var/run/loop-engine/facts-db, readOnly: true}
+            - {name: facts-db-ca, mountPath: /var/run/loop-engine/facts-db-ca, readOnly: true}
+        {{- end }}
       containers:
         - name: {{ $v.name }}
           image: {{ $v.image }}
