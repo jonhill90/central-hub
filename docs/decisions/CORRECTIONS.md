@@ -6,6 +6,12 @@ It has four parts: decision changes, which the owner accepts by name; ID changes
 
 ## Decision changes
 
+### Accepted with the PR that makes the VPS cutover take its own backup and names the VPS palapapps01
+
+The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). On 2026-12-07 the owner ordered that `vps-apply host` take and verify the full backup itself before it installs Docker, so the cutover waits on no manual SSH step, and that the VPS take the STD-0001 name `palapapps01`. Spec [0023](../specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md) makes both.
+
+- 2026-12-07 · D-0032 rule 2, the Decision Outcome's diagram and its words · the backup before the cutover is the first step of the cutover's own apply (`vps-backup backup`, verified, stopping before any change if it fails) in place of an owner-run backup taken by hand; the switch's six-hour check, its final backup and the checked restore are unchanged · the owner's order of 2026-12-07
+
 ### Accepted with the PR for spec 0022, which removes Starter-Hub from this repository
 
 The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). On 2026-12-07 the owner approved `GO-STARTER-REPO`, answering part R01 of the owner-review drafts for D-0067: Starter-Hub's repository is the public `jonhill90/starter-hub`. It was made from `git subtree split --prefix=hosts/starter-hub` (first commit `519fe99`), and its three CI jobs (`unit`, `ui` and `image`) passed in GitHub Actions run 47766259595. D-0067 rule 5 names the change below; spec [0022](../specs/0022-remove-starter-hub-after-standalone-repo-ci-pass.md) makes it.

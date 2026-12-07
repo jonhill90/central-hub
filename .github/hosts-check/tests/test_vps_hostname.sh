@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# Role vps_app_host's opt-in STD-0001 hostname (docs/specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md):
-#   1. Read as files: the default is empty (no private name in git) and the owner's file is root-only under /etc;
-#      both inputs are in the argument specs; main.yml includes tasks/hostname.yml right after the OS check; the one
-#      task that changes the host (ansible.builtin.hostname) runs only once a name passed the STD-0001 check; and no
-#      task of the role changes Tailscale (no `tailscale set`, `up`, `login` or `logout`).
+# Role vps_app_host's STD-0001 hostname (docs/specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md):
+#   1. Read as files: the default is the VPS's palapapps01 (the owner's order of 2026-12-07) and the owner's file is
+#      root-only under /etc; both inputs are in the argument specs; the rehearsal playbook sets the name empty and its
+#      guard refuses any other; main.yml includes tasks/hostname.yml right after the OS check; the one task that
+#      changes the host (ansible.builtin.hostname) runs only once a name passed the STD-0001 check; and no task of the
+#      role changes Tailscale (no `tailscale set`, `up`, `login` or `logout`).
 #   2. The role's own pattern, as Python's re reads it (Ansible's `match` test): STD-0001's <env>alap<what><nn>, at
 #      most 15 characters, accepted; another OS or role code, a dash, a capital, a short "what" or a long name refused.
-#   3. Where ansible-playbook is installed: the role's hostname.yml run for real on localhost, with its last task (the
-#      one that changes the host) left out: empty with no file changes nothing; the file is read and trimmed; the
-#      inventory's value wins over the file; a name not in STD-0001's form fails the run.
-# The names here are made up, as STD-0001's own examples are.
+#   3. Where ansible-playbook is installed: the role's hostname.yml run for real on localhost, with the role's defaults
+#      and with its last task (the one that changes the host) left out: the default with no file asks for palapapps01;
+#      empty with no file changes nothing; the file is read and trimmed and wins over the default and over an
+#      inventory value; an empty file falls back to the variable; a name not in STD-0001's form fails the run.
+# Every name here but the default is made up, as STD-0001's own examples are.
 # Usage: .github/hosts-check/tests/test_vps_hostname.sh   (needs python3 with yaml; ansible-playbook for part 3)
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -35,8 +37,12 @@ def check(cond, msg, detail=""):
 
 defaults = yaml.safe_load((role / "defaults/main.yml").read_text())
 specs = yaml.safe_load((role / "meta/argument_specs.yml").read_text())["argument_specs"]["main"]["options"]
-check(defaults.get("vps_app_host_hostname") == "" and defaults.get("vps_app_host_hostname_file") == "/etc/vps-apps/hostname",
-      "the hostname is empty by default and the owner's file is /etc/vps-apps/hostname", defaults.get("vps_app_host_hostname"))
+check(defaults.get("vps_app_host_hostname") == "palapapps01" and defaults.get("vps_app_host_hostname_file") == "/etc/vps-apps/hostname",
+      "the hostname is palapapps01 by default and the owner's file is /etc/vps-apps/hostname", defaults.get("vps_app_host_hostname"))
+rehearsal = yaml.safe_load((role.parent.parent / "playbooks/vps-app-host-rehearsal.yml").read_text())[0]
+guard = rehearsal["pre_tasks"][0]["ansible.builtin.assert"]["that"]
+check(rehearsal["vars"].get("vps_app_host_hostname") == "" and "vps_app_host_hostname | length == 0" in guard,
+      "the rehearsal playbook sets the hostname empty and its guard refuses any other", rehearsal["vars"])
 check(specs.get("vps_app_host_hostname", {}).get("type") == "str" and
       specs.get("vps_app_host_hostname_file", {}).get("type") == "path", "both inputs are in the role's argument specs")
 
@@ -63,8 +69,8 @@ check(bool(m) and "vps_app_host_hostname_want | length <= 15" in that, "the chec
 pattern = ast.literal_eval("'" + m.group(1) + "'") if m else "^$"
 read = [x for x in tasks if "ansible.builtin.slurp" in x]
 check(len(read) == 1 and read[0]["ansible.builtin.slurp"]["src"] == "{{ vps_app_host_hostname_file }}" and
-      read[0].get("failed_when") is False and read[0].get("when") == "vps_app_host_hostname | length == 0",
-      "the owner's file is read only when the inventory names no hostname, and a missing file is no error", read)
+      read[0].get("failed_when") is False and read[0].get("when") == "vps_app_host_hostname_file | length > 0",
+      "the owner's file is read when configured, and a missing file is no error", read)
 
 texts = {p.name: p.read_text() for p in (role / "tasks").glob("*.yml")}
 touched = [n for n, x in texts.items() if re.search(r"tailscale\s+(set|up|login|logout|down)\b", x)]
@@ -76,11 +82,13 @@ good = ["palapdemo01", "nalapdemo02", "dalapabc99", "palapdemodemo01"]
 badn = ["pubapdemo01", "palcpdemo01", "palwkdemo01", "palap-demo01", "PALAPDEMO01", "palapde01", "palapdemodemox01",
         "xalapdemo01", "palapdemo1", "palapdemo01.example", "demo-node-1", "1alapdemo01", "palapdemo01 ",
         "palapdemo01\n", "\npalapdemo01"]
+check(accepts(defaults.get("vps_app_host_hostname", "")), "the default passes the role's own STD-0001 check")
 check(all(accepts(n) for n in good), "STD-0001 names for an AlmaLinux app machine are accepted", [n for n in good if not accepts(n)])
 check(not any(accepts(n) for n in badn), "names outside STD-0001's <env>alap<what><nn> are refused", [n for n in badn if accepts(n)])
 
 # Part 3's probe: the role's hostname.yml without its last task, so the run changes nothing on this machine.
 probe.write_text(yaml.safe_dump(tasks[:-1], sort_keys=False))
+(probe.parent / "defaults.yml").write_text(yaml.safe_dump(defaults, sort_keys=False))
 sys.exit(fail)
 P
 
@@ -90,8 +98,8 @@ cat > "$t/play.yml" <<'Y'
 - hosts: localhost
   connection: local
   gather_facts: false
-  vars:
-    vps_app_host_hostname: ""
+  vars_files:
+    - defaults.yml
   tasks:
     - ansible.builtin.include_tasks: probe.yml
     - ansible.builtin.debug:
@@ -107,10 +115,13 @@ run() { # <label> <want: a name, empty, or FAIL> [extra args]
     [ $rc -eq 0 ] && grep -q "want=\[$want\]" <<<"$out" && ok "$label" || bad "$label: rc=$rc $(tail -8 <<<"$out")"
   fi
 }
-run "ansible: no inventory value and no file asks for no hostname" "" -e "vps_app_host_hostname_file=$t/none"
+run "ansible: the default with no file asks for palapapps01" palapapps01 -e "vps_app_host_hostname_file=$t/none"
+run "ansible: an empty value with no file asks for no hostname" "" -e "vps_app_host_hostname_file=$t/none" -e vps_app_host_hostname=
 printf 'palapdemo01\n' > "$t/hostname"
-run "ansible: the owner's file is read and trimmed" palapdemo01 -e "vps_app_host_hostname_file=$t/hostname"
-run "ansible: the inventory's value wins over the file" nalapdemo02 -e "vps_app_host_hostname_file=$t/hostname" -e vps_app_host_hostname=nalapdemo02
+run "ansible: the owner's file is read and trimmed, and wins over the default" palapdemo01 -e "vps_app_host_hostname_file=$t/hostname"
+run "ansible: the owner's file wins over an inventory value" palapdemo01 -e "vps_app_host_hostname_file=$t/hostname" -e vps_app_host_hostname=nalapdemo02
+printf ' \n' > "$t/blank"
+run "ansible: a blank file falls back to the variable" nalapdemo02 -e "vps_app_host_hostname_file=$t/blank" -e vps_app_host_hostname=nalapdemo02
 run "ansible: a name not in STD-0001's form fails the run" FAIL -e "vps_app_host_hostname_file=$t/none" -e vps_app_host_hostname=demo-node-1
 printf 'pubapdemo01\n' > "$t/bad"
 run "ansible: a file naming another OS fails the run" FAIL -e "vps_app_host_hostname_file=$t/bad"

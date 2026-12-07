@@ -10,7 +10,7 @@
 #     its order, with no app data to move (the backup and restore have their own test, test_vps_backup.sh).
 # The runs, each on the same host, each checked:
 #   1. podman (the VPS today): the Quadlet units installed and generated, no Docker package, no runtime file.
-#   2. docker (the cutover): check-recent, switch docker, addresses and proofs in that order; Docker and the guard on,
+#   2. docker (the cutover): backup, switch docker, addresses and proofs in that order; Docker and the guard on,
 #      DOCKER-USER ending in its drop, every stand-in container running, every published port on 127.0.0.1 or the
 #      tailnet address; the Quadlet files removed; the .env holding uids and the tailnet address and no secret.
 #   3. docker again: no second switch.
@@ -49,6 +49,7 @@ for _ in $(seq 1 60); do booted 2>/dev/null && break; sleep 1; done
 booted || { on systemctl --failed; on systemctl status --no-pager systemd-logind || true; bad "the stand-in host did not boot"; exit 1; }
 [ "$(on tailscale ip -4)" = "$tailnet" ] && ok "the stand-in host is up: AlmaLinux $(on sh -c '. /etc/os-release; echo $VERSION_ID'), systemd, sshd, logind, tailscale0" \
   || bad "the stand-in tailscale answers $(on tailscale ip -4)"
+hostname0=$(on hostname)
 # The real vps-backup, for the stand-in's `addresses`.
 docker cp "$root/hosts/ansible/roles/vps_app_host/files/vps-backup.py" "$name:/usr/local/libexec/vps-backup-real"
 
@@ -96,12 +97,13 @@ else bad "1 podman apply failed"; tail -40 "$t/1.log"
 [ "$(units)" = 5 ] && generated && ok "1 the five Quadlet units are installed and generated, each with its memory cap" || bad "1 units: $(units)"
 on rpm -q docker-ce >/dev/null 2>&1 && bad "1 docker-ce is installed under podman" || ok "1 no Docker package under podman"
 [ "$(runtime)" = none ] && [ -z "$(standin_log)" ] && ok "1 no runtime file and no switch" || bad "1 runtime $(runtime), log: $(standin_log)"
+[ "$(on hostname)" = "$hostname0" ] && ok "1 the rehearsal left the hostname alone" || bad "1 hostname: $(on hostname)"
 
 # 2
 if play docker "$t/2.log"; then ok "2 docker: the cutover applies ($(grep -oE 'ok=[0-9]+ +changed=[0-9]+' "$t/2.log" | tail -1))"
 else bad "2 docker apply failed"; tail -60 "$t/2.log"; on sh -c 'journalctl -u docker -u vps-apps-docker-user --no-pager | tail -30'; exit 1; fi
 calls=$(standin_log | grep -vE '^(switch docker: pass|proofs \(docker\): pass)$' | tr '\n' '|')
-[ "$calls" = "check-recent|switch docker|addresses docker|proofs|" ] && ok "2 the role called check-recent, switch docker, addresses docker, proofs, in that order" || bad "2 calls: $calls"
+[ "$calls" = "backup|switch docker|addresses docker|proofs|" ] && ok "2 the role called backup, switch docker, addresses docker, proofs, in that order" || bad "2 calls: $calls"
 [ "$(runtime)" = docker ] && ok "2 the runtime file says docker" || bad "2 runtime: $(runtime)"
 [ "$(on rpm -q --qf '%{VERSION}-%{RELEASE}\n' docker-ce)" = "$(sed -n 's/^  - docker-ce-\([0-9].*\)$/\1/p' "$root/hosts/ansible/roles/vps_app_host/defaults/main.yml")" ] \
   && ok "2 docker-ce is the role's pinned version" || bad "2 docker-ce: $(on rpm -q docker-ce)"

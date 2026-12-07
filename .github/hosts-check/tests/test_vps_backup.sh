@@ -9,8 +9,8 @@
 # whose row counts differ fails. `addresses` swaps each peer address between 127.0.0.1 and the container name and back,
 # keeping each file's mode, owner and other lines. `proofs` needs a passed proof for every app (and Caddy's under
 # Docker once its private file exists): a missing or failed proof fails. A cutover whose final RDB fails its sha256
-# check starts no Valkey and no app. Nothing prints a value. Then the role: Podman
-# by default, and the cutover refuses before any change without a recent owner backup.
+# check starts no Valkey and no app. Nothing prints a value. Then the role: Docker
+# by default, and the cutover's first task is `vps-backup backup`, with no way to pass a failed one, before any change.
 # Usage: .github/hosts-check/tests/test_vps_backup.sh   (needs python3 with yaml, tar)
 set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
@@ -230,10 +230,13 @@ docker = yaml.safe_load((role / "tasks/docker.yml").read_text())
 cmds = [x.get("ansible.builtin.command") for x in docker]
 check(defaults["vps_app_host_runtime"] == "docker",
       "the role's runtime is docker by default since the owner's GO-VPS (spec 0023), behind the backup guard below")
-check(cmds[0] == "{{ vps_app_host_backup_path }} check-recent" and docker[0].get("when") == "vps_app_host_runtime_now == 'podman'" and
+check(cmds[0] == "{{ vps_app_host_backup_path }} backup" and docker[0].get("when") == "vps_app_host_runtime_now == 'podman'" and
+      not {"failed_when", "ignore_errors", "check_mode"} & docker[0].keys() and
       cmds.index("{{ vps_app_host_backup_path }} switch docker") > 0 and
       cmds[-1] == "{{ vps_app_host_backup_path }} proofs",
-      "the cutover refuses before any change without a recent owner backup, and the apply ends on every proof", cmds)
+      "the cutover first takes a full backup itself and stops if it fails, and the apply ends on every proof", cmds)
+check("{{ vps_app_host_backup_path }} check-recent" not in cmds,
+      "no apply waits on an owner-run backup (the switch's own check-recent finds the role's)", cmds)
 valkey.close()
 sys.exit(fail)
 P

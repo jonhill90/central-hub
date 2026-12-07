@@ -1,21 +1,23 @@
 ---
-# The host's STD-0001 hostname (docs/specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md), opt-in:
-# the inventory's vps_app_host_hostname, or else the owner's root-only file, which is what `vps-apply host` reads since
-# it passes no variables. With neither, nothing here changes the host. Tailscale is never touched: the tailnet name
-# stays as it is, or the owner moves it with the box's agent_box_vps_host (the runbook's "Rename the host").
+# The host's STD-0001 hostname (docs/specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md): a name
+# in the owner's root-only file wins, since `vps-apply host` passes no variables; else vps_app_host_hostname, the
+# role's default or the inventory's value. Empty with no file changes nothing (the rehearsal). Tailscale is never
+# touched: the tailnet name stays as it is, or the owner moves it with the box's agent_box_vps_host (the runbook's
+# "Rename the host").
 
-- name: Read the owner's hostname file when the inventory names no hostname
+- name: Read the owner's hostname file, if there is one
   ansible.builtin.slurp:
     src: "{{ vps_app_host_hostname_file }}"
   register: vps_app_host_hostname_read
   failed_when: false
-  when: vps_app_host_hostname | length == 0
+  when: vps_app_host_hostname_file | length > 0
 
 - name: Note the hostname asked for
+  vars:
+    vps_app_host_hostname_in_file: "{{ vps_app_host_hostname_read.content | default('') | b64decode | trim }}"
   ansible.builtin.set_fact:
     vps_app_host_hostname_want: >-
-      {{ vps_app_host_hostname if vps_app_host_hostname | length > 0
-         else (vps_app_host_hostname_read.content | default('') | b64decode | trim) }}
+      {{ vps_app_host_hostname_in_file if vps_app_host_hostname_in_file | length > 0 else vps_app_host_hostname }}
 
 # STD-0001: <env><os><role><what><nn>, lowercase letters and digits only, 15 characters or fewer. This role runs on
 # AlmaLinux only (`al`) and the host is an app machine, not a Kubernetes node (`ap`).

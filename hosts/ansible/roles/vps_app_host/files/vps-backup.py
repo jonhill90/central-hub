@@ -2,12 +2,13 @@
 """vps-backup: the VPS apps' backup, restore and runtime switch (docs/specs/0011-vps-docker-compose-caddy.md).
 
 Installed by the vps_app_host role as /usr/local/sbin/vps-backup, root only. `deploy`'s sudo does not name it
-(D-0046 rule 4): the owner runs `backup` from their own login, and `vps-apply host` runs `switch` as root.
+(D-0046 rule 4): `vps-apply host` runs it as root, `backup` first on a cutover and then `switch`; the owner may
+run `backup` from their own login too.
 
   vps-backup backup            one backup of whichever runtime runs, into a new root-only folder under
                                /var/lib/vps-apply/backups/: Paperclip's pg_dump, Valkey's RDB after a finished
                                BGSAVE, the apps' data and secrets files as tar files, and manifest.json
-  vps-backup check-recent      exit 0 only if an owner-run backup from the last six hours passed
+  vps-backup check-recent      exit 0 only if a `backup` (not a switch's final one) from the last six hours passed
   vps-backup addresses <rt>    write runtime <rt>'s addresses into the apps' secrets files and first-start configs
   vps-backup proofs            exit 0 only once `vps-apply status` shows a passed proof for every app (and Caddy
                                under Docker once its private file exists), waiting up to three minutes

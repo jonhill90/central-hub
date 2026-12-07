@@ -9,7 +9,8 @@ no app secrets and no app data, and the backup and restore steps are tested on t
                   file `docker`; every app's Quadlet files removed and their systemd reloaded (the real cutover does)
   switch podman   the project down; the guard, Docker's socket and Docker off; the real `addresses podman`; host
                   Valkey on if its password file exists; runtime file `podman`. No app unit is started: none has secrets
-  check-recent    passes (the real check needs an owner-run backup)
+  backup          passes (the real one needs app data; test_vps_backup.sh tests it)
+  check-recent    passes (the real check needs a recent backup)
   addresses <rt>  the real one
   proofs          docker: every container of the project runs; podman: nothing to prove without secrets
 Every call is written to /var/lib/vps-apply/standin.log, one line each, for the test to read.
@@ -57,7 +58,7 @@ def runtime():
 def main(argv):
     log(" ".join(argv))
     match argv:
-        case ["check-recent"]:
+        case ["backup"] | ["check-recent"]:
             return 0
         case ["addresses", "docker" | "podman" as rt]:
             print(run([sys.executable, "-I", REAL, "addresses", rt]), end="")

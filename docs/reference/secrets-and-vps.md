@@ -33,7 +33,7 @@ Setup and day-to-day use: [Set up the secrets store](../runbooks/set-up-the-secr
 
 ## The VPS apps
 
-A rented server outside the home runs OmniRoute, OpenClaw, Hermes Agent and Paperclip in rootless Podman, with no reach into the lab (D-0046). That is the live layout on 2026-12-01. A second runtime, Docker Engine and Docker Compose behind a tailnet-only Caddy, is the default on `main` since [spec 0023](../specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md) (role variable `vps_app_host_runtime`, `docker`, after the owner's go `GO-VPS` of 2026-12-07) and has not run on the VPS or a rehearsal VM yet: the VPS moves at its next apply, which refuses without an owner-run backup from the last six hours (see [The Docker runtime](#the-docker-runtime-the-default-not-yet-live)). How the VPS sits on the tailnet is on [DNS and Tailscale](dns-and-tailscale.md#the-vps-on-the-tailnet-one-way-only).
+A rented server outside the home runs OmniRoute, OpenClaw, Hermes Agent and Paperclip in rootless Podman, with no reach into the lab (D-0046). That is the live layout on 2026-12-01. A second runtime, Docker Engine and Docker Compose behind a tailnet-only Caddy, is the default on `main` since [spec 0023](../specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md) (role variable `vps_app_host_runtime`, `docker`, after the owner's go `GO-VPS` of 2026-12-07) and has not run on the VPS or a rehearsal VM yet: the VPS moves at its next apply, which first takes and verifies a full backup itself and changes nothing if that fails (see [The Docker runtime](#the-docker-runtime-the-default-not-yet-live)). How the VPS sits on the tailnet is on [DNS and Tailscale](dns-and-tailscale.md#the-vps-on-the-tailnet-one-way-only).
 
 | Item | How it is set | Source |
 |---|---|---|
@@ -139,7 +139,7 @@ flowchart LR
 | Ports | Tailnet address: Caddy 443, OmniRoute 20128, OpenClaw 18789, Paperclip 3100 (spec 0023). Loopback: Valkey 6379, `paperclip-db` 5432, and 20128, 18789 and 3100 for the proofs. None on `0.0.0.0`. |
 | The guard | `vps-apps-docker-user.service` fills Docker's `DOCKER-USER` chain so no published port takes a new connection from the public interface; every Docker apply checks the chain ends in its drop. |
 | App secrets | The same mode 600 files `vps-apply secrets` writes, read by each container as its `env_file`. Valkey's password stays in `/etc/valkey/vps-secret.conf`, mounted read-only. |
-| Cutover and rollback | `vps-backup switch`. The cutover refuses unless an owner-run backup from the last six hours passed. In both directions the writers stop, a final backup is taken, and Valkey's RDB (sha256), PostgreSQL (row counts) and Paperclip's data are restored from it before any writer starts. |
+| Cutover and rollback | `vps-backup switch`. The cutover's apply first runs `vps-backup backup` and stops before any change unless it passes; the switch then checks that backup is from the last six hours. In both directions the writers stop, a final backup is taken, and Valkey's RDB (sha256), PostgreSQL (row counts) and Paperclip's data are restored from it before any writer starts. |
 
 Steps: [Set up the VPS app host](../runbooks/set-up-the-vps-app-host.md#the-docker-runtime).
 
