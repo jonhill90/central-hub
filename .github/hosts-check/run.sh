@@ -9,7 +9,8 @@
 # (docs/specs/0016-vps-ci-rehearsals-and-starter-hub-checks.md) need docker with compose and buildx, and vps and
 # starter-hub sudo: vps changes the machine's Docker settings, network namespaces and DOCKER-USER chain, so it runs on
 # a throwaway CI runner only, and `all` leaves the three out, as it leaves out plugin-pin. openbao (spec 0018) needs docker,
-# or OPENBAO_BIN=<bao binary> to run the store without it, and fetches the app's vault code from GitHub unless APP_SRC is set.
+# or OPENBAO_BIN=<bao binary> to run the store without it, and helm (spec 0019); it fetches the app's vault code from
+# GitHub unless APP_SRC is set. starter-hub also needs Playwright for Python and its Chromium (spec 0019).
 # TOFU_PLUGIN_DIR=<dir> makes tofu init read providers from that folder instead of the registry,
 # for machines that can't download them; the copies then skip the lock file's hash check.
 set -euo pipefail
@@ -883,13 +884,16 @@ check_vps_alma() {
 }
 
 check_starter_hub() {
-  # The Starter-Hub image built for linux/amd64 and run against the real rebuild-k8s.sh --fit (spec 0016).
+  # The Connections card driven in headless Chromium against the live server.py (spec 0019), then the Starter-Hub
+  # image built for linux/amd64 and run against the real rebuild-k8s.sh --fit (spec 0016).
+  python3 -I "$here/tests/test_starter_hub_connect_ui.py"
   bash "$here/tests/test_starter_hub_image.sh"
 }
 
 check_openbao() {
   # loop-engine's workbench vault against a real OpenBao: c1's pinned image in dev TLS mode, the runbook's policy and
   # login role, and the app's own OpenBaoVault at the pinned commit storing and reading a value; the denials (spec 0018).
+  # Then the route the UI is reached by, the UI itself, and its OIDC sign-in against a stand-in Keycloak (spec 0019).
   bash "$here/tests/test_openbao_container.sh"
 }
 
