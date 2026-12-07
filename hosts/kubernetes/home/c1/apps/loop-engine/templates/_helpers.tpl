@@ -12,7 +12,7 @@ workerToken.enabled a real boolean, and true only with a secretName that is a Ku
 Secrets and a plain key; liveBoxes.enabled a real boolean, and true only with a namespace that is a Kubernetes name and not
 the release's own, default or a kube- one, and an image pinned by digest; liveBoxes.boxTokens a real boolean and liveBoxes.tty
 off or k8s, each on only with liveBoxes.enabled true; paperclip.enabled a real boolean; scheduler.enabled a real boolean, and true only with a tickSeconds from 1 to 3600;
-workerRoute.enabled a real boolean, and true only with workerToken.enabled true, a host that is one DNS label, plain names for
+starterSeed.enabled a real boolean; workerRoute.enabled a real boolean, and true only with workerToken.enabled true, a host that is one DNS label, plain names for
 the Gateway and its hostSuffix, and the zone from the root Application.
 */ -}}
 {{- define "loopengine.checks" -}}
@@ -203,6 +203,9 @@ the Gateway and its hostSuffix, and the zone from the root Application.
 {{- if not (and (or (kindIs "float64" $t) (kindIs "int64" $t)) (eq (float64 (int $t)) (float64 $t)) (ge (int $t) 1) (le (int $t) 3600)) }}
 {{- fail "scheduler.enabled true needs scheduler.tickSeconds, a whole number from 1 to 3600" }}
 {{- end }}
+{{- end }}
+{{- if not (kindIs "bool" $v.starterSeed.enabled) }}
+{{- fail "starterSeed.enabled must be a real boolean (true or false), not a quoted string" }}
 {{- end }}
 {{- $wr := $v.workerRoute }}
 {{- if not (kindIs "bool" $wr.enabled) }}

@@ -2,23 +2,23 @@
 title: Run loop-engine on c1 with live model runs and its own database role
 status: draft
 kind: manual
-trigger: when the owner decides loop-engine should call model providers for real, should stop sharing facts_loader with the graph's load, should keep the keys saved in /connect, should take harness jobs from the agent box's worker over its own route, should launch live agent boxes (with their own tokens and a terminal), should start scheduled loops on their own, should run Paperclip's actions, or should run more loops at once
+trigger: when the owner decides loop-engine should call model providers for real, should stop sharing facts_loader with the graph's load, should keep the keys saved in /connect, should take harness jobs from the agent box's worker over its own route, should launch live agent boxes (with their own tokens and a terminal), should start scheduled loops on their own, should run Paperclip's actions, should run more loops at once, or should seed the starter workbench
 runner: the owner for each store write (rule 1, a secret); an agent lane for the pull requests and the reads
-outcome: loop-engine starts live runs through its workbench agents (`/healthz` says `live_enabled` true), and connects to facts-db as its own role `loop_app`, which has facts_loader's rights on schema `loop` and none on schema `public`, and keeps the keys saved in `/connect` in its own Secret; the agent box's worker takes its harness jobs through acpx over a route that admits only its own calls, and agent boxes launch as Jobs in namespace `hub-agents`; the scheduler starts each enabled scheduled trigger's run every interval
+outcome: loop-engine starts live runs through its workbench agents (`/healthz` says `live_enabled` true), and connects to facts-db as its own role `loop_app`, which has facts_loader's rights on schema `loop` and none on schema `public`, and keeps the keys saved in `/connect` in its own Secret; the agent box's worker takes its harness jobs through acpx over a route that admits only its own calls, and agent boxes launch as Jobs in namespace `hub-agents`; the scheduler starts each enabled scheduled trigger's run every interval; the starter workbench's rows exist after each pod start
 needs: the agent box's prod store wrapper (`secrets-store-prod`) and read-only c1 account (`c1-read`); c1's Argo CD reading central-hub main
 private-values: [c1/loop-engine-providers, c1/facts-db]
-files: [hosts/kubernetes/home/c1/apps/loop-engine/, hosts/kubernetes/home/c1/apps/facts-db/, .github/hosts-check/tests/test_openbao_container.sh, hosts/kubernetes/home/c1/root/values.yaml, hosts/ansible/roles/agent_box/templates/central-hub-harness-worker.service.j2, hosts/ansible/roles/agent_box/defaults/main.yml, .github/hosts-check/tests/test_loop_engine_chart.sh, .github/hosts-check/tests/test_facts_db_charts.sh, .github/hosts-check/tests/test_secret_store_conditions.sh]
-last-tested: not yet replayed as a whole, so still draft. Parts 1 (liveWorkbench), 3 (the k8s-secret vault), 5 (live boxes) and 6 (the scheduler) were turned on in c1's values by pull request with the owner's go of 2026-12-06, and no receipt of those steps on c1 is recorded here; Parts 2 and 4 and "The vault in OpenBao" have never run on c1. CI rehearses and does not run c1; it renders c1's live values, every switch on and off and the worker's route, runs files/loop-schema.sql twice and files/loop-app.sql on PostgreSQL 16, and (spec 0018) runs the app's OpenBao vault against a real OpenBao container. Spec 0020 set Part 5's box tokens and terminal, Part 7's Paperclip adapter and Part 8's run limit in c1's values by pull request, with no receipt on c1 recorded here
+files: [hosts/kubernetes/home/c1/apps/loop-engine/, hosts/kubernetes/home/c1/apps/facts-db/, .github/hosts-check/tests/test_openbao_container.sh, hosts/kubernetes/home/c1/root/values.yaml, hosts/ansible/roles/agent_box/templates/central-hub-harness-worker.service.j2, hosts/ansible/roles/agent_box/defaults/main.yml, .github/hosts-check/tests/test_loop_engine_chart.sh, .github/hosts-check/tests/test_loop_engine_openbao_vault.sh, .github/hosts-check/tests/test_facts_db_charts.sh, .github/hosts-check/tests/test_secret_store_conditions.sh]
+last-tested: not yet replayed as a whole, so still draft. Parts 1 (liveWorkbench), 3 (the k8s-secret vault), 5 (live boxes) and 6 (the scheduler) were turned on in c1's values by pull request with the owner's go of 2026-12-06, and no receipt of those steps on c1 is recorded here; Parts 2 and 4 and "The vault in OpenBao" have never run on c1. CI rehearses and does not run c1; it renders c1's live values, every switch on and off and the worker's route, runs files/loop-schema.sql twice and files/loop-app.sql on PostgreSQL 16, and (spec 0018) runs the app's OpenBao vault against a real OpenBao container. Spec 0020 set Part 5's box tokens and terminal, Part 7's Paperclip adapter and Part 8's run limit in c1's values by pull request, with no receipt on c1 recorded here. Spec 0024 set Part 9's starter seed in c1's values by pull request; its command ran twice on a scratch PostgreSQL 16 with c1's own loop-schema.sql (19 rows, then 0), with no receipt on c1 recorded here
 superseded-by:
 ---
 
 # Run loop-engine on c1 with live model runs and its own database role
 
-`loop-engine` (namespace `loop-engine`, [its chart](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)) starts with every switch below off: every run dry, no provider key, and checkpoints in `facts-db`'s schema `loop` as `facts_loader`, the role that also owns the graph's tables in schema `public`. On c1, seven of them are on now ([Where c1 stands](#where-c1-stands)), so live runs are on. Each part below is one switch, opt-in and reversible, and changes nothing until its pull request merges. The parts are independent; do any first, except that the worker's route (Part 4) waits for the worker token.
+`loop-engine` (namespace `loop-engine`, [its chart](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)) starts with every switch below off: every run dry, no provider key, and checkpoints in `facts-db`'s schema `loop` as `facts_loader`, the role that also owns the graph's tables in schema `public`. On c1, eight of them are on now ([Where c1 stands](#where-c1-stands)), so live runs are on. Each part below is one switch, opt-in and reversible, and changes nothing until its pull request merges. The parts are independent; do any first, except that the worker's route (Part 4) waits for the worker token.
 
 ## Where c1 stands
 
-The owner's go of 2026-12-06 turned on the four switches that need no secret and no command on a machine. Spec 0020, with the owner's go, turned on three more (box tokens, the box terminal and the Paperclip adapter) and raised the run limit from 2 to 8. Each one is live once its pull request merges and Argo CD syncs.
+The owner's go of 2026-12-06 turned on the four switches that need no secret and no command on a machine. Spec 0020, with the owner's go, turned on three more (box tokens, the box terminal and the Paperclip adapter) and raised the run limit from 2 to 8. Spec 0024 turned on the starter seed. Each one is live once its pull request merges and Argo CD syncs.
 
 | Switch | c1 | Still waits |
 |---|---|---|
@@ -30,6 +30,7 @@ The owner's go of 2026-12-06 turned on the four switches that need no secret and
 | `scheduler.enabled` (Part 6) | `true`, `tickSeconds: 30` | an enabled trigger |
 | `paperclip.enabled` (Part 7) | `true` | the vps-egress proxy given to loop-engine, before a call reaches the VPS |
 | `maxConcurrentRuns` (Part 8) | `8` | nothing |
+| `starterSeed.enabled` (Part 9) | `true`; init container `starter-seed` | nothing: the rows are keyless and off |
 | `providerSecrets.enabled` (Part 1) | `false` | the store key, then a pull request |
 | `workerToken.enabled` (Part 4) | `false` | the owner's Secret, then a pull request |
 | `workerRoute.enabled` (Part 4) | `false` | `workerToken.enabled: true` first; the chart refuses it without |
@@ -38,7 +39,7 @@ The owner's go of 2026-12-06 turned on the four switches that need no secret and
 
 ## The switches in plain words, and what can cost money
 
-**On (7).** These need no secret:
+**On (8).** These need no secret:
 
 - **The vault** keeps keys the owner saves in `/connect`.
 - **Live workbench runs** may call a model for real. A run is still dry unless it asks to be live.
@@ -47,6 +48,7 @@ The owner's go of 2026-12-06 turned on the four switches that need no secret and
 - **The box terminal** opens a shell in a running box's container, for an admin.
 - **The Paperclip adapter** answers its connector's actions. A call to Paperclip on the VPS still waits for the proxy.
 - **The scheduler** starts each enabled trigger's run on time. That run is dry unless its payload says `"dry_run": false`.
+- **The starter seed** writes the starter agents, tasks and templates once, all off or drafts, at each pod start.
 
 **Off (5).** Each waits for a secret the owner makes, or for the switch before it:
 
@@ -55,7 +57,7 @@ The owner's go of 2026-12-06 turned on the four switches that need no secret and
 - **The worker's route** (`workerRoute`). Until it is on, no harness job reaches the agent box.
 - **loop-engine's own role**: `loopApp` in `apps/facts-db`, then `factsDb.user`.
 
-**What c1 costs.** c1 runs on the Proxmox host at home, so it costs nothing beyond the home's electricity. None of the seven switches that are on spends money by itself.
+**What c1 costs.** c1 runs on the Proxmox host at home, so it costs nothing beyond the home's electricity. None of the eight switches that are on spends money by itself.
 
 **What can cost money.** Each of these is something a person sets up on purpose:
 
@@ -234,6 +236,18 @@ The way back: `paperclip.enabled: false`; every Paperclip action then answers `p
 
 The way back: set it lower; a running run is not stopped.
 
+## Part 9: the starter workbench
+
+`loop-engine seed-starter` (app spec 0053) writes the starter rows into schema `loop`: three box templates, the `jonhill90/skills` source, three providers (off, no key reference), one model on the off subscription provider, six draft agents (planner, reviewer, builder, researcher, synthesizer and operator), one scheduled trigger (off, a dry run) and four starter tasks on `/work`. Nothing it writes calls a model.
+
+1. By pull request, in `apps/loop-engine/values.yaml`: `starterSeed.enabled: true`. It is `true` on c1 (spec 0024).
+   expect: after Argo CD's sync, the pod is `Running 1/1`, and `c1-read logs -n loop-engine deploy/loop-engine -c starter-seed` shows seven lines such as `loop-engine seed-starter: workbench_agents: wrote 6, 6 present`. `/agents` lists the six agents as drafts and `/work` the four tasks. After any later restart, each line says `wrote 0`.
+   why: the chart adds init container `starter-seed` after `facts-pgpass`, with `serve`'s image, user, code, DSN and password file and no API token. It runs `seed-starter --pg-dsn-env LOOP_ENGINE_PG_DSN` before `serve` starts. Each row is `INSERT ... ON CONFLICT DO NOTHING` in one transaction, so a second start writes nothing and an admin's edits stay. `facts-db`'s `files/loop-schema.sql` already grants `facts_loader` (and `loop_app`) `INSERT` on every table it writes. ※ [values.yaml, starterSeed](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
+
+2. Know what a delete does. A starter agent, provider, model, template, source or trigger that an admin deletes comes back at the next pod start, as the seed finds it missing. Disable or edit a starter row rather than delete it. To delete one for good, set `starterSeed.enabled: false` first.
+
+The way back: `starterSeed.enabled: false`. The init container goes, and the rows it wrote stay until an admin changes them.
+
 ## If it fails
 
 - The pod waits in `Init` or `ContainerCreating`: an ExternalSecret can't read its property. Read `c1-read describe externalsecret -n loop-engine` (or `-n facts-db`) and check the property's name in the store.
@@ -244,4 +258,5 @@ The way back: set it lower; a running run is not stopped.
 - The worker's calls answer `404` from the Gateway: the path or method is not one the route takes (only `POST /workbench/harness/...` and `GET /healthz`), or the route is not `Accepted`; read `c1-read get httproute -n loop-engine loop-engine-worker -o yaml`. A `401` or `403` comes from `serve`: the worker token doesn't match the Secret, or the call is not one of the four worker routes.
 - The worker's calls time out: check `c1-read get ciliumnetworkpolicy -n loop-engine loop-engine-gateway-ingress`, and that the box reaches the Gateway on 443 at all (`curl https://hub.<zone>/` from the box).
 - `central-hub-harness-worker` keeps restarting: `journalctl -u central-hub-harness-worker` names the cause without the token. Usually the token file is readable by group or others, or the hub URL isn't https.
+- The pod stops in `Init:Error` or `Init:CrashLoopBackOff` at `starter-seed`: `c1-read logs -n loop-engine deploy/loop-engine -c starter-seed` names the cause without the DSN. `the database has no schema loop tables for the seed` means schema `loop` lacks a table (check the loop-schema Job), and `SQLSTATE 42501` means the role lacks a grant. Nothing was written. Set `starterSeed.enabled: false` to start `serve` without it.
 - A live run fails at its first model call: the workbench provider's `secret_ref` doesn't match a mounted file (`openbao:<key>/<property>`, with each `/` of the path as `__` in `secretKey`), or the provider's address is not public HTTPS.

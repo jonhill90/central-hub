@@ -151,6 +151,16 @@ scheduler:
   enabled: true
   tickSeconds: 30
 
+# The starter workbench (app spec 0053, `loop-engine seed-starter`), on since spec 0024. A real boolean. true (with confirmed)
+# adds init container starter-seed after facts-pgpass: `seed-starter --pg-dsn-env LOOP_ENGINE_PG_DSN` as the server's own
+# role, with serve's image, user, PYTHONPATH, DSN and password file, before serve starts. It writes the starter box templates,
+# skill source, providers (all off, keyless), model, draft agents, one scheduled trigger (off, a dry run) and the starter tasks
+# on /work, each INSERT ... ON CONFLICT DO NOTHING in one transaction, so every pod start after the first writes nothing and
+# leaves an admin's edits as they are. A starter row an admin deletes comes back at the next pod start; set false to stop
+# that. Nothing it writes calls a model. false: no init container.
+starterSeed:
+  enabled: true
+
 # The harness worker's way in from the agent box (app spec 0044), off until the worker token exists. true (a real boolean,
 # with confirmed and workerToken.enabled true; the chart refuses it without the worker token) adds HTTPRoute <name>-worker on
 # Gateway gateway.name's https listener for <host>.<hostSuffix>.<zone>, which the lab's wildcard DNS name (in the tailnet's
