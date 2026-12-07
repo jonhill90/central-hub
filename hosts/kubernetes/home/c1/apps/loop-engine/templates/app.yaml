@@ -306,6 +306,14 @@ spec:
             matchLabels:
               app.kubernetes.io/name: {{ .name }}
 {{- end }}
+{{- if $v.liveBoxes.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $v.liveBoxes.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: hub-agent-box
+{{- end }}
       ports:
         - {protocol: TCP, port: {{ $v.port }}}
   egress:

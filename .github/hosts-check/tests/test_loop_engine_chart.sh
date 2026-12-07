@@ -490,8 +490,16 @@ for c in bpod["initContainers"]:
     assert not any(e["name"] in box_vars for e in c.get("env", [])), c["name"]
 assert {**bpod, "automountServiceAccountToken": False,
         "containers": [{**bsrv, "command": srv["command"], "env": [e for e in bsrv["env"] if e not in box_env]}]} == pod
-assert [x for x in bd if x["kind"] != "Deployment" and f'{x["kind"]}/{x["metadata"]["name"]}' not in badded] == [
-    x for x in d if x["kind"] != "Deployment"]
+bnp = one(bd, "NetworkPolicy")["spec"]
+base_np = one(d, "NetworkPolicy")["spec"]
+assert bnp["ingress"] == [{
+    "from": base_np["ingress"][0]["from"] + [
+        {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "hub-agents"}},
+         "podSelector": {"matchLabels": {"app.kubernetes.io/name": "hub-agent-box"}}}],
+    "ports": [{"protocol": "TCP", "port": 8090}]}], bnp["ingress"]
+assert bnp["egress"] == base_np["egress"]
+assert [x for x in bd if x["kind"] not in ("Deployment", "NetworkPolicy") and f'{x["kind"]}/{x["metadata"]["name"]}' not in badded] == [
+    x for x in d if x["kind"] not in ("Deployment", "NetworkPolicy")]
 # All three on: the vault's and the boxes' objects side by side, one API-server egress, and serve's flags in order.
 ad = docs(out / "app-c1-loop-engine-boxes-worker-vault.yaml")
 assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in ad) == sorted(set(kinds + added + badded))
@@ -561,7 +569,7 @@ ld = docs(out / "app-c1-loop-engine-live.yaml")
 assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in ld) == sorted(set(kinds + added + badded))
 assert not any(x["kind"] in ("HTTPRoute", "Ingress", "Gateway", "ClusterRole", "ClusterRoleBinding") for x in ld)
 assert not any(x["kind"] == "ExternalSecret" and x["metadata"]["name"] == "loop-engine-providers" for x in ld)
-assert one(ld, "NetworkPolicy") == one(d, "NetworkPolicy")
+assert one(ld, "NetworkPolicy") == one(bd, "NetworkPolicy")
 assert one(ld, "CiliumNetworkPolicy") == one(vd, "CiliumNetworkPolicy")
 assert one(ld, "Secret", "workbench-secrets") == one(vd, "Secret", "workbench-secrets")
 assert one(ld, "Role", "loop-engine-vault") == one(vd, "Role", "loop-engine-vault")
