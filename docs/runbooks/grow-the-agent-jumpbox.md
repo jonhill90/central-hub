@@ -159,7 +159,7 @@ On 2026-11-18 this change was made by hand on the host, on the owner's typed ord
 
 The owner chose to delete CT 259 (tap of 2026-11-18 00:00:40 UTC). It has had no job since VM 258 became the agent box. VM 258 and every other guest stay as they are.
 
-**From the agent box (host job `ct259-destroy`).** The host job `guests` says whether it is there (`proxmox-host.sh check guests` prints `guests found: container 259; VM 258` while it exists; measured 2026-11-21 00:5x UTC). The job `ct259-destroy` (`playbooks/proxmox-ct259-destroy.yml`) deletes it. Its guards: the container's config must carry the tags `jumpbox` and `rehearsal`, be unprivileged and have no mount point, and VM 258 must be there before and after. A delete is a step the standing go covers (D-0061), so it runs the way the box's other host jobs apply:
+**From the agent box (host job `ct259-destroy`).** The host job `guests` says whether it is there (`proxmox-host.sh check guests` prints `guests found: container 259; VM 258` while it exists; measured 2026-11-21 00:5x UTC). The job `ct259-destroy` (`playbooks/proxmox-ct259-destroy.yml`) deletes it. Its guards: the container's config must carry the tags `jumpbox` and `rehearsal`, be unprivileged and have no mount point, and VM 258 must be there before and after. A delete is a step the owner's standing go of 2026-11-18 covers, so it runs the way the box's other host jobs apply:
 
 ```sh
 sudo -n -u hostops /usr/local/libexec/agent-box/proxmox-host.sh check ct259-destroy

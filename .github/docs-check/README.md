@@ -1,10 +1,10 @@
 # Docs checks
 
-The checks D-0019 decides. This folder holds check 1 (front matter), the index generator, the glossary generator for check 4 (words), the warn-only runbook check, and the one command that runs all checks.
+The checks D-0019 decides. This folder holds check 1 (front matter), the index generator, the glossary generator for check 4 (words), the warn-only runbook check, the decision-record guards (spec 0017), and the one command that runs all checks.
 
 | Path | What it is |
 |---|---|
-| `run.sh` | The one command. `run.sh front-matter`, `run.sh links`, `run.sh markdown`, `run.sh words`, `run.sh runbooks`, `run.sh figures`, or no argument for all six. CI runs the same command. |
+| `run.sh` | The one command. `run.sh front-matter`, `run.sh links`, `run.sh markdown`, `run.sh words`, `run.sh runbooks`, `run.sh figures`, `run.sh guards`, or no argument for all seven. CI runs the same command. |
 | `check_docs.py` | Check 1: reads each record's front matter as YAML 1.2, checks it against its kind's schema, then checks the rules that cross files. |
 | `check_vlans.py` | Part of check 1: fails when the home VLAN file in `hosts/` differs from STD-0002's Home VLANs table in a VLAN ID, use or prefix. |
 | `schemas/` | One JSON Schema 2020-12 file per kind of document, plus `common.schema.json`. |
@@ -12,6 +12,9 @@ The checks D-0019 decides. This folder holds check 1 (front matter), the index g
 | `gen_index.py` | Writes the index tables in `docs/decisions/README.md` and `docs/standards/README.md` from each file's front matter (D-0001 "Index"). Check 1 fails if a committed table differs; run it and commit what it writes. |
 | `gen_vale_terms.py` | Check 4: writes the Vale word list and term rule in `.github/vale/` from `docs/glossary.md`. CI fails if the committed files differ. |
 | `runbook_paths.py` | Check 5, warn only: lists each `hosts/` file the branch changes, renames or deletes that a runbook in `docs/runbooks/` names by its full path while the branch leaves that runbook unchanged (CLAUDE.md: a change that alters how to run something updates its runbook in the same PR). It catches a named path, not changed behaviour, and always exits 0. |
+| `check_adr_guards.py` | The guards, standard library only (spec 0017): fails on a citation of a retired or folded decision ID (read from `docs/decisions/CORRECTIONS.md`) in `docs/` or the root Markdown files, a hub-mcp tool count or loop-definition count that differs from `docs/reference/images/build.py` or uses its retired phrases, a decision record whose file name and title disagree, and a file that cites an owner "Decision #N" but names no record and has no `No ADR:` line. A line that says the ID is retired or folded, a dated log line and an approval fact pass. Citations under `hosts/` and `.github/` are counted, never gated. |
+| `adr_guards_allowlist.json` | The files whose guard findings are warnings until the owner acts, each with its reason: accepted records, done specs and active standards only. A proposed record is never listed, and an entry with no finding fails, so the list only shrinks. |
+| `tests/test_check_adr_guards.py` | Test cases for the guards, one repo in a temporary folder per case. |
 | `tests/test_runbook_paths.sh` | Test cases for check 5: rename, delete and edit warn; a changed runbook, an unnamed file and a change outside `hosts/` stay quiet. |
 | `docs/reference/images/build.py --check` (outside this folder) | The figures check, run by `run.sh figures`: fails, naming each file, when an SVG in `docs/reference/images/` differs from what `build.py` draws from its lists. Standard library only. |
 | `requirements.txt` | Python packages for check 1, pinned with hashes. |

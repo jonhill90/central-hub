@@ -125,7 +125,7 @@ Stop if you can't sign in as a Global Administrator: nothing below works without
 
 ## Narrow agent-azure's rights
 
-Owner lets agent-azure give any account any role, itself included, so it can read every backup and the vault. Narrowing replaces that with a right that can give roles only to the three backup apps, and adds two deny rules for the whole subscription. It is code in `hosts/terraform/azure/backup` (agent pick 247), off until `narrow_agent_access = true`, and the script `narrow-agent-access.sh` beside it runs every step. Agents run it in the Mac lane, where this root's state lives (its `backend.tf`). It starts only on the owner's tap on a card that names the merge commit and the saved plan's sha256 (an access right, D-0042 rule 6). The owner runs nothing, with one last resort: if the Mac's permission check refuses the script after the tap, as it refused installs after card taps on 2026-11-14 and 2026-11-15, the owner types one line naming the exact script command, the merge commit and the plan's sha256, in words the reviewer cleared with the card. Agents never route around a refusal; they report it.
+Owner lets agent-azure give any account any role, itself included, so it can read every backup and the vault. Narrowing replaces that with a right that can give roles only to the three backup apps, and adds two deny rules for the whole subscription. It is code in `hosts/terraform/azure/backup` (agent pick 247), off until `narrow_agent_access = true`, and the script `narrow-agent-access.sh` beside it runs every step. Agents run it in the Mac lane, where this root's state lives (its `backend.tf`). It starts only on the owner's tap on a card that names the merge commit and the saved plan's sha256 (an access right, a step the owner keeps). The owner runs nothing, with one last resort: if the Mac's permission check refuses the script after the tap, as it refused installs after card taps on 2026-11-14 and 2026-11-15, the owner types one line naming the exact script command, the merge commit and the plan's sha256, in words the reviewer cleared with the card. Agents never route around a refusal; they report it.
 
 What changes:
 
@@ -155,4 +155,4 @@ Once narrowed, agent-azure cannot remove its own Role Based Access Control Admin
 
 - [Use break-glass access](use-break-glass-access.md): the emergency paths for central-hub, c1 and the Proxmox host.
 - [D-0025](../decisions/0025-use-keycloak-behind-oidc-for-sign-in-to-lab-apps-on-c1.md): Keycloak for sign-in.
-- D-0030, retired on 2026-11-30 (its line is in [the decisions corrections log](../decisions/CORRECTIONS.md)): the same idea for GitHub, agents with an identity of their own.
+- The agent-account record, retired on 2026-11-30 (its line is in [the decisions corrections log](../decisions/CORRECTIONS.md)): the same idea for GitHub, agents with an identity of their own.

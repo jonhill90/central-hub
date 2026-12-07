@@ -58,11 +58,11 @@ The first `prove` runs on 2026-11-18 met that lower range: 7431 MiB at 23:37 UTC
 
 ## Out of scope
 
-- **The real lab:** VM 100, CT 900, the real SDN and the host's own settings. The copy proves the code; a prod run of this layer is a separate step with the owner's go (D-0042 rule 6, D-0035 rule 3(b)).
-- **SSH for agents on the real VM 100.** The copy's VM 100 gets it, so later steps can run commands there (installing a package from a file, for one). On the real firewall it is a new access right, which waits for the owner's go (D-0042 rule 6).
+- **The real lab:** VM 100, CT 900, the real SDN and the host's own settings. The copy proves the code; a prod run of this layer is a separate step, after the same change passed on dev, with the owner's typed go where AGENTS.md rule 1 asks for one.
+- **SSH for agents on the real VM 100.** The copy's VM 100 gets it, so later steps can run commands there (installing a package from a file, for one). On the real firewall it is a new access right, which waits for the owner's typed go (AGENTS.md rule 1: a firewall apply).
 - **The tailnet:** the nested connector container is built and its client installed, but it never joins the tailnet, because that is a tailnet change.
 - **The Kubernetes layer:** it is already proven on dev, and the copy has no memory for it.
-- **Installing Proxmox on the real host:** D-0035 rule 1 leaves it to a person at the machine. The answer file this change writes is what that person would use.
+- **Installing Proxmox on the real host:** it is left to a person at the machine. The answer file this change writes is what that person would use.
 - **Turning on nested virtualisation on the real host.** If the host's module does not have it on, enabling it reloads the module or reboots the host, which stops every guest. That stops this change and goes to the owner.
 
 ## Acceptance criteria

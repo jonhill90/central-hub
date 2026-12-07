@@ -53,7 +53,7 @@ Proposed: **option 1 with A**, the owner's answers of 2026-11-12. Options 2 and 
 
 B is weighed against A (REQ-0034) and not picked now:
 
-- **For B:** the VPS is already outside the home and is not a c1 worker (PRD goal 1), and agent rebuilds never touch it (D-0035 rule 2). A watcher there needs no hosted service.
+- **For B:** the VPS is already outside the home and is not a c1 worker (PRD goal 1), and agent rebuilds of the lab never touch it (`hosts/rebuild-k8s.sh` rebuilds the home lab only). A watcher there needs no hosted service.
 - **Against B, for now:** the VPS runs no lab services yet; its first apps and host steps are proposed in PR #314 (D-0046), which is not merged. A watcher there also needs its own way to reach the owner that does not run on c1: self-hosted Healthchecks sends no e-mail without a mail server or an outside mail relay, and an outside relay is itself a hosted service, and the other route, a second ntfy, has the slow iOS delivery noted below. And it adds a server to keep up whose uptime the lab has not measured.
 - **So A stays,** because the owner picked it (pick 213), and B is the way off once the watcher can run on the VPS.
 - **The owner's call (2026-11-15).** At 04:52:30 UTC, on card `cmsg_01X43rfNYp4H1dL1V2dkfkwNM4pWAbpGS3Uq4LNd5sdJFP`, the owner chose to keep the Healthchecks.io free plan for the heartbeat, with the watcher on the VPS as its way off, and the same for D-0054. The status still follows the pick-records rule: `accepted` once the pick is in use and passes STD-0006.
@@ -129,4 +129,4 @@ flowchart LR
 ## More Information
 
 - Evidence: research batch RB-0181 (alerting design), which read vendor documentation and pricing pages and five public home-lab repositories at fixed commits, with the FOSS check RB-0208 for licences and paid plans.
-- Related: D-0024 (metrics and alerts on c1), D-0035 (rebuilds never touch the VPS), the PRD's goal 1 (the VPS is not a c1 worker), D-0045 (a hosted service kept as proposed), STD-0006 and its register (`docs/standards/components.yaml`).
+- Related: D-0024 (metrics and alerts on c1), the PRD's goal 1 (the VPS is not a c1 worker), D-0045 (a hosted service kept as proposed), STD-0006 and its register (`docs/standards/components.yaml`).

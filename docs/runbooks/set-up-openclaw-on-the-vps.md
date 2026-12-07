@@ -63,7 +63,7 @@ To make the key and token again, run `secrets rotate`: it makes new values for e
 
 - To stop it: `systemctl --user stop openclaw` as user `openclaw`; the data stays in `~/data`.
 - To undo a unit change, revert the file and start `apply`.
-- To remove OpenClaw, the owner deletes the user; that is a delete (D-0042 rule 6). The VPS itself is never torn down (D-0035 rule 2).
+- To remove OpenClaw, the owner deletes the user; that is a delete. The VPS itself is never torn down (D-0046 rule 10).
 
 ## Related
 

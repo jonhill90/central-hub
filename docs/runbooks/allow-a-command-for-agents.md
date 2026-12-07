@@ -112,5 +112,5 @@ The wrappers go away as the agent box takes over their jobs with its own root-ow
 
 ## Related
 
-- D-0031, retired on 2026-11-30 (its line is in [the decisions corrections log](../decisions/CORRECTIONS.md)): the rule on when agents may merge a PR, which no allow rule changes.
+- [AGENTS.md](../../AGENTS.md) rule 2: the rule on when agents may merge a PR, which no allow rule changes.
 - [Give agents their own access to the owner's Azure tenant](give-agents-access-to-azure.md): where `~/.config/central-hub/azure.env`, which the wrappers load, comes from.

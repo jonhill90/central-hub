@@ -57,7 +57,7 @@ superseded-by:
 
 - To stop it: `systemctl --user stop hermes` as user `hermes`; the data stays.
 - To undo a unit change, revert the file and start `apply`.
-- To remove it, the owner deletes the user (a delete, D-0042 rule 6). The VPS itself is never torn down (D-0035 rule 2).
+- To remove it, the owner deletes the user (a delete). The VPS itself is never torn down (D-0046 rule 10).
 
 ## Related
 

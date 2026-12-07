@@ -5,7 +5,7 @@ kind: automated
 trigger: a firewall, host or c1 job needs a private value changed, such as a firewall rule's address or which store the apps read
 runner: an agent lane on the agent box, through the `inventory` wrapper
 outcome: one listed value in the box's working copy of the private inventory is changed with no Mac step, and the job that uses it shows the change in its next check
-needs: the `inventory` wrapper installed on the box (the agent box role); the standing go's message ID for a value of class firewall, tailnet, access or money (D-0061)
+needs: the `inventory` wrapper installed on the box (the agent box role); the message ID of the owner's standing go of 2026-11-18, for a value of class firewall, tailnet, access or money
 private-values: [hosts.yml]
 files: [hosts/ansible/roles/agent_box/files/inventory.sh, hosts/ansible/inventories/home/editable-values.yml]
 last-tested:
@@ -30,7 +30,7 @@ The private inventory (`hosts/ansible/inventories/home/hosts.yml`, git-ignored) 
 
 ## Adding a settable value
 
-Add a line to `hosts/ansible/inventories/home/editable-values.yml` (path, part, type, class) by pull request. Never list a credential of the owner's, a purchase, his Mac, malware or leaking his data (D-0061 rule 2).
+Add a line to `hosts/ansible/inventories/home/editable-values.yml` (path, part, type, class) by pull request. Never list a credential of the owner's, a purchase, his Mac, malware or leaking his data (the owner named these as outside his standing go).
 
 ## What is not proven
 

@@ -9,14 +9,14 @@ consulted: []
 waits-on: []
 supersedes: []
 superseded-by:
-revisit-when: a research batch and a dev-VM test show Headscale runs the features the lab uses; the lab needs a feature that Tailscale keeps in a paid plan; the free plan's terms change; the agents get accounts of their own (D-0030) and need their own identities on the network; or the lab is built for real, when the owner is asked again, as their card of 2026-11-10 and the Tailscale entry in `docs/standards/foss-exceptions.yaml` say
+revisit-when: a research batch and a dev-VM test show Headscale runs the features the lab uses; the lab needs a feature that Tailscale keeps in a paid plan; the free plan's terms change; the agents get accounts of their own (Activation gate item 1) and need their own identities on the network; or the lab is built for real, when the owner is asked again, as their card of 2026-11-10 and the Tailscale entry in `docs/standards/foss-exceptions.yaml` say
 ---
 
 # Keep Tailscale as a swappable stopgap for reaching the lab from outside, with Headscale as the way off its closed coordination server
 
 ## Context and Problem Statement
 
-The owner, their Mac and the agents reach the lab from outside through Tailscale: a tailnet connector container on the Proxmox host routes to the lab's networks, and the agent box joins as a tagged device (`hosts/terraform/home/tailnet/`, `tailnet-policy/`, `remote-access/`, roles `tailnet_connector` and `agent_box`). 30 files in `hosts/`, 11 runbooks, D-0036 and STD-0002 build on it. No decision record chose it.
+The owner, their Mac and the agents reach the lab from outside through Tailscale: a tailnet connector container on the Proxmox host routes to the lab's networks, and the agent box joins as a tagged device (`hosts/terraform/home/tailnet/`, `tailnet-policy/`, `remote-access/`, roles `tailnet_connector` and `agent_box`). 30 files in `hosts/`, 11 runbooks, the agent box and STD-0002 build on it. No decision record chose it.
 
 Tailscale's client is open source, but its coordination server is closed, and its paid plans hold features back (evidence finding 3). Between 04:43:45 and 04:44:57 UTC on 2026-11-14 the owner ruled that nothing in the lab may come from an owner who holds a feature back behind a paid tier (cmsg_01X43rfNYp4H1dL1V2dkfkwNR46AufLXRC146Xo4CSXG6t, cmsg_01X43rfNYp4H1dL1V2dkfkwNQV7TsveqXKdLbddnuYc8v7, and most plainly cmsg_01X43rfNYp4H1dL1V2dkfkwN5A1ezB3rCi7zkVswXeZkB4), as D-0040 records, and STD-0006 test 2 now says the same. **Tailscale fails that ruling and that test.**
 
@@ -29,7 +29,7 @@ This record writes down the stopgap, what keeps it swappable, and the way off, w
 - **FOSS with no paid feature in use** (REQ-0032; the owner, 2026-11-14).
 - **Swappable** (the owner's card, 2026-11-10 19:09 UTC, kept on 2026-11-14 06:30:41 UTC; CLAUDE.md rule 6).
 - **Reach the lab without opening ports to the internet.**
-- **Agents rebuild the lab from the box** (D-0035, D-0036), so the box's way in must survive a rebuild.
+- **Agents rebuild the lab from the box** (AGENTS.md rule 7), so the box's way in must survive a rebuild.
 
 ## Considered Options
 
@@ -52,7 +52,7 @@ The 2026-11-10 card also offered "plan the move off it now", and the owner picke
 | Work | A Headscale design and a dev-VM test, after the work of finishing the lab | The same, then a cut-over during the lab build |
 | Risk | The lab depends on one company's closed server | A cut-over that goes wrong could cut off the way in; rule 5's lifeline and break-glass cover that |
 
-Keeping the exit ready is work the agents do under D-0042, because a design and a dev-VM test change nothing on the live tailnet: rule 21 research, then a design the reviewer clears, then the test. It comes after finishing the lab. When the lab is built for real, the owner is asked again, as `foss-exceptions.yaml` says. A cut-over of the home tailnet is a tailnet change and stays theirs (D-0036 rule 8), as one decision card naming the commit.
+Keeping the exit ready is work the agents do without the owner's go (AGENTS.md rule 1), because a design and a dev-VM test change nothing on the live tailnet: rule 21 research, then a design the reviewer clears, then the test. It comes after finishing the lab. When the lab is built for real, the owner is asked again, as `foss-exceptions.yaml` says. A cut-over of the home tailnet is a tailnet apply and stays theirs (AGENTS.md rule 1), as one typed go naming the commit.
 
 Diagram: not applicable. One component is chosen, and its place in the network is drawn in STD-0002 and the remote-access runbooks.
 
@@ -74,7 +74,7 @@ Diagram: not applicable. One component is chosen, and its place in the network i
 
 ### Confirmation
 
-- A pipeline run (D-0041) reads the tailnet's plan and the features in use, and its log is the measurement for rules 1 and 2.
+- A pipeline run on the agent box reads the tailnet's plan and the features in use, and its log is the measurement for rules 1 and 2.
 - Every tailnet setting the lab relies on is in `hosts/terraform/home/tailnet*` or the remote-access code.
 - A reviewing agent checks every remote-access change against rule 2.
 

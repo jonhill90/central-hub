@@ -20,12 +20,12 @@ Of the images named in `hosts/`, six come from Docker Hub: Jellyfin, ntfy, Postg
 
 c1's Helm charts (metrics-server, Loki, Alloy, kube-prometheus-stack, External Secrets and cert-manager, in the root app's `values.yaml`), kubeadm, and the operators and install manifests the roles apply (such as the Keycloak operator's manifests and Argo CD's `install.yaml`) choose more images. They are pinned by chart, Kubernetes or release version, not by digest, and the Alloy chart's current values default its image to `docker.io`. This record has not counted them.
 
-Docker Hub and Docker's package repository are hosted services run by one company, and Docker Hub limits pulls by clients that are not signed in. STD-0006 rule 3 lets a hosted service pass only with a stated exit path, and the register lists both as `hosted` with one. D-0035 lets agents tear down and rebuild the lab, and a rebuild pulls every image again.
+Docker Hub and Docker's package repository are hosted services run by one company, and Docker Hub limits pulls by clients that are not signed in. STD-0006 rule 3 lets a hosted service pass only with a stated exit path, and the register lists both as `hosted` with one. Agents rebuild the lab with `rebuild` and, on schedule, `rebuild-prod` (AGENTS.md rule 7), and a rebuild pulls every image again.
 
 ## Decision Drivers
 
 - **An exit path off the vendor** (REQ-0032; STD-0006 rule 3).
-- **Rebuilds without a person** (D-0035): a rebuild must not stall on a pull limit.
+- **Rebuilds without a person** (AGENTS.md rule 7): a rebuild must not stall on a pull limit.
 - **Pinned** (STD-0003, which leaves the form of a pin open): this record pins images by digest.
 
 ## Considered Options
@@ -80,4 +80,4 @@ Run Zot or Harbor (both Apache-2.0) on a lab VM as a pull-through cache, and poi
 ## More Information
 
 - Evidence: research batch RB-0208, the FOSS check of every central-hub piece, which counted every image and package address under `hosts/` and read Docker's pull-limit page and the Zot, Harbor and containerd licence files.
-- Related: D-0035 (agent rebuilds), D-0045 (a hosted service kept as proposed), STD-0003, STD-0006 and its register (`docs/standards/components.yaml`).
+- Related: D-0045 (a hosted service kept as proposed), STD-0003, STD-0006 and its register (`docs/standards/components.yaml`).

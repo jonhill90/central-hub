@@ -81,7 +81,7 @@ Steps 1 to 4 run on the test OPNsense, which signs in at a throwaway Keycloak on
 4. **Clean up.** Destroy the test OPNsense, and stop the throwaway Keycloak and remove its data.
    expect: neither is left running.
 
-5. **The lab firewall.** Only after step 3 passes, and with the owner's tap on a card that names this runbook's commit, the plugin version and its SHA-256, and says it changes the firewall (D-0036 rule 8) and who can sign in to it (D-0042 rule 6):
+5. **The lab firewall.** Only after step 3 passes, and with the owner's tap on a card that names this runbook's commit, the plugin version and its SHA-256, and says it changes the firewall and who can sign in to it (AGENTS.md rule 1):
    1. **Add the client to realm lab on c1.** Set `k8s_identity_opnsense_hosts` in the private inventory to the GUI's names, and run the k8s_identity role twice, as for Proxmox ([sign-in-to-proxmox-through-keycloak.md](sign-in-to-proxmox-through-keycloak.md) step 2).
       why: the first run adds `OPNSENSE_CLIENT_SECRET` to `identity.env`, and the second imports the realm with the client. As with every realm import, open sign-ins end.
       expect: `identity.env` has an `OPNSENSE_CLIENT_SECRET` line, and the realm import shows `Done`.

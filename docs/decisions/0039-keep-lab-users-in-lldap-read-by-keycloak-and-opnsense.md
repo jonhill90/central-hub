@@ -46,7 +46,7 @@ Proposed option: **1, lldap, on c1 next to Keycloak**, read-only to both readers
    - **The code goes in the password field, before the password** (OPNsense's default; its "token after password" option reverses it).
 4. **lldap runs on c1, in the identity namespace.** Its data is backed up with c1's other data. OPNsense's LDAP sign-in then depends on c1, as Proxmox's does (D-0037). Local root stays the way in on both, as the break-glass account.
 5. **The admins' second factor (D-0037 rule 6) is carried over before Keycloak federates.** How a seeded OTP credential attaches to a federated user is not shown yet, and the realm delete-and-import also wipes the local credentials Keycloak keeps for federated users. Until both are shown on dev, the switch doesn't happen.
-6. **lldap's data survives a rebuild, and dev proves it first.** lldap keeps its data on a claim under `/var/lib/c1-data/local-path`, which role `k8s_backup` already backs up with restic. The rebuild's restore stage (`hosts/rebuild-k8s.sh`, `playbooks/k8s-restore.yml`) puts it back before Argo CD starts lldap, so a password changed after bootstrap comes back. The restore check gains an lldap step: start the pinned lldap on the restored data in a throwaway namespace and bind as one lab user. The realm import keeps clients, roles and the federation settings, but no users. lldap's bootstrap script sets a user's password on every run when its config gives one, so the build passes a password only for a user lldap does not have yet; otherwise a run after a restore would undo a changed password. The dev rebuild with lldap is run and passes, restore check included, before prod changes (D-0035 rule 3).
+6. **lldap's data survives a rebuild, and dev proves it first.** lldap keeps its data on a claim under `/var/lib/c1-data/local-path`, which role `k8s_backup` already backs up with restic. The rebuild's restore stage (`hosts/rebuild-k8s.sh`, `playbooks/k8s-restore.yml`) puts it back before Argo CD starts lldap, so a password changed after bootstrap comes back. The restore check gains an lldap step: start the pinned lldap on the restored data in a throwaway namespace and bind as one lab user. The realm import keeps clients, roles and the federation settings, but no users. lldap's bootstrap script sets a user's password on every run when its config gives one, so the build passes a password only for a user lldap does not have yet; otherwise a run after a restore would undo a changed password. The dev rebuild with lldap is run and passes, restore check included, before prod changes.
 
 ### Consequences
 
@@ -67,6 +67,10 @@ Nothing below is measured yet. A dev rehearsal before prod:
 - OPNsense's Access Tester signs the admin in with a code and the password and shows the `lab-admins` group, and refuses the password alone and a user with no seed;
 - c1 is restored from backup with lldap's data;
 - the dev rebuild runs from scratch, and the same admin signs in again afterwards.
+
+### Exit path
+
+Keycloak's user federation and OPNsense's authentication server both speak plain LDAP, so another directory (OpenLDAP or Kanidm's read-only LDAP, options 3 and 2) takes lldap's place by pointing both at it and loading the same users and groups from code. Dropping federation altogether goes back to realm lab importing its users, as it does today.
 
 ## Pros and Cons of the Options
 

@@ -7,3 +7,6 @@ ignorecase: true
 swap:
   'Research\ repo': 'agent notebook'
   'Research\ repository': 'agent notebook'
+  'hub\ MCP': 'hub-mcp'
+  'Hub\ MCP': 'hub-mcp'
+  'central\-hub\-mcp': 'hub-mcp'

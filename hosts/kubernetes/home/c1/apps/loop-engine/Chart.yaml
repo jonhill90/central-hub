@@ -1,5 +1,5 @@
 apiVersion: v2
 name: loop-engine
-description: loop-engine's read and control API on c1 (checkpoints in facts-db's schema loop, dry runs only), run at pod start from a pinned commit of jonhill90/central-hub-app (services/loop-engine), with no image of its own
+description: loop-engine's read and control API on c1 (checkpoints in facts-db's schema loop, live runs only behind liveWorkbench), run at pod start from a pinned commit of jonhill90/central-hub-app (services/loop-engine), with no image of its own
 type: application
 version: 0.1.0

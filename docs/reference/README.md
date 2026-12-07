@@ -36,6 +36,7 @@ There is no `docs/plans/` folder: a plan for one change is a spec in [specs/](..
 | [Argo CD and Ansible](argo-cd-and-ansible.md) | Which part of a c1 build each tool does, in what order, and how an app moves from Ansible to Argo CD |
 | [DNS and Tailscale](dns-and-tailscale.md) | The public zone at Cloudflare with DNS-01 certificates, the lab's own DNS, and Tailscale as the stopgap way in |
 | [Secrets and the VPS](secrets-and-vps.md) | OpenBao inside c1 with a SOPS copy of every secret, and how the VPS apps and Paperclip are laid out |
+| [Live switches and costs on c1](live-switches-and-costs.md) | Every live switch of loop-engine and what feeds it, its value on `main`, what it needs first and who flips it, the switches' dependency graph, and what on c1 can cost money |
 | [VPS proxy: Caddy and Traefik, a draft](vps-proxy-caddy-vs-traefik-draft.md) | Draft awaiting the owner's decision: this repository's Caddy layout against the Traefik pattern of the owner's other VPS stack, the STD-0006 check and the exit path either way |
 | [Brand icon provenance](brand-icons-provenance.md) | Where each product mark in the drawings comes from, and its licence |
 

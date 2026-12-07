@@ -47,7 +47,7 @@ Proposed: **option 1**, as pick 234 and PR #336 built it.
 - HAProxy and Angie (option 4) each have a paid edition (HAProxy Enterprise, Angie PRO), which STD-0006 would have to weigh first.
 - `pveproxy` offers no setting for its port: its code opens port 8006 with the number written in, its manual page lists no port among its settings, and Proxmox's request to add one (bug 2391) is still open. So option 5 is out.
 
-This record stays `proposed`. The agents accept a record under D-0042 rule 3 only for a piece already in use (an agent pick of 2026-11-14 09:31 UTC), and Apache httpd does not serve the host until the move runs. Once the move has run and the runbook's step 3 shows the console working, a later PR can accept it.
+This record stays `proposed`: only the owner accepts a record (D-0001), and Apache httpd does not serve the host until the move runs. Once the move has run and the runbook's step 3 shows the console working, the owner can accept it.
 
 Diagram: not applicable. One proxy in front of one server on the same host.
 
@@ -106,4 +106,4 @@ The role holds a listener, a certificate path and one upstream, and no variable 
 ## More Information
 
 - Evidence: research batch RB-0208, the FOSS check of every central-hub piece, which read Apache httpd's licence and about page, `pveproxy`'s manual page and code, and the nginx, Caddy, Angie and HAProxy pages for the alternatives.
-- Related: D-0037 (sign-in to Proxmox), D-0042 (when agents may accept), STD-0006 and its register (`docs/standards/components.yaml`), runbook [serve-proxmox-on-443.md](../runbooks/serve-proxmox-on-443.md).
+- Related: D-0037 (sign-in to Proxmox), D-0001 (only the owner accepts), STD-0006 and its register (`docs/standards/components.yaml`), runbook [serve-proxmox-on-443.md](../runbooks/serve-proxmox-on-443.md).

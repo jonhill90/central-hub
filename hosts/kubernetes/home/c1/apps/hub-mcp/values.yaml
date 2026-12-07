@@ -1,4 +1,4 @@
-# The read-only hub MCP server on c1 (source: services/mcp in jonhill90/central-hub-app). Every value here is public.
+# hub-mcp, the hub's MCP server on c1 (source: services/mcp in jonhill90/central-hub-app). Every value here is public.
 name: hub-mcp
 
 # Where the server's code comes from: the app repository, read anonymously over HTTPS, at one commit by its full sha
