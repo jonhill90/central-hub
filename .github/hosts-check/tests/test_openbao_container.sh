@@ -11,7 +11,17 @@
 #    signs in over HTTPS checked against the store's CA, then stores, reads back, and deletes a random value.
 # 4. Refused: no token, a token from a JWT for another ServiceAccount, and the scoped token outside <prefix>/ (another
 #    path in the same mount, the dev mount secret/, the policy list); the app's class refuses an http address.
-# Needs: docker (CI), or OPENBAO_BIN=/path/to/bao for a local run without docker; curl, openssl, python3.
+# 5. The route (spec 0019): apps/openbao-store's templates/route.yaml with route true renders exactly one HTTPS
+#    HTTPRoute, on Gateway apps's https-short listener, for openbao.<zone> and vault.<zone>, to Service openbao on 8200,
+#    the port this store listens on.
+# 6. The UI and its OIDC sign-in (spec 0019): GET / sends a browser to /ui/, which answers OpenBao's own UI page and its
+#    script. The oidc method is set up as secrets-store-owner.sh sets c1's store up (client openbao, role owner, the UI's
+#    callback on the routed name), against a stand-in Keycloak on loopback (HTTPS with its own CA; discovery and JWKS
+#    only), so no outside network or live Keycloak is needed. With no token, as the UI asks, auth_url answers the stand-in's
+#    authorization address with client openbao, the routed callback, code flow and scope openid. Refused (no address
+#    given): the callback on the other routed name, plain http, another host or path; also an unknown role, and a
+#    callback with a state the store never gave.
+# Needs: docker (CI), or OPENBAO_BIN=/path/to/bao for a local run without docker; curl, openssl, python3, helm.
 # APP_SRC=/path/to/central-hub-app reads secret_vault.py from that checkout (git show <commit>:...) instead of GitHub.
 set -euo pipefail
 top=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -19,8 +29,10 @@ c1=$top/hosts/kubernetes/home/c1
 work=$(mktemp -d)
 name=ch-openbao-smoke-$$
 pid=
+idp=
 cleanup() {
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
+  if [ -n "$idp" ]; then kill "$idp" 2>/dev/null || true; fi
   if [ -z "${OPENBAO_BIN:-}" ]; then docker rm -f "$name" >/dev/null 2>&1 || true; fi
   rm -rf "$work"
 }
@@ -66,8 +78,10 @@ if [ -n "${OPENBAO_BIN:-}" ]; then
   ca_wait() { [ -s "$work/tls/bao-ca.pem" ] || [ -s "$work/tls/vault-ca.pem" ]; }
 else
   docker pull -q "$image" >/dev/null
-  # bao writes its dev CA only into a folder that exists, so the shell makes it first (the image is Alpine).
-  docker run -d --name "$name" -e BAO_DEV_ROOT_TOKEN_ID -p 127.0.0.1::8200 --entrypoint /bin/sh "$image" -c \
+  # bao writes its dev CA only into a folder that exists, so the shell makes it first (the image is Alpine). The
+  # stand-in Keycloak of step 6 runs on this machine, which the container reaches as host.docker.internal.
+  docker run -d --name "$name" -e BAO_DEV_ROOT_TOKEN_ID -p 127.0.0.1::8200 --add-host host.docker.internal:host-gateway \
+    --entrypoint /bin/sh "$image" -c \
     'mkdir -p /tmp/tls && exec bao server -dev -dev-tls -dev-tls-cert-dir=/tmp/tls -dev-listen-address=0.0.0.0:8200' >/dev/null
   port=$(docker port "$name" 8200/tcp | sed -n 's/^127\.0\.0\.1:\([0-9]*\)$/\1/p' | head -1)
   ca_wait() { docker cp "$name:/tmp/tls/." "$work/tls" >/dev/null 2>&1 && { [ -s "$work/tls/bao-ca.pem" ] || [ -s "$work/tls/vault-ca.pem" ]; }; }
@@ -173,4 +187,149 @@ expect 403 "the scoped token listing policies" "$token" GET /v1/sys/policies/acl
 expect 403 "the scoped token mounting" "$token" POST /v1/sys/mounts/other '{"type": "kv"}'
 expect '204|200' "the scoped token deleting its own key" "$token" DELETE "/v1/$kv/metadata/$prefix/providers/ci-deny"
 
-echo "openbao container: PASS ($image, app $commit, $((SECONDS - start))s)"
+# 5. The route the UI is reached by, rendered as Argo CD would with route on (the zone is made up).
+zone=example.com
+helm template openbao-store "$c1/apps/openbao-store" --namespace openbao --set sealNode=node-1 --set zone=$zone \
+  --set route=true --show-only templates/route.yaml > "$work/route.yaml" || fail "route.yaml does not render with route true"
+python3 -I - "$work/route.yaml" <<'PY' || fail "route.yaml's HTTPS HTTPRoute differs from the one the UI is reached by"
+import sys
+docs = [d.strip() for d in open(sys.argv[1]).read().split("\n---\n")]
+docs = ["\n".join(l for l in d.splitlines() if not l.startswith("# Source:")).strip() for d in docs]
+https = [d for d in docs if "kind: HTTPRoute" in d and "\n  name: openbao-ui\n" in d]
+want = """apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: openbao-ui
+  namespace: openbao
+  annotations:
+    argocd.argoproj.io/ignore-healthcheck: "true"
+spec:
+  parentRefs:
+    - name: apps
+      namespace: gateway
+      sectionName: https-short
+  hostnames:
+    - openbao.example.com
+    - vault.example.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: openbao
+          port: 8200"""
+assert https == [want], https
+PY
+
+# 6. The UI, and its OIDC sign-in as c1's store has it. A browser at / is sent to the UI.
+expect 307 "GET / (a browser at the store's address)" - GET /
+grep -qi '^location: /ui/' <(curl -s -D - -o /dev/null --cacert "$ca" "$addr/") || fail "GET / does not send a browser to /ui/"
+expect 200 "GET /ui/" - GET /ui/
+grep -q '<title>OpenBao</title>' "$work/body" || fail "/ui/ is not OpenBao's UI page: $(head -c 300 "$work/body")"
+asset=$(grep -o 'src="/ui/assets/[A-Za-z0-9._-]*\.js"' "$work/body" | head -1 | sed 's/^src="\(.*\)"$/\1/')
+[ -n "$asset" ] || fail "/ui/ names no script under /ui/assets/"
+expect 200 "GET $asset (the UI's script)" - GET "$asset"
+
+# What secrets-store-owner.sh writes into c1's store; the test sets the same up, so the two can't drift apart.
+owner=$top/hosts/ansible/roles/agent_box/files/secrets-store-owner.sh
+for want in 'redirect="https://$host/ui/vault/auth/oidc/oidc/callback"' '"oidc_client_id": "openbao"' \
+  '"oidc_discovery_ca_pem": open(ca).read(), "default_role": "owner"' '"role_type": "oidc", "user_claim": "preferred_username"' \
+  '"oidc_scopes": ["openid"], "allowed_redirect_uris": [redirect]' 'put_json sys/auth/oidc' 'put_json auth/oidc/config'; do
+  grep -qF -- "$want" "$owner" || fail "secrets-store-owner.sh no longer has: $want"
+done
+redirect=https://openbao.$zone/ui/vault/auth/oidc/oidc/callback
+
+# The stand-in Keycloak: HTTPS with its own CA, OpenID discovery and JWKS for realm lab, every request logged.
+if [ -n "${OPENBAO_BIN:-}" ]; then idp_name=127.0.0.1 idp_bind=127.0.0.1; else idp_name=host.docker.internal idp_bind=0.0.0.0; fi
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=stand-in-keycloak -keyout "$work/idp.key" -out "$work/idp.pem" \
+  -addext "subjectAltName=DNS:host.docker.internal,IP:127.0.0.1" 2>/dev/null
+modulus=$(openssl rsa -in "$work/sa.key" -noout -modulus | sed 's/^Modulus=//')
+cat > "$work/idp.py" <<'PY'
+import base64, json, ssl, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+bind, name, cert, key, modulus, log, portfile = sys.argv[1:]
+b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+jwks = {"keys": [{"kty": "RSA", "use": "sig", "alg": "RS256", "kid": "ci", "n": b64(bytes.fromhex(modulus)), "e": "AQAB"}]}
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def do_GET(self):
+        with open(log, "a") as f:
+            f.write(f"GET {self.path}\n")
+        iss = f"https://{name}:{self.server.server_port}/realms/lab"
+        p = iss + "/protocol/openid-connect"
+        docs = {"/realms/lab/.well-known/openid-configuration": {
+                    "issuer": iss, "authorization_endpoint": p + "/auth", "token_endpoint": p + "/token",
+                    "userinfo_endpoint": p + "/userinfo", "jwks_uri": p + "/certs", "response_types_supported": ["code"],
+                    "subject_types_supported": ["public"], "id_token_signing_alg_values_supported": ["RS256"],
+                    "scopes_supported": ["openid"]},
+                "/realms/lab/protocol/openid-connect/certs": jwks}
+        body = json.dumps(docs.get(self.path.split("?")[0], {"error": "not found"})).encode()
+        self.send_response(200 if self.path.split("?")[0] in docs else 404)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+srv = ThreadingHTTPServer((bind, 0), H)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(cert, key)
+srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+with open(portfile, "w") as f:
+    f.write(str(srv.server_port))
+srv.serve_forever()
+PY
+python3 -I "$work/idp.py" "$idp_bind" "$idp_name" "$work/idp.pem" "$work/idp.key" "$modulus" "$work/idp.log" "$work/idp.port" \
+  2> "$work/idp.err" &
+idp=$!
+for _ in $(seq 1 40); do [ -s "$work/idp.port" ] && break; sleep 0.25; done
+[ -s "$work/idp.port" ] || fail "the stand-in Keycloak did not start: $(cat "$work/idp.err")"
+idp_port=$(cat "$work/idp.port")
+issuer=https://$idp_name:$idp_port/realms/lab
+curl -fsS --cacert "$work/idp.pem" --resolve "$idp_name:$idp_port:127.0.0.1" -o /dev/null \
+  "$issuer/.well-known/openid-configuration" || fail "the stand-in Keycloak does not answer discovery"
+: > "$work/idp.log"
+
+expect '204|200' "enable the login method oidc" "$root" POST /v1/sys/auth/oidc '{"type": "oidc"}'
+python3 -I -c '
+import json, secrets, sys
+print(json.dumps({"oidc_discovery_url": sys.argv[1], "oidc_client_id": "openbao", "oidc_client_secret": secrets.token_hex(16),
+                  "oidc_discovery_ca_pem": open(sys.argv[2]).read(), "default_role": "owner"}))' "$issuer" "$work/idp.pem" \
+  > "$work/oidc-config.json"
+expect '204|200' "configure auth/oidc against the stand-in Keycloak" "$root" POST /v1/auth/oidc/config "$(cat "$work/oidc-config.json")"
+grep -qx 'GET /realms/lab/.well-known/openid-configuration' "$work/idp.log" \
+  || fail "the store did not read the stand-in's discovery document: $(cat "$work/idp.log")"
+expect '204|200' "write policy owner" "$root" PUT /v1/sys/policies/acl/owner \
+  "{\"policy\": $(json 'path "kv/data/owner/*" { capabilities = ["read"] }')}"
+expect '204|200' "write role owner" "$root" POST /v1/auth/oidc/role/owner \
+  "{\"role_type\": \"oidc\", \"user_claim\": \"preferred_username\", \"bound_claims\": {\"preferred_username\": [\"owner-ci\"]}, \"oidc_scopes\": [\"openid\"], \"allowed_redirect_uris\": [$(json "$redirect")], \"policies\": [\"owner\"], \"token_ttl\": \"15m\", \"token_max_ttl\": \"15m\"}"
+
+# What the UI's "Sign in with OIDC" asks, with no token: the address to send the browser to.
+expect 200 "auth_url for the routed callback" - POST /v1/auth/oidc/oidc/auth_url "{\"role\": \"owner\", \"redirect_uri\": $(json "$redirect")}"
+python3 -I - "$work/body" "$issuer" "$redirect" <<'PY' || fail "auth_url is not the stand-in's authorization address with client openbao and the routed callback"
+import json, sys
+from urllib.parse import parse_qs, urlsplit
+url = json.load(open(sys.argv[1]))["data"]["auth_url"]
+u = urlsplit(url)
+q = {k: v[0] for k, v in parse_qs(u.query).items()}
+assert f"{u.scheme}://{u.netloc}{u.path}" == sys.argv[2] + "/protocol/openid-connect/auth", url
+assert q["client_id"] == "openbao" and q["redirect_uri"] == sys.argv[3], q
+assert q["response_type"] == "code" and "openid" in q["scope"].split(), q
+assert len(q.get("state", "")) >= 16 and len(q.get("nonce", "")) >= 16, q
+print("openbao container: auth_url sends the browser to", u.path, "with client openbao and", q["redirect_uri"])
+PY
+# Fail closed: OpenBao answers a redirect_uri the role does not allow with HTTP 200 and an empty auth_url (no address
+# to send a browser to; OpenBao 2.7.2, as Vault before it), and an unknown role with 400.
+refused_url() { # <what> <redirect_uri>
+  expect 200 "auth_url with $1" - POST /v1/auth/oidc/oidc/auth_url "{\"role\": \"owner\", \"redirect_uri\": $(json "$2")}"
+  python3 -I -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["data"]["auth_url"] != "")' "$work/body" \
+    || fail "auth_url took $1: $(head -c 300 "$work/body")"
+}
+refused_url "the other routed name" "https://vault.$zone/ui/vault/auth/oidc/oidc/callback"
+refused_url "plain http" "http://openbao.$zone/ui/vault/auth/oidc/oidc/callback"
+refused_url "another host" "https://openbao.$zone.attacker.example/ui/vault/auth/oidc/oidc/callback"
+refused_url "another path" "https://openbao.$zone/ui/vault/auth/oidc/oidc/callback/../../x"
+expect 400 "auth_url for an unknown role" - POST /v1/auth/oidc/oidc/auth_url "{\"role\": \"nobody\", \"redirect_uri\": $(json "$redirect")}"
+expect 400 "a callback with a state the store never gave" - GET "/v1/auth/oidc/oidc/callback?state=ci-made-up&code=ci-made-up"
+
+echo "openbao container: PASS ($image, app $commit, UI and OIDC route chain, $((SECONDS - start))s)"
