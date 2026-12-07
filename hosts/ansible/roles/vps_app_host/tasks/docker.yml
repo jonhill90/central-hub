@@ -198,6 +198,20 @@
   register: vps_app_host_addresses
   changed_when: "'changed none' not in vps_app_host_addresses.stdout"
 
+# Under Podman, Hermes ran with no keep-id map, so the files in its data folder are owned by a subuid; under Docker
+# it runs as the hermes user, and its entrypoint skips its own chown when the folder itself is already that user's.
+# The switch hands the folder over; this catches a host cut over before it did.
+- name: Look for a file in Hermes's data folder the hermes user does not own
+  ansible.builtin.command:
+    argv: [find, /home/hermes/data, "(", "!", -user, hermes, -o, "!", -group, hermes, ")", -print, -quit]
+  register: vps_app_host_hermes_foreign
+  changed_when: false
+
+- name: Hand Hermes's data folder to the hermes user
+  ansible.builtin.command: chown -R hermes:hermes /home/hermes/data
+  changed_when: true
+  when: vps_app_host_hermes_foreign.stdout | default('') | length > 0
+
 # Compose makes again any container whose settings or env_file values changed, and builds Caddy's image when its tag
 # is missing. Caddy's profile is named only once its private file exists.
 - name: Bring the project up
@@ -207,6 +221,12 @@
               + ['up', '-d', '--wait', '--remove-orphans'] }}"
   register: vps_app_host_up
   changed_when: "'Recreated' in vps_app_host_up.stderr or 'Created' in vps_app_host_up.stderr or 'Started' in vps_app_host_up.stderr"
+
+# A fresh start, so Hermes writes its gateway state again as the folder's owner.
+- name: Make Hermes's container again after its data folder changed owner
+  ansible.builtin.command: docker compose --project-directory {{ vps_app_host_compose_dir }} up -d --no-deps --force-recreate hermes
+  changed_when: true
+  when: vps_app_host_hermes_foreign.stdout | default('') | length > 0
 
 - name: Remove the build cache after Caddy's build
   ansible.builtin.command: docker builder prune -af

@@ -396,6 +396,9 @@ def to_docker():
     compose("up", "-d", "--wait", "paperclip-db")
     restore_pg("docker", final)
     restore_paperclip_data("docker", final)
+    # Under Podman, Hermes ran with no keep-id map, so its files are owned by a subuid; under Docker it runs as the
+    # hermes user, and its entrypoint skips its own chown when the folder itself is already that user's.
+    run(["chown", "-R", "hermes:hermes", str(home("hermes") / "data")], "hermes data owner")
     set_runtime("docker")
     compose("up", "-d")
     for app in (*DATA_APPS, "paperclip"):

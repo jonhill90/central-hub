@@ -15,7 +15,8 @@
 # static task name in the repo's hosts/ansible, and vps-backup's FAIL label only if it is a fixed one; never other log text.
 # Docker mode (docs/specs/0011-vps-docker-compose-caddy.md), once the runtime file says `docker`: state read from the
 # containers, the container-name addresses written, a running container whose secrets changed made again by Compose and
-# no Podman unit touched; Hermes Agent's proof (its gateway state, written since its container started) and Caddy's
+# no Podman unit touched; Hermes Agent's proof (its gateway state, written since its container started; a FAIL adds
+# only the restart count and the seconds from start to the state's write) and Caddy's
 # (healthy, TLS of at least 1.2 on the tailnet address, neither address nor domain printed); status runs both.
 # The cutover and the rollback (`vps-backup switch`, which `vps-apply host` runs through the role), against the stand-in
 # host in vps_backup_stub.py: no change at all without a recent owner backup; the writers stop before the final backup;
@@ -486,7 +487,8 @@ def drun(argv, **kw):
     calls.append(argv)
     if argv[:2] == ["docker", "inspect"]:
         value = {"{{.State.Running}}": running.get(argv[-1]), "{{.State.Health.Status}}": health.get(argv[-1]),
-                 "{{.State.StartedAt}}": started if argv[-1] in running else None}.get(argv[3])
+                 "{{.State.StartedAt}}": started if argv[-1] in running else None,
+                 "{{.RestartCount}}": "3" if argv[-1] in running else None}.get(argv[3])
         return subprocess.CompletedProcess(argv, 0 if value is not None else 1, f"{value or ''}\n", "")
     return subprocess.CompletedProcess(argv, 0, "", "")
 m.subprocess.run = drun
@@ -530,6 +532,16 @@ for doc, want, label in (({"gateway_state": "running", "updated_at": "2026-12-01
     r = m.hermes_proof()
     if r.startswith(want) and "not-printed" not in r: ok(f"hermes proof: {want} on {label}")
     else: bad(f"hermes proof on {label}: {r}")
+state_file.write_text(json.dumps({"gateway_state": "running", "updated_at": "2026-12-01T07:58:00Z", "pid": "not-printed"}))
+r = m.hermes_proof()
+if r == "FAIL (gateway running: True, written since start: False, restarts: 3, age_s: -120)":
+    ok("a failed hermes proof under Docker adds only the restart count and the seconds from start to the state's write")
+else: bad(f"hermes proof diagnostics: {r}")
+state_file.write_text(json.dumps({"gateway_state": "stopped"}))
+r = m.hermes_proof()
+if r == "FAIL (gateway running: False, written since start: False, restarts: 3)":
+    ok("with no write time in the state, a failed hermes proof adds no age")
+else: bad(f"hermes proof with no write time: {r}")
 state_file.unlink()
 r = m.hermes_proof()
 if r.startswith("FAIL"): ok("hermes proof fails when its state file is missing")
