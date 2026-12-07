@@ -155,6 +155,75 @@ def git(*args, log):
     return subprocess.run(["git", "-C", str(REPO), *args], check=True, stdout=log, stderr=log)
 
 
+# What a failed run may print from its log: the last task's title, only if it is a static `name:` in the checked-out
+# repo's hosts/ansible, and vps-backup's failure label, only if it is one of the fixed labels below. Anything else in
+# the log, a spoofed TASK line or FAIL line included, is never printed.
+# Ansible pads its banner with at least three stars (more on a short title).
+TASK_LINE = re.compile(r"^TASK \[([^\]\n]+)\] \*{3,}$", re.M)
+TASK_NAME = re.compile(r"""^\s*(?:-\s+)?name:[ \t]*(?:"([^"\n]+)"|'([^'\n]+)'|([^"'\s#][^#\n]*?))[ \t]*$""", re.M)
+BACKUP_FAIL = re.compile(r"vps-backup: FAIL: ([^\"\\\n]+)")
+# Every label vps-backup.py's Fail carries (its `run()` labels and its own raises); keep in step with it.
+BACKUP_WRITERS = ("paperclip", "openclaw", "hermes", "omniroute")
+BACKUP_PROOFS = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "caddy")
+BACKUP_FAIL_LABELS = frozenset({
+    "valkey auth", "valkey lastsave", "valkey bgsave", "valkey info", "valkey password", "valkey bgsave not finished",
+    "row counts", "row counts differ", "podman volume", "pg_dump", "pg_restore --list", "pg_restore", "pg_isready",
+    "paperclip-db not ready", "paperclip data", "paperclip data owner", "secrets", "status", "compose", "guard",
+    "valkey stop", "valkey start", "docker start", "docker stop",
+    "no owner-run backup that passed in the last six hours; run `vps-backup backup` first",
+    *(f"{a} data" for a in BACKUP_WRITERS),
+    *(f"{n} sha256" for n in ("paperclip.dump", "paperclip-data.tar", "valkey.rdb")),
+    *(f"{a} {verb}" for a in BACKUP_WRITERS for verb in ("stop", "start", "daemon-reload")),
+})
+
+
+def repo_task_names(root):
+    """Every static `name:` value in the YAML under `root`, and its role folders' names."""
+    names, roles = set(), set()
+    for path in [*root.rglob("*.yml"), *root.rglob("*.yaml")]:
+        try:
+            found = ("".join(n).strip() for n in TASK_NAME.findall(path.read_text(errors="replace")))
+            names.update(n for n in found if n and "{{" not in n and "{%" not in n)
+        except OSError:
+            continue
+    if (root / "roles").is_dir():
+        roles = {p.name for p in (root / "roles").iterdir() if p.is_dir()}
+    return names, roles
+
+
+def allowed_task(title, names, roles):
+    """`title` as Ansible prints it, `<role> : <name>` or `<name>`, if every part is the repo's own text."""
+    role, sep, name = title.partition(" : ")
+    return title in names or (sep and role in roles and name in names)
+
+
+def backup_label(label):
+    """`label` if it is one of vps-backup's fixed failure labels (its proofs one built from fixed names), else None."""
+    if label in BACKUP_FAIL_LABELS:
+        return label
+    head = "proofs: no pass for "
+    if label.startswith(head) and (missing := label[len(head):].split(", ")) and set(missing) <= set(BACKUP_PROOFS):
+        return head + ", ".join(missing)
+    return None
+
+
+def failed_at(raw):
+    """`; at TASK [<title>]` and `; vps-backup: FAIL: <label>` from a failed run's log, or "". Each is printed only
+    when it is the repo's own task name or a fixed vps-backup label: the log may hold command output, never printed."""
+    try:
+        text = raw.read_text(errors="replace")
+    except OSError:
+        return ""
+    out = ""
+    tasks = TASK_LINE.findall(text)
+    if tasks:
+        names, roles = repo_task_names(REPO / "hosts/ansible")
+        if allowed_task(tasks[-1], names, roles):
+            out += f"; at TASK [{tasks[-1]}]"
+    fails = [x for x in (backup_label(f.strip()) for f in BACKUP_FAIL.findall(text)) if x]
+    return out + (f"; vps-backup: FAIL: {fails[-1]}" if fails else "")
+
+
 def host(commit):
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         die("host needs a full 40-hex commit of central-hub main", 2)
@@ -181,7 +250,7 @@ def host(commit):
                "ANSIBLE_CONFIG": str(REPO / "hosts/ansible/ansible.cfg"), "ANSIBLE_NOCOLOR": "1"}
         rc = subprocess.run(["ansible-playbook", "-i", str(inventory), PLAYBOOK],
                             cwd=REPO / "hosts/ansible", env=env, stdout=log, stderr=log).returncode
-    result = "ok" if rc == 0 else f"FAIL: ansible-playbook exit {rc}"
+    result = "ok" if rc == 0 else f"FAIL: ansible-playbook exit {rc}{failed_at(raw)}"
     record("host", commit, result)
     print(f"vps-apply: host {commit[:12]}: {result} (log {raw.name})")
     sys.exit(0 if rc == 0 else 1)
@@ -468,12 +537,24 @@ def omniroute_mint_key(session, name):
     return key
 
 
+USER_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
+
+
+def as_user(user, argv):
+    """argv as `user`, in an emptied environment (`env -i`) holding only a fixed PATH and that user's own HOME, USER,
+    LOGNAME and runtime folder: runuser keeps the caller's environment, HOME included (root-only /var/lib/vps-apply
+    under `vps-apply host`, which rootless Podman cannot use). Run it with cwd="/" for the same reason. Raises KeyError
+    when the user is missing."""
+    pw = pwd.getpwnam(user)
+    return ["runuser", "-u", user, "--", "env", "-i", f"PATH={USER_PATH}",
+            f"HOME={pw.pw_dir}", f"USER={user}", f"LOGNAME={user}", f"XDG_RUNTIME_DIR=/run/user/{pw.pw_uid}", *argv]
+
+
 def user_systemctl(app, *args):
     """systemctl --user as the app's user. None when the user or runuser is missing; never raises."""
     try:
-        uid = pwd.getpwnam(app).pw_uid
-        return subprocess.run(["runuser", "-u", app, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
-                               "systemctl", "--user", *args], capture_output=True, text=True, timeout=120)
+        return subprocess.run(as_user(app, ["systemctl", "--user", *args]), capture_output=True, text=True,
+                              timeout=120, cwd="/")
     except (KeyError, OSError, subprocess.SubprocessError):
         return None
 
@@ -639,10 +720,8 @@ def container_started():
     if runtime() == "docker":
         return parse_time(docker_inspect("hermes", "{{.State.StartedAt}}"))
     try:
-        uid = pwd.getpwnam("hermes").pw_uid
-        r = subprocess.run(["runuser", "-u", "hermes", "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "podman",
-                            "inspect", "-f", "{{.State.StartedAt}}", "hermes"], capture_output=True, text=True,
-                           timeout=30)
+        r = subprocess.run(as_user("hermes", ["podman", "inspect", "-f", "{{.State.StartedAt}}", "hermes"]),
+                           capture_output=True, text=True, timeout=30, cwd="/")
     except (KeyError, OSError, subprocess.SubprocessError):
         return None
     # Podman prints Go's time format: "2026-12-01 08:00:00.123456789 +0000 UTC".

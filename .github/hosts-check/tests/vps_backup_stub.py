@@ -77,11 +77,12 @@ class Valkey:
 
 
 class Host:
-    """Records every command vps-backup runs (calls, and marks in events) and answers it."""
+    """Records every command vps-backup runs (calls, the folder each runs from in cwds, and marks in events) and
+    answers it."""
 
     def __init__(self, m, t):
         self.m, self.t = m, t
-        self.calls, self.events, self.chowns = [], [], []
+        self.calls, self.events, self.chowns, self.cwds = [], [], [], []
         self.rows = {"public.companies": "2", "public.agents": "5"}
         self.dumped, self.restored = None, None
         self.list_ok, self.fail_on, self.euid = True, set(), 0
@@ -104,6 +105,7 @@ class Host:
         argv = [str(a) for a in argv]
         capture = stdout in (None, subprocess.PIPE)
         self.calls.append(argv)
+        self.cwds.append(kw.get("cwd"))
         self.events.append(" ".join(argv))
         out = b""
         if any(f in " ".join(argv) for f in self.fail_on):

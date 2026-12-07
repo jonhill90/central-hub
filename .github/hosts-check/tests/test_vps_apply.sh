@@ -10,6 +10,9 @@
 # DATABASE_URL kept (PostgreSQL stores its first password) while its two signing secrets are made again; a running
 # Paperclip restarted and waited for, a failed restart or health recorded as FAIL with exit 1; its database proof passes
 # only on a PostgreSQL reply and its own only on health 200 naming authenticated mode.
+# systemctl --user and Hermes Agent's `podman inspect` run as the app's user under env -i, with only PATH and its own
+# HOME, USER, LOGNAME and runtime folder, from /. A failed `host` run prints its failed TASK title only if it is a
+# static task name in the repo's hosts/ansible, and vps-backup's FAIL label only if it is a fixed one; never other log text.
 # Docker mode (docs/specs/0011-vps-docker-compose-caddy.md), once the runtime file says `docker`: state read from the
 # containers, the container-name addresses written, a running container whose secrets changed made again by Compose and
 # no Podman unit touched; Hermes Agent's proof (its gateway state, written since its container started) and Caddy's
@@ -196,10 +199,29 @@ if set(env) == names and env["OMNIROUTE_WS_BRIDGE_SECRET"] == "bridge-legacy-val
     ok("an older file's bridge secret is kept under OMNIROUTE_WS_BRIDGE_SECRET and its VPS_* names are dropped")
 else: bad(f"migration: {sorted(env)} {out!r}")
 restarts = [c for c in calls if "restart" in c and "omniroute.service" in c]
-if restarts and restarts[0][:6] == ["runuser", "-u", "omniroute", "--", "env", f"XDG_RUNTIME_DIR=/run/user/{os.getuid()}"] and \
+if restarts and restarts[0][:6] == ["runuser", "-u", "omniroute", "--", "env", "-i"] and \
         "vps-apply: omniroute: restarted" in out:
     ok("a changed file restarts a running OmniRoute, as its user")
 else: bad(f"no restart of the running OmniRoute: {calls} {out!r}")
+
+# `vps-apply host` runs ansible-playbook with HOME and cwd inside root-only /var/lib/vps-apply; anything run as an app
+# user gets an emptied environment (`env -i`) with only PATH and that user's own HOME, USER, LOGNAME and runtime
+# folder, and runs from /: no variable of the caller's reaches it, and rootless Podman finds its own HOME.
+def as_env(user, h):
+    return ["env", "-i", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin",
+            f"HOME={h}", f"USER={user}", f"LOGNAME={user}", f"XDG_RUNTIME_DIR=/run/user/{os.getuid()}"]
+seen = []
+m.subprocess.run = lambda argv, **kw: seen.append((argv, kw)) or subprocess.CompletedProcess(argv, 0, "", "")
+os.environ["VPS_APPLY_TEST_LEAK"] = "leak-not-passed"
+m.user_systemctl("omniroute", "is-active", "omniroute.service")
+del os.environ["VPS_APPLY_TEST_LEAK"]
+m.subprocess.run = run
+if seen and seen[0][0][:4] == ["runuser", "-u", "omniroute", "--"] and seen[0][0][4:11] == as_env("omniroute", home) and \
+        seen[0][0][11:] == ["systemctl", "--user", "is-active", "omniroute.service"] and seen[0][1].get("cwd") == "/" and \
+        "leak-not-passed" not in str(seen) and seen[0][1].get("env") is None:
+    ok("systemctl --user runs as the app's user under env -i with only PATH, HOME, USER, LOGNAME and its runtime "
+       "folder, from /")
+else: bad(f"user_systemctl argv or cwd: {seen}")
 
 # OmniRoute hashed this password at first boot and never reads INITIAL_PASSWORD again; the stand-in keeps it fixed
 # across both rotations, so a rotate that changed INITIAL_PASSWORD would be refused on its key requests.
@@ -372,6 +394,87 @@ if all(f"vps-apply: {a}: " in lines for a in m.APPS) and "vps-apply: omniroute: 
         lines.index("vps-apply: paperclip-db: ") < lines.index("vps-apply: paperclip: ") and no_values(lines, pw, env):
     ok("status names each app's secrets and service state and runs OmniRoute's, OpenClaw's and Paperclip's proofs when they run")
 else: bad(f"status: {lines!r}")
+
+seen = []
+m.subprocess.run = lambda argv, **kw: seen.append((argv, kw)) or \
+    subprocess.CompletedProcess(argv, 0, "2026-12-01 08:00:00.123456789 +0000 UTC\n", "")
+started = m.container_started()
+m.subprocess.run = run
+if str(started) == "2026-12-01 08:00:00.123456+00:00" and seen and \
+        seen[0][0][:11] == ["runuser", "-u", "hermes", "--", *as_env("hermes", homes["hermes"])] and \
+        seen[0][0][11:13] == ["podman", "inspect"] and seen[0][1].get("cwd") == "/":
+    ok("under Podman Hermes Agent's start time comes from `podman inspect` as hermes, under env -i with its own HOME, "
+       "from /")
+else: bad(f"podman inspect hermes: {started} {seen}")
+
+# A failed `vps-apply host` names the task it stopped at, only if that is a static task name in the checked-out
+# repo's hosts/ansible (here this repo's own), and vps-backup's failure label, only if it is one of its fixed labels;
+# nothing else from that log: no command output, no secret value, no spoofed TASK or FAIL line.
+m.REPO = t / "central-hub"
+(m.REPO / ".git").mkdir(parents=True)
+(m.REPO / "hosts").mkdir()
+(m.REPO / "hosts/ansible").symlink_to(Path("hosts/ansible").resolve())
+real_task = "vps_app_host : Back up the Podman runtime before the cutover changes anything, and stop if the backup fails"
+play = {"rc": 2, "log": ""}
+def hrun(argv, **kw):
+    if argv[:1] == ["ansible-playbook"]:
+        kw["stdout"].write(play["log"])
+        return subprocess.CompletedProcess(argv, play["rc"])
+    return subprocess.CompletedProcess(argv, 0)
+def host_run():
+    out, code = io.StringIO(), None
+    m.subprocess.run = hrun
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        try:
+            m.host("a" * 40)
+        except SystemExit as e:
+            code = e.code
+    m.subprocess.run = run
+    return code, out.getvalue(), m.SUMMARY.read_text().splitlines()[-1]
+play["log"] = ("PLAY [vps_app_host] " + "*" * 60 + "\n"
+               "TASK [vps_app_host : Docker's signing key] " + "*" * 37 + "\nok: [localhost]\n"
+               f"TASK [{real_task}] ***\n"
+               'fatal: [localhost]: FAILED! => {"changed": true, "cmd": ["/usr/local/sbin/vps-backup", "backup"], '
+               '"stderr": "vps-backup: FAIL: podman volume", "stdout": "token=sk-host-not-printed /home/x/secret"}\n'
+               "Error: stat /var/lib/vps-apply: permission denied pw=host-pw-not-printed\n"
+               "vps-backup: FAIL: secret-token-123\n"
+               "PLAY RECAP " + "*" * 69 + "\nlocalhost : ok=1 changed=0 unreachable=0 failed=1\n")
+code, text, summary = host_run()
+want = f"; at TASK [{real_task}]; vps-backup: FAIL: podman volume"
+if code == 1 and f"FAIL: ansible-playbook exit 2{want} (log run-" in text and want in summary and \
+        not any(x in text + summary for x in ("not-printed", "permission denied", "signing key", "/home/x", "secret-token")):
+    ok("a failed host run prints and records the repo's own TASK title and vps-backup's fixed label, and no other log text")
+else: bad(f"host failure label: exit {code}, {text!r} {summary!r}")
+play["log"] = ("TASK [vps_app_host : Docker's signing key] " + "*" * 37 + "\n"
+               "TASK [secret-token-123] " + "*" * 56 + "\n"
+               "TASK [vps_app_host : secret-token-123] " + "*" * 41 + "\n"
+               'fatal: [localhost]: FAILED! => {"stderr": "vps-backup: FAIL: secret-token-123"}\n'
+               "vps-backup: FAIL: podman volume secret-token-123\nvps-backup: FAIL: proofs: no pass for secret-token-123\n")
+code, text, summary = host_run()
+if code == 1 and "FAIL: ansible-playbook exit 2 (log run-" in text and "secret-token" not in text + summary and \
+        "TASK" not in text + summary and "vps-backup" not in text + summary:
+    ok("a spoofed TASK title or vps-backup FAIL label not in the repo or the fixed list is never printed")
+else: bad(f"spoofed failure label: exit {code}, {text!r} {summary!r}")
+play["log"] = (f"TASK [secret-token-123 : {real_task.partition(' : ')[2]}] ***\n"
+               "vps-backup: FAIL: proofs: no pass for hermes, caddy\n")
+code, text, summary = host_run()
+if code == 1 and "secret-token" not in text + summary and "TASK" not in text + summary and \
+        "; vps-backup: FAIL: proofs: no pass for hermes, caddy (log run-" in text:
+    ok("a real task name under a role name not in the repo is not printed; a proofs label of fixed names is")
+else: bad(f"spoofed role / proofs label: exit {code}, {text!r} {summary!r}")
+for label in sorted(set(re.findall(r'raise Fail\("([^"{]+)"\)', Path("hosts/ansible/roles/vps_app_host/files/vps-backup.py").read_text()))):
+    if label not in m.BACKUP_FAIL_LABELS:
+        bad(f"vps-backup's fixed label {label!r} is missing from vps-apply's BACKUP_FAIL_LABELS")
+play["log"] = "ERROR! the playbook could not be read: secret-path-not-printed\n"
+code, text, summary = host_run()
+if code == 1 and "FAIL: ansible-playbook exit 2 (log run-" in text and "not-printed" not in text + summary:
+    ok("a host run that failed before any task prints only its exit code")
+else: bad(f"host failure with no task: exit {code}, {text!r}")
+play.update(rc=0, log=play["log"] + f"TASK [{real_task}] ***\n")
+code, text, summary = host_run()
+if code == 0 and f"host {'a' * 12}: ok (log run-" in text and "TASK" not in text + summary:
+    ok("a host run that passed prints ok and no task")
+else: bad(f"host ok: exit {code}, {text!r}")
 
 # Docker mode (docs/specs/0011-vps-docker-compose-caddy.md): the same host once vps-backup's cutover wrote `docker`
 # into the runtime file. A stand-in `docker inspect` answers each container's state, start time and health.
