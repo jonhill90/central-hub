@@ -179,6 +179,7 @@ check_ansible() {
   suite bash "$here/tests/test_vps_valkey_conf.sh"
   suite bash "$here/tests/test_vps_rehearsal.sh"
   suite bash "$here/tests/test_vps_tailnet_draft.sh"
+  suite bash "$here/tests/test_vps_hostname.sh"
   # A pipeline job's check run changes nothing (D-0041 rule 4): the playbooks the box's host jobs run.
   suite python3 "$here/check-check-mode.py" . playbooks/proxmox-proxy.yml playbooks/proxmox-memory.yml playbooks/proxmox-connector.yml playbooks/proxmox-connector-route.yml playbooks/proxmox-ksm.yml playbooks/proxmox-ksm-off.yml playbooks/proxmox-restic-box.yml
   suite bash "$here/tests/test_check_check_mode.sh"

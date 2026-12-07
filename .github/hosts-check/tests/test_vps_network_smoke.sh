@@ -12,7 +12,8 @@
 #   2. Before the guard, a container on vps-loop reaches the outside host and `pub` reaches a tailnet port: the
 #      precondition, so the guard's effect below is measured, not assumed.
 #   3. After the guard, DOCKER-USER is exactly the role's chain; from `pub` no published port answers; from `tn` the
-#      tailnet ports answer and the loopback-only ports do not; the host reaches every loopback port.
+#      tailnet ports (20128, 18789 and, since spec 0023, Paperclip's 3100) answer on the tailnet address and the
+#      loopback-only ports (5432, 6379) do not; the host reaches every loopback port.
 #   4. Inside: no container but OmniRoute and Caddy (egress) reaches the outside host; the internal networks join
 #      exactly the containers that talk (Hermes Agent and Paperclip reach OmniRoute; Paperclip reaches its database by
 #      the alias paperclip-db-internal, and neither Valkey nor OpenClaw; Caddy reaches each app, OmniRoute by the alias
@@ -91,7 +92,7 @@ import json, sys
 rows = [json.loads(x) for x in sys.stdin.read().splitlines() if x.strip()]
 rows = rows[0] if len(rows) == 1 and isinstance(rows[0], list) else rows
 print(" ".join(sorted("%s:%s:%s" % (r["Service"], p["URL"], p["PublishedPort"]) for r in rows for p in r.get("Publishers") or [] if p.get("PublishedPort"))))')
-want="caddy:$tailnet:443 omniroute:$tailnet:20128 omniroute:127.0.0.1:20128 openclaw:$tailnet:18789 openclaw:127.0.0.1:18789 paperclip-db:127.0.0.1:5432 paperclip:127.0.0.1:3100 unaddressed:127.0.0.1:9999 valkey:127.0.0.1:6379"
+want="caddy:$tailnet:443 omniroute:$tailnet:20128 omniroute:127.0.0.1:20128 openclaw:$tailnet:18789 openclaw:127.0.0.1:18789 paperclip-db:127.0.0.1:5432 paperclip:$tailnet:3100 paperclip:127.0.0.1:3100 unaddressed:127.0.0.1:9999 valkey:127.0.0.1:6379"
 [ "$(tr ' ' '\n' <<<"$pubs" | sort | tr '\n' ' ' | sed 's/ $//')" = "$(tr ' ' '\n' <<<"$want" | sort | tr '\n' ' ' | sed 's/ $//')" ] \
   && ok "Compose publishes exactly the project's ports, each on 127.0.0.1 or the tailnet address" || bad "published: $pubs"
 [ -z "$(exposed)" ] && ok "every DNAT rule names 127.0.0.1 or the tailnet address: nothing on every address" || bad "exposed: $(exposed)"
@@ -125,15 +126,18 @@ chain="-N DOCKER-USER
 -A DOCKER-USER -j DROP"
 [ "$(sudo iptables -w -S DOCKER-USER | sed 's/RELATED,ESTABLISHED/ESTABLISHED,RELATED/')" = "$chain" ] \
   && ok "DOCKER-USER is exactly the role's chain" || bad "DOCKER-USER: $(sudo iptables -w -S DOCKER-USER)"
-for port in 443 20128 18789; do
+for port in 443 20128 18789 3100; do
   from_ns pub "$tailnet:$port" && bad "the public side reaches $tailnet:$port after the guard" || ok "the public side reaches no tailnet port $port after the guard"
 done
-for port in 3100 5432 6379; do
+for port in 5432 6379; do
   from_ns pub "$pub_host:$port" && bad "the public side reaches loopback-only port $port" || ok "the public side reaches no loopback-only port $port"
   from_ns tn "$tailnet:$port" && bad "the tailnet reaches loopback-only port $port" || ok "the tailnet reaches no loopback-only port $port"
   curl -s -m 3 -o /dev/null "http://127.0.0.1:$port/hostname" && ok "the host reaches loopback port $port (vps-apply's proof)" || bad "the host cannot reach 127.0.0.1:$port"
 done
-for port in 20128 18789; do
+# Paperclip's 3100 is on loopback too, for vps-apply's proof, and never on the public address.
+from_ns pub "$pub_host:3100" && bad "the public side reaches 3100 on the public address" || ok "the public side reaches no 3100 on the public address"
+curl -s -m 3 -o /dev/null "http://127.0.0.1:3100/hostname" && ok "the host reaches loopback port 3100 (vps-apply's proof)" || bad "the host cannot reach 127.0.0.1:3100"
+for port in 20128 18789 3100; do
   from_ns tn "$tailnet:$port" && ok "the tailnet reaches $port on the tailnet address (D-0046 rule 16's path)" || bad "the tailnet cannot reach $tailnet:$port"
 done
 

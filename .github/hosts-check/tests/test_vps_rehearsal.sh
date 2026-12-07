@@ -71,7 +71,7 @@ expect "guard: hardening is refused" "$(guard "$w/inv.ini" -e vps_app_host_harde
 expect "guard: a host in group vps_app_host (the VPS) is refused" "$(guard "$w/both.ini")" fail
 
 # 3. The VPS's own path is unchanged.
-if grep -qx 'vps_app_host_runtime: podman' "$defaults" && grep -qx "vps_app_host_acme_ca: $prod" "$defaults"; then ok "the role's defaults, which the VPS follows, stay podman and the production directory"; else bad "the role's defaults changed"; fi
+if grep -qx 'vps_app_host_runtime: docker' "$defaults" && grep -qx "vps_app_host_acme_ca: $prod" "$defaults"; then ok "the role's defaults, which the VPS follows, are docker (spec 0023) and the production directory"; else bad "the role's defaults changed"; fi
 if grep -Eq '^  hosts: vps_app_host$' "$root/hosts/ansible/playbooks/vps-app-host.yml"; then ok "playbooks/vps-app-host.yml still targets vps_app_host only"; else bad "playbooks/vps-app-host.yml's hosts"; fi
 
 [ "$fail" -eq 0 ]

@@ -32,6 +32,14 @@ vps_app_host_public_ports_allowed: [22]
 # (D-0042 rule 6). See tasks/harden.yml.
 vps_app_host_harden: false
 vps_app_host_tailnet_interface: tailscale0
+
+# The host's Linux hostname, in STD-0001's form for an AlmaLinux app machine (`<env>alap<what><nn>`, at most 15
+# characters). Private, so empty here: empty leaves the hostname alone. `vps-apply host` passes the role no variables,
+# so on the VPS the value comes from the root-only file below, which the owner writes; an inventory value (bootstrap,
+# the rehearsal) wins over the file. The role never touches Tailscale: the runbook's "Rename the host" keeps the
+# tailnet name, or moves it together with the box's agent_box_vps_host.
+vps_app_host_hostname: ""
+vps_app_host_hostname_file: /etc/vps-apps/hostname
 # With hardening on, whether the public zone still lets in port 22 (the owner's sshd from the internet). false closes it:
 # sshd is then reached only over the tailnet, whose interface is trusted, and Tailscale SSH does not use sshd at all.
 # Jon, 2026-11-19 04:40:35 UTC: "make sure that VPS is setup and on the tailnet and not available to ssh to over internet."
@@ -47,10 +55,11 @@ vps_app_host_units:
   paperclip: [paperclip-db, paperclip]
 
 # The apps' runtime (docs/specs/0011-vps-docker-compose-caddy.md, D-0046 option 5): `podman` runs the Quadlet units
-# above; `docker` runs the Docker Compose project in hosts/vps-apps/compose.yaml behind Caddy. Podman until the
-# owner's typed go for the cutover (A1), so merging the Docker code changes nothing on the VPS. The first apply with
-# `docker` is the cutover, and the first with `podman` after it the rollback; vps-backup runs both.
-vps_app_host_runtime: podman
+# above; `docker` runs the Docker Compose project in hosts/vps-apps/compose.yaml behind Caddy. Docker since the owner's
+# typed go GO-VPS of 2026-12-07 (A1, docs/specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md). The
+# first apply with `docker` is the cutover: it still refuses before any change unless an owner-run backup from the last
+# six hours passed (tasks/docker.yml). The first apply with `podman` after it is the rollback; vps-backup runs both.
+vps_app_host_runtime: docker
 vps_app_host_backup_path: /usr/local/sbin/vps-backup
 # The file installed there, from the role's files/. Only CI's AlmaLinux rehearsal (tests/test_vps_alma_rollback.sh)
 # names another: a stand-in that switches the runtime without moving app data, which test_vps_backup.sh tests.

@@ -5,9 +5,10 @@
 # built on the VPS (from caddy/Dockerfile, both stages pinned by digest).
 #
 # Each app's container runs as its own Linux user's uid and gid (D-0046 rule 2), with its data in a folder that user
-# owns, and reads the same secrets file `vps-apply secrets` writes. Three ports are published off loopback, each on
-# the tailnet IPv4 address only: Caddy's 443, and OmniRoute's 20128 and OpenClaw's 18789 for D-0046 rule 16's grant
-# from c1. The other host ports are loopback only, for vps-apply's proofs and the owner's SSH tunnel.
+# owns, and reads the same secrets file `vps-apply secrets` writes. Four ports are published off loopback, each on
+# the tailnet IPv4 address only: Caddy's 443, and OmniRoute's 20128, OpenClaw's 18789 and Paperclip's 3100 for
+# D-0046 rule 16's grant from c1 (Paperclip's since spec 0023). The other host ports are loopback only, for
+# vps-apply's proofs and the owner's SSH tunnel.
 name: vps-apps
 
 x-app: &app
@@ -184,8 +185,9 @@ services:
     # Its database and OmniRoute only: Valkey's 6379 and OpenClaw's 18789 stay out of reach (D-0046 rule 15). No
     # network routes it to the internet, a worker or the lab: its workers fetch work from it (D-0046 rule 14).
     networks: [paperclip-db, llm-paperclip, edge-paperclip, loop]
-    # Loopback only until D-0046 rule 16's follow-up change publishes 3100.
-    ports: ["127.0.0.1:3100:3100"]
+    # Loopback for vps-apply's proof, and the tailnet address for D-0046 rule 16's grant from c1 and the owner's
+    # devices (spec 0023). The tailnet policy, not this file, decides who reaches it.
+    ports: ["127.0.0.1:3100:3100", "${TAILNET_IPV4:?}:3100:3100"]
     volumes: ["${PAPERCLIP_HOME:?}/data:/paperclip"]
     env_file: ["${PAPERCLIP_HOME:?}/.config/vps-apps/secrets.env"]
     environment:
@@ -196,7 +198,8 @@ services:
       # D-0046 rule 20: authenticated mode only, never local_trusted.
       PAPERCLIP_DEPLOYMENT_MODE: authenticated
       PAPERCLIP_DEPLOYMENT_EXPOSURE: private
-      PAPERCLIP_PUBLIC_URL: http://127.0.0.1:3100
+      # The tailnet address, so its UI answers there instead of 403 (spec 0023).
+      PAPERCLIP_PUBLIC_URL: "http://${TAILNET_IPV4:?}:3100"
       PAPERCLIP_SENTRY_RUN_FAILURES: "off"
     depends_on:
       paperclip-db: {condition: service_healthy}
