@@ -15,6 +15,9 @@ front_matter() {
   # The home VLAN file in hosts/ matches STD-0002's Home VLANs table (STD-0002 "Copy in code").
   python3 "$here/check_vlans.py" .
   bash "$here/tests/test_check_docs.sh"
+  # The Traefik configuration on the VPS proxy comparison keeps the Caddy layout's rules and routes (spec 0018).
+  python3 "$here/check_traefik_draft.py" .
+  python3 "$here/tests/test_check_traefik_draft.py"
 }
 
 links() {

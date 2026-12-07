@@ -15,11 +15,12 @@ The layout is checked before anything is written, and any problem fails the buil
 wider than 1000 px, a title or line that overflows its block, two blocks that overlap, a block that straddles a tray's
 border, a connector that crosses a block or a tray's label, a connector's label that touches a block, another label or
 another connector, a via elbow whose two ends point different ways, a connector that leaves or enters a block the wrong
-way, text below the contrast floor, and a retired count.
+way, text below the contrast floor, a text run under 13 px (MIN_TEXT_PX), and a retired count.
 """
 import html
 import json
 import os
+import re
 import sys
 
 OUT = os.path.dirname(os.path.abspath(__file__))
@@ -45,8 +46,10 @@ KINDS = {"net": "network", "ctl": "control", "git": "git", "data": "data and bac
 RETIRED = ("14 tools", "6 loop graphs", "six graphs", "dry runs only")
 
 # Type sizes, and rough glyph widths of the system font per character, used only to check that text fits.
-T_TITLE, T_SUB, T_PILL, T_TRAY, T_LEGEND = 15, 13, 12.5, 13, 13
-W_TITLE, W_SUB, W_PILL, W_TRAY, W_HEAD = 8.4, 6.9, 7.0, 7.6, 6.9
+T_TITLE, T_SUB, T_PILL, T_TRAY, T_LEGEND = 15, 13, 13, 13, 13
+W_TITLE, W_SUB, W_PILL, W_TRAY, W_HEAD = 8.4, 6.9, 7.3, 7.6, 6.9
+# The floor for every text run in every figure, checked on the drawn SVG.
+MIN_TEXT_PX = 13.0
 STRIP, TILE, MARK = 8, 28, 16
 
 with open(os.path.join(OUT, "brand_marks.json")) as f:
@@ -373,6 +376,10 @@ def draw(spec, problems):
         problems.append(f"{name}: the legend is wider than the figure")
     o.append("</svg>")
     svg = "\n".join(o) + "\n"
+    sizes = [float(v) for v in re.findall(r'font-size="([0-9.]+)"', svg)]
+    small = [v for v in sizes if v < MIN_TEXT_PX]
+    if not sizes or small:
+        problems.append(f"{name}: {len(small)} text runs under {MIN_TEXT_PX:g} px (smallest {min(sizes or [0]):g} px)")
     for word in RETIRED:
         if word in svg:
             problems.append(f"{name}: says {word!r}, a retired count")
@@ -616,11 +623,12 @@ KC = dict(
 
 # ---------------------------------------------------------------- 7. the Central Hub shared runtime on c1
 # The counts follow central-hub-app at the commit c1 runs (apps/central-hub-app, hub-mcp and loop-engine pin it):
-# hub-mcp registers 29 tools (18 read, 11 admin-gated), loop-engine ships 16 loop definitions, the web app has 13 pages.
+# hub-mcp registers 29 tools (18 read, 11 admin-gated), loop-engine ships 19 loop definitions (12 delivery, 7 operational),
+# the web app has 13 pages, and its /dictionary has 2,449 cards (1,453 words and 996 PDF terms).
 RUNTIME = dict(
     file="central-hub-runtime.svg", title="The Central Hub shared runtime on c1", size=(1000, 1166),
     sub="Front ends hold no state. Each request comes in through one Gateway, signs in at Keycloak, and reaches|three apps that keep everything in facts-db. Models and Paperclip are on the VPS, through vps-egress.",
-    desc="Front ends that hold no state: Antigravity, Claude Code and Codex CLI as MCP clients of hub-mcp, and a browser on the owner's devices. Claude.ai and Discord are not connected yet. They reach c1 over HTTPS through the Cilium Gateway, and Keycloak signs callers in with OIDC. Inside c1 the shared runtime is central-hub-app, the Command Center with 13 pages (/, /runs, /loops, /work, /facts, /agents, /chat, /connect, /harness, /systems, /notebook, /dictionary and /profile); hub-mcp, an MCP server with 29 tools, 18 that read and 11 admin-gated; and loop-engine, which runs 16 loop definitions behind fail-closed guards, with live runs on and gated. Both the app and hub-mcp call loop-engine for loop control. All three keep their data in facts-db: PostgreSQL 16 with the bi-temporal fact graph and the append-only schema loop. Argo CD syncs every app from central-hub main on GitHub, and OpenBao with External Secrets gives each app its secrets. loop-engine reaches OmniRoute, which fronts the model providers, and Paperclip on the VPS through vps-egress, on named app ports only.",
+    desc="Front ends that hold no state: Antigravity, Claude Code and Codex CLI as MCP clients of hub-mcp, and a browser on the owner's devices. Claude.ai and Discord are not connected yet. They reach c1 over HTTPS through the Cilium Gateway, and Keycloak signs callers in with OIDC. Inside c1 the shared runtime is central-hub-app, the Command Center with 13 pages (/, /runs, /loops, /work, /facts, /agents, /chat, /connect, /harness, /systems, /notebook, /dictionary and /profile) and a /dictionary of 2,449 cards (1,453 words and 996 PDF terms); hub-mcp, an MCP server with 29 tools, 18 that read and 11 admin-gated; and loop-engine, which runs 19 loop definitions (12 delivery and 7 operational) behind fail-closed guards, with live runs on and gated. Both the app and hub-mcp call loop-engine for loop control. All three keep their data in facts-db: PostgreSQL 16 with the bi-temporal fact graph and the append-only schema loop. Argo CD syncs every app from central-hub main on GitHub, and OpenBao with External Secrets gives each app its secrets. loop-engine reaches OmniRoute, which fronts the model providers, and Paperclip on the VPS through vps-egress, on named app ports only.",
     legend_planned="not connected yet",
     groups={
         "fe": dict(x=14, y=114, w=972, h=136, label="Front ends: no state of their own"),
@@ -637,8 +645,8 @@ RUNTIME = dict(
         "dc": dict(x=830, y=154, w=140, h=76, t="Discord", s="chat|not built", b="discord", planned=True),
         "gw": dict(x=30, y=370, w=200, h=84, t="Cilium Gateway", s="Gateway API|HTTPS routes", b="cilium"),
         "kc": dict(x=30, y=724, w=200, h=84, t="Keycloak", s="OIDC sign-in|realm lab", b="keycloak", kind="id"),
-        "app": dict(x=266, y=370, w=330, h=110, t="central-hub-app", s="13 pages: / · /runs · /loops · /work|/facts · /agents · /chat · /connect|/harness · /systems · /notebook|/dictionary · /profile", glyph="browser"),
-        "le": dict(x=266, y=548, w=330, h=92, t="loop-engine", s="16 loop definitions, live runs on|gated, behind fail-closed guards", glyph="sync", kind="ctl"),
+        "app": dict(x=266, y=370, w=330, h=110, t="central-hub-app", s="13 pages: / · /runs · /loops · /work|/facts · /agents · /chat · /connect|/harness · /systems · /notebook|/dictionary (2,449 cards) · /profile", glyph="browser"),
+        "le": dict(x=266, y=548, w=330, h=92, t="loop-engine", s="19 loop definitions: 12 delivery,|7 operational; live runs on, gated,|behind fail-closed guards", glyph="sync", kind="ctl"),
         "mcp": dict(x=266, y=708, w=330, h=76, t="hub-mcp", s="29 MCP tools: 18 read, 11 admin-gated", b="mcp"),
         "db": dict(x=730, y=519, w=224, h=150, t="facts-db", s="PostgreSQL 16|bi-temporal fact graph|append-only schema loop", b="postgres", kind="data"),
         "argo": dict(x=266, y=872, w=260, h=76, t="Argo CD", s="GitOps: syncs every app|from central-hub main", b="argocd", kind="git"),

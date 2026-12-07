@@ -92,7 +92,7 @@
 <text x="320" y="648.5" font-size="15" font-weight="700" style="fill:var(--ink)">Dev users</text>
 <text x="320" y="667.5" font-size="13" style="fill:var(--sub)">its own identity.env and its own secrets</text>
 </g>
-<rect x="454.5" y="503.0" width="91.0" height="22" rx="11" style="fill:var(--pill);stroke:var(--gap)" stroke-width="1.2"/><text x="500.0" y="518.5" text-anchor="middle" font-size="12.5" font-weight="600" style="fill:var(--gap)">none shared</text>
+<rect x="452.9" y="503.0" width="94.3" height="22" rx="11" style="fill:var(--pill);stroke:var(--gap)" stroke-width="1.2"/><text x="500.0" y="518.5" text-anchor="middle" font-size="13" font-weight="600" style="fill:var(--gap)">none shared</text>
 <path d="M28 742h30" style="stroke:var(--gap)" stroke-width="3" stroke-linecap="round" stroke-dasharray="3 8"/>
 <text x="68" y="747" font-size="13" style="fill:var(--sub)">no link</text>
 </svg>

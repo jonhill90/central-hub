@@ -9,7 +9,7 @@ consulted: []
 waits-on: [D-0038, D-0051]
 supersedes: []
 superseded-by:
-revisit-when: central-hub-app gets an OpenBao vault backend the chart can turn on; the owner can sign in to OpenBao's web UI and wants to save keys there; c1's etcd encryption at rest changes; a key saved in /connect is found outside its Secret; or a second app needs the vault's keys
+revisit-when: the owner's go sets the loop-engine chart's secretVault.backend to openbao on c1; the owner can sign in to OpenBao's web UI and wants to save keys there; c1's etcd encryption at rest changes; a key saved in /connect is found outside its Secret; or a second app needs the vault's keys
 ---
 
 # Keep the keys the owner saves in /connect in a write-only vault backed by one Kubernetes Secret in loop-engine's namespace until an OpenBao backend replaces it, and reconcile D-0038 and D-0051 with it
@@ -26,6 +26,8 @@ Two accepted records describe secret custody differently:
 - **D-0051:** External Secrets is how c1's secrets reach its apps.
 
 A key saved in `/connect` goes into neither OpenBao nor SOPS. It is written by a pod, not read by External Secrets, and has no copy outside c1. The owner's earlier intent for these keys was to save them in OpenBao's web UI; that route is still off (`openbaoRoute` false). No record says why the vault's custody is allowed, or for how long.
+
+The OpenBao backend this record waits for is built. central-hub-app's loop-engine ships it: `secret_vault.py` lists `disabled`, `file`, `k8s-secret` and `openbao` as its backends, from spec 0045 on (in both `b60a2655` and `374f43ca`), and the `openbao` backend keeps each key in OpenBao's KV v2, signed in with the pod's own ServiceAccount token. This repository's loop-engine chart can turn it on since spec 0015 (`secretVault.backend: openbao`, with `secretVault.openbao.*` and the store's client and policy in `apps/openbao-store`); CI renders it and runs it against a real OpenBao container (`.github/workflows/hosts.yml`, job `openbao-smoke`). What is not done is the switch: c1 keeps `secretVault.backend: k8s-secret`, and moving the vault to OpenBao waits for the owner's go, the gate on the chart and on c1, not on the app.
 
 ## Decision Drivers
 
@@ -47,22 +49,22 @@ Proposed option: **1**.
 
 ```mermaid
 flowchart LR
-  O[the owner<br/>/connect] -->|key, write-only| A[central-hub-app]
-  A -->|API token| L[loop-engine]
-  L -->|ServiceAccount token<br/>get, patch, update| S[(Secret workbench-secrets<br/>namespace loop-engine)]
-  B[(OpenBao<br/>D-0038)] -.->|later backend| L
+  O["the owner: /connect"] -->|"key, write-only"| A["central-hub-app"]
+  A -->|"API token"| L["loop-engine"]
+  L -->|"ServiceAccount token: get, patch, update"| S[("Secret workbench-secrets, namespace loop-engine")]
+  B[("OpenBao KV v2, D-0038")] -.->|"built backend, off on c1 until the owner's go"| L
 ```
 
-*In words:* the owner types a key in `/connect`. The web app hands it to loop-engine, which merges it into Secret `workbench-secrets` in its own namespace with its own ServiceAccount token, allowed only `get`, `patch` and `update` on that Secret. OpenBao is the later backend, behind the same `/connect`.
+*In words:* the owner types a key in `/connect`. The web app hands it to loop-engine, which merges it into Secret `workbench-secrets` in its own namespace with its own ServiceAccount token, allowed only `get`, `patch` and `update` on that Secret. OpenBao is the other backend, already built in the app and the chart, behind the same `/connect`; c1 does not use it until the owner's go.
 
 ### Rules
 
 1. **One Secret, one namespace.** The vault is Secret `secretVault.secretName` in loop-engine's namespace, never one of the chart's own Secrets. The Role lists that Secret's name and the verbs `get`, `patch` and `update`: no `list`, no `create`, no other Secret, nothing cluster-wide. Argo CD neither prunes nor deletes it, and ignores its `/data`.
 2. **Write-only.** No answer of loop-engine or the web app returns a saved value. A change is recorded as a `secret` row with no value.
-3. **The chart allows `disabled` and `k8s-secret` only.** Any other backend is refused until it is built and tested.
+3. **The chart allows `disabled`, `k8s-secret` and `openbao` only.** The app's `file` backend and any other are refused. `openbao` renders only with `confirmed`, an https address, a CA ConfigMap and the store's client entry (spec 0015); on c1 it stays off until the owner's go.
 4. **Exception to D-0038 and D-0051, named and bounded.** A key saved in `/connect` is not in OpenBao or SOPS and is not read through External Secrets. On acceptance, D-0038 and D-0051 each gain one line in place (D-0006) naming this exception and this record. Keys that the platform itself needs (stores, tokens, certificates) stay in OpenBao, as D-0038 says.
 5. **No copy outside c1.** A rebuild of c1 or a loss of etcd loses the vault's keys, and the owner saves them again. Nothing backs them up.
-6. **OpenBao next.** When central-hub-app has an OpenBao backend, a spec moves the vault to it and this record is superseded.
+6. **OpenBao next.** central-hub-app has the OpenBao backend and the chart can turn it on; the owner's go to set `secretVault.backend: openbao` on c1 moves the vault, and then this record is superseded.
 
 ### Consequences
 
@@ -79,14 +81,14 @@ flowchart LR
 
 ### Exit path
 
-`secretVault.backend: disabled` stops reading the vault; the Secret and its keys stay until the owner's go deletes them. An OpenBao backend replaces the Secret behind the same `/connect`, and `secret_ref` values of the form `vault:` keep their meaning.
+`secretVault.backend: disabled` stops reading the vault; the Secret and its keys stay until the owner's go deletes them. The built OpenBao backend (`secretVault.backend: openbao`, the owner's go) replaces the Secret behind the same `/connect`, and `secret_ref` values of the form `vault:` keep their meaning.
 
 ## Pros and Cons of the Options
 
 ### 2. OpenBao backend only
 
 - Good: one store of record, as D-0038 says, with OpenBao's audit and backups.
-- Bad: not built in central-hub-app; it needs an OpenBao policy that lets a pod write and a way for the owner to reach OpenBao, neither of which exists on c1 today.
+- Bad, at the time: not built. Now built in central-hub-app (spec 0045's `openbao` backend) and in this repository's chart (spec 0015); what remains is the owner's go on c1.
 
 ### 3. No vault
 

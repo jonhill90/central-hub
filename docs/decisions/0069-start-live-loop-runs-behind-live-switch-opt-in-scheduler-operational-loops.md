@@ -29,7 +29,7 @@ The later specs built on it:
 
 Spec 0049 corrected the first two: the paper the loop graphs cite names none of these operational loops.
 
-loop-engine now holds 16 loop definitions: nine delivery graphs and seven operational ones. On c1, `liveWorkbench.enabled` and `scheduler.enabled` are both `true`, each since the owner's go of 2026-12-06, as the comments in `hosts/kubernetes/home/c1/apps/loop-engine/values.yaml` say. No record says what a live run may do, or what a loop may change without a person.
+loop-engine now holds 19 loop definitions: twelve delivery graphs and seven operational ones (spec 0057 added the provenance, hook and zeroshot delivery loops to the sixteen before it). On c1, `liveWorkbench.enabled` and `scheduler.enabled` are both `true`, each since the owner's go of 2026-12-06, as the comments in `hosts/kubernetes/home/c1/apps/loop-engine/values.yaml` say. No record says what a live run may do, or what a loop may change without a person.
 
 ## Decision Drivers
 
