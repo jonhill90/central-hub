@@ -7,7 +7,7 @@ runner: the pipeline job .github/workflows/lab-vps-host.yml on the agent box's r
 outcome: Hermes Agent's gateway runs as a rootless Quadlet unit of Linux user `hermes` with no published port and no dashboard, and reaches only OmniRoute, with its own OmniRoute API key
 needs: the VPS apps host runbook done through its step 5, with OmniRoute active; D-0046 accepted; the private inventory value of that runbook
 private-values: [vps-name]
-files: [hosts/vps-apps/hermes/hermes.container, hosts/ansible/roles/vps_app_host/, hosts/ansible/roles/vps_app_host/files/vps-apply.py, docs/decisions/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md]
+files: [hosts/vps-apps/hermes/hermes.container, hosts/ansible/roles/vps_app_host/, hosts/ansible/roles/vps_app_host/files/vps-apply.py, docs/decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md]
 last-tested: not yet run
 superseded-by:
 ---

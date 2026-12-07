@@ -15,7 +15,7 @@ accepted-evidence:
   approved-commit: 135f5895419d841b489ec9b159a940126c34acff
   approval-ref: the orchestrator thread's message to the Plan thread of 2026-11-16T06:12:51Z recording the reviewer's clearance (06:11:14Z, cmsg_01X43rfNYp4H1dL1V2dkfkwNJVnsFS1px4pXrQYEDpvTzT) and the passes of Councils A (06:09:04Z, cmsg_01X43rfNYp4H1dL1V2dkfkwNJeqFBSqTpKTyeeQWCYMffJ), B (D-0048, 06:11:44Z, cmsg_01X43rfNYp4H1dL1V2dkfkwNN9pFtKrpSq71CZkHhPAL1k) and C (06:09:32Z, cmsg_01X43rfNYp4H1dL1V2dkfkwNXB561ABmu2eMeFPN4kJywC) for this record as merged at 135f589, each saying acceptance by the agents' pass under D-0042 rule 3 is fine; it reached the Plan thread as a thread relay, which carries no message id
   approval-names: "each pass names D-0048 and commit 135f5895419d841b489ec9b159a940126c34acff, the squash merge of PR #366, the last change to this record's text"
-  check: "approved-by is agents under D-0042 rules 1 and 3, because this record's own line says it becomes accepted once the pick is in use and passes STD-0006, after the owner kept it as written on card cmsg_01X43rfNYp4H1dL1V2dkfkwN1TjGnbUJUBa4TLNk8AL3gv (option 0, 2026-11-15T04:51:59Z); measured on main f27e322: in use (90 .tf files under hosts/terraform, 341 files under hosts/ansible, the AlmaLinux image pinned in hosts/terraform/home/k8s/variables.tf, Debian in hosts/terraform/home/remote-access), and OpenTofu, OpenTofu providers, Ansible, AlmaLinux and Debian are pass in docs/standards/components.yaml; waits-on is empty; the merge verdict's rule-11 pattern finds no hit, so D-0042 rule 11 does not send it to the owner. This PR changes only this record's status, date and accepted-evidence and its row in the decisions index, which the reviewer checks against 135f589 (D-0001)"
+  check: "approved-by is agents under D-0042 rules 1 and 3, rules since retired (CORRECTIONS.md), because this record's own line says it becomes accepted once the pick is in use and passes STD-0006, after the owner kept it as written on card cmsg_01X43rfNYp4H1dL1V2dkfkwN1TjGnbUJUBa4TLNk8AL3gv (option 0, 2026-11-15T04:51:59Z); measured on main f27e322: in use (90 .tf files under hosts/terraform, 341 files under hosts/ansible, the AlmaLinux image pinned in hosts/terraform/home/k8s/variables.tf, Debian in hosts/terraform/home/remote-access), and OpenTofu, OpenTofu providers, Ansible, AlmaLinux and Debian are pass in docs/standards/components.yaml; waits-on is empty; the merge verdict's rule-11 pattern finds no hit, so D-0042 rule 11 does not send it to the owner. This PR changes only this record's status, date and accepted-evidence and its row in the decisions index, which the reviewer checks against 135f589 (D-0001)"
   merged: "PR #392 squash-merged at head 9236db9 as c6e6f28, whose commit time is 2026-11-16T06:49:55Z (GitHub's merged_at for the PR is 06:49:56Z); the follow-up PR that adds this line changes nothing else in this record (D-0001)"
 revisit-when: c1 moves to an immutable OS whose own API replaces Ansible on the nodes; OpenTofu or ansible-core changes licence or governance; the lab needs certified content, a web UI, an API or a scheduler for runs that only a paid product offers; the owner rules on whether Red Hat's paid platform makes Ansible fail their rule of 2026-11-14; or a research batch compares the tools on fit
 ---
@@ -76,7 +76,7 @@ The owner's words of 04:44:57 UTC reach further than STD-0006's register row, so
 
 - Good: no change; both tools run with no paid part.
 - Bad: two tools to keep current.
-- Neutral: running Ansible from a web UI would need AWX or another runner set up by hand. D-0041 already runs every change through one pipeline instead.
+- Neutral: running Ansible from a web UI would need AWX or another runner set up by hand. The agent box's pipeline already runs every change instead.
 
 ### Confirmation
 
@@ -107,4 +107,4 @@ The code is plain HCL and YAML in git. Another provisioning tool reads the same 
 ## More Information
 
 - Evidence: research batch RB-0208, the FOSS check of every central-hub piece, which read the OpenTofu, Terraform and ansible-core licence files, OpenTofu's manifesto and Red Hat's Ansible comparison page.
-- Related: D-0011, STD-0004, STD-0006 and its register (`docs/standards/components.yaml`), D-0041.
+- Related: D-0011, STD-0004, STD-0006 and its register (`docs/standards/components.yaml`).

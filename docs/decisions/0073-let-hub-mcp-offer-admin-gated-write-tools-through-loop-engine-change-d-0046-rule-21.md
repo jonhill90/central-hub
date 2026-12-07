@@ -1,7 +1,7 @@
 ---
 id: D-0073
 title: Let hub-mcp offer admin-gated write tools that call loop-engine with its API token and never write a database itself, and change D-0046 rule 21 in place to match
-status: proposed
+status: accepted
 date: 2026-12-06
 decision-makers: [owner]
 proposed-by: drafting-agent
@@ -9,6 +9,14 @@ consulted: []
 waits-on: [D-0006, D-0046, D-0068]
 supersedes: []
 superseded-by:
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-12-07T06:32:00Z
+  approved-commit: 947dd1ec5311dd3f854dcf229dd947ee6f2036bc
+  approval-ref: "the owner's typed approval in the project chat of 2026-12-07 at 06:32 UTC, answering owner gate OWN-G1 (GO-ADRS)"
+  approval-names: "names D-0073 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
+  check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
+  merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
 revisit-when: loop-engine can issue a token narrowed to hub-mcp's routes; the agents get identities of their own (the Activation gate); hub-mcp gets a write tool that does not go through loop-engine; hub-mcp gets a route beyond c1's Gateway; or a write tool is called by someone outside its admin groups
 ---
 

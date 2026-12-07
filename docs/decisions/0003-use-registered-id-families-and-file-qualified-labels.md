@@ -142,6 +142,10 @@ flowchart LR
 - A search of every live file finds requirement IDs only in `REQ-NNNN` form, and the register check fails on a requirement ID in any other form.
 - Every task note has a `label` that matches `TASK-\d{4}`, no two are the same, and every note has an `external-refs` list.
 
+### Exit path
+
+The IDs are plain text in Markdown. Dropping a family is a search and replace logged under "ID changes" (D-0003 rule 5); its tasks rule already names the way out for tasks.
+
 ## Pros and Cons of the Options
 
 ### 1. Hybrid

@@ -51,7 +51,7 @@ Run from `hosts/ansible/`.
    ansible-playbook -i inventories/home/ playbooks/k8s.yml
    ```
 
-   why: role `k8s_node` prepares every node (kernel, SELinux, firewalld lab zone, containerd, kubeadm, kubelet, kubectl); `k8s_control_plane` runs `kubeadm init`, turns on Secrets at rest, applies the Gateway API CRDs and installs Cilium by Helm with kube-proxy replacement and its Gateway API controller ([D-0017](../decisions/0017-replace-kube-proxy-and-announce-lb-addresses-with-cilium.md), [D-0021](../decisions/0021-use-gateway-api-on-cilium-as-the-way-in-for-web-traffic.md)); `k8s_worker` joins the worker; the last play runs a smoke test pod.
+   why: role `k8s_node` prepares every node (kernel, SELinux, firewalld lab zone, containerd, kubeadm, kubelet, kubectl); `k8s_control_plane` runs `kubeadm init`, turns on Secrets at rest, applies the Gateway API CRDs and installs Cilium by Helm with kube-proxy replacement and its Gateway API controller ([D-0017](../decisions/0017-on-home-lab-clusters-let-cilium-replace-kube-proxy.md), [D-0021](../decisions/0021-use-gateway-api-on-cilium-as-the-way-in-for-web-traffic.md)); `k8s_worker` joins the worker; the last play runs a smoke test pod.
    ※ Cilium is a step inside this playbook, so it has no runbook of its own.
    expect: the smoke test passes (DNS for `kubernetes.default` and a way out to `pkgs.k8s.io`). On the control plane, `kubectl get nodes` shows both `Ready`, and `cilium status --wait` shows every component OK.
 

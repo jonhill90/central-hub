@@ -62,7 +62,7 @@ Each layer will stop something the others do not, so none is the only guard:
 | No caller-written SQL | the reader: one fixed statement per tool, every caller value passed as a bound parameter with psycopg's `%s` placeholder, each placeholder cast to its type (`%s::text`, `%s::integer`) so PostgreSQL knows the type of a NULL; no value is ever joined into the statement's text. `x' OR '1'='1` and `x'; DROP TABLE facts; --` will be compared as data and match nothing |
 | The server is who it says it is | libpq: `sslmode=verify-full` with `sslrootcert` naming the lab CA's `ca.crt` on c1, so a wrong certificate or host name fails the connection. Local tests may set `sslmode=disable` against a throwaway server on loopback; the reader will not force a mode, the DSN chooses it |
 | Each call is short-lived | the reader: a new connection per call, closed when the call ends, as the SQLite reader does; no pool |
-| `hub-mcp` stays read-only ([D-0046](../decisions/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md) rule 21) | the chart: the pod will get only `facts_reader`'s password file, never the loader's or the database owner's |
+| `hub-mcp` stays read-only ([D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md) rule 21) | the chart: the pod will get only `facts_reader`'s password file, never the loader's or the database owner's |
 
 ### The driver: psycopg 3 (STD-0006, STD-0003)
 
@@ -113,7 +113,7 @@ The `central-hub-app` chart already clones the private agent notebook into the p
 - `facts-db` egress: DNS only.
 - `hub-mcp` and `central-hub-app` egress: today each `NetworkPolicy` allows DNS, Keycloak's Service, public addresses outside the private ranges, and (for `central-hub-app` with `vpsEgress.enabled`) the VPS egress proxy, so `facts-db` would be unreachable. Each will gain one rule, TCP 5432 to namespace `facts-db`, rendered only when its own new value `factsDb.enabled` is `true` (default `false`), as `central-hub-app`'s `vpsEgress.enabled` adds its one rule today.
 
-**Order of turning it on.** The worker's disk first: c1's worker had about 5 GB free on its root disk on 2026-11-30, and an image pull set it to `DiskPressure` ([D-0046](../decisions/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md), "Measured on 2026-11-30"). c1's nodes were built with 40 GB disks ([the c1 spec](0001-home-lab-and-c1.md), decision log 2026-10-26); the agents' plan (Phase 4B) grows the worker's to 60 GB with a `tofu apply` on the owner's Mac, which waits for the owner's typed go (rule 1 of `AGENTS.md`). Then the owner's go for the OpenBao key; then one pull request sets `factsDbEnabled`, the `confirmed` values and `factsDb.enabled` in the two client charts, and `HUB_MCP_GRAPH_DSN` / `HUB_FACTS_DSN`.
+**Order of turning it on.** The worker's disk first: c1's worker had about 5 GB free on its root disk on 2026-11-30, and an image pull set it to `DiskPressure` ([D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md), "Measured on 2026-11-30"). c1's nodes were built with 40 GB disks ([the c1 spec](0001-home-lab-and-c1.md), decision log 2026-10-26); the agents' plan (Phase 4B) grows the worker's to 60 GB with a `tofu apply` on the owner's Mac, which waits for the owner's typed go (rule 1 of `AGENTS.md`). Then the owner's go for the OpenBao key; then one pull request sets `factsDbEnabled`, the `confirmed` values and `factsDb.enabled` in the two client charts, and `HUB_MCP_GRAPH_DSN` / `HUB_FACTS_DSN`.
 
 ### Footprint
 
@@ -185,7 +185,7 @@ These name the tests the implementing changes will add. None exists yet.
 
 - [The graph read spec](0012-hub-mcp-bitemporal-graph-read.md): read for the tool contracts this keeps.
 - [STD-0006](../standards/0006-free-and-open-source-components.md) and [STD-0003](../standards/0003-version-choice.md): read before pinning the driver.
-- [D-0046](../decisions/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md) rule 21: read for why `hub-mcp` stays read-only.
+- [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md) rule 21: read for why `hub-mcp` stays read-only.
 - psycopg's install guide, <https://www.psycopg.org/psycopg3/docs/basic/install.html>, and PyPI, <https://pypi.org/project/psycopg/3.3.9/> and <https://pypi.org/project/psycopg-binary/3.3.9/>: read for the binary wheel and the licence.
 - PostgreSQL's `default_transaction_read_only` and `statement_timeout`, <https://www.postgresql.org/docs/16/runtime-config-client.html>, and libpq's `sslmode`, <https://www.postgresql.org/docs/16/libpq-ssl.html>: read for the read-only and TLS settings.
 

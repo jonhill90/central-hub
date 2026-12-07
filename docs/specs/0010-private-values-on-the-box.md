@@ -88,7 +88,7 @@ Each choice cites what it rests on. Where a choice is an agent pick for the owne
 ## Points to (read when)
 
 - D-0036, retired on 2026-11-30 (its line is in [the decisions corrections log](../decisions/CORRECTIONS.md)): it named which files the box may apply and which are limits.
-- [D-0038](../decisions/0038-run-openbao-on-its-own-vm-as-the-secrets-store-with-sops-for-bootstrap-files.md): read when deciding what goes in OpenBao and what in SOPS.
+- [D-0038](../decisions/0038-run-openbao-as-the-labs-secrets-store.md): read when deciding what goes in OpenBao and what in SOPS.
 - D-0063, proposed and never in force, retired on 2026-11-30 (its line is in [the decisions corrections log](../decisions/CORRECTIONS.md)): it covered the guard and host jobs and the Mac copy.
 - D-0061, retired on 2026-11-30 (its line is in [the decisions corrections log](../decisions/CORRECTIONS.md)): it said when a step's class needs the owner's words.
 - [Rebuild the home lab from scratch](../runbooks/rebuild-home-lab-from-scratch.md), "The private files on the controller": the list of private files and what each holds.

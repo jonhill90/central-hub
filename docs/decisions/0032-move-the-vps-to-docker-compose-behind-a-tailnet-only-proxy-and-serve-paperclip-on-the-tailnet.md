@@ -1,7 +1,7 @@
 ---
 id: D-0032
 title: Move the VPS to Docker Compose behind a tailnet-only proxy that the owner picks, and serve Paperclip on the tailnet, after recording that it still runs rootless Podman and bringing it up to main
-status: proposed
+status: accepted
 date: 2026-12-06
 decision-makers: [owner]
 proposed-by: drafting-agent
@@ -9,6 +9,14 @@ consulted: []
 waits-on: [D-0046]
 supersedes: []
 superseded-by:
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-12-07T06:32:00Z
+  approved-commit: 947dd1ec5311dd3f854dcf229dd947ee6f2036bc
+  approval-ref: "the owner's typed approval in the project chat of 2026-12-07 at 06:32 UTC, answering owner gate OWN-G1 (GO-ADRS)"
+  approval-names: "names D-0032 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
+  check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
+  merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
 revisit-when: the cutover runs or is dropped; the owner picks Traefik over Caddy or the reverse; Traefik's or Caddy's licence or paid edition changes; Paperclip gets a pull adapter or stops being used; OpenBao is wanted on the VPS; or the VPS is replaced
 ---
 
@@ -118,9 +126,9 @@ flowchart LR
 2. **Rehearse, then back up.** The cutover and the rollback each pass twice on a throwaway AlmaLinux 10 VM (D-0046 rule 12), then an owner-run `vps-backup backup` passes on the VPS. The cutover refuses without a backup from the last six hours.
 3. **The cutover waits for the owner's typed go.** It changes the VPS's firewall (the `DOCKER-USER` chain), which the approval rule keeps for the owner (`AGENTS.md` rule 1).
 4. **The proxy is Caddy unless the owner picks Traefik.** Either way it listens on the VPS's tailnet address only, admits `100.64.0.0/10` only, and serves one wildcard certificate from Cloudflare's DNS-01 challenge. Picking Traefik needs a STD-0006 row that passes, and changes D-0046 and spec 0011 in place.
-5. **Paperclip on the tailnet.** After the cutover, Paperclip gets a route on the proxy and `PAPERCLIP_PUBLIC_URL` names its HTTPS name. This lifts spec 0011's non-goal for Paperclip. No worker takes work from Paperclip until a pull adapter exists (D-0046 rule 14, unchanged).
+5. **Paperclip on the tailnet.** After the cutover, Paperclip gets a route on the proxy and `PAPERCLIP_PUBLIC_URL` names its HTTPS name. This lifts spec 0011's non-goal for Paperclip. No worker takes work from Paperclip until a pull adapter exists (D-0046 rule 14).
 6. **OpenBao stays off the VPS** (D-0038, D-0046 rule 3).
-7. **D-0046 is tidied in place on acceptance** (D-0006): its filename follows its title (D-0008 rule 9), and rules 14 and 16 say what is live.
+7. **D-0046 is tidied in place on acceptance** (D-0006): its filename follows its title (part C32), and rule 16 says what is live. Rule 14 is not tidied here: it was changed on 2026-12-07 so that the `acpx` builders take their work from loop-engine's harness queue (D-0009).
 
 ### Consequences
 

@@ -94,6 +94,10 @@ central-hub/
 - A reviewing agent checks each PR that adds a folder under `hosts/` against these rules.
 - Each folder in `hosts/terraform/modules/` is called by two or more runnable folders and holds more than one resource.
 
+### Exit path
+
+Each vendor product is one subfolder, so a product is swapped by replacing its folder; moving machine code out of `hosts/` is a move of folders with the runbooks repointed in the same PR.
+
 ## Pros and Cons of the Options
 
 ### 2. One root folder per vendor product

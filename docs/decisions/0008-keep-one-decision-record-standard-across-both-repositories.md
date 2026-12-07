@@ -1,7 +1,7 @@
 ---
 id: D-0008
 title: Keep one decision-record standard across both repositories by keeping every decision record in central-hub's register only, accepted by the owner only
-status: proposed
+status: rejected
 date: 2026-12-06
 decision-makers: [owner]
 proposed-by: drafting-agent
@@ -26,7 +26,7 @@ Two repositories keep decision records: this one (`docs/decisions/`, D-0001) and
 - **Records are stale.** No record in either repository was written for the architecture that central-hub-app specs 0039 to 0050 shipped from 2026-12-04 to 2026-12-06. D-0009, D-0010, D-0014, D-0020 and D-0032, proposed with this record, and the records proposed with spec [0017](../specs/0017-docs-contradictions-adr-guards-and-repo-boundaries.md), start to close that gap.
 - **D-0001's own text still names a retired record** as a way an agent may accept a record. That record was retired on 2026-11-30 (CORRECTIONS.md), and the approval rule of 2026-12-01 (owner decision A1, `AGENTS.md` rule 1) does not let an agent accept a decision.
 
-On 2026-12-06 the owner directed that architecture decisions do not belong in central-hub-app: every decision record lives in this repository's `docs/decisions/` only. An earlier draft of this record proposed two registers with one standard and a `HUB-`/`APP-` prefix on citations that cross them (option 1 below). This draft follows the owner's direction and proposes one register (option 5). It decides nothing in central-hub-app by itself: that repository retires its folder by its own pull request.
+On 2026-12-06 a drafting agent read the owner's words as a direction that every decision record live in this repository's `docs/decisions/` only. An earlier draft of this record proposed two registers with one standard and a `HUB-`/`APP-` prefix on citations that cross them (option 1 below). This draft followed that reading and proposed one register (option 5); the owner had not asked for one, and rejected it on 2026-12-07 (Decision Outcome). It decides nothing in central-hub-app by itself: that repository retires its folder by its own pull request.
 
 ## Decision Drivers
 
@@ -47,7 +47,9 @@ On 2026-12-06 the owner directed that architecture decisions do not belong in ce
 
 ## Decision Outcome
 
-Proposed option: **5**, the owner's direction of 2026-12-06.
+**Rejected on 2026-12-07.** This record proposed option 5. On 2026-12-07 the owner rejected one register for both repositories and confirmed that each repository keeps its own `docs/decisions/`: central-hub holds the platform and infrastructure decisions, and central-hub-app holds its own app decisions. None of the rules below is in force; they stay here as they were proposed, as history. central-hub-app's D-0001 to D-0009 remain that repository's records, and the copies imported here as D-0075 to D-0083 are removed and their numbers retired ([CORRECTIONS.md](CORRECTIONS.md), "Folded and reused numbers"). A citation that crosses repositories writes the repository name, for example `central-hub-app D-0009`.
+
+Proposed option: **5**.
 
 ```mermaid
 flowchart LR
@@ -128,6 +130,6 @@ The records stay plain Markdown with YAML front matter. Splitting the register a
 
 ## More Information
 
-- Sources: this repository's D-0001, D-0003, D-0004, D-0006, D-0016 and `.github/docs-check/`; central-hub-app's `docs/decisions/` (D-0001 to D-0009 and its README) and `docs/standards/` at `b60a265`; the owner's direction of 2026-12-06 on one decision register.
-- The migration map, the list of records accepted by agents and the drafted corrections: [OWNER-REVIEW-DRAFTS.md](OWNER-REVIEW-DRAFTS.md).
+- Sources: this repository's D-0001, D-0003, D-0004, D-0006, D-0016 and `.github/docs-check/`; central-hub-app's `docs/decisions/` (D-0001 to D-0009 and its README) and `docs/standards/` at `b60a265`; the drafting agent's reading of 2026-12-06, which the owner rejected on 2026-12-07.
+- The migration map, the list of records accepted by agents and the drafted corrections were in [OWNER-REVIEW-DRAFTS.md](OWNER-REVIEW-DRAFTS.md); spec 0021 removed them, and the text before is in git.
 - Diagram: above.

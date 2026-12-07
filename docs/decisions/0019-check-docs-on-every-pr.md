@@ -17,7 +17,7 @@ accepted-evidence:
   approval-names: "PR #35 and head 07c3873"
   check: the drafting agent read the message in the project thread at 2026-10-24T01:50Z; it names PR jonhill90/central-hub#35 and head 07c3873 itself. An independent check by a reviewing agent is still to do.
   merged: "PR #35 merged at 2026-10-24T01:51Z as 80571c5, with this evidence commit on top of the approved commit"
-revisit-when: a check gives more false positives than real findings for a month; a docs site or docs build is added; per-agent identities or a verifier outside this repository exist (Activation gate items 1 and 2); the glossary outgrows one table; a docs tool cannot take a settings path; an editor or CI service that the owner uses needs the settings in the root; or D-0008's rule for the root changes
+revisit-when: a check gives more false positives than real findings for a month; a docs site or docs build is added; per-agent identities or a verifier outside this repository exist (Activation gate items 1 and 2); the glossary outgrows one table; a docs tool cannot take a settings path; an editor or CI service that the owner uses needs the settings in the root; or D-0007 rule 10, the rule for the root, changes
 ---
 
 # Check the docs on every PR, with front matter and inside links as gates, Markdown style on changed files, and word checks built from the glossary
@@ -26,9 +26,9 @@ revisit-when: a check gives more false positives than real findings for a month;
 
 Nothing in this repository checks its documents. `.github/` holds only CODEOWNERS and the PR template. D-0001 says the decision index will be checked "once CI exists", and no record had set a link check.
 
-The gap showed on `main`. At 7915625 two files had front matter that was not valid YAML: D-0009 and the evidence file for D-0008. Each had a plain value containing ": ", which YAML 1.2.2 §7.3.3 does not allow. One record's back-link field also missed a record that changed it. All three were found by a draft check and fixed by D-0006 corrections (PR #33).
+The gap showed on `main`. At 7915625 two files had front matter that was not valid YAML: the standards-family record (now folded into D-0003) and the evidence file for the PRD-and-root-folders record (now folded into D-0007). Each had a plain value containing ": ", which YAML 1.2.2 §7.3.3 does not allow. One record's back-link field also missed a record that changed it. All three were found by a draft check and fixed by D-0006 corrections (PR #33).
 
-On 2026-10-23 the owner asked for the docs to be linted so that broken front matter cannot merge, and for help with vocabulary. Later the same day the owner asked that the methods, the organization of the checks (what lives where, who owns it, what runs locally and in CI) and the needed words be settled before any linting starts. On 2026-10-23 at 21:51 UTC the owner chose to write this as a decision record, and accepted it on 2026-10-24 at 01:50 UTC. On 2026-10-24 at 05:32 UTC the owner chose, on a decision card, to keep the linter settings under `.github/` rather than in the repository root, which D-0008 keeps for entry points. The owner approved that change with PR #41 at head c62cf99 on 2026-10-24 at 06:21 UTC.
+On 2026-10-23 the owner asked for the docs to be linted so that broken front matter cannot merge, and for help with vocabulary. Later the same day the owner asked that the methods, the organization of the checks (what lives where, who owns it, what runs locally and in CI) and the needed words be settled before any linting starts. On 2026-10-23 at 21:51 UTC the owner chose to write this as a decision record, and accepted it on 2026-10-24 at 01:50 UTC. On 2026-10-24 at 05:32 UTC the owner chose, on a decision card, to keep the linter settings under `.github/` rather than in the repository root, which D-0007 rule 10 keeps for entry points. The owner approved that change with PR #41 at head c62cf99 on 2026-10-24 at 06:21 UTC.
 
 This record decides which checks run on the docs, how strict each one is, where they live, and the words used for this work.
 
@@ -39,7 +39,7 @@ This record decides which checks run on the docs, how strict each one is, where 
 - **No flaky gates.** A failure must mean this PR broke something, not that a website was down.
 - **One source for words** (D-0012 rule 8). The glossary decides; checks follow it.
 - **Public repository, no secrets** (CLAUDE.md rules 4 and 5).
-- **Keep the root short** (D-0008). The root holds only what a reader needs before going deeper.
+- **Keep the root short** (D-0007 rule 10). The root holds only what a reader needs before going deeper.
 - **Replaceable** (REQ-0011). Each check can be dropped or swapped on its own.
 
 ## Considered Options
@@ -159,10 +159,10 @@ Each step is its own PR and can be dropped without the others.
 
 ### Rule 4: linter settings in the repository root
 - Good: tools and editor plugins find them without a flag.
-- Bad: two settings files in a root that D-0008 keeps for entry points.
+- Bad: two settings files in a root that D-0007 rule 10 keeps for entry points.
 
 ## More Information
 
 - **Evidence:** research batch RB-0076, a scoping review of docs-checking tools, six public docs repositories read at pinned commits, every proposed tool run on this repository's main branch and a draft check script with test cases, with an independent check, a recall check and a contrarian pass.
 - **Exit path:** delete `.github/docs-check/`, `.github/vale/` and the workflow. The schemas and the glossary stay usable without the scripts. A new record supersedes this one.
-- **Related records:** D-0001 (index and validation column), D-0006, D-0008 (short root), D-0012 (glossary), D-0016 (no owner quotes; evidence files).
+- **Related records:** D-0001 (index and validation column), D-0006, D-0007 rule 10 (short root), D-0012 (glossary), D-0016 (no owner quotes; evidence files).

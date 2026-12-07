@@ -74,6 +74,10 @@ This adds the Research batches row to D-0003's registry. `RB-` passes D-0003 rul
 - The batch register check passes: no duplicate number, no batch folder without a row.
 - The D-0003 review checks still apply: bare one-letter labels, non-unique global IDs, and prefixes missing from the registry.
 
+### Exit path
+
+The IDs are text; a new scheme is a scripted rename logged under "ID changes", as this one was.
+
 ## Pros and Cons of the Options
 
 ### 1. RB-NNNN from one register
@@ -94,4 +98,4 @@ This adds the Research batches row to D-0003's registry. `RB-` passes D-0003 rul
 ## More Information
 
 - **Evidence:** research batch RB-0074, which counted the batch codes agents had made up one at a time.
-- Related records: D-0001, D-0003, D-0004, D-0006, D-0009, D-0014.
+- Related records: D-0001, D-0003 (its Standards and Requirements rows hold the folded standards and requirements records), D-0004, D-0006.

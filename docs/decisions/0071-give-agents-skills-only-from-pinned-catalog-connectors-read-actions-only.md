@@ -1,7 +1,7 @@
 ---
 id: D-0071
 title: Give agents skills only from a pinned, hashed catalog changed by pull request, connectors that probe without a key and run read actions only until an approval queue exists, and skill sources kept as a registry with nothing fetched
-status: proposed
+status: accepted
 date: 2026-12-06
 decision-makers: [owner]
 proposed-by: drafting-agent
@@ -9,6 +9,14 @@ consulted: []
 waits-on: [D-0010, D-0014]
 supersedes: []
 superseded-by:
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-12-07T06:32:00Z
+  approved-commit: 947dd1ec5311dd3f854dcf229dd947ee6f2036bc
+  approval-ref: "the owner's typed approval in the project chat of 2026-12-07 at 06:32 UTC, answering owner gate OWN-G1 (GO-ADRS)"
+  approval-names: "names D-0071 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
+  check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
+  merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
 revisit-when: a connector write is wanted and an approval queue is built; a skill source is to be synced into the catalog; a connector needs a lab address on c1; the skills repository moves or changes licence; or a connector's key needs to reach anything but its own endpoint
 ---
 

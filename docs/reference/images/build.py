@@ -15,7 +15,8 @@ The layout is checked before anything is written, and any problem fails the buil
 wider than 1000 px, a title or line that overflows its block, two blocks that overlap, a block that straddles a tray's
 border, a connector that crosses a block or a tray's label, a connector's label that touches a block, another label or
 another connector, a via elbow whose two ends point different ways, a connector that leaves or enters a block the wrong
-way, text below the contrast floor, a text run under 13 px (MIN_TEXT_PX), and a retired count.
+way, text below the contrast floor, a text run under 13 px (MIN_TEXT_PX), a retired count, and a drawn brand mark whose
+licence is not CC0-1.0, MIT or the owner's own drawing (LICENCES).
 """
 import html
 import json
@@ -51,6 +52,9 @@ W_TITLE, W_SUB, W_PILL, W_TRAY, W_HEAD = 8.4, 6.9, 7.3, 7.6, 6.9
 # The floor for every text run in every figure, checked on the drawn SVG.
 MIN_TEXT_PX = 13.0
 STRIP, TILE, MARK = 8, 28, 16
+# The only terms a drawn mark may carry (the owner's GO-LOGOS approval of 2026-12-07, spec 0021): CC0-1.0, MIT, or a
+# plain drawing of the owner's own from central-hub-app.
+LICENCES = ("CC0-1.0", "MIT", "the owner's own (central-hub-app)")
 
 with open(os.path.join(OUT, "brand_marks.json")) as f:
     MARKS = json.load(f)["marks"]
@@ -198,6 +202,8 @@ def draw(spec, problems):
     for slug in used:
         if slug not in MARKS:
             problems.append(f"{name}: no mark {slug!r} in brand_marks.json")
+        elif MARKS[slug]["licence"] not in LICENCES:
+            problems.append(f"{name}: mark {slug!r} is {MARKS[slug]['licence']}, not CC0-1.0, MIT or a drawing of our own")
     used = [s for s in used if s in MARKS]
     kinds = sorted({ed[4] for ed in spec["edges"]}, key=list(KINDS).index)
     defs = [symbol(s) for s in used]
@@ -407,7 +413,7 @@ OVERVIEW = dict(
     nodes={
         "gh": dict(x=14, y=176, w=172, t="GitHub", s="central-hub main", b="github", kind="git"),
         "owner": dict(x=14, y=352, w=172, t="The owner", s="browser, phone", glyph="user"),
-        "vps": dict(x=14, y=660, w=172, t="VPS app host", s="rented, outside", glyph="cloud", kind="ctl"),
+        "vps": dict(x=14, y=660, w=172, t="VPS app host", s="rootless Podman", b="podman", kind="ctl"),
         "box": dict(x=212, y=176, w=172, t="Agent box", s="VM: applies code", glyph="term", kind="ctl"),
         "dev": dict(x=212, y=264, w=172, t="Dev cluster", s="built, torn down", b="kubernetes"),
         "ct": dict(x=212, y=352, w=172, t="Remote access", s="subnet router", b="tailscale"),
@@ -452,7 +458,7 @@ WHOLE = dict(
     nodes={
         "owner": dict(x=14, y=176, w=172, t="The owner", s="from anywhere", glyph="user"),
         "gh": dict(x=14, y=492, w=172, t="GitHub", s="central-hub main", b="github", kind="git"),
-        "vps": dict(x=14, y=588, w=172, t="VPS app host", s="outside the home", glyph="cloud", kind="ctl"),
+        "vps": dict(x=14, y=588, w=172, t="VPS app host", s="rootless Podman", b="podman", kind="ctl"),
         "ct": dict(x=212, y=176, w=172, t="Remote access", s="container", b="tailscale"),
         "fw": dict(x=212, y=264, w=172, t="Firewall", s="OPNsense VM", b="opnsense"),
         "hdd": dict(x=212, y=352, w=172, t="Backup HDD", s="same machine", glyph="disk", kind="data", risk=True, badge=3),
@@ -634,7 +640,7 @@ RUNTIME = dict(
         "fe": dict(x=14, y=114, w=972, h=136, label="Front ends: no state of their own"),
         "c1": dict(x=14, y=290, w=972, h=674, label="c1: prod Kubernetes", b="kubernetes", lr=True),
         "rt": dict(x=250, y=330, w=720, h=474, label="Central Hub shared runtime"),
-        "vps": dict(x=560, y=1000, w=426, h=116, label="VPS: outside the home, no lab reach"),
+        "vps": dict(x=560, y=1000, w=426, h=116, label="VPS: rootless Podman, no lab reach", b="podman"),
     },
     nodes={
         "ag": dict(x=30, y=154, w=150, h=76, t="Antigravity", s="agent IDE|MCP client", glyph="term", kind="ctl"),
