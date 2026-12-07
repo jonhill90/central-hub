@@ -1,13 +1,15 @@
 ---
 # The Docker runtime (docs/specs/0011-vps-docker-compose-caddy.md, D-0046 option 5), only with vps_app_host_runtime
-# `docker`. While Podman still runs, this is the cutover: it refuses before any change unless an owner-run backup from
-# the last six hours passed, installs and writes everything with Docker stopped, and then `vps-backup switch docker`
-# stops the writers, takes the final backup, starts Docker and the guard, restores before any writer starts, starts
-# the project and runs every proof. Once Docker runs, each apply writes the same files and brings the project up.
+# `docker`. While Podman still runs, this is the cutover: it first takes and checks a full backup itself (pg_dump and
+# pg_restore --list, Valkey's BGSAVE, the data and secrets tars, the sha256 manifest) and stops before any change if
+# that fails, installs and writes everything with Docker stopped, and then `vps-backup switch docker` checks that
+# backup is recent, stops the writers, takes the final backup, starts Docker and the guard, restores before any writer
+# starts, starts the project and runs every proof. Once Docker runs, each apply writes the same files and brings the
+# project up.
 
-- name: Refuse the cutover unless an owner-run backup from the last six hours passed
-  ansible.builtin.command: "{{ vps_app_host_backup_path }} check-recent"
-  changed_when: false
+- name: Back up the Podman runtime before the cutover changes anything, and stop if the backup fails
+  ansible.builtin.command: "{{ vps_app_host_backup_path }} backup"
+  changed_when: true
   when: vps_app_host_runtime_now == 'podman'
 
 - name: Docker's signing key

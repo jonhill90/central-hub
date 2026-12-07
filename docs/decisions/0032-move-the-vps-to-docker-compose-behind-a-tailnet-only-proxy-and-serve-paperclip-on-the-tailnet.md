@@ -112,18 +112,18 @@ Proposed: **option 1 with A**, unless the owner picks Traefik (option 2). The or
 ```mermaid
 flowchart LR
   A[1. vps-host apply at main<br/>runtime still podman] --> B[2. rehearse cutover and rollback<br/>twice on a throwaway VM]
-  B --> C[3. owner-run vps-backup<br/>verified]
-  C --> D[4. owner's go<br/>runtime docker]
+  B --> C[3. owner's go<br/>runtime docker]
+  C --> D[4. the apply's own vps-backup<br/>verified, before any change]
   D --> E[5. proofs and 30-minute<br/>memory reading]
   E --> F[6. Paperclip through the proxy<br/>on the tailnet]
 ```
 
-*In words:* first apply the host role at current `main` with the runtime still `podman`, so `vps-backup` and the guard exist. Then rehearse the cutover and the rollback twice on a throwaway VM. Then the owner runs a verified backup. Then, on the owner's typed go, set the runtime to `docker` and apply. Then run every proof and the memory reading. Last, serve Paperclip's UI through the proxy on the tailnet.
+*In words:* first apply the host role at current `main` with the runtime still `podman`, so `vps-backup` and the guard exist. Then rehearse the cutover and the rollback twice on a throwaway VM. Then, on the owner's typed go, set the runtime to `docker` and apply; the apply first takes and verifies a full backup and changes nothing unless it passes. Then run every proof and the memory reading. Last, serve Paperclip's UI through the proxy on the tailnet.
 
 ### Rules
 
 1. **Catch up first.** `vps-host apply` at current `main`, runtime still `podman`, before anything else. That is an ordinary pipeline step and changes no runtime.
-2. **Rehearse, then back up.** The cutover and the rollback each pass twice on a throwaway AlmaLinux 10 VM (D-0046 rule 12), then an owner-run `vps-backup backup` passes on the VPS. The cutover refuses without a backup from the last six hours.
+2. **Rehearse, then back up.** The cutover and the rollback each pass twice on a throwaway AlmaLinux 10 VM (D-0046 rule 12). The cutover's apply then runs `vps-backup backup` on the VPS as its first step, before any change, and stops unless it passes: the dump checked with `pg_restore --list`, Valkey's RDB after a finished BGSAVE, the data and secrets tar files, and a sha256 manifest. The switch still refuses without a backup from the last six hours, and still restores its final backup only after every sha256 and row count matches.
 3. **The cutover waits for the owner's typed go.** It changes the VPS's firewall (the `DOCKER-USER` chain), which the approval rule keeps for the owner (`AGENTS.md` rule 1).
 4. **The proxy is Caddy unless the owner picks Traefik.** Either way it listens on the VPS's tailnet address only, admits `100.64.0.0/10` only, and serves one wildcard certificate from Cloudflare's DNS-01 challenge. Picking Traefik needs a STD-0006 row that passes, and changes D-0046 and spec 0011 in place.
 5. **Paperclip on the tailnet.** After the cutover, Paperclip gets a route on the proxy and `PAPERCLIP_PUBLIC_URL` names its HTTPS name. This lifts spec 0011's non-goal for Paperclip. No worker takes work from Paperclip until a pull adapter exists (D-0046 rule 14).

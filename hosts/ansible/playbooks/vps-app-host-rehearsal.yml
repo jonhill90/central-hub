@@ -5,7 +5,8 @@
 # the role's defaults on main, which the VPS follows:
 #   ansible-playbook -i inventories/home playbooks/vps-app-host-rehearsal.yml -e vps_rehearsal_runtime=podman
 #   ansible-playbook -i inventories/home playbooks/vps-app-host-rehearsal.yml -e vps_rehearsal_runtime=docker
-# Caddy uses Let's Encrypt's staging directory, and the host firewall step stays off. Order and proofs:
+# Caddy uses Let's Encrypt's staging directory, the host firewall step stays off, and the hostname is left alone
+# (the role's default is the VPS's own STD-0001 name). Order and proofs:
 # docs/runbooks/set-up-the-vps-app-host.md, "Rehearse on a dev VM".
 - name: VPS apps host rehearsal
   hosts: vps_app_host_rehearsal
@@ -17,6 +18,8 @@
     vps_app_host_runtime: "{{ vps_rehearsal_runtime }}"
     vps_app_host_acme_ca: "{{ vps_rehearsal_acme_staging }}"
     vps_app_host_harden: false
+    vps_app_host_hostname: ""
+    vps_app_host_hostname_file: ""
   pre_tasks:
     - name: Refuse anything but a rehearsal VM, a known runtime, the staging directory and no hardening
       tags: [rehearsal_guard]
@@ -26,9 +29,11 @@
           - vps_app_host_runtime in ['podman', 'docker']
           - vps_app_host_acme_ca == 'https://acme-staging-v02.api.letsencrypt.org/directory'
           - not (vps_app_host_harden | bool)
+          - vps_app_host_hostname | length == 0
+          - vps_app_host_hostname_file | length == 0
         fail_msg: >-
           The rehearsal runs only on a host outside group vps_app_host, with vps_rehearsal_runtime podman or docker,
-          Let's Encrypt's staging directory and vps_app_host_harden false (D-0046 rule 12).
+          Let's Encrypt's staging directory, vps_app_host_harden false and no hostname (D-0046 rule 12).
         quiet: true
   roles:
     - role: vps_app_host
