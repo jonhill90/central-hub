@@ -168,7 +168,7 @@ BACKUP_PROOFS = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "p
 BACKUP_FAIL_LABELS = frozenset({
     "valkey auth", "valkey lastsave", "valkey bgsave", "valkey info", "valkey password", "valkey bgsave not finished",
     "row counts", "row counts differ", "podman volume", "pg_dump", "pg_restore --list", "pg_restore", "pg_isready",
-    "paperclip-db not ready", "paperclip data", "paperclip data owner", "secrets", "status", "compose", "guard",
+    "paperclip-db not ready", "paperclip data", "paperclip data owner", "hermes data owner", "secrets", "status", "compose", "guard",
     "valkey stop", "valkey start", "docker start", "docker stop",
     "no owner-run backup that passed in the last six hours; run `vps-backup backup` first",
     *(f"{a} data" for a in BACKUP_WRITERS),
@@ -731,7 +731,8 @@ def container_started():
 
 def hermes_proof(path=None, started=None):
     """Hermes Agent publishes no port, so its proof is its own gateway state file: `running`, written since its
-    container last started, so a state left by an earlier run does not count. It prints no part of the file."""
+    container last started, so a state left by an earlier run does not count. It prints no part of the file; a FAIL
+    adds only the container's restart count under Docker and the seconds from its start to the state's write."""
     path = path or app_home("hermes") / HERMES_STATE
     started = started or container_started()
     try:
@@ -741,8 +742,14 @@ def hermes_proof(path=None, started=None):
     state = doc.get("gateway_state") if isinstance(doc, dict) else None
     updated = parse_time(doc.get("updated_at", "")) if isinstance(doc, dict) else None
     fresh = bool(updated and started and updated >= started)
-    return "pass (gateway running, state written since the container started)" if state == "running" and fresh \
-        else f"FAIL (gateway running: {state == 'running'}, written since start: {fresh})"
+    if state == "running" and fresh:
+        return "pass (gateway running, state written since the container started)"
+    more = ""
+    if runtime() == "docker" and (restarts := docker_inspect("hermes", "{{.RestartCount}}")).isdigit():
+        more += f", restarts: {restarts}"
+    if updated and started:
+        more += f", age_s: {int((updated - started).total_seconds())}"
+    return f"FAIL (gateway running: {state == 'running'}, written since start: {fresh}{more})"
 
 
 def compose_env(name):

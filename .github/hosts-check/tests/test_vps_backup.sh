@@ -9,7 +9,8 @@
 # whose row counts differ fails. `addresses` swaps each peer address between 127.0.0.1 and the container name and back,
 # keeping each file's mode, owner and other lines. `proofs` needs a passed proof for every app (and Caddy's under
 # Docker once its private file exists): a missing or failed proof fails. A cutover whose final RDB fails its sha256
-# check starts no Valkey and no app. A command as an app user runs under env -i with only PATH and that user's own
+# check starts no Valkey and no app; a good one hands Hermes's data folder to the hermes user before the project
+# starts, and so does the role on a Docker host, making Hermes's container again after. A command as an app user runs under env -i with only PATH and that user's own
 # HOME, USER, LOGNAME and runtime folder, and every command runs from /. Nothing prints a value. Then the role: Docker
 # by default, and the cutover's first task is `vps-backup backup`, with no way to pass a failed one, before any change.
 # Usage: .github/hosts-check/tests/test_vps_backup.sh   (needs python3 with yaml, tar)
@@ -226,6 +227,13 @@ check(isinstance(r, m.Fail) and str(r) == "valkey.rdb sha256" and m.runtime() ==
       not any(" up " in e or "enable --now valkey" in e or "start" in e.split() for e in host.events) and
       not leaked(out), "a cutover whose final RDB fails its sha256 check starts no Valkey and no app", host.events[-6:])
 m.backup = real_backup
+host.calls.clear()
+r, out = quiet(m.to_docker)
+owner = ["chown", "-R", "hermes:hermes", str(host.home("hermes") / "data")]
+up = next((i for i, c in enumerate(host.calls) if c[-2:] == ["up", "-d"]), None)
+check(r is None and m.runtime() == "docker" and owner in host.calls and up is not None and host.calls.index(owner) < up,
+      "the cutover hands Hermes's data folder, left owned by a Podman subuid, to the hermes user before the project starts",
+      (r, host.calls[-12:]))
 (m.WORK / "runtime").write_text("docker\n")
 
 host.euid = 1000
@@ -247,6 +255,17 @@ check(cmds[0] == "{{ vps_app_host_backup_path }} backup" and docker[0].get("when
       cmds.index("{{ vps_app_host_backup_path }} switch docker") > 0 and
       cmds[-1] == "{{ vps_app_host_backup_path }} proofs",
       "the cutover first takes a full backup itself and stops if it fails, and the apply ends on every proof", cmds)
+names = [x.get("name") for x in docker]
+find, hand, up, again, prove = (names.index(n) for n in (
+    "Look for a file in Hermes's data folder the hermes user does not own", "Hand Hermes's data folder to the hermes user",
+    "Bring the project up", "Make Hermes's container again after its data folder changed owner",
+    "Every container runs and every proof passes"))
+check(find < hand < up < again < prove and docker[find].get("changed_when") is False and
+      docker[hand].get("when") == docker[again].get("when") == "vps_app_host_hermes_foreign.stdout | default('') | length > 0" and
+      cmds[hand] == "chown -R hermes:hermes /home/hermes/data" and
+      cmds[again].endswith("up -d --no-deps --force-recreate hermes"),
+      "a Docker host whose Hermes data has a file the hermes user does not own hands it over before the project comes up, "
+      "and only then makes Hermes's container again, before the proofs", names)
 check("{{ vps_app_host_backup_path }} check-recent" not in cmds,
       "no apply waits on an owner-run backup (the switch's own check-recent finds the role's)", cmds)
 valkey.close()
