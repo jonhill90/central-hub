@@ -3,7 +3,7 @@
 
 Each decision is one record in this folder. Records are written one at a time, in the order the owner picks, and only `proposed` records come from agents. Decisions not yet picked stay in the backlog, kept in the project files outside this repo, with their options in the decision map. A correction or a decision change to an accepted record is made in place and listed in [CORRECTIONS.md](CORRECTIONS.md) (D-0006). A number with no row here was folded into another record and is free for the next new record; CORRECTIONS.md says which.
 
-central-hub-app still keeps its own records with the same numbers (its D-0001 to D-0009), so a bare ID can name two records: nine collisions. On 2026-12-06 the owner directed that every decision record lives in this register only. D-0008 (proposed) records that direction: central-hub-app's records move here with new numbers, and its folder is retired. Until that move is done, a bare ID here means this repository's record, and a citation of the other repository's record writes its name, for example `central-hub-app D-0009`. Drafts that wait on the owner (corrections to accepted records, the migration map and the records accepted by agents) are in [OWNER-REVIEW-DRAFTS.md](OWNER-REVIEW-DRAFTS.md).
+central-hub-app kept its own records with the same numbers (its D-0001 to D-0009), so a bare ID could name two records: nine collisions. On 2026-12-06 the owner directed that every decision record lives in this register only. D-0008 (proposed) records that direction: central-hub-app's records move here with new numbers, and its folder is retired. All nine now live here as D-0075 to D-0083, each `proposed` until the owner accepts it; the [mapping](#central-hub-app-records-moved-here) is below the index. A bare ID here means this repository's record, and a citation of the other repository's old record writes its name, for example `central-hub-app D-0009` (now D-0083). Drafts that wait on the owner (corrections to accepted records, the migration map and the records accepted by agents) are in [OWNER-REVIEW-DRAFTS.md](OWNER-REVIEW-DRAFTS.md).
 
 | ID | Title | Status | Waits on | Date |
 |---|---|---|---|---|
@@ -62,3 +62,28 @@ central-hub-app still keeps its own records with the same numbers (its D-0001 to
 | D-0072 | [Mark each model provider's lane and measure its speed from live calls, and add an open-weight lane through OmniRoute on the VPS or a public host, which c1's loop-engine cannot reach on OmniRoute while vpsEgressEnabled is false](0072-mark-each-model-providers-lane-add-open-weight-lane-through-omniroute.md) | proposed | D-0010, D-0046 | 2026-12-06 |
 | D-0073 | [Let hub-mcp offer admin-gated write tools that call loop-engine with its API token and never write a database itself, and change D-0046 rule 21 in place to match](0073-let-hub-mcp-offer-admin-gated-write-tools-through-loop-engine-change-d-0046-rule-21.md) | proposed | D-0006, D-0046, D-0068 | 2026-12-06 |
 | D-0074 | [Read a central-hub-app spec's done status as built and merged, not as live on c1, name the commit that built it, and record live proof and the owner's manual checks in this repository](0074-read-central-hub-app-specs-done-status-as-built-not-live-on-c1.md) | proposed | D-0007, D-0008 | 2026-12-06 |
+| D-0075 | [Start central-hub-app from a new repository, with the catalog behind one module](0075-start-central-hub-app-from-a-new-repository-with-the-catalog-behind-one-module.md) | proposed | D-0008 | 2026-11-19 |
+| D-0076 | [Show agent sheets in central-hub-app from files, read-only, and reject secrets](0076-show-agent-sheets-in-central-hub-app-from-files-read-only-and-reject-secrets.md) | proposed | D-0008 | 2026-11-19 |
+| D-0077 | [Put an OpenAPI contract between central-hub-app's pages and its data](0077-put-an-openapi-contract-between-central-hub-apps-pages-and-its-data.md) | proposed | D-0008 | 2026-11-19 |
+| D-0078 | [Where central-hub-app's image is stored (open; no registry chosen)](0078-where-central-hub-apps-image-is-stored-open-no-registry-chosen.md) | proposed | D-0008, D-0054 | 2026-11-19 |
+| D-0079 | [Sign in to central-hub-app with OpenID Connect on node:crypto, no auth library](0079-sign-in-to-central-hub-app-with-openid-connect-on-node-crypto-no-auth-library.md) | proposed | D-0008, D-0025 | 2026-11-20 |
+| D-0080 | [Make central-hub-app look like the owner's earlier app, on the slate palette](0080-make-central-hub-app-look-like-the-owners-earlier-app-on-the-slate-palette.md) | proposed | D-0008 | 2026-11-21 |
+| D-0081 | [Read the notebook in central-hub-app from a folder of files](0081-read-the-notebook-in-central-hub-app-from-a-folder-of-files.md) | proposed | D-0008, D-0026 | 2026-11-22 |
+| D-0082 | [Run the pickup loop in central-hub-app](0082-run-the-pickup-loop-in-central-hub-app.md) | proposed | D-0008 | 2026-11-29 |
+| D-0083 | [Lay central-hub-app out as several services, host hub-mcp there, and keep no screenshots](0083-lay-central-hub-app-out-as-several-services-host-hub-mcp-there-and-keep-no-screenshots.md) | proposed | D-0008, D-0012 | 2026-12-01 |
+
+## central-hub-app records moved here
+
+central-hub-app's nine decision records were removed from its `docs/decisions/` and now live only in this register (D-0008). Each was read at central-hub-app commit `893ac73`, keeps its original date, says where it came from in its More Information, and is `proposed` until the owner accepts it; [OWNER-REVIEW-DRAFTS.md](OWNER-REVIEW-DRAFTS.md#c36-the-nine-migrated-central-hub-app-records-d-0075-to-d-0083) lists them for one review.
+
+| central-hub-app record | Status there | Record here |
+|---|---|---|
+| `central-hub-app D-0001`, start from a new repository with a catalog seam | proposed | [D-0075](0075-start-central-hub-app-from-a-new-repository-with-the-catalog-behind-one-module.md) |
+| `central-hub-app D-0002`, show agent sheets from files and reject secrets | proposed | [D-0076](0076-show-agent-sheets-in-central-hub-app-from-files-read-only-and-reject-secrets.md) |
+| `central-hub-app D-0003`, an OpenAPI contract between the pages and the data | proposed | [D-0077](0077-put-an-openapi-contract-between-central-hub-apps-pages-and-its-data.md) |
+| `central-hub-app D-0004`, where the app image is stored | proposed | [D-0078](0078-where-central-hub-apps-image-is-stored-open-no-registry-chosen.md) |
+| `central-hub-app D-0005`, sign in without an auth library | accepted by agents | [D-0079](0079-sign-in-to-central-hub-app-with-openid-connect-on-node-crypto-no-auth-library.md) |
+| `central-hub-app D-0006`, look like the owner's earlier app | accepted by agents | [D-0080](0080-make-central-hub-app-look-like-the-owners-earlier-app-on-the-slate-palette.md) |
+| `central-hub-app D-0007`, read the notebook from files in the app | accepted by agents | [D-0081](0081-read-the-notebook-in-central-hub-app-from-a-folder-of-files.md) |
+| `central-hub-app D-0008`, run the pickup loop in the app | proposed | [D-0082](0082-run-the-pickup-loop-in-central-hub-app.md) |
+| `central-hub-app D-0009`, several services layout and hub-mcp hosted there | accepted by the owner | [D-0083](0083-lay-central-hub-app-out-as-several-services-host-hub-mcp-there-and-keep-no-screenshots.md) |

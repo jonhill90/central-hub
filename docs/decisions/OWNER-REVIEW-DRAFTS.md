@@ -23,6 +23,7 @@ The owner can answer each part by its label (for example "C05 option A", "C30 ye
 | [C20](#c20-reused-numbers-cited-with-their-old-meaning) | correction | D-0015, D-0018, D-0019 | reused D-0008, D-0009 and D-0014 cited with their old meaning |
 | [C34](#c34-accepted-records-with-no-exit-path) | decision change | nine accepted records | add the Exit path section D-0001 asks for |
 | [C18 to C21, C31](#c18-to-c21-and-c31-one-register-and-the-records-accepted-by-agents) | owner choice | D-0008 and central-hub-app D-0001 to D-0009 | the migration map; the three records accepted by agents |
+| [C36](#c36-the-nine-migrated-central-hub-app-records-d-0075-to-d-0083) | owner choice | D-0075 to D-0083 | central-hub-app's nine records, now in this register, for one review |
 | [C19](#c19-standards-and-specs-across-the-two-repositories) | owner choice | STD- in both repositories | one home for standards; `active` and `accepted` |
 | [N1](#n1-numbering-of-the-new-records) | owner choice | D-0067 to D-0074 | folded numbers left unused |
 | [R01](#r01-starter-hubs-repository) | owner choice | D-0067 | the new repository's name and visibility |
@@ -150,7 +151,7 @@ D-0032 (proposed) was fixed in spec 0017's PR by leading its title with what its
 
 **C31, accepted by agents:** central-hub-app D-0005, D-0006 and D-0007 are `accepted` with `decision-makers: [agents]`. Under D-0001 and D-0008 rule 3 an agent never accepts a record. They come into this register as `proposed`, or are folded or retired as below, and the owner decides each.
 
-**Migration map** (central-hub-app's `docs/decisions/` at `b60a265`; the new numbers are taken when the import PR is opened):
+**Migration map** (central-hub-app's `docs/decisions/` at `b60a265`; the new numbers are taken when the import PR is opened). central-hub-app's PR #67 then removed its nine record files, so all nine were imported as D-0075 to D-0083 (part [C36](#c36-the-nine-migrated-central-hub-app-records-d-0075-to-d-0083)); the retire and fold proposals below stay open as the owner's options for each:
 
 | central-hub-app record | Status there | Proposed here | Why |
 |---|---|---|---|
@@ -172,6 +173,26 @@ D-0032 (proposed) was fixed in spec 0017's PR by leading its title with what its
 **C21:** D-0008's own text said only D-0001 to D-0007 collide; it now says D-0001 to D-0009, nine collisions (fixed in spec 0017's PR).
 
 **New records waiting on the owner** for central-hub-app specs 0039 to 0050, all `proposed`: D-0068 (the task board), D-0069 (live runs, the scheduler and operational loops), D-0070 (runtime facts and the ontology), D-0071 (skills, connectors, read actions only), D-0072 (provider lanes and the open-weight lane), D-0073 (hub-mcp's write tools, C13) and D-0074 (what a spec's `done` means).
+
+## C36: the nine migrated central-hub-app records (D-0075 to D-0083)
+
+**Owner choice.** central-hub-app's PR #67 removed its nine decision records under the one-register rule (D-0008) without moving them here. They now live in this register, read from central-hub-app commit `893ac73`, each `proposed` with its original date and a "Migrated from" line in its More Information. Their substance is unchanged; only what the move needs was changed: "the app" names central-hub-app, old IDs are rewritten to the new numbers, links into central-hub-app point at its `main` on GitHub, and agent and owner acceptances there are kept as history, not as `accepted-evidence` (D-0008 rule 3).
+
+| central-hub-app record | Status there | Record here | C18 map's other option |
+|---|---|---|---|
+| D-0001, start from a new repository with a catalog seam | proposed, owner | D-0075 | — (import) |
+| D-0002, show agent sheets from files and reject secrets | proposed, owner | D-0076 | retire as stale, after checking whether sheet files are still read |
+| D-0003, an OpenAPI contract between the pages and the data | proposed, owner | D-0077 | update for the writes the API now has |
+| D-0004, where the app image is stored | proposed, owner | D-0078 | fold into D-0054 |
+| D-0005, sign in with OpenID Connect on node:crypto | accepted, agents | D-0079 | — (import, waits on D-0025) |
+| D-0006, look like the owner's earlier app | accepted, agents | D-0080 | retire as a record; keep it in the slate theme standard |
+| D-0007, read the notebook from a folder of files | accepted, agents | D-0081 | fold into D-0026 |
+| D-0008, run the pickup loop in the app | proposed, owner | D-0082 | — (import) |
+| D-0009, several services and hub-mcp hosted in the app | accepted, owner | D-0083 | fold the hub-mcp hosting into D-0073; leave the layout to the app's README |
+
+D-0083 is not this register's D-0009 (`acpx` harness jobs); the two only shared a number.
+
+**Draft for the owner:** answer "C36 accept all", "C36 accept D-0075 to D-0083 except …", or name the C18 option for a record. An agent then opens the PR that moves each accepted record to `accepted` with its `accepted-evidence`, adds one "ID changes" line per record to CORRECTIONS.md (`central-hub-app D-000N` → `D-NNNN`, D-0008 rule 2), and folds or retires the others with their lines under "Folded and reused numbers".
 
 ## C19: standards and specs across the two repositories
 
