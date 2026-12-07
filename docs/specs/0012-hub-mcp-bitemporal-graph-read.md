@@ -103,7 +103,7 @@ It takes no parameter and returns `{"available": true, "entities": n, "evidence"
 
 ## Security invariants
 
-- **Read-only, as [D-0046](../decisions/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md) rule 21 keeps `hub-mcp`.** Each call will open a new connection with the URI `file:<path, percent-encoded>?mode=ro`, so SQLite itself refuses to write the file, then set `PRAGMA query_only = ON`, so even a temporary table is refused, and `PRAGMA trusted_schema = OFF`, so views, triggers and defaults stored in the file may call only the SQL functions SQLite marks innocuous. The connection will be closed when the call ends.
+- **Read-only, as [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md) rule 21 keeps `hub-mcp`.** Each call will open a new connection with the URI `file:<path, percent-encoded>?mode=ro`, so SQLite itself refuses to write the file, then set `PRAGMA query_only = ON`, so even a temporary table is refused, and `PRAGMA trusted_schema = OFF`, so views, triggers and defaults stored in the file may call only the SQL functions SQLite marks innocuous. The connection will be closed when the call ends.
 - **No caller-written SQL.** The tools will take values, never SQL. Every value will reach SQLite as a bound parameter (`?`); the only text joined into a statement is the code's own column lists and the fixed number of `?` marks for the trust grades. A value such as `x' OR '1'='1` or `x'; DROP TABLE facts; --` is compared as data and matches nothing.
 - **Bounded answers.** `limit` is at most 200, and each string filter at most 256 characters.
 - **No new dependency.** `graph.py` will use Python's standard library only (`sqlite3`, `os`, `stat`, `datetime`, `re` and `urllib.parse`), so `pyproject.toml`, `uv.lock`, `requirements.txt` and the `hub-mcp Python packages` row of `docs/standards/components.yaml` will stay as they are.
@@ -156,7 +156,7 @@ No new component. SQLite reaches the server inside CPython's own `sqlite3` modul
 ## Points to (read when)
 
 - [`services/mcp/README.md`](https://github.com/jonhill90/central-hub-app/blob/main/services/mcp/README.md) in `jonhill90/central-hub-app`, where the server moved from `hosts/hub-mcp` on 2026-12-01: read for the server's tools and settings.
-- [D-0046](../decisions/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md) rule 21: read for why `hub-mcp` stays read-only.
+- [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md) rule 21: read for why `hub-mcp` stays read-only.
 - [STD-0006](../standards/0006-free-and-open-source-components.md): read before adding a database driver in Phase 6.3b.
 - SQLite's URI file names, <https://www.sqlite.org/uri.html>, and `PRAGMA query_only`, <https://www.sqlite.org/pragma.html#pragma_query_only>: read for the read-only open.
 

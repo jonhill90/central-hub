@@ -18,7 +18,7 @@ Two pieces of code wait for the owner's go before they touch a real host. They h
 - The VPS's move from rootless Podman to Docker Compose behind Caddy ([spec 0011](0011-vps-docker-compose-caddy.md)). CI read `compose.yaml`, the Caddyfile and the role as text, with stand-ins for Docker, Podman and `iptables`. Nothing rendered the project with Docker Compose, built or validated Caddy, started a container, loaded the DOCKER-USER guard into a real kernel, or ran the role on AlmaLinux 10.
 - Starter-Hub ([spec 0014](0014-starter-hub-day0-bootstrap-container.md)). CI tested `server.py` against a stub script. Its image was never built in CI and never run against the real `hosts/rebuild-k8s.sh`.
 
-This change adds those checks, on GitHub's Ubuntu runners, with no secret, no lab access and no change to any live host. It also adds two drafts for the owner's decisions. Nothing here goes live on merge: no file the VPS or c1 reads changes behaviour. It serves the PRD's goal that the lab comes back from code with proofs, and the rehearsal rule of [D-0046](../decisions/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md) (rule 12) ([PRD](../PRD.md)).
+This change adds those checks, on GitHub's Ubuntu runners, with no secret, no lab access and no change to any live host. It also adds two drafts for the owner's decisions. Nothing here goes live on merge: no file the VPS or c1 reads changes behaviour. It serves the PRD's goal that the lab comes back from code with proofs, and the rehearsal rule of [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md) (rule 12) ([PRD](../PRD.md)).
 
 The ten parts:
 
@@ -95,7 +95,7 @@ The ten parts:
 - [Spec 0014](0014-starter-hub-day0-bootstrap-container.md) and [Rebuild one cluster's Kubernetes layer with one command](../runbooks/rebuild-k8s-layer-with-one-command.md), "From the Starter-Hub page": read for Starter-Hub.
 - [VPS proxy: Caddy and Traefik, a draft](../reference/vps-proxy-caddy-vs-traefik-draft.md): read for the proxy decision.
 - [`.github/hosts-check/README.md`](../../.github/hosts-check/README.md): read for what each job runs.
-- [D-0032](../decisions/0032-move-the-vps-to-docker-compose-behind-a-tailnet-only-proxy-and-serve-paperclip-on-the-tailnet.md) and [D-0046](../decisions/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md): read for why.
+- [D-0032](../decisions/0032-move-the-vps-to-docker-compose-behind-a-tailnet-only-proxy-and-serve-paperclip-on-the-tailnet.md) and [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md): read for why.
 
 ## Decision log
 

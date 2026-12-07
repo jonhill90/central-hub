@@ -102,6 +102,10 @@ docs/
 - No link in the repository points to `docs/research/`, `docs/knowledge/` or an `evidence/` folder, and the docs checks pass on this PR.
 - No page here links into the agent notebook.
 
+### Exit path
+
+Docs here and working knowledge elsewhere are both plain Markdown; moving a page across is a copy with its sources, and nothing here links into the other store.
+
 ## Pros and Cons of the Options
 
 ### 1. `docs/knowledge/`

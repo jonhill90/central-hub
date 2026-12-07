@@ -1,7 +1,7 @@
 ---
 id: D-0083
 title: Lay central-hub-app out as several services, host hub-mcp there, and keep no screenshots
-status: proposed
+status: accepted
 date: 2026-12-01
 decision-makers: [owner]
 proposed-by: drafting-agent
@@ -9,6 +9,14 @@ consulted: []
 waits-on: [D-0008, D-0012]
 supersedes: []
 superseded-by:
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-12-07T06:32:00Z
+  approved-commit: 947dd1ec5311dd3f854dcf229dd947ee6f2036bc
+  approval-ref: "the owner's typed approval in the project chat of 2026-12-07 at 06:32 UTC, answering owner gate OWN-G1 (GO-ADRS)"
+  approval-names: "names D-0083 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
+  check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
+  merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
 revisit-when: a service leaves for a repository of its own, or central-hub-app goes back to one app at the root
 ---
 
@@ -79,5 +87,5 @@ Either service can leave for a repository of its own by moving its folder and it
 
 - Migrated from jonhill90/central-hub-app docs/decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md (commit 893ac73) into the single canonical register under D-0008. There it was central-hub-app D-0009, created 2026-12-01, dated 2026-12-01 and last updated 2026-12-01; the original is [kept at that commit](https://github.com/jonhill90/central-hub-app/blob/893ac73/docs/decisions/0009-adopt-several-services-layout-and-host-hub-mcp.md).
 - Status there, as history: `accepted`, decider the owner, on 2026-12-01 (no time, approving commit, approval reference or names recorded in central-hub-app), first on central-hub-app's `main` in commit `dc55043` (2026-12-02T02:03Z); the folder rename to `services/mcp` followed in `2d06286`. Those facts are not carried as `accepted-evidence` here: D-0008 rule 3 carries them only if the owner accepts the import by name.
-- The earlier migration map in [OWNER-REVIEW-DRAFTS.md](OWNER-REVIEW-DRAFTS.md) proposed folding the hub-mcp hosting into D-0073 and leaving the folder layout to central-hub-app's README; the owner decides.
+- The earlier migration map in spec 0017's owner-review drafts proposed folding the hub-mcp hosting into D-0073 and leaving the folder layout to central-hub-app's README. On 2026-12-07 the owner accepted the import as it stands (part C36, [CORRECTIONS.md](CORRECTIONS.md)).
 - Related: central-hub-app's [`docs/README.md`](https://github.com/jonhill90/central-hub-app/blob/main/docs/README.md), its [web app reference](https://github.com/jonhill90/central-hub-app/blob/main/docs/reference/web-app.md) and [hub-mcp's README](https://github.com/jonhill90/central-hub-app/blob/main/services/mcp/README.md); D-0012 (docs sorted by kind); D-0073 (hub-mcp's admin-gated write tools); D-0009 here is a different record.

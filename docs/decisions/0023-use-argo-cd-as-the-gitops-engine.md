@@ -86,6 +86,10 @@ flowchart LR
 - After the first install on c1, every Argo CD Deployment and its StatefulSet are ready, a second Ansible run reports no change, and no Application exists.
 - A reviewing agent checks that no PR adds a repository credential or an Image Updater to the cluster.
 
+### Exit path
+
+The repository holds plain manifests and Helm charts any GitOps engine reads; another engine is installed beside Argo CD, takes the same folders, and Argo CD is removed with no change to the manifests.
+
 ## Pros and Cons of the Options
 
 ### 2. Argo CD core install

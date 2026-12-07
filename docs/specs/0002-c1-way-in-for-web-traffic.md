@@ -67,7 +67,7 @@ Parts, in order:
 
 ## Points to (read when)
 
-- [D-0017](../decisions/0017-replace-kube-proxy-and-announce-lb-addresses-with-cilium.md): read when touching kube-proxy, Cilium's values or the pool.
+- [D-0017](../decisions/0017-on-home-lab-clusters-let-cilium-replace-kube-proxy.md): read when touching kube-proxy, Cilium's values or the pool.
 - [D-0021](../decisions/0021-use-gateway-api-on-cilium-as-the-way-in-for-web-traffic.md): read when adding a route or a listener.
 - [STD-0001](../standards/0001-names.md): read when naming an app (service names and wildcard certificates).
 - [STD-0002](../standards/0002-ip-address-plan.md): read when giving the Gateway an address.

@@ -1,30 +1,9 @@
 {
   "_comment": "check_adr_guards.py (spec 0017). Each entry: a file whose findings for that check are warnings until the owner acts, and why. Only accepted records, done specs and active standards belong here; a proposed record is fixed in place. Remove an entry in the PR that fixes its file; the check fails on an entry with no finding.",
   "retired-ids": {
-    "docs/decisions/0001-record-decisions-as-markdown-records.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C30 (its retired-record wording on who may accept)",
-    "docs/decisions/0002-use-one-main-branch-with-environment-folders.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C29 (a retired merge record cited)",
-    "docs/decisions/0012-sort-docs-by-kind-of-document.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C29 (a retired merge record cited)",
-    "docs/decisions/0027-let-c1-read-central-hub-before-the-activation-gate.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C29 (a retired merge record cited)",
-    "docs/decisions/0047-keep-proxmox-ve-as-the-lab-hypervisor-on-its-free-repositories.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C29 (the retired acceptance record named in accepted-evidence)",
-    "docs/decisions/0048-build-the-lab-with-opentofu-and-ansible-core.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C29 (retired acceptance and pipeline records)",
-    "docs/decisions/0049-run-almalinux-on-lab-vms-and-debian-where-it-comes-with-the-platform.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C29 (retired acceptance and rebuild records)",
-    "docs/decisions/0050-install-kubernetes-on-c1-with-kubeadm-from-ansible.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C29 (the retired acceptance record named in accepted-evidence)",
-    "docs/decisions/0051-use-external-secrets-and-local-path-as-c1s-secret-and-storage-add-ons.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C29 (the retired acceptance record named in accepted-evidence)",
-    "docs/decisions/0052-run-jellyfin-as-c1s-media-server.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C29 (the retired acceptance record named in accepted-evidence)",
-    "docs/specs/0010-private-values-on-the-box.md": "done spec: its body is frozen (D-0007 rule 5) and records the box rules it was built under; listed in OWNER-REVIEW-DRAFTS.md part C29",
-    "docs/standards/0003-version-choice.md": "active standard: its accepted-evidence check field names the retired acceptance record; a change needs the owner's approval (docs/standards/README.md); OWNER-REVIEW-DRAFTS.md part C29",
-    "docs/standards/0006-free-and-open-source-components.md": "active standard: rule 5 names the retired card-tap record; changing a rule needs the owner's approval (docs/standards/README.md); OWNER-REVIEW-DRAFTS.md part C29"
+    "docs/specs/0010-private-values-on-the-box.md": "done spec: its body is frozen (D-0007 rule 5) and records the box rules it was built under; the owner's approval of 2026-12-07 (part C29, spec 0021) leaves it as it is, allowlisted for good"
   },
   "counts": {},
-  "slug-title": {
-    "docs/decisions/0004-allow-reuse-of-void-ids-during-foundation.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C32 (rename the file to the title's words, a correction of a file name)",
-    "docs/decisions/0005-measure-central-hub-against-eight-pillars.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C32 (the slug says eight pillars, the title six plus two)",
-    "docs/decisions/0006-allow-corrections-to-accepted-records.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C32 (the slug says allow corrections, the title edit in place)",
-    "docs/decisions/0016-give-records-an-evidence-file-and-neutral-approval.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C32 (the record was rewritten on 2026-11-30; the slug still says evidence file)",
-    "docs/decisions/0017-replace-kube-proxy-and-announce-lb-addresses-with-cilium.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C32 (the title starts with its scope, on home-lab clusters)",
-    "docs/decisions/0038-run-openbao-on-its-own-vm-as-the-secrets-store-with-sops-for-bootstrap-files.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C32 (the slug says its own VM; D-0058 folded in the in-cluster store)",
-    "docs/decisions/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C32 (the slug says rootless Podman; the title says Docker Compose)",
-    "docs/decisions/0051-use-external-secrets-and-local-path-as-c1s-secret-and-storage-add-ons.md": "accepted record: its body changes only by a correction the owner approves (D-0006); drafted in docs/decisions/OWNER-REVIEW-DRAFTS.md, part C32 (the slug says add-ons; the title names the two add-ons)"
-  },
+  "slug-title": {},
   "decision-refs": {}
 }

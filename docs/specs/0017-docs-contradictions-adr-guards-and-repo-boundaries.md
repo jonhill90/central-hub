@@ -58,7 +58,7 @@ The parts:
 
 ## Points to (read when)
 
-- [D-0006](../decisions/0006-allow-corrections-to-accepted-records.md): read before turning any draft into a correction PR.
+- [D-0006](../decisions/0006-edit-accepted-records-in-place.md): read before turning any draft into a correction PR.
 - [CORRECTIONS.md](../decisions/CORRECTIONS.md) "Folded and reused numbers": read when the guard flags an ID.
 - [D-0019](../decisions/0019-check-docs-on-every-pr.md): read before changing a docs check.
 

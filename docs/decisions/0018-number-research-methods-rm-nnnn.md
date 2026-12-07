@@ -33,7 +33,7 @@ Research batch RB-0075 found:
 - Every method number checked meant one method and nothing else, so the IDs could be changed by script.
 - The agent-made IDs had a different shape from `D-0007`, `REQ-0022` and `RB-0075`.
 
-On 2026-10-23 at 05:18 UTC the owner chose `RM-0001` style, written the same way in every live file, on a decision card that also offered keeping the agent-made shape with only the numbering fixed, or leaving it as it is. Earlier that day the owner said that the cost of keeping an agent-made scheme is not a reason to keep it in a greenfield system (D-0014).
+On 2026-10-23 at 05:18 UTC the owner chose `RM-0001` style, written the same way in every live file, on a decision card that also offered keeping the agent-made shape with only the numbering fixed, or leaving it as it is. Earlier that day the owner said that the cost of keeping an agent-made scheme is not a reason to keep it in a greenfield system (the requirements family record, now folded into D-0003).
 
 ## Decision Drivers
 
@@ -74,6 +74,10 @@ This adds the Research methods row to D-0003's registry, and D-0003 rule 6 says 
 - The catalogue check passes: no duplicate numbers and every ID in `RM-NNNN` form.
 - A new SPEC passes the research gate with `RM-NNNN` IDs.
 
+### Exit path
+
+As D-0015: the IDs are text; a new scheme is a scripted rename logged under "ID changes", as this one was.
+
 ## Pros and Cons of the Options
 
 ### 1. RM-NNNN, stored numbers
@@ -94,4 +98,4 @@ This adds the Research methods row to D-0003's registry, and D-0003 rule 6 says 
 ## More Information
 
 - **Evidence:** research batch RB-0075, which mined the methods catalogue, its scripts and its citations and read four published catalogues, with a claim ledger and an independent check that re-counted the uses.
-- Related records: D-0001, D-0003, D-0006, D-0014, D-0015, D-0016.
+- Related records: D-0001, D-0003, D-0006, D-0015, D-0016.

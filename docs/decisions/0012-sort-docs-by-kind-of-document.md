@@ -137,7 +137,7 @@ superseded-by:
 **Runbook status words.** `superseded` and `retired` mean what they mean for specs and standards (D-0007, D-0003). `tested` is the one new word. A runbook is living, so `accepted` would not say whether it still works, and `tested` does. These are the rules for setting it:
 - Only a PR that records a replay on a fresh machine sets `tested`. That PR fills `last-tested` with the date, who ran it, and a link to the output.
 - Any later change to the steps puts the runbook back to `draft` until it is replayed.
-- These PRs are merged like every other PR (D-0031).
+- These PRs are merged like every other PR (AGENTS.md rule 2).
 
 **Runbook steps.**
 - **Why per step.** Each step in `## Steps` has a `why:` line of one or two sentences, between the action and `expect:`.
@@ -177,6 +177,10 @@ The sections are: Summary, Impact, How we found out, Timeline, Causes, What fixe
 - No `plans/`, `playbooks/`, `how-to/`, `tutorials/`, `evidence/` or `adr/` folder appears under `docs/`.
 - Each new place has its row in the AGENTS.md "Where to look" table.
 - Each runbook has a `kind` value and a `why:` line on every step, and an `automated` runbook links a `tested` `manual` one.
+
+### Exit path
+
+Each kind is one folder with a README index; merging or splitting kinds is a move of files with the links updated in the same PR, and the docs checks follow the folder map.
 
 ## Pros and Cons of the Options
 

@@ -1,7 +1,7 @@
 ---
 id: D-0008
 title: Keep one decision-record standard across both repositories by keeping every decision record in central-hub's register only, accepted by the owner only
-status: proposed
+status: accepted
 date: 2026-12-06
 decision-makers: [owner]
 proposed-by: drafting-agent
@@ -9,6 +9,14 @@ consulted: []
 waits-on: [D-0001, D-0003]
 supersedes: []
 superseded-by:
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-12-07T06:32:00Z
+  approved-commit: 947dd1ec5311dd3f854dcf229dd947ee6f2036bc
+  approval-ref: "the owner's typed approval in the project chat of 2026-12-07 at 06:32 UTC, answering owner gate OWN-G1 (GO-ADRS)"
+  approval-names: "names D-0008 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
+  check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
+  merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
 revisit-when: a third repository wants decision records; the agents get GitHub identities of their own and an approval GitHub enforces (the Activation gate); a decision-record tool is adopted that brings its own format or IDs; central-hub-app moves out of the owner's account or becomes a product with its own decision makers; or the two repositories merge
 ---
 
@@ -70,7 +78,7 @@ flowchart LR
 ### Rules
 
 1. **One register.** Every decision record for Central Hub, whichever repository it governs, is a file in this repository's `docs/decisions/`, indexed by `.github/docs-check/gen_index.py` and checked by `.github/docs-check/check_docs.py`. central-hub-app writes no new decision record; a decision one of its specs needs is drafted here, `proposed`, and its spec names it.
-2. **How central-hub-app's records move.** Each of its records D-0001 to D-0009 is either imported here as a new record with the next free number at the time of the import pull request, or retired as stale, per the migration map in [OWNER-REVIEW-DRAFTS.md](OWNER-REVIEW-DRAFTS.md). An imported record takes this repository's front matter and sections (rules 4 and 5) and names its old ID in More Information. The import pull request adds one line per record under "ID changes" in `CORRECTIONS.md` (D-0003 rule 5): `central-hub-app D-000N` → `D-NNNN`. Nothing is renumbered in central-hub-app's git history.
+2. **How central-hub-app's records move.** Each of its records D-0001 to D-0009 is either imported here as a new record with the next free number at the time of the import pull request, or retired as stale, per the migration map that spec 0017 drafted. All nine were imported as D-0075 to D-0083, and the owner accepted them on 2026-12-07 ([CORRECTIONS.md](CORRECTIONS.md), "ID changes"). An imported record takes this repository's front matter and sections (rules 4 and 5) and names its old ID in More Information. The import pull request adds one line per record under "ID changes" in `CORRECTIONS.md` (D-0003 rule 5): `central-hub-app D-000N` → `D-NNNN`. Nothing is renumbered in central-hub-app's git history.
 3. **Only the owner accepts.** Agents write `proposed` only. `accepted`, `rejected`, `parked`, `superseded` and `deprecated` are set only on the owner's typed message naming the record and the head commit, recorded in `accepted-evidence` (D-0001, D-0016). `decision-makers` of an accepted record is `[owner]`. central-hub-app's three records accepted by `[agents]` (its D-0005, D-0006 and D-0007) are imported as `proposed` and listed for the owner in [OWNER-REVIEW-DRAFTS.md](OWNER-REVIEW-DRAFTS.md). Its D-0009, which the owner accepted, keeps `accepted` only if the import pull request carries its acceptance facts in this repository's shape (D-0016 rule 6) and the owner accepts the import by name; otherwise it is imported as `proposed`.
 4. **One template:** D-0001's field contract and this repository's schema. Optional `related-specs` (the specs the decision governs, written `central-hub-app spec NNNN` or `spec NNNN`) is added to the schema in the pull request that accepts this record.
 5. **The same sections, all required, in this order:** Context and Problem Statement; Decision Drivers; Considered Options; Decision Outcome, with Rules, Consequences, Confirmation and Exit path (an exit path of "not applicable" says why); Pros and Cons of the Options; More Information. A record with two or more parts and their links, three or more steps, or an order has a Mermaid diagram and the same content in words (D-0001).
@@ -78,7 +86,7 @@ flowchart LR
 7. **Citations until the move is done.** Until central-hub-app's folder is retired, a citation that crosses repositories writes the repository name: `central-hub-app D-0009`, `central-hub-app STD-0001`. A bare ID in this repository means this repository's record. Specs stay in their own repository and are cited as `central-hub-app spec 0044`; a spec number is a file name, not an ID family (D-0007 rule 8).
 8. **No live citation of a retired or folded ID.** Outside `CORRECTIONS.md`, dated history lines and a line that itself says the ID is retired or folded, a citation of a retired or folded decision names the record and rule that now hold it.
 9. **The filename follows the decision.** When a decision change makes the title disagree with the filename's words (D-0046's filename still says rootless Podman while its title says Docker Compose), the file is renamed in the same pull request.
-10. **D-0001 is corrected in place** to drop its retired-record wording, so it reads as rule 3 here. The exact correction is drafted in [OWNER-REVIEW-DRAFTS.md](OWNER-REVIEW-DRAFTS.md) for the owner's review (D-0006).
+10. **D-0001 is corrected in place** to drop its retired-record wording, so it reads as rule 3 here. The correction was applied on 2026-12-07 with the owner's approval ([CORRECTIONS.md](CORRECTIONS.md), D-0006).
 
 ### Consequences
 
@@ -129,5 +137,5 @@ The records stay plain Markdown with YAML front matter. Splitting the register a
 ## More Information
 
 - Sources: this repository's D-0001, D-0003, D-0004, D-0006, D-0016 and `.github/docs-check/`; central-hub-app's `docs/decisions/` (D-0001 to D-0009 and its README) and `docs/standards/` at `b60a265`; the owner's direction of 2026-12-06 on one decision register.
-- The migration map, the list of records accepted by agents and the drafted corrections: [OWNER-REVIEW-DRAFTS.md](OWNER-REVIEW-DRAFTS.md).
+- The migration map and the drafted corrections, applied on 2026-12-07: [CORRECTIONS.md](CORRECTIONS.md); the owner choices still open: [OWNER-REVIEW-DRAFTS.md](OWNER-REVIEW-DRAFTS.md).
 - Diagram: above.

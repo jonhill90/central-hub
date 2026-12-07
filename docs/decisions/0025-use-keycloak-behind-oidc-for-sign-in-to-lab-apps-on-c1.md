@@ -72,6 +72,10 @@ flowchart LR
 - Bad: Keycloak needs about 1 GB of memory, which is why c1's worker needs more than 4 GB.
 - Bad: realm changes after the first import aren't in git until a tool that updates realms is added.
 
+### Exit path
+
+Apps speak only OIDC to the issuer named `sso`, so another OIDC provider replaces Keycloak behind the same name; its database leaves by `pg_dump` (rule 3).
+
 ## More Information
 
 - **Evidence:** research batches RB-0087 (central identity) and RB-0092 (how Keycloak is installed on c1), licences and paid editions re-checked 2026-11-14.

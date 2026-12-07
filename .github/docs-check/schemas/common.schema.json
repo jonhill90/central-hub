@@ -15,7 +15,7 @@
       "additionalProperties": false,
       "required": ["approved-by", "approved-at", "approved-commit", "approval-ref", "approval-names", "check", "merged"],
       "properties": {
-        "approved-by": { "enum": ["owner", "agents"], "$comment": "agents: the reviewer's and the council's pass, D-0042 rule 3." },
+        "approved-by": { "enum": ["owner", "agents"], "$comment": "agents: history only, kept for records accepted under D-0042 rule 3, which was retired on 2026-11-30 (docs/decisions/CORRECTIONS.md); approval facts never change (D-0006 step 7). An agent never accepts a record now (D-0001)." },
         "approved-at": { "$ref": "#/$defs/utc" },
         "approved-commit": { "$ref": "#/$defs/sha" },
         "approval-ref": { "type": "string", "minLength": 1 },

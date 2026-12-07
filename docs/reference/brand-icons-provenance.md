@@ -2,6 +2,8 @@
 
 The figures in [images/](images/) draw a product's mark on the block that stands for it. The marks are path data in [images/brand_marks.json](images/brand_marks.json), and [images/build.py](images/build.py) draws each one 16 by 16 px in one colour. No package is added: the paths are copied into this repository (STD-0006). This page names every mark's source, licence and upstream file.
 
+The owner's `GO-LOGOS` approval of 2026-12-07 (spec [0021](../specs/0021-accept-adrs-and-enable-platform-brand-logos.md)) keeps vendored brand marks in all seven platform drawings, on one condition: a mark drawn from an outside file carries CC0-1.0 or MIT terms. `build.py` fails on a drawn mark whose `licence` in `brand_marks.json` is anything other than CC0-1.0, MIT or one of the owner's own drawings below.
+
 ## Where the marks come from
 
 - **Simple Icons 16.37.0** (released 2026-11-08, CC0-1.0, [simpleicons.org](https://simpleicons.org), [licence](https://github.com/simple-icons/simple-icons/blob/16.37.0/LICENSE.md)). This is the first choice. Each `d` is copied unchanged from the release's `icons/<slug>.svg`. A mark is taken only when the release's `data/simple-icons.json` gives it no licence of its own, so its path data is CC0.
@@ -16,7 +18,7 @@ The figures in [images/](images/) draw a product's mark on the block that stands
 
   Each is an evocation of the product, not its logo.
 
-Both outside releases were more than 14 days old when the marks were copied on 2026-12-06. Twenty marks are the same paths central-hub-app's web app draws, with the same sources (its `docs/reference/brand-icons-provenance.md`). The other nine were taken from the Simple Icons 16.37.0 tag the same day: Ansible, Cilium, containerd, Discord, etcd, Home Assistant, Jellyfin, Mealie and ntfy.
+Both outside releases were more than 14 days old when the marks were copied on 2026-12-06. Twenty marks are the same paths central-hub-app's web app draws, with the same sources (its `docs/reference/brand-icons-provenance.md`). The other nine were taken from the Simple Icons 16.37.0 tag the same day: Ansible, Cilium, containerd, Discord, etcd, Home Assistant, Jellyfin, Mealie and ntfy. Caddy and Podman were added on 2026-12-07, copied from the same Simple Icons 16.37.0 paths central-hub-app's web app draws.
 
 Path data under CC0 has no copyright to grant. A mark's **trademark** stays with its owner. A figure shows a mark only to name the product its block stands for (nominative use), never as this repository's own branding.
 
@@ -28,6 +30,7 @@ Path data under CC0 has no copyright to grant. A mark's **trademark** stays with
 | `anthropic` | Anthropic | Simple Icons 16.37.0 | CC0-1.0 | [`icons/anthropic.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/anthropic.svg) | central-hub-runtime (Claude.ai) |
 | `argocd` | Argo CD | Simple Icons 16.37.0 | CC0-1.0 | [`icons/argo.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/argo.svg) | lab-overview, argo-ansible, keycloak-realms, central-hub-runtime |
 | `cilium` | Cilium | Simple Icons 16.37.0 | CC0-1.0 | [`icons/cilium.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/cilium.svg) | argo-ansible, central-hub-runtime |
+| `caddy` | Caddy | Simple Icons 16.37.0 | CC0-1.0 | [`icons/caddy.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/caddy.svg) | none yet |
 | `claude` | Claude | Simple Icons 16.37.0 | CC0-1.0 | [`icons/claude.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/claude.svg) | central-hub-runtime (Claude Code) |
 | `codex` | Codex | Lobe Icons static SVG 1.104.0 | MIT | `@lobehub/icons-static-svg` `icons/codex.svg` | central-hub-runtime (Codex CLI) |
 | `containerd` | containerd | Simple Icons 16.37.0 | CC0-1.0 | [`icons/containerd.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/containerd.svg) | whole-lab, c1-parts |
@@ -50,11 +53,14 @@ Path data under CC0 has no copyright to grant. A mark's **trademark** stays with
 | `opentofu` | OpenTofu | Simple Icons 16.37.0 | CC0-1.0 | [`icons/opentofu.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/opentofu.svg) | argo-ansible |
 | `opnsense` | OPNsense | Simple Icons 16.37.0 | CC0-1.0 | [`icons/opnsense.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/opnsense.svg) | lab-overview, whole-lab, keycloak-realms |
 | `paperclip` | Paperclip | central-hub-app's own drawing | the owner's own | none: plain stroked geometry | central-hub-runtime |
+| `podman` | Podman | Simple Icons 16.37.0 | CC0-1.0 | [`icons/podman.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/podman.svg) | lab-overview, whole-lab, central-hub-runtime (the VPS) |
 | `postgres` | PostgreSQL | Simple Icons 16.37.0 | CC0-1.0 | [`icons/postgresql.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/postgresql.svg) | central-hub-runtime (facts-db) |
 | `proxmox` | Proxmox VE | Simple Icons 16.37.0 | CC0-1.0 | [`icons/proxmox.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/proxmox.svg) | lab-overview, whole-lab, c1-parts, c1-data, keycloak-realms |
 | `tailscale` | Tailscale | Simple Icons 16.37.0 | CC0-1.0 | [`icons/tailscale.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/tailscale.svg) | lab-overview, whole-lab |
 
-`docker`, `obsidian` and `openai` are kept for figures still to come and are drawn in none yet.
+`caddy`, `docker`, `obsidian` and `openai` are kept for figures still to come and are drawn in none yet. Caddy and Docker go on the VPS blocks when the VPS moves to Docker Compose behind Caddy (spec 0011); until then the VPS runs rootless Podman, and its blocks carry that mark.
+
+Not drawn, because no CC0-1.0 or MIT copy of the path has been vendored and checked yet: Cloudflare and Prometheus. Neither has a block of its own in the drawings today.
 
 ## Adding a mark
 

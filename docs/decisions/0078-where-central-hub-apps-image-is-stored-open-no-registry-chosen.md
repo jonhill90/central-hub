@@ -1,7 +1,7 @@
 ---
 id: D-0078
 title: Where central-hub-app's image is stored (open; no registry chosen)
-status: proposed
+status: accepted
 date: 2026-11-19
 decision-makers: [owner]
 proposed-by: drafting-agent
@@ -9,6 +9,14 @@ consulted: []
 waits-on: [D-0008, D-0054]
 supersedes: []
 superseded-by:
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-12-07T06:32:00Z
+  approved-commit: 947dd1ec5311dd3f854dcf229dd947ee6f2036bc
+  approval-ref: "the owner's typed approval in the project chat of 2026-12-07 at 06:32 UTC, answering owner gate OWN-G1 (GO-ADRS)"
+  approval-names: "names D-0078 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
+  check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
+  merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
 revisit-when: the registry is chosen in a later record, before the first deploy; or the secrets store is proven, which the recommended option waits on
 ---
 
@@ -68,6 +76,6 @@ Not proven: the GitHub visibility behaviour is read from its documentation, not 
 ## More Information
 
 - Migrated from jonhill90/central-hub-app docs/decisions/0004-where-the-app-image-is-stored.md (commit 893ac73) into the single canonical register under D-0008. There it was central-hub-app D-0004, created 2026-11-19, dated 2026-11-20 and last updated 2026-12-01; the original is [kept at that commit](https://github.com/jonhill90/central-hub-app/blob/893ac73/docs/decisions/0004-where-the-app-image-is-stored.md).
-- Since then: c1 runs a stock image pinned by digest and builds the app at pod start, and D-0054 covers pulls by digest. The earlier migration map in [OWNER-REVIEW-DRAFTS.md](OWNER-REVIEW-DRAFTS.md) proposed folding this record into D-0054; the owner decides.
+- Since then: c1 runs a stock image pinned by digest and builds the app at pod start, and D-0054 covers pulls by digest. The earlier migration map in spec 0017's owner-review drafts proposed folding this record into D-0054. On 2026-12-07 the owner accepted the import as it stands (part C36, [CORRECTIONS.md](CORRECTIONS.md)).
 - Related: central-hub-app [spec 0004](https://github.com/jonhill90/central-hub-app/blob/main/docs/specs/0004-container-image-and-test.md); D-0054; D-0038 (the secrets store).
 - Paths in this record are as written at the time; since D-0083 (central-hub-app's old D-0009) they are under `services/web/` in central-hub-app.
