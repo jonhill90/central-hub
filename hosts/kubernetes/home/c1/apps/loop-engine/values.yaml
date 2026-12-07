@@ -16,7 +16,7 @@ confirmed: true
 # that holds `path`; the chart refuses confirmed without it.
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "935a43392081638ededd7a2b682bc5521949d96f"
+  commit: "0b0a7b985d1f7c70f70deef43ed925f8d1b64af1"
   path: services/loop-engine
 
 # Runs the server: the same stock Python image and digest as hub-mcp (no new image on the nodes). An init container installs
@@ -27,8 +27,8 @@ gitImage: docker.io/library/node:22.21.1-bookworm@sha256:b84d52cd45bfe261096ccbf
 uid: 1000
 port: 8090
 # serve --graphs-dir takes POST /runs of the graph files fetched with the code (dry unless liveWorkbench is on and the run asks for a live one);
-# at most this many at once (1 to the server's own ceiling).
-maxConcurrentRuns: 2
+# at most this many at once (1 to the server's own ceiling, dispatch.MAX_CONCURRENT 64). 8 since the owner's go (spec 0020).
+maxConcurrentRuns: 8
 
 # The bearer token every path but /healthz needs (serve refuses a host other than loopback without one, and one shorter than
 # 16 characters). Property api-token of key c1/loop-engine, read by store openbao into Secret <name>-api-token and given to
@@ -116,10 +116,29 @@ workerToken:
 # nodes (no new image pull). Since app spec 0050 the Job runs the argv ["sleep", "1800"], so a box stays Running for its
 # 30-minute deadline. A box built from one of the app's box templates runs that template's own digest-pinned image,
 # command, bounds and egress policy instead (D-0014).
+# boxTokens (app spec 0058, serve's LOOP_ENGINE_BOX_TOKENS), on since the owner's go (spec 0020): a real boolean, true only
+# with enabled true. true gives serve LOOP_ENGINE_BOX_TOKENS=1, so each live launch mints the box's own short-lived token
+# (keyed from serve's bearer token; no new Secret here) into an immutable Secret <job>-token in the box namespace, mounted
+# read-only in the box, and stop deletes it; the box namespace's Role gets create and delete on Secrets for that, and
+# nothing else on Secrets (no get, list or watch: the server never reads one back). false: no variable, no Secret rule.
+# tty (app spec 0058, serve's LOOP_ENGINE_BOX_TTY), k8s since the owner's go (spec 0020): off or k8s, k8s only with enabled
+# true. k8s gives serve LOOP_ENGINE_BOX_TTY=k8s, the box terminal through the pod's exec subresource, which the Role
+# already grants (create on pods/exec). The watch relay's pods/portforward is not granted, so the watch answers
+# unreachable. off: no variable. The app's `local` (a shell on the server's own machine) is refused here.
 liveBoxes:
   enabled: true
   namespace: hub-agents
   image: docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
+  boxTokens: true
+  tty: k8s
+
+# The Paperclip adapter (app spec 0059, serve's LOOP_ENGINE_PAPERCLIP_ENABLED), on since the owner's go (spec 0020). A real
+# boolean. true (with confirmed) gives serve LOOP_ENGINE_PAPERCLIP_ENABLED=1 and nothing else: the paperclip connector's
+# actions run like any connector's, and a call to the VPS answers egress_not_allowed until serve is given the vps-egress
+# proxy (root's vpsEgressEnabled is false, and this chart sets no LOOP_ENGINE_VPS_EGRESS_* variable).
+# false: no variable, and every Paperclip action answers paperclip_disabled.
+paperclip:
+  enabled: true
 
 # The loop scheduler (app spec 0047, serve's --enable-scheduler), on since the owner's go of 2026-12-06. false (a real boolean):
 # serve gets no flag, so no scheduled trigger fires on its own (/workbench/schedules says so, and Run Now still starts a

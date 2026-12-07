@@ -3,8 +3,9 @@
 # switch off (the baseline each switch is checked against), and with confirmed false.
 # Root: loopEngineEnabled true (the default since the owner's go of 2026-12-03) makes the loop-engine Application (with the
 # zone and the vault's ignoreDifferences) and project namespace; false makes neither, and nothing named loop-engine; a quoted
-# "true" is refused. c1's live values (the owner's go of 2026-12-06) are the baseline plus secretVault k8s-secret,
-# liveWorkbench, liveBoxes and scheduler, byte for byte, and no route. Chart, baseline: confirmed true
+# "true" is refused. c1's live values (the owner's go of 2026-12-06, and spec 0020's) are the baseline plus secretVault
+# k8s-secret, liveWorkbench, liveBoxes (with boxTokens and tty k8s), paperclip and scheduler, byte for byte, with
+# maxConcurrentRuns 8, and no route. Chart, baseline: confirmed true
 # renders the exact Deployment (no service links, restricted, the token and DSN by variable name only), a ClusterIP-only
 # Service, the NetworkPolicy (8090 from hub-mcp and central-hub-app only; DNS, facts-db on 5432 and public HTTPS out), the
 # Certificate and the two ExternalSecrets, each reading one property; confirmed false renders only the Namespace and the
@@ -23,7 +24,11 @@
 # default) adds nothing; on adds --allow-live-boxes, LOOP_ENGINE_BOX_NAMESPACE, LOOP_ENGINE_BOX_IMAGE (refused unless
 # pinned by digest) and LOOP_ENGINE_NAMESPACE (the release's own, app spec 0050), the box namespace (Pod Security restricted), a Role there on Jobs, NetworkPolicies, pods, pods/log and pods/exec only and its RoleBinding, the pod's token
 # and egress to the API server, nothing cluster-wide and no Secret; it needs that namespace in the root's
-# c1Project.extraNamespaces, and the release's own namespace, default or a kube- one is refused. scheduler off (the default)
+# c1Project.extraNamespaces, and the release's own namespace, default or a kube- one is refused. Over live boxes,
+# boxTokens on (app spec 0058) adds LOOP_ENGINE_BOX_TOKENS and only create and delete on Secrets to the box Role, and tty
+# k8s adds LOOP_ENGINE_BOX_TTY and nothing else (pods/exec is already granted; no pods/portforward); either without live
+# boxes, a quoted boxTokens and a tty other than off or k8s are refused. paperclip on (app spec 0059) adds
+# LOOP_ENGINE_PAPERCLIP_ENABLED and nothing else. scheduler off (the default)
 # adds nothing; on adds --enable-scheduler and --scheduler-tick-seconds (tickSeconds, 1 to 3600) to serve's command and
 # nothing else. workerRoute off (the live value) adds nothing; on (only with workerToken and the zone) adds HTTPRoute
 # loop-engine-worker on the Gateway's https listener, matching POST under /workbench/harness and GET /healthz only, and a
@@ -50,11 +55,13 @@ helm template root "$c1/root" "${root[@]}" --set loopEngineEnabled=false > "$tmp
 helm template root "$c1/root" "${root[@]}" --set loopEngineEnabled=true > "$out/root-c1-loop-engine.yaml"
 # Every switch off: the baseline each switch below is checked against, one at a time.
 base=(--namespace loop-engine --set secretVault.backend=disabled --set liveWorkbench.enabled=false
-  --set liveBoxes.enabled=false --set scheduler.enabled=false)
-# c1's live values (the default render) and the same four switches turned on over the baseline by hand.
+  --set liveBoxes.enabled=false --set liveBoxes.boxTokens=false --set liveBoxes.tty=off --set paperclip.enabled=false
+  --set scheduler.enabled=false)
+# c1's live values (the default render) and the same switches turned on over the baseline by hand.
 helm template loop-engine "$chart" --namespace loop-engine > "$out/app-c1-loop-engine-live.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set secretVault.backend=k8s-secret --set liveWorkbench.enabled=true \
-  --set liveBoxes.enabled=true --set scheduler.enabled=true > "$tmp/le-live-by-hand.yaml"
+  --set liveBoxes.enabled=true --set liveBoxes.boxTokens=true --set liveBoxes.tty=k8s --set paperclip.enabled=true \
+  --set scheduler.enabled=true > "$tmp/le-live-by-hand.yaml"
 helm template loop-engine "$chart" --namespace loop-engine --set confirmed=false > "$tmp/le-off.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set confirmed=false > "$tmp/le-off-base.yaml"
 helm template loop-engine "$chart" "${base[@]}" > "$tmp/le-base.yaml"
@@ -87,6 +94,12 @@ helm template loop-engine "$chart" "${base[@]}" --set liveBoxes.enabled=true --s
   --set secretVault.backend=k8s-secret > "$out/app-c1-loop-engine-boxes-worker-vault.yaml"
 helm template loop-engine "$chart" "${base[@]}" --namespace other --set liveBoxes.enabled=true --set liveBoxes.namespace=boxes \
   --set workerToken.enabled=true --set workerToken.secretName=wt --set workerToken.key=t > "$tmp/le-boxes-other.yaml"
+# App spec 0058's box tokens and terminal, each alone over the boxes, and app spec 0059's Paperclip adapter alone.
+helm template loop-engine "$chart" "${base[@]}" --set liveBoxes.enabled=true --set liveBoxes.boxTokens=true \
+  > "$out/app-c1-loop-engine-box-tokens.yaml"
+helm template loop-engine "$chart" "${base[@]}" --set liveBoxes.enabled=true --set liveBoxes.tty=k8s \
+  > "$out/app-c1-loop-engine-box-tty.yaml"
+helm template loop-engine "$chart" "${base[@]}" --set paperclip.enabled=true > "$out/app-c1-loop-engine-paperclip.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set scheduler.enabled=true > "$out/app-c1-loop-engine-scheduler.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set scheduler.enabled=true --set scheduler.tickSeconds=3600 \
   > "$tmp/le-scheduler-tick.yaml"
@@ -204,7 +217,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "935a43392081638ededd7a2b682bc5521949d96f", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "0b0a7b985d1f7c70f70deef43ed925f8d1b64af1", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -212,7 +225,8 @@ assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
 assert srv["image"] == py
 assert srv["command"] == ["python", "-m", "loop_engine", "serve", "--pg-dsn-env", "LOOP_ENGINE_PG_DSN", "--host", "0.0.0.0",
                           "--port", "8090", "--bearer-token-env", "LOOP_ENGINE_API_TOKEN", "--graphs-dir", "/app/graphs",
-                          "--max-concurrent-runs", "2"], srv["command"]
+                          "--max-concurrent-runs", "8"], srv["command"]
+assert le_live["maxConcurrentRuns"] == 8, le_live["maxConcurrentRuns"]
 env = {e["name"]: e for e in srv["env"]}
 assert env["LOOP_ENGINE_PG_DSN"]["value"] == (
     "host=facts-db.facts-db.svc port=5432 dbname=facts user=facts_loader sslmode=verify-full"
@@ -444,7 +458,8 @@ assert [x for x in wd if x["kind"] != "Deployment"] == [x for x in d if x["kind"
 # the root's project
 # has no box namespace.
 # The box image is the server's own stock image and digest (no new image on the nodes), pinned as box_runner checks.
-assert le_live["liveBoxes"] == {"enabled": True, "namespace": "hub-agents", "image": le_live["image"]}, le_live["liveBoxes"]
+assert le_live["liveBoxes"] == {"enabled": True, "namespace": "hub-agents", "image": le_live["image"], "boxTokens": True,
+                                "tty": "k8s"}, le_live["liveBoxes"]
 assert re.fullmatch(r"[a-z0-9][a-z0-9./:_-]{0,200}@sha256:[0-9a-f]{64}", le_live["liveBoxes"]["image"])
 for word in ("hub-agents", "--allow-live-boxes", "LOOP_ENGINE_BOX_", "LOOP_ENGINE_NAMESPACE", "loop-engine-boxes"):
     assert word not in on_text, word
@@ -522,6 +537,38 @@ if le_live["liveBoxes"]["enabled"]:
 else:
     assert "hub-agents" not in extra and le_live["liveBoxes"]["namespace"] not in extra, extra
 
+# Box tokens and the box terminal (app spec 0058), on in the live values (spec 0020), each over the boxes render above.
+# boxTokens: LOOP_ENGINE_BOX_TOKENS last in the server's env, and one more rule in the box Role: create and delete on Secrets
+# in the box namespace, never get, list or watch and no resourceNames; every other object is the boxes render's.
+for word in ("LOOP_ENGINE_BOX_TOKENS", "LOOP_ENGINE_BOX_TTY", "LOOP_ENGINE_PAPERCLIP"):
+    assert word not in on_text and word not in (out / "app-c1-loop-engine-boxes.yaml").read_text(), word
+secret_rule = {"apiGroups": [""], "resources": ["secrets"], "verbs": ["create", "delete"]}
+tokens_env = [{"name": "LOOP_ENGINE_BOX_TOKENS", "value": "1"}]
+tty_env = [{"name": "LOOP_ENGINE_BOX_TTY", "value": "k8s"}]
+paperclip_env = [{"name": "LOOP_ENGINE_PAPERCLIP_ENABLED", "value": "1"}]
+for name, want_env, want_rules in (("app-c1-loop-engine-box-tokens.yaml", tokens_env, brole["rules"] + [secret_rule]),
+                                   ("app-c1-loop-engine-box-tty.yaml", tty_env, brole["rules"])):
+    xd_ = docs(out / name)
+    assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in xd_) == sorted(kinds + badded), name
+    xrole = one(xd_, "Role", "loop-engine-boxes")
+    assert xrole["metadata"] == brole["metadata"] and xrole["rules"] == want_rules, (name, xrole["rules"])
+    assert not any("resourceNames" in r or "*" in r["verbs"] or "*" in r["resources"] for r in xrole["rules"])
+    assert not any(r["resources"] == ["pods/portforward"] for r in xrole["rules"]), name
+    xpod = one(xd_, "Deployment")["spec"]["template"]["spec"]
+    (xsrv,) = xpod["containers"]
+    assert xsrv["env"] == bsrv["env"] + want_env, (name, xsrv["env"])
+    assert {**xpod, "containers": [{**xsrv, "env": bsrv["env"]}]} == bpod, name
+    assert [x for x in xd_ if x["kind"] not in ("Deployment", "Role")] == [x for x in bd if x["kind"] not in ("Deployment", "Role")]
+# paperclip: LOOP_ENGINE_PAPERCLIP_ENABLED last in the server's env, nothing else in any object.
+assert le_live["paperclip"] == {"enabled": True}, le_live["paperclip"]
+pd = docs(out / "app-c1-loop-engine-paperclip.yaml")
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in pd) == kinds
+ppod = one(pd, "Deployment")["spec"]["template"]["spec"]
+(psrv,) = ppod["containers"]
+assert psrv["env"] == srv["env"] + paperclip_env, psrv["env"]
+assert {**ppod, "containers": [{**psrv, "env": srv["env"]}]} == pod
+assert [x for x in pd if x["kind"] != "Deployment"] == [x for x in d if x["kind"] != "Deployment"]
+
 # The loop scheduler (app spec 0047). On in the live values. Off (the baseline): nothing of it in the on render above.
 assert le_live["scheduler"] == {"enabled": True, "tickSeconds": 30}, le_live["scheduler"]
 for word in ("--enable-scheduler", "--scheduler-tick-seconds", "LOOP_ENGINE_ENABLE_SCHEDULER"):
@@ -557,8 +604,9 @@ for name, alone, flags in (("le-live-vault.yaml", "app-c1-loop-engine-vault.yaml
     assert lvdep == one(sv, "Deployment"), name
     assert [x for x in lv if x["kind"] != "Deployment"] == [x for x in sv if x["kind"] != "Deployment"], name
 
-# c1's live values (the owner's go of 2026-12-06): the baseline with secretVault k8s-secret, liveWorkbench, liveBoxes and
-# scheduler on, byte for byte the same four switches set by hand; no provider keys, no worker token, no route.
+# c1's live values (the owner's go of 2026-12-06, and spec 0020's): the baseline with secretVault k8s-secret, liveWorkbench,
+# liveBoxes (boxTokens, tty k8s), paperclip and scheduler on, byte for byte the same switches set by hand; no provider keys,
+# no worker token, no route.
 assert (out / "app-c1-loop-engine-live.yaml").read_text() == (tmp / "le-live-by-hand.yaml").read_text()
 assert le_live["providerSecrets"]["enabled"] is False and le_live["workerToken"]["enabled"] is False
 assert le_live["workerRoute"] == {"enabled": False, "host": "loop-worker",
@@ -573,13 +621,15 @@ assert one(ld, "NetworkPolicy") == one(bd, "NetworkPolicy")
 assert one(ld, "CiliumNetworkPolicy") == one(vd, "CiliumNetworkPolicy")
 assert one(ld, "Secret", "workbench-secrets") == one(vd, "Secret", "workbench-secrets")
 assert one(ld, "Role", "loop-engine-vault") == one(vd, "Role", "loop-engine-vault")
-assert one(ld, "Role", "loop-engine-boxes") == brole and one(ld, "Namespace", "hub-agents") == one(bd, "Namespace", "hub-agents")
+assert one(ld, "Role", "loop-engine-boxes") == one(docs(out / "app-c1-loop-engine-box-tokens.yaml"), "Role", "loop-engine-boxes")
+assert one(ld, "Namespace", "hub-agents") == one(bd, "Namespace", "hub-agents")
 lpod = one(ld, "Deployment")["spec"]["template"]["spec"]
 assert lpod["automountServiceAccountToken"] is True
 (lsrv,) = lpod["containers"]
 assert lsrv["command"] == srv["command"] + ["--allow-live-workbench", "--allow-live-boxes", "--enable-scheduler",
                                             "--scheduler-tick-seconds", "30"], lsrv["command"]
-assert [e for e in lsrv["env"] if e["name"].startswith("LOOP_ENGINE_") and e["name"] not in env] == vault_env + box_env
+assert [e for e in lsrv["env"] if e["name"].startswith("LOOP_ENGINE_") and e["name"] not in env] == (
+    vault_env + box_env + tokens_env + tty_env + paperclip_env)
 # The vault's Secret and the root's ignoreDifferences on its data, and the box namespace and the project, go together (both
 # checked above with these live values).
 assert vault_ignore in root_le["ignoreDifferences"] and "hub-agents" in extra
@@ -661,7 +711,7 @@ def hm_parts(path):
     return ds, pod, srv, env, egress
 
 
-pin = "935a43392081638ededd7a2b682bc5521949d96f"
+pin = "0b0a7b985d1f7c70f70deef43ed925f8d1b64af1"
 le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
@@ -887,6 +937,20 @@ for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be 
   "--set liveBoxes.enabled=true --set liveBoxes.image=registry.invalid/central-hub/agent-box:unpinned|needs liveBoxes.image, pinned by digest" \
   "--set liveBoxes.enabled=true --set liveBoxes.image=python@sha256:abc|needs liveBoxes.image, pinned by digest" \
   "--set liveBoxes.enabled=true --set liveBoxes.image=Docker.io/python@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c|needs liveBoxes.image, pinned by digest" \
+  "--set-string liveBoxes.boxTokens=true|liveBoxes.boxTokens must be a real boolean" \
+  "--set-string liveBoxes.boxTokens=false|liveBoxes.boxTokens must be a real boolean" \
+  "--set liveBoxes.boxTokens=null|liveBoxes.boxTokens must be a real boolean" \
+  "--set liveBoxes.enabled=false|liveBoxes.boxTokens true needs liveBoxes.enabled true" \
+  "${base[*]} --set liveBoxes.boxTokens=true|liveBoxes.boxTokens true needs liveBoxes.enabled true" \
+  "--set liveBoxes.tty=local|liveBoxes.tty must be off or k8s" \
+  "--set liveBoxes.tty=K8s|liveBoxes.tty must be off or k8s" \
+  "--set liveBoxes.tty=|liveBoxes.tty must be off or k8s" \
+  "--set liveBoxes.tty=true|liveBoxes.tty must be off or k8s" \
+  "--set liveBoxes.tty=null|liveBoxes.tty must be off or k8s" \
+  "${base[*]} --set liveBoxes.tty=k8s|liveBoxes.tty k8s needs liveBoxes.enabled true" \
+  "--set-string paperclip.enabled=true|paperclip.enabled must be a real boolean" \
+  "--set-string paperclip.enabled=false|paperclip.enabled must be a real boolean" \
+  "--set paperclip.enabled=null|paperclip.enabled must be a real boolean" \
   "--set-string scheduler.enabled=true|scheduler.enabled must be a real boolean" \
   "--set scheduler.enabled=true --set scheduler.tickSeconds=0|needs scheduler.tickSeconds, a whole number from 1 to 3600" \
   "--set scheduler.enabled=true --set scheduler.tickSeconds=3601|needs scheduler.tickSeconds, a whole number from 1 to 3600" \

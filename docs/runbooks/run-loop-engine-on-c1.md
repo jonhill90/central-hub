@@ -2,30 +2,34 @@
 title: Run loop-engine on c1 with live model runs and its own database role
 status: draft
 kind: manual
-trigger: when the owner decides loop-engine should call model providers for real, should stop sharing facts_loader with the graph's load, should keep the keys saved in /connect, should take harness jobs from the agent box's worker over its own route, should launch live agent boxes, or should start scheduled loops on their own
+trigger: when the owner decides loop-engine should call model providers for real, should stop sharing facts_loader with the graph's load, should keep the keys saved in /connect, should take harness jobs from the agent box's worker over its own route, should launch live agent boxes (with their own tokens and a terminal), should start scheduled loops on their own, should run Paperclip's actions, or should run more loops at once
 runner: the owner for each store write (rule 1, a secret); an agent lane for the pull requests and the reads
 outcome: loop-engine starts live runs through its workbench agents (`/healthz` says `live_enabled` true), and connects to facts-db as its own role `loop_app`, which has facts_loader's rights on schema `loop` and none on schema `public`, and keeps the keys saved in `/connect` in its own Secret; the agent box's worker takes its harness jobs through acpx over a route that admits only its own calls, and agent boxes launch as Jobs in namespace `hub-agents`; the scheduler starts each enabled scheduled trigger's run every interval
 needs: the agent box's prod store wrapper (`secrets-store-prod`) and read-only c1 account (`c1-read`); c1's Argo CD reading central-hub main
 private-values: [c1/loop-engine-providers, c1/facts-db]
 files: [hosts/kubernetes/home/c1/apps/loop-engine/, hosts/kubernetes/home/c1/apps/facts-db/, .github/hosts-check/tests/test_openbao_container.sh, hosts/kubernetes/home/c1/root/values.yaml, hosts/ansible/roles/agent_box/templates/central-hub-harness-worker.service.j2, hosts/ansible/roles/agent_box/defaults/main.yml, .github/hosts-check/tests/test_loop_engine_chart.sh, .github/hosts-check/tests/test_facts_db_charts.sh, .github/hosts-check/tests/test_secret_store_conditions.sh]
-last-tested: not yet replayed as a whole, so still draft. Parts 1 (liveWorkbench), 3 (the k8s-secret vault), 5 (live boxes) and 6 (the scheduler) were turned on in c1's values by pull request with the owner's go of 2026-12-06, and no receipt of those steps on c1 is recorded here; Parts 2 and 4 and "The vault in OpenBao" have never run on c1. CI rehearses and does not run c1; it renders c1's live values, every switch on and off and the worker's route, runs files/loop-schema.sql twice and files/loop-app.sql on PostgreSQL 16, and (spec 0018) runs the app's OpenBao vault against a real OpenBao container
+last-tested: not yet replayed as a whole, so still draft. Parts 1 (liveWorkbench), 3 (the k8s-secret vault), 5 (live boxes) and 6 (the scheduler) were turned on in c1's values by pull request with the owner's go of 2026-12-06, and no receipt of those steps on c1 is recorded here; Parts 2 and 4 and "The vault in OpenBao" have never run on c1. CI rehearses and does not run c1; it renders c1's live values, every switch on and off and the worker's route, runs files/loop-schema.sql twice and files/loop-app.sql on PostgreSQL 16, and (spec 0018) runs the app's OpenBao vault against a real OpenBao container. Spec 0020 set Part 5's box tokens and terminal, Part 7's Paperclip adapter and Part 8's run limit in c1's values by pull request, with no receipt on c1 recorded here
 superseded-by:
 ---
 
 # Run loop-engine on c1 with live model runs and its own database role
 
-`loop-engine` (namespace `loop-engine`, [its chart](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)) starts with every switch below off: every run dry, no provider key, and checkpoints in `facts-db`'s schema `loop` as `facts_loader`, the role that also owns the graph's tables in schema `public`. On c1, four of them are on now ([Where c1 stands](#where-c1-stands)), so live runs are on. Each part below is one switch, opt-in and reversible, and changes nothing until its pull request merges. The parts are independent; do any first, except that the worker's route (Part 4) waits for the worker token.
+`loop-engine` (namespace `loop-engine`, [its chart](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)) starts with every switch below off: every run dry, no provider key, and checkpoints in `facts-db`'s schema `loop` as `facts_loader`, the role that also owns the graph's tables in schema `public`. On c1, seven of them are on now ([Where c1 stands](#where-c1-stands)), so live runs are on. Each part below is one switch, opt-in and reversible, and changes nothing until its pull request merges. The parts are independent; do any first, except that the worker's route (Part 4) waits for the worker token.
 
 ## Where c1 stands
 
-The owner's go of 2026-12-06 turned on the four switches that need no secret and no command on a machine. Each one is live once its pull request merges and Argo CD syncs.
+The owner's go of 2026-12-06 turned on the four switches that need no secret and no command on a machine. Spec 0020, with the owner's go, turned on three more (box tokens, the box terminal and the Paperclip adapter) and raised the run limit from 2 to 8. Each one is live once its pull request merges and Argo CD syncs.
 
 | Switch | c1 | Still waits |
 |---|---|---|
 | `secretVault.backend` (Part 3) | `k8s-secret`, with the root's `ignoreDifferences` on `workbench-secrets` `/data` | the owner's keys, saved in `/connect` |
 | `liveWorkbench.enabled` (Part 1, step 3) | `true`, with the vault as its key source | a provider key in the vault or in OpenBao |
 | `liveBoxes.enabled` (Part 5) | `true`, with `hub-agents` in `c1Project.extraNamespaces` and `liveBoxes.image` pinned by digest | a real box image (the stock Python image stands in, step 3) |
+| `liveBoxes.boxTokens` (Part 5, step 4) | `true`; the box Role gets `create` and `delete` on Secrets | nothing: the key is derived from `api-token` |
+| `liveBoxes.tty` (Part 5, step 5) | `k8s`, through `pods/exec` | nothing; the watch relay needs `pods/portforward`, which is not granted |
 | `scheduler.enabled` (Part 6) | `true`, `tickSeconds: 30` | an enabled trigger |
+| `paperclip.enabled` (Part 7) | `true` | the vps-egress proxy given to loop-engine, before a call reaches the VPS |
+| `maxConcurrentRuns` (Part 8) | `8` | nothing |
 | `providerSecrets.enabled` (Part 1) | `false` | the store key, then a pull request |
 | `workerToken.enabled` (Part 4) | `false` | the owner's Secret, then a pull request |
 | `workerRoute.enabled` (Part 4) | `false` | `workerToken.enabled: true` first; the chart refuses it without |
@@ -34,11 +38,14 @@ The owner's go of 2026-12-06 turned on the four switches that need no secret and
 
 ## The switches in plain words, and what can cost money
 
-**On (4).** These need no secret:
+**On (7).** These need no secret:
 
 - **The vault** keeps keys the owner saves in `/connect`.
 - **Live workbench runs** may call a model for real. A run is still dry unless it asks to be live.
 - **Live agent boxes** may start a box as a Job in `hub-agents`.
+- **Box tokens** give each live box its own short-lived token, so it can post its heartbeat and its own lines.
+- **The box terminal** opens a shell in a running box's container, for an admin.
+- **The Paperclip adapter** answers its connector's actions. A call to Paperclip on the VPS still waits for the proxy.
 - **The scheduler** starts each enabled trigger's run on time. That run is dry unless its payload says `"dry_run": false`.
 
 **Off (5).** Each waits for a secret the owner makes, or for the switch before it:
@@ -48,7 +55,7 @@ The owner's go of 2026-12-06 turned on the four switches that need no secret and
 - **The worker's route** (`workerRoute`). Until it is on, no harness job reaches the agent box.
 - **loop-engine's own role**: `loopApp` in `apps/facts-db`, then `factsDb.user`.
 
-**What c1 costs.** c1 runs on the Proxmox host at home, so it costs nothing beyond the home's electricity. None of the four switches that are on spends money by itself.
+**What c1 costs.** c1 runs on the Proxmox host at home, so it costs nothing beyond the home's electricity. None of the seven switches that are on spends money by itself.
 
 **What can cost money.** Each of these is something a person sets up on purpose:
 
@@ -71,10 +78,13 @@ flowchart LR
   WT --> WR["workerRoute<br/>OFF"]
   WR --> ACPX["acpx harness worker<br/>on the agent box: waits"]
   SCH["scheduler<br/>ON"] -->|"dry_run false"| LW
-  LW --> RUNS["live runs<br/>maxConcurrentRuns 2"]
+  LW --> RUNS["live runs<br/>maxConcurrentRuns 8"]
   OIC["openbaoInCluster<br/>OFF in the file"] -.->|"only for backend openbao"| SV
   LB["liveBoxes<br/>ON"] --> HA["namespace hub-agents<br/>D-0014, proposed"]
-  HA -.->|"gap: not in loop-engine clients"| LE
+  HA -->|"hub-agent-box pods on 8090"| LE
+  LB --> BT["liveBoxes.boxTokens<br/>ON"]
+  LB --> TTY["liveBoxes.tty k8s<br/>ON"]
+  PC["paperclip<br/>ON"] -.->|"needs the proxy: not given"| VE
   TP["tailnet policy vps_egress_enabled<br/>default OFF"] --> VE["vpsEgressEnabled<br/>OFF"]
   AK["c1/vps-egress-authkey<br/>+ authKey.confirmed OFF"] --> VE
   VE --> CV["central-hub-app vpsEgress<br/>OFF"]
@@ -82,7 +92,7 @@ flowchart LR
   L16["D-0046 rule 16 tailnet listener<br/>not live under Podman"] --> VPS
 ```
 
-*In words:* `loopEngineEnabled` and the chart's `confirmed` (both on) make loop-engine, and its `api-token` feeds the loop controls of hub-mcp and central-hub-app (both on). Live workbench runs (on) need at least one key or worker source: provider keys from OpenBao (off, Part 1), the vault in a Kubernetes Secret (on, Part 3, so this is the one in use) or the worker token (off, Part 4). The worker token is also what the worker's route needs (off, Part 4), and the route is what the acpx harness worker on the agent box waits for. The scheduler (on, Part 6) starts runs that are live only when the trigger's payload says `"dry_run": false` and live runs are on; every run counts against `maxConcurrentRuns` (2). The vault in OpenBao would need `openbaoInCluster` first. Live boxes (on, Part 5) make namespace `hub-agents` (D-0014, proposed), but loop-engine's own NetworkPolicy admits only its `clients`, so a box can't reach loop-engine yet. On the VPS side, the tailnet policy's `vps_egress_enabled`, the proxy's auth key and its `authKey.confirmed` all come before `vpsEgressEnabled` (off), which comes with central-hub-app's `vpsEgress` (off); the call lands only once the VPS listens on its tailnet address (D-0046 rule 16), which it doesn't under rootless Podman (D-0032).
+*In words:* `loopEngineEnabled` and the chart's `confirmed` (both on) make loop-engine, and its `api-token` feeds the loop controls of hub-mcp and central-hub-app (both on). Live workbench runs (on) need at least one key or worker source: provider keys from OpenBao (off, Part 1), the vault in a Kubernetes Secret (on, Part 3, so this is the one in use) or the worker token (off, Part 4). The worker token is also what the worker's route needs (off, Part 4), and the route is what the acpx harness worker on the agent box waits for. The scheduler (on, Part 6) starts runs that are live only when the trigger's payload says `"dry_run": false` and live runs are on; every run counts against `maxConcurrentRuns` (8, Part 8). The vault in OpenBao would need `openbaoInCluster` first. Live boxes (on, Part 5) make namespace `hub-agents` (D-0014, proposed), and loop-engine's NetworkPolicy admits that namespace's `hub-agent-box` pods on 8090. Over the boxes, box tokens (on) give each box its own token in a Secret there, and the terminal (`tty` `k8s`, on) execs into a box's pod. The Paperclip adapter (on, Part 7) answers, but its calls to the VPS wait for the vps-egress proxy, which loop-engine is not given. On the VPS side, the tailnet policy's `vps_egress_enabled`, the proxy's auth key and its `authKey.confirmed` all come before `vpsEgressEnabled` (off), which comes with central-hub-app's `vpsEgress` (off); the call lands only once the VPS listens on its tailnet address (D-0046 rule 16), which it doesn't under rootless Podman (D-0032).
 
 ## Part 1: live model runs
 
@@ -175,16 +185,24 @@ The way back: `agent_box_harness_worker_enabled: false` stops and disables the u
 
 1. By pull request: in `apps/loop-engine/values.yaml`, `liveBoxes.enabled: true` and `liveBoxes.image`, pinned by digest (`name@sha256:<64 hex>`); in `root/values.yaml`, add `hub-agents` to `c1Project.extraNamespaces`. The test refuses either without the other, and the chart refuses the switch without a pinned image.
    expect: after Argo CD's sync, `c1-read get ns hub-agents --show-labels` shows `pod-security.kubernetes.io/enforce=restricted`, `c1-read get role,rolebinding -n hub-agents` lists `loop-engine-boxes` twice, and the pod's log has `loop-engine serve: agent boxes live on c1, namespace hub-agents`.
-   why: `serve --allow-live-boxes` applies an agent's hardened Job and default-deny NetworkPolicy in `hub-agents` (app spec 0046). The Role there allows only `create`, `get`, `list`, `watch` and `delete` on Jobs and NetworkPolicies, `get`, `list` and `watch` on pods, `get` on `pods/log` and `create` on `pods/exec`. It grants no Secret, no pod `create`, nothing cluster-wide. No ClusterSecretStore lets `hub-agents` in, and `test_secret_store_conditions.sh` checks that. ※ [values.yaml, liveBoxes](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
+   why: `serve --allow-live-boxes` applies an agent's hardened Job and default-deny NetworkPolicy in `hub-agents` (app spec 0046). The Role there allows only `create`, `get`, `list`, `watch` and `delete` on Jobs and NetworkPolicies, `get`, `list` and `watch` on pods, `get` on `pods/log` and `create` on `pods/exec`. Without box tokens (step 4) it grants no Secret; it never grants a pod `create` or anything cluster-wide. No ClusterSecretStore lets `hub-agents` in, and `test_secret_store_conditions.sh` checks that. ※ [values.yaml, liveBoxes](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
 
 2. Launch a dry-run box from the web app's agent page first, then a live one.
    expect: the dry run applies nothing; the live box's Job and NetworkPolicy appear in `c1-read get jobs,networkpolicy -n hub-agents`, and stopping it removes both.
 
 3. Know what the image does. `liveBoxes.image` reaches `serve` as `LOOP_ENGINE_BOX_IMAGE`, and every box without a template runs it. On c1 it is the stock Python image and digest `serve` already runs, so no new image is pulled and the app's pinned-image check passes. The app's Job runs the argv `["sleep", "1800"]` (app spec 0050), so the box's pod stays `Running` for the terminal until its 30-minute deadline.
    expect: `c1-read get pods -n hub-agents` shows the box's pod `Running`, not `Completed` or `ErrImagePull`, and `c1-read get networkpolicy -n hub-agents -o yaml` shows its egress rule naming namespace `loop-engine`.
-   why: the chart sets `LOOP_ENGINE_NAMESPACE` to its own release namespace, which the box's `HUB_LOOP_ENGINE_URL` and egress rule name. loop-engine's own NetworkPolicy still admits only its `clients`, so a box can't reach it yet. A box built from a box template on the agents page runs that template's own digest-pinned image, command, bounds and egress policy instead, and an `https_allowlist` template lets it reach public HTTPS ([D-0014](../decisions/0014-run-live-agent-boxes-in-their-own-restricted-hub-agents-namespace.md)).
+   why: the chart sets `LOOP_ENGINE_NAMESPACE` to its own release namespace, which the box's `HUB_LOOP_ENGINE_URL` and egress rule name. loop-engine's own NetworkPolicy admits `hub-agents`' `hub-agent-box` pods on 8090. A box built from a box template on the agents page runs that template's own digest-pinned image, command, bounds and egress policy instead, and an `https_allowlist` template lets it reach public HTTPS ([D-0014](../decisions/0014-run-live-agent-boxes-in-their-own-restricted-hub-agents-namespace.md)).
 
-The way back: `liveBoxes.enabled: false` stops new live launches. Argo CD then prunes the Role, its binding and the namespace, along with any box still in it. Deleting a namespace is a delete in prod, so do this only with the owner's typed go (rule 1). Remove `hub-agents` from `extraNamespaces` after that.
+4. Box tokens (app spec 0058). By pull request, in `apps/loop-engine/values.yaml`: `liveBoxes.boxTokens: true`. The chart refuses it without `liveBoxes.enabled: true`.
+   expect: after Argo CD's sync, the pod's env has `LOOP_ENGINE_BOX_TOKENS=1`, `c1-read get role -n hub-agents loop-engine-boxes -o yaml` has one more rule, `create` and `delete` on `secrets`, and the log's agent boxes line says `box tokens on (1800 s)`. A live box's lifecycle shows `box token minted`, `c1-read get secret -n hub-agents` lists its `<job>-token`, and stopping the box removes it.
+   why: a live launch mints the box's own token and makes an immutable Secret `<job>-token` with it, mounted read-only in the box, so the box can post its heartbeat and its own lines; stop deletes it. `serve` only creates and deletes them, so the rule has no `get`, `list` or `watch`, and RBAC can't bound `create` by name. The key is derived from `api-token`, so no new secret is stored. This loosens [D-0014](../decisions/0014-run-live-agent-boxes-in-their-own-restricted-hub-agents-namespace.md) rule 2 (no Secret in the Role). No ClusterSecretStore lets `hub-agents` in, still. ※ [values.yaml, liveBoxes](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
+
+5. The box terminal (app spec 0058). By pull request: `liveBoxes.tty: k8s`. The chart takes `off` or `k8s` only, `k8s` only with live boxes; the app's `local`, a shell on loop-engine's own pod, is refused.
+   expect: after Argo CD's sync, the pod's env has `LOOP_ENGINE_BOX_TTY=k8s` and the log's agent boxes line ends `terminal k8s; watch sidecar off`. Opening a running live box's terminal in the web app gives a shell as uid 1000.
+   why: the terminal is the box pod's `exec` with stdin and a tty, which the Role already grants (`create` on `pods/exec`), so no rule changes. The watch relay would need `pods/portforward`, which is not granted, so it answers `unreachable`. The way back: `liveBoxes.tty: off`.
+
+The way back: `liveBoxes.boxTokens: false` and `liveBoxes.tty: off` drop the variables and the Secret rule. A box token Secret left in `hub-agents` goes with its box. `liveBoxes.enabled: false` stops new live launches. Argo CD then prunes the Role, its binding and the namespace, along with any box still in it. Deleting a namespace is a delete in prod, so do this only with the owner's typed go (rule 1). Remove `hub-agents` from `extraNamespaces` after that.
 
 ## Part 6: the loop scheduler
 
@@ -199,6 +217,22 @@ The scheduler (app spec 0047) starts each enabled trigger in `loop.scheduled_tri
    why: a tick claims a due trigger by compare and set on `next_run_at`, so one firing starts one run, even with two ticks at once. A firing missed while the pod was down isn't repeated; the next one is an interval after the pod is back.
 
 The way back: `scheduler.enabled: false`. The pod restarts without the flags, and no trigger fires on its own. The triggers stay in the table, so turning the scheduler back on fires every enabled one again; disable them first if they shouldn't.
+
+## Part 7: the Paperclip adapter
+
+1. By pull request, in `apps/loop-engine/values.yaml`: `paperclip.enabled: true`.
+   expect: after Argo CD's sync, the pod's env has `LOOP_ENGINE_PAPERCLIP_ENABLED=1`, and `GET /workbench/paperclip/status` says `enabled` true and `proxy` not configured.
+   why: the switch (app spec 0059) lets the `paperclip` connector's five actions run like any connector's; a write is queued for a person's approval on an approval-gated connector and refused on a read-only one. Paperclip runs on the VPS, which c1 reaches only through the vps-egress proxy; loop-engine is given no proxy, so a call answers `egress_not_allowed` until it is. Nothing else renders. ※ [values.yaml, paperclip](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
+
+The way back: `paperclip.enabled: false`; every Paperclip action then answers `paperclip_disabled`.
+
+## Part 8: the run limit
+
+1. By pull request, in `apps/loop-engine/values.yaml`: `maxConcurrentRuns`, a whole number from 1 to 64 (the app's own ceiling). It is `8` on c1.
+   expect: after Argo CD's sync, the pod's command has `--max-concurrent-runs 8`, and its log's listening line says `at most 8 at once`.
+   why: `POST /runs` and the scheduler share these slots; a run asked for with every slot busy is refused (`429`). 8 is also `serve`'s own default (app `dispatch.py`). One pod (`replicas: 1`, `Recreate`) keeps the limit a real one. More runs at once use more of the pod's memory (`resources.run`), so watch the pod after raising it.
+
+The way back: set it lower; a running run is not stopped.
 
 ## If it fails
 
