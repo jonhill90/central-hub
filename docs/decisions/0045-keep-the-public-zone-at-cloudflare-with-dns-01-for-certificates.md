@@ -23,7 +23,7 @@ The lab now uses the public zone in two ways:
 - OpenTofu holds every record (`hosts/terraform/home/dns/`, with a zone-scoped token from `dns-token/`).
 - cert-manager proves c1's names to Let's Encrypt by DNS-01 with a second zone-scoped token (`hosts/terraform/home/certificates/`, role `k8s_certs`). On 2026-10-26 at 23:05 UTC the owner asked whether the lab could use cert-manager with Let's Encrypt (cmsg_01X43rfNYp4H1dL1V2dkfkwNHxEx2s28nVHvJ1yyL3y9ps), and the c1 way-in spec records that as their yes. D-0028 keeps Let's Encrypt as the issuer for Proxmox and OPNsense and as c1's way out.
 
-At main 3d90375, 42 files in 19 `hosts/` folders and 7 runbooks name Cloudflare. D-0041 and D-0042 name the Cloudflare account as one the pipeline changes, and D-0038 names its token as a secret to store, but no decision record chose Cloudflare.
+At main 3d90375, 42 files in 19 `hosts/` folders and 7 runbooks name Cloudflare. The agent box's pipeline changes the Cloudflare account, and D-0038 names its token as a secret to store, but no decision record chose Cloudflare.
 
 Cloudflare is a closed hosted service. REQ-0032 judges such a service by its exit path.
 
@@ -58,7 +58,7 @@ flowchart LR
 
 1. **What it is.** Cloudflare's hosted DNS on its free plan; a closed service. The OpenTofu provider used is Apache-2.0, pinned to one version in each folder's `versions.tf`. Let's Encrypt is a free service run by a nonprofit on the open ACME standard.
 2. **No paid feature.** The lab must not use a paid Cloudflare feature. DNS and account-owned API tokens are on every plan, so what this record keeps needs none.
-3. **Records in code.** Every record in the zone is in OpenTofu state; nothing is changed in the dashboard. Changes go through the pipeline (D-0041).
+3. **Records in code.** Every record in the zone is in OpenTofu state; nothing is changed in the dashboard. Changes go through the agent box's pipeline, and a DNS apply waits for the owner's typed go (AGENTS.md rule 1).
 4. **Least scope.** Each token may only read the one zone and edit its DNS, has an expiry, and is made and replaced by OpenTofu. cert-manager's token also works only from the home's public address (agent pick 78 in `hosts/AGENT-PICKS.md`).
 5. **Lab names stay inside.** Lab-only names live in the lab's own DNS (OPNsense, D-0040), not in the public zone, as the owner asked on 2026-10-25.
 

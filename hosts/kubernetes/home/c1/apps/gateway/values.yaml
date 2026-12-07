@@ -25,7 +25,7 @@ routes:
   hub: {namespace: central-hub-app, service: central-hub-app, port: 3000}
   # hill90-app's UI (the owner's older agent platform, brought to c1 on 2026-11-28): hill90.apps.c1.prod.<zone>.
   hill90: {namespace: hill90-app, service: hill90-app-ui, port: 3000}
-  # The read-only hub MCP server (apps/hub-mcp): mcp.<zone> and mcp.apps.c1.prod.<zone>. Off until the root's hubMcpEnabled.
+  # hub-mcp, the hub's MCP server (apps/hub-mcp): mcp.<zone> and mcp.apps.c1.prod.<zone>. Off until the root's hubMcpEnabled.
   mcp: {namespace: hub-mcp, service: hub-mcp, port: 8080, enabled: false}
 
 # The name check (templates/name-check.yaml): every half hour, at :15 and :45, a pod in this namespace

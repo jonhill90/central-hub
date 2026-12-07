@@ -1,5 +1,5 @@
 {{- /*
-The read-only hub MCP server (services/mcp in jonhill90/central-hub-app) as one pod: an init container fetches that
+hub-mcp, the hub's MCP server (services/mcp in jonhill90/central-hub-app), as one pod: an init container fetches that
 repository's pinned commit (only the server's folder), a second installs the hashed requirements into an emptyDir, and the server runs from there with a read-only
 root filesystem. Streamable HTTP on `path`, every request but /healthz behind a Keycloak bearer token (the server refuses to
 start without its issuer). Restricted pod security; ingress only from the Gateway; egress to DNS, Keycloak's Service, the

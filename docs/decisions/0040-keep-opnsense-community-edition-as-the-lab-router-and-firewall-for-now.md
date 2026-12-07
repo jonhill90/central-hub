@@ -16,7 +16,7 @@ revisit-when: a research batch compares FOSS routers and firewalls for the lab f
 
 ## Context and Problem Statement
 
-The lab's router, firewall, VLAN gateway, DHCP server and lab DNS is an OPNsense virtual machine on the Proxmox host. It was set up by hand before the lab was in code ([home-lab-and-c1 spec](../specs/0001-home-lab-and-c1.md)) and was later brought into code: role `opnsense_lab` and the shared VLAN file in `hosts/ansible/`, and `hosts/terraform/home/firewall/`. No decision record chose it. Records D-0011, D-0017, D-0021, D-0028 and D-0036 and 22 runbooks build on it.
+The lab's router, firewall, VLAN gateway, DHCP server and lab DNS is an OPNsense virtual machine on the Proxmox host. It was set up by hand before the lab was in code ([home-lab-and-c1 spec](../specs/0001-home-lab-and-c1.md)) and was later brought into code: role `opnsense_lab` and the shared VLAN file in `hosts/ansible/`, and `hosts/terraform/home/firewall/`. No decision record chose it. Records D-0011, D-0017, D-0021 and D-0028 and 22 runbooks build on it.
 
 Between 04:43:45 and 04:44:57 UTC on 2026-11-14 the owner ruled that no piece of the lab may be open core: nothing whose owner holds a feature back in a paid edition (REQ-0032 sharpened; cmsg_01X43rfNYp4H1dL1V2dkfkwNR46AufLXRC146Xo4CSXG6t, cmsg_01X43rfNYp4H1dL1V2dkfkwNQV7TsveqXKdLbddnuYc8v7, and most plainly cmsg_01X43rfNYp4H1dL1V2dkfkwN5A1ezB3rCi7zkVswXeZkB4). OPNsense's company, Deciso, sells a Business Edition with features the community edition lacks, among them OpenID Connect sign-in. At 05:11:29 UTC the same day the owner said OPNsense is not being replaced for now (cmsg_01X43rfNYp4H1dL1V2dkfkwNUCNWkCsmp5t7rH58x9gsJH). This record writes down that choice, its limits and its way out.
 

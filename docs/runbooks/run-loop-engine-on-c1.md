@@ -14,7 +14,7 @@ superseded-by:
 
 # Run loop-engine on c1 with live model runs and its own database role
 
-`loop-engine` (namespace `loop-engine`, [its chart](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)) has every switch below off by default: dry runs only, no provider key, and checkpoints in `facts-db`'s schema `loop` as `facts_loader`, the role that also owns the graph's tables in schema `public`. Each part below is one switch, opt-in and reversible, and changes nothing until its pull request merges. The parts are independent; do any first, except that the worker's route (Part 4) waits for the worker token.
+`loop-engine` (namespace `loop-engine`, [its chart](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)) starts with every switch below off: every run dry, no provider key, and checkpoints in `facts-db`'s schema `loop` as `facts_loader`, the role that also owns the graph's tables in schema `public`. On c1, four of them are on now ([Where c1 stands](#where-c1-stands)), so live runs are on. Each part below is one switch, opt-in and reversible, and changes nothing until its pull request merges. The parts are independent; do any first, except that the worker's route (Part 4) waits for the worker token.
 
 ## Where c1 stands
 
@@ -55,6 +55,34 @@ The owner's go of 2026-12-06 turned on the four switches that need no secret and
 - **A live run on a paid API key.** This is a run that isn't dry, on a model whose key is billed per call, such as an Anthropic or OpenAI API key saved in `/connect` or in OpenBao. An agent's daily dollar ceiling (`daily_cost_usd_limit`) is optional, and with none set there is no cap. Set a ceiling on every agent that uses a paid key, and give its model a price (`input_cost_per_mtok` and `output_cost_per_mtok`). Once a ceiling is set, the policy gate refuses any model with no price.
 - **A subscription harness.** A flat-rate plan run through `acpx` on the agent box's worker, such as `claude-acpx` on Claude Max or `codex-acpx` on Codex Plus, costs nothing beyond the plan's own fee.
 - **A cloud apply.** A cloud resource made on purpose, such as an OpenTofu apply through an Azure connector, is billed by that cloud. Nothing on c1 makes one on its own.
+
+## How the switches depend on each other
+
+Every switch with its file, its value on `main`, what it needs first and who flips it, and the full list of what can cost money, are on [Live switches and costs on c1](../reference/live-switches-and-costs.md).
+
+```mermaid
+flowchart LR
+  LE["loopEngineEnabled + confirmed<br/>ON"] --> TOK["api-token in c1/loop-engine<br/>present"]
+  TOK --> HM["hub-mcp loopControl<br/>ON"]
+  TOK --> CHA["central-hub-app loopControl<br/>ON"]
+  PS["providerSecrets<br/>OFF"] --> LW["liveWorkbench<br/>ON"]
+  SV["secretVault k8s-secret<br/>ON"] --> LW
+  WT["workerToken<br/>OFF"] --> LW
+  WT --> WR["workerRoute<br/>OFF"]
+  WR --> ACPX["acpx harness worker<br/>on the agent box: waits"]
+  SCH["scheduler<br/>ON"] -->|"dry_run false"| LW
+  LW --> RUNS["live runs<br/>maxConcurrentRuns 2"]
+  OIC["openbaoInCluster<br/>OFF in the file"] -.->|"only for backend openbao"| SV
+  LB["liveBoxes<br/>ON"] --> HA["namespace hub-agents<br/>D-0014, proposed"]
+  HA -.->|"gap: not in loop-engine clients"| LE
+  TP["tailnet policy vps_egress_enabled<br/>default OFF"] --> VE["vpsEgressEnabled<br/>OFF"]
+  AK["c1/vps-egress-authkey<br/>+ authKey.confirmed OFF"] --> VE
+  VE --> CV["central-hub-app vpsEgress<br/>OFF"]
+  CV --> VPS["Paperclip, OmniRoute, OpenClaw<br/>on the VPS tailnet address"]
+  L16["D-0046 rule 16 tailnet listener<br/>not live under Podman"] --> VPS
+```
+
+*In words:* `loopEngineEnabled` and the chart's `confirmed` (both on) make loop-engine, and its `api-token` feeds the loop controls of hub-mcp and central-hub-app (both on). Live workbench runs (on) need at least one key or worker source: provider keys from OpenBao (off, Part 1), the vault in a Kubernetes Secret (on, Part 3, so this is the one in use) or the worker token (off, Part 4). The worker token is also what the worker's route needs (off, Part 4), and the route is what the acpx harness worker on the agent box waits for. The scheduler (on, Part 6) starts runs that are live only when the trigger's payload says `"dry_run": false` and live runs are on; every run counts against `maxConcurrentRuns` (2). The vault in OpenBao would need `openbaoInCluster` first. Live boxes (on, Part 5) make namespace `hub-agents` (D-0014, proposed), but loop-engine's own NetworkPolicy admits only its `clients`, so a box can't reach loop-engine yet. On the VPS side, the tailnet policy's `vps_egress_enabled`, the proxy's auth key and its `authKey.confirmed` all come before `vpsEgressEnabled` (off), which comes with central-hub-app's `vpsEgress` (off); the call lands only once the VPS listens on its tailnet address (D-0046 rule 16), which it doesn't under rootless Podman (D-0032).
 
 ## Part 1: live model runs
 

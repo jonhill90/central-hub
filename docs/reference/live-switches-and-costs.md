@@ -1,0 +1,87 @@
+# Live switches and costs on c1
+
+Which switches turn loop-engine's live parts on, what each one needs first, who may flip it, and what on c1 can cost money. Every value here is read from a values file on `main`; a switch changes only when a pull request merges and Argo CD syncs (CLAUDE.md rule 7). Steps for each switch are in [Run loop-engine on c1](../runbooks/run-loop-engine-on-c1.md).
+
+> **Who flips it.** An *agent PR* is an ordinary pull request that needs no approval from the owner (AGENTS.md rule 1). *The owner's typed go* is needed for a secret or credential, a delete in prod, a firewall, tailnet or DNS apply, and money. Many switches are an agent PR that may merge only after the owner's own secrets step.
+
+## The switches
+
+loop-engine's switches are in `hosts/kubernetes/home/c1/apps/loop-engine/values.yaml` unless the row names another file. A value that Ansible sets from the private inventory is marked as such: the file holds the default, and the live value comes from the inventory.
+
+| Switch | File | Value on `main` | What it turns on | What must be true first | Who flips it |
+|---|---|---|---|---|---|
+| `loopEngineEnabled` | `hosts/kubernetes/home/c1/root/values.yaml` | `true` | The loop-engine Application and its namespace in AppProject `c1` | Key `c1/loop-engine` holds `api-token` | Agent PR, after the owner's store write |
+| `confirmed` | loop-engine's `values.yaml` | `true` | The Deployment, Service, NetworkPolicy, Certificate and both ExternalSecrets | `loopEngineEnabled`; `apps/facts-db` lists loop-engine in its `clients` | Agent PR |
+| `maxConcurrentRuns` | loop-engine's `values.yaml` | `2` | How many runs at once, `POST /runs` and the scheduler's together (1 to 64) | `confirmed` | Agent PR |
+| `liveWorkbench.enabled` | loop-engine's `values.yaml` | `true` (the owner's go, 2026-12-06) | `serve --allow-live-workbench`: a run may call a model for real, and `/healthz` says `live_enabled` true | At least one key or worker source: `providerSecrets.enabled`, `secretVault.backend: k8s-secret` or `workerToken.enabled`; the chart refuses all three off | Agent PR; the owner's go was given because a live run on a paid key spends money |
+| `secretVault.backend` | loop-engine's `values.yaml` | `k8s-secret` (the owner's go, 2026-12-06) | The write-only vault: keys saved in `/connect` go into Secret `workbench-secrets`, with a Role on that one Secret and egress to the API server | The root's `ignoreDifferences` on `workbench-secrets` `/data` | Agent PR; each key saved in `/connect` is the owner's own |
+| `secretVault.backend: openbao` | loop-engine's `values.yaml` | not chosen | The vault in OpenBao's KV v2 under `c1/workbench` (D-0010) | `openbaoInCluster`; the owner's policy, login role and CA ConfigMap; `apps/openbao-store` lists loop-engine in its `clients` | The owner's secrets steps, then an agent PR |
+| `providerSecrets.enabled` | loop-engine's `values.yaml` | `false`, `entries: []` | ExternalSecret `loop-engine-providers`, provider keys from OpenBao mounted read-only | The owner's provider keys in the store; at least one entry | The owner's typed go for the keys, then an agent PR |
+| `workerToken.enabled` | loop-engine's `values.yaml` | `false` | `serve --worker-token-env`: the harness queue answers a pull worker (D-0009) | Secret `loop-engine-worker-token` in namespace `loop-engine` | The owner's typed go for the Secret, then an agent PR |
+| `workerRoute.enabled` | loop-engine's `values.yaml` | `false` | HTTPRoute `loop-engine-worker` on the Gateway, `POST /workbench/harness/...` and `GET /healthz` only | `workerToken.enabled`; the chart refuses it without | Agent PR (no DNS or certificate change) |
+| `liveBoxes.enabled` | loop-engine's `values.yaml` | `true` (the owner's go, 2026-12-06), image pinned by digest | `serve --allow-live-boxes`: namespace `hub-agents`, Pod Security restricted, with a Role there for Jobs and NetworkPolicies (D-0014) | `hub-agents` in the root's `c1Project.extraNamespaces`; `liveBoxes.image` pinned by digest | Agent PR to turn on; turning off deletes a namespace in prod, so the owner's typed go |
+| `scheduler.enabled` | loop-engine's `values.yaml` | `true` (the owner's go, 2026-12-06), `tickSeconds: 30` | `serve --enable-scheduler`: each enabled trigger starts its run every interval | `confirmed`; a trigger's run is live only with `liveWorkbench` on and `"dry_run": false` in its payload | Agent PR |
+| `loopApp.enabled` | `hosts/kubernetes/home/c1/apps/facts-db/values.yaml` | `false` | Role `loop_app` with facts_loader's rights on schema `loop` only | `loopSchema.enabled` (`true`); the owner's `loop-app-password` in `c1/facts-db` | The owner's typed go for the password, then an agent PR |
+| `factsDb.user` | loop-engine's `values.yaml` | `facts_loader` | loop-engine connects as `loop_app` once set to it | `loopApp.enabled` | Agent PR |
+| `loopControl.enabled`, `loopControl.confirmed` | `hosts/kubernetes/home/c1/apps/hub-mcp/values.yaml` | `true`, `true` | hub-mcp's four admin-only loop tools, with loop-engine's API token mounted read-only | `hubMcpEnabled`; `api-token` in `c1/loop-engine`; loop-engine `confirmed` and listing hub-mcp in its `clients` | Agent PR |
+| `loopControl.enabled`, `loopControl.confirmed` | `hosts/kubernetes/home/c1/apps/central-hub-app/values.yaml` | `true`, `true` | The web app's four admin-only loop routes under `/runs` | The same token; loop-engine's `clients` lists central-hub-app | Agent PR |
+| `openbaoInCluster` | `hosts/kubernetes/home/c1/root/values.yaml` | `false` in the file; set by Ansible from the private inventory | OpenBao inside the cluster and its store `openbao` (D-0038) | Seal key and node, from the private inventory | Ansible, run as its runbook says |
+| `openbaoRoute` | `hosts/kubernetes/home/c1/root/values.yaml` | `false` in the file; set by Ansible | The store's web UI and API names on the Gateway; the vault in OpenBao does not use it | `openbaoInCluster` | Ansible |
+| `vpsEgressEnabled` | `hosts/kubernetes/home/c1/root/values.yaml` | `false` | The vps-egress Application and namespace (D-0046 rule 16) | The tailnet policy's `vps_egress_enabled` applied; `c1/vps-egress-authkey` in OpenBao | Agent PR, after the owner's tailnet apply and key |
+| `vpsEgressHost` | `hosts/kubernetes/home/c1/root/values.yaml` | `""`; set by Ansible | The VPS's tailnet name the proxy aims at; empty renders the namespace only | `vpsEgressEnabled` | Ansible, from the private inventory |
+| `authKey.confirmed` | `hosts/kubernetes/home/c1/apps/vps-egress/values.yaml` | `false` | The proxy's ExternalSecret and Deployment: a tailscaled HTTP proxy on port 1056 | The auth key read from the box as present in `c1/vps-egress-authkey` | Agent PR |
+| `vpsEgress.enabled` | `hosts/kubernetes/home/c1/apps/central-hub-app/values.yaml` | `false` | The web app's egress to the proxy on 1056, toward Paperclip 3100, OmniRoute 20128 and OpenClaw 18789 | `vpsEgressEnabled` in the same PR, with the app's proxy wiring | Agent PR |
+| `vps_egress_enabled` | `hosts/terraform/home/tailnet-policy/variables.tf` | default `false`; the applied value is in the private tfvars | `tag:c1-vps-egress`'s one grant to `tag:vps` on 3100, 20128 and 18789, and its tests | Nothing; the VPS must also listen on its tailnet address for the call to land | The owner's typed go (a tailnet apply) |
+
+`token` (key `c1/loop-engine`, property `api-token`) is not a switch but feeds three rows: loop-engine's own check, hub-mcp's `loopControl` and the web app's `loopControl` all read the same property.
+
+## How the switches depend on each other
+
+```mermaid
+flowchart LR
+  LE["loopEngineEnabled + confirmed<br/>ON"] --> TOK["api-token in c1/loop-engine<br/>present"]
+  TOK --> HM["hub-mcp loopControl<br/>ON"]
+  TOK --> CHA["central-hub-app loopControl<br/>ON"]
+  PS["providerSecrets<br/>OFF"] --> LW["liveWorkbench<br/>ON"]
+  SV["secretVault k8s-secret<br/>ON"] --> LW
+  WT["workerToken<br/>OFF"] --> LW
+  WT --> WR["workerRoute<br/>OFF"]
+  WR --> ACPX["acpx harness worker<br/>on the agent box: waits"]
+  SCH["scheduler<br/>ON"] -->|"dry_run false"| LW
+  LW --> RUNS["live runs<br/>maxConcurrentRuns 2"]
+  OIC["openbaoInCluster<br/>OFF in the file"] -.->|"only for backend openbao"| SV
+  LB["liveBoxes<br/>ON"] --> HA["namespace hub-agents<br/>D-0014, proposed"]
+  HA -.->|"gap: not in loop-engine clients"| LE
+  TP["tailnet policy vps_egress_enabled<br/>default OFF"] --> VE["vpsEgressEnabled<br/>OFF"]
+  AK["c1/vps-egress-authkey<br/>+ authKey.confirmed OFF"] --> VE
+  VE --> CV["central-hub-app vpsEgress<br/>OFF"]
+  CV --> VPS["Paperclip, OmniRoute, OpenClaw<br/>on the VPS tailnet address"]
+  L16["D-0046 rule 16 tailnet listener<br/>not live under Podman"] --> VPS
+```
+
+*In words:* `loopEngineEnabled` and the chart's `confirmed` (both on) make loop-engine, and its `api-token` feeds the loop controls of hub-mcp and central-hub-app (both on). Live workbench runs (on) need at least one key or worker source: provider keys from OpenBao (off), the vault in a Kubernetes Secret (on, so this is the one in use) or the worker token (off). The worker token is also what the worker's route needs (off), and the route is what the acpx harness worker on the agent box waits for. The scheduler (on) starts runs that are live only when the trigger's payload says `"dry_run": false` and live runs are on; every run counts against `maxConcurrentRuns` (2). The vault in OpenBao would need `openbaoInCluster` first. Live boxes (on) make namespace `hub-agents` (D-0014, proposed), but loop-engine's own NetworkPolicy admits only its `clients`, so a box can't reach loop-engine yet. On the VPS side, the tailnet policy's `vps_egress_enabled`, the proxy's auth key and its `authKey.confirmed` all come before `vpsEgressEnabled` (off), which comes with central-hub-app's `vpsEgress` (off); the call lands only once the VPS listens on its tailnet address (D-0046 rule 16), which it doesn't under rootless Podman (D-0032).
+
+## What can cost money
+
+Each fact names the file it comes from.
+
+| Item | Costs money? | Source |
+|---|---|---|
+| c1 itself | No: it runs on the Proxmox host at home, so nothing beyond the home's electricity. No switch that is on spends money by itself. | [run-loop-engine-on-c1.md](../runbooks/run-loop-engine-on-c1.md#the-switches-in-plain-words-and-what-can-cost-money) |
+| A live run on a metered API key | Yes, per call: a run that isn't dry, on a key billed per call saved in `/connect` (the vault) or in OpenBao (`providerSecrets`). An agent's `daily_cost_usd_limit` is optional; with none set there is no cap. | [run-loop-engine-on-c1.md](../runbooks/run-loop-engine-on-c1.md#the-switches-in-plain-words-and-what-can-cost-money) |
+| A scheduled run | Only when its payload says `"dry_run": false`, live runs are on and its model is on a metered key; otherwise it is dry and free. | `hosts/kubernetes/home/c1/apps/loop-engine/values.yaml` (`scheduler`) |
+| A subscription harness through acpx | Nothing beyond the plan's own flat fee. Off on c1 until `workerToken` and `workerRoute` are on (D-0009). | [run-loop-engine-on-c1.md](../runbooks/run-loop-engine-on-c1.md#the-switches-in-plain-words-and-what-can-cost-money) |
+| Live agent boxes and the vault | No: Jobs and a Secret on c1's own nodes. | `hosts/kubernetes/home/c1/apps/loop-engine/values.yaml` |
+| Off-box backups | Today's target is the Proxmox host's backup disk, at home. Azure Blob is parked since 2026-11-18; D-0033 (proposed) makes its storage account the only billable Azure resource and models 50 GB on Hot at about $0.92 a month. | [back-up-c1-off-box.md](../runbooks/back-up-c1-off-box.md#before-you-start), D-0033 |
+| Azure Key Vault for the firewall's backup key | Yes, a billable resource the owner said yes to on 2026-11-14. | [copy-opnsense-backup-off-box.md](../runbooks/copy-opnsense-backup-off-box.md) |
+| The heartbeat at Healthchecks.io | No: its runbook uses the free plan Hobbyist, 20 checks, no card (D-0053, proposed). | [know-when-c1-is-down.md](../runbooks/know-when-c1-is-down.md) |
+| The public zone at Cloudflare | No: its free plan, with no paid feature in use. | [DNS and Tailscale](dns-and-tailscale.md#the-public-zone-at-cloudflare), D-0045 |
+| Tailscale | No: its free plan, as a stopgap (D-0043, proposed). | [DNS and Tailscale](dns-and-tailscale.md) |
+| The VPS | Yes: it is a rented server with its own bill, outside c1. This repository holds no figure for it. | [Secrets and the VPS](secrets-and-vps.md#the-vps-apps), D-0046 |
+| A cloud apply | Yes, billed by that cloud; nothing on c1 makes one on its own, and any new paid resource is the owner's typed go. | [run-loop-engine-on-c1.md](../runbooks/run-loop-engine-on-c1.md#the-switches-in-plain-words-and-what-can-cost-money), AGENTS.md rule 1 |
+
+## Sources
+
+- Values files: `hosts/kubernetes/home/c1/apps/loop-engine/values.yaml`, `hosts/kubernetes/home/c1/root/values.yaml`, `hosts/kubernetes/home/c1/apps/vps-egress/values.yaml`, `hosts/kubernetes/home/c1/apps/hub-mcp/values.yaml`, `hosts/kubernetes/home/c1/apps/central-hub-app/values.yaml`, `hosts/kubernetes/home/c1/apps/facts-db/values.yaml` and `hosts/terraform/home/tailnet-policy/variables.tf`.
+- Runbooks: [Run loop-engine on c1](../runbooks/run-loop-engine-on-c1.md), [Back up c1 off the box](../runbooks/back-up-c1-off-box.md), [Know when c1 is down](../runbooks/know-when-c1-is-down.md).
+- Records: [D-0009](../decisions/0009-run-subscription-harness-jobs-through-acpx-on-the-agent-box-with-a-path-restricted-worker-route.md), [D-0010](../decisions/0010-keep-keys-saved-in-connect-in-a-write-only-vault-backed-by-a-kubernetes-secret-until-openbao-takes-it.md), [D-0014](../decisions/0014-run-live-agent-boxes-in-their-own-restricted-hub-agents-namespace.md), [D-0032](../decisions/0032-move-the-vps-to-docker-compose-behind-a-tailnet-only-proxy-and-serve-paperclip-on-the-tailnet.md), [D-0033](../decisions/0033-keep-c1-off-box-backups-in-azure-blob-with-restic.md), [D-0038](../decisions/0038-run-openbao-on-its-own-vm-as-the-secrets-store-with-sops-for-bootstrap-files.md), [D-0043](../decisions/0043-keep-tailscale-as-a-swappable-stopgap-for-reaching-the-lab.md), [D-0045](../decisions/0045-keep-the-public-zone-at-cloudflare-with-dns-01-for-certificates.md) and [D-0046](../decisions/0046-run-omniroute-openclaw-and-hermes-agent-on-the-vps-in-rootless-podman-with-no-lab-reach.md).

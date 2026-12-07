@@ -35,7 +35,7 @@ flowchart LR
 
 ## Steps
 
-1. **Store.** `secrets-store[-prod] ssh-ca apply`, then `ssh-ca check`. Expect `PASS` lines for both mounts, both CA keys (kept, never replaced), role `admin`, role `hosts`, policy `ssh-sign` and login role `ssh-admin`, and a last line `ssh-ca set-up reads back as written`. Writing the roles and the login role is a change to who can sign in, so it is an access right under D-0042 rule 6: the standing go of D-0061, with the PR or the run's log naming the step and its commit.
+1. **Store.** `secrets-store[-prod] ssh-ca apply`, then `ssh-ca check`. Expect `PASS` lines for both mounts, both CA keys (kept, never replaced), role `admin`, role `hosts`, policy `ssh-sign` and login role `ssh-admin`, and a last line `ssh-ca set-up reads back as written`. Writing the roles and the login role is a change to who can sign in, so it is an access right: the owner's standing go of 2026-11-18, with the PR or the run's log naming the step and its commit.
 2. **Public keys.** `secrets-store[-prod] ssh-ca public` writes `user-ca.pub` and `host-ca.pub` (public keys, not secrets) into `ssh-ca/` in the environment's keys folder on the box. It takes no path.
 3. **One box.** `ansible-playbook -i <inventory>/ playbooks/ssh-ca-trust.yml -e ssh_ca_trust_hosts=<box> -e ssh_ca_trust_user_ca_file=<user-ca.pub> --check --diff`, read the diff, then run it without `--check`. The role stops if the box would lose local key logins, checks the drop-in with `sshd -t`, removes it if sshd refuses it, reloads (never restarts), and reads `sshd -T` back. Expect no failed task, then log in again from a new session with the local key.
 4. **Mac.** `hosts/wrappers/mac/ssh-sign.sh`. A browser opens at Keycloak (password and one-time code). It prints the principal `lab-admin` and a one-hour end time. The key lives only in ssh-agent.
@@ -56,5 +56,5 @@ Record the run's `PASS` lines and the commit in the agent notebook's RB-0296 hub
 
 ## Related
 
-- D-0064 (this decision), D-0037 (the local ways in), D-0058 (OpenBao on c1), D-0061 (the standing go).
+- D-0064 (this decision), D-0037 (the local ways in), D-0038 (OpenBao on c1).
 - [Set up the lab's secrets store](set-up-the-secrets-store.md)

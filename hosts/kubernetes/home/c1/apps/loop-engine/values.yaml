@@ -26,7 +26,7 @@ image: docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc
 gitImage: docker.io/library/node:22.21.1-bookworm@sha256:b84d52cd45bfe261096ccbf886955d431b8b9ed01b72eaef588e8886bda09e78
 uid: 1000
 port: 8090
-# serve --graphs-dir takes POST /runs, dry runs only (stub executors, no model token), of the graph files fetched with the code;
+# serve --graphs-dir takes POST /runs of the graph files fetched with the code (dry unless liveWorkbench is on and the run asks for a live one);
 # at most this many at once (1 to the server's own ceiling).
 maxConcurrentRuns: 2
 

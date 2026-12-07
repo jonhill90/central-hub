@@ -2,9 +2,9 @@
 title: Test the agents' own GitHub account before the switch
 status: retired
 kind: manual
-trigger: retired with D-0030 on 2026-11-30 under O1 = B; no longer run. It was meant to run once, after the owner made the agents' machine account and before the switch in D-0030 rule 5
+trigger: retired with the agent-account record on 2026-11-30 under O1 = B; no longer run. It was meant to run once, after the owner made the agents' machine account and before the switch in that record's rule 5
 runner: the owner, for the account, the invitations, the connections and the approval; an agent, in one fresh cloud session, for the checks
-outcome: none now; while D-0030 stood, the aim was that rule 2's five checks ran in one cloud session connected as the agent account, with their output recorded by PR, pass or fail
+outcome: none now; while the agent-account record stood, the aim was that its rule 2's five checks ran in one cloud session connected as the agent account, with their output recorded by PR, pass or fail
 needs: the agent account, with two-factor sign-in on, invited as a collaborator on the four repositories and with the invitations accepted; the Claude GitHub App installed on those repositories; the owner's own GitHub login on a phone or browser
 private-values: [agent-account-name]
 files: []
@@ -14,11 +14,11 @@ superseded-by:
 
 # Test the agents' own GitHub account before the switch
 
-**Status:** retired on 2026-11-30, along with D-0030, under O1 = B. It was written 2026-11-13 from the documentation of Claude Code's cloud sessions and D-0030, and was never run. It is kept as a historical record, not an active procedure; don't run it.
+**Status:** retired on 2026-11-30, along with the agent-account record (its line is in [the decisions corrections log](../decisions/CORRECTIONS.md)), under O1 = B. It was written 2026-11-13 from the documentation of Claude Code's cloud sessions and that record, and was never run. It is kept as a historical record, not an active procedure; don't run it.
 
 ## Can one session have the agent account while the owner's other sessions keep theirs?
 
-**Not inside one Claude account.** A Claude account has one GitHub connection, made once ("You connect your GitHub account to Claude once", [Projects, Set up GitHub access](https://code.claude.com/docs/en/claude-projects.md)). In Anthropic-hosted sessions the GitHub proxy swaps in "your actual GitHub token" for git and for API requests ([Cloud environments, GitHub proxy](https://code.claude.com/docs/en/cloud-environments.md)). The documentation names no GitHub identity per session or per environment. A token set in the environment doesn't help either: the proxy replaced a made-up token with the owner's (D-0030 evidence, finding 2).
+**Not inside one Claude account.** A Claude account has one GitHub connection, made once ("You connect your GitHub account to Claude once", [Projects, Set up GitHub access](https://code.claude.com/docs/en/claude-projects.md)). In Anthropic-hosted sessions the GitHub proxy swaps in "your actual GitHub token" for git and for API requests ([Cloud environments, GitHub proxy](https://code.claude.com/docs/en/cloud-environments.md)). The documentation names no GitHub identity per session or per environment. A token set in the environment doesn't help either: the proxy replaced a made-up token with the owner's (that record's evidence, finding 2).
 
 So there are two ways to run the test, and the owner picks one:
 
@@ -32,11 +32,11 @@ A self-hosted environment can carry its own git credentials ([Configure git](htt
 ## Steps
 
 1. **The owner makes the account and invites it.** Make a GitHub account for the agents with an email the owner can verify, turn on two-factor sign-in, and invite it as a collaborator on central-hub, inpara, agent-notebook and obsidian-graph-3d. Sign in as the account and accept the four invitations. Put its name in the private store as `agent-account-name`, and send it to the agents in the project's chat.
-   why: GitHub allows one free machine account per person, made by that person, who answers for it (D-0030 rule 1). A collaborator on a personal repository has write access, which is what the agents need, and no more.
+   why: GitHub allows one free machine account per person, made by that person, who answers for it (the agent-account record, rule 1). A collaborator on a personal repository has write access, which is what the agents need, and no more.
    expect: each repository's collaborators page lists the account with write access.
 
 2. **The owner connects both channels as the agent account.** Route A: in a private browser window signed in to GitHub as the agent account, reconnect GitHub at <https://claude.ai/connect-github>, then disconnect and connect the GitHub connector in the Claude settings' connectors page in the same window. Route B: do the same while signed in to the second Claude login.
-   why: the agents reach GitHub through two channels, the proxy and the connector, and both must switch (D-0030 rule 5, evidence finding 11). Doing it in a private window keeps the owner's own GitHub session out of the authorization.
+   why: the agents reach GitHub through two channels, the proxy and the connector, and both must switch (the agent-account record, rule 5, and its evidence, finding 11). Doing it in a private window keeps the owner's own GitHub session out of the authorization.
    ※ the account and its invitations come from [step 1](#steps).
    expect: the connect pages name the agent account, not the owner.
 
@@ -67,22 +67,22 @@ A self-hosted environment can carry its own git credentials ([Configure git](htt
    expect: one line with the owner, `APPROVED`, and the PR's head commit.
 
 9. **Record and clean up.** The agent writes the five outputs, with date and route, into a PR description, and closes the test PR without merging. The owner deletes the test branch (the proxy refuses branch deletions).
-   why: D-0030's confirmation was this output, recorded by PR, pass or fail.
+   why: the agent-account record's confirmation was this output, recorded by PR, pass or fail.
    expect: the test PR is closed with the five outputs recorded in its description.
 
-10. **Pass or fail.** These were the criteria while D-0030 stood; they no longer apply.
-    - Any check failed: the owner reconnects their own account on both channels (Route A) and the switch doesn't happen. The record is revisited (D-0030 rule 2).
-    - All five passed, and the owner has already typed their accept of D-0030: the connection stays. The switch goes on: `main-review` and CODEOWNERS (rule 4), then revoking the old token (rule 5).
-    - All five passed, but D-0030 isn't accepted yet: under Route A, reconnect the owner's own account until they accept.
+10. **Pass or fail.** These were the criteria while the agent-account record stood; they no longer apply.
+    - Any check failed: the owner reconnects their own account on both channels (Route A) and the switch doesn't happen. The record is revisited (its rule 2).
+    - All five passed, and the owner has already typed their accept of the record: the connection stays. The switch goes on: `main-review` and CODEOWNERS (rule 4), then revoking the old token (rule 5).
+    - All five passed, but the record isn't accepted yet: under Route A, reconnect the owner's own account until they accept.
    why: the test proves the route; acceptance is still the owner's typed line.
 
 ## Not covered here
 
-These items were left out while D-0030 stood; with its retirement they are historical, not open work.
+These items were left out while the agent-account record stood; with its retirement they are historical, not open work.
 
-- Rule 4's check that code-owner review with 0 required approvals blocks only a code-owned PR. That needs `main-review` and CODEOWNERS, which come after a pass (D-0030, "How this fits D-0031").
-- Gate item 2's verifier (D-0030 rule 6).
+- Rule 4's check that code-owner review with 0 required approvals blocks only a code-owned PR. That needs `main-review` and CODEOWNERS, which come after a pass (the agent-account record's section on how it fit the merge rule).
+- Gate item 2's verifier (the agent-account record, rule 6).
 
 ## Related
 
-- D-0030 and its evidence file, retired on 2026-11-30 (its line is in [the decisions corrections log](../decisions/CORRECTIONS.md)).
+- The agent-account record and its evidence file, retired on 2026-11-30 (its line is in [the decisions corrections log](../decisions/CORRECTIONS.md)).

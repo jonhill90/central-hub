@@ -2,7 +2,7 @@
 title: Give the agent box a lifeline to Proxmox and keep OPNsense's configuration
 status: draft
 kind: manual
-trigger: once, before any agent teardown that includes OPNsense (D-0035); again if the host's bridge or subnet changes
+trigger: once, before any agent teardown that includes OPNsense; again if the host's bridge or subnet changes
 runner: the owner's go, then an agent session on the agent box and one run of the box's role from the Mac
 outcome: VM 258 has a second NIC on the Proxmox host's own subnet, so the box keeps its route to the Proxmox API when OPNsense is gone, and the box holds a daily copy of OPNsense's configuration
 needs: the filled-in private tfvars for hosts/terraform/home/jumpbox; the owner's typed go (this changes the box's network); the Proxmox host firewall allowing the box's new address to 8006

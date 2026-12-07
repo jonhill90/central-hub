@@ -92,6 +92,10 @@ Proposed option: **1**. The owner asked for both machines on Keycloak with local
 
 The role's own proof checks that Proxmox builds a sign-in link to Keycloak for client `proxmox`. CI checks the realm import with the client in a real Keycloak, and runs the role against stand-ins (`test_proxmox_sso.sh`).
 
+### Exit path
+
+Rule 7: each part, the Proxmox host's sign-in and OPNsense's, is removed or replaced on its own, and each one's local root stays the way in, so dropping Keycloak loses no data.
+
 ## Pros and Cons of the Options
 
 ### 2. A Keycloak-gated proxy in front of each web UI

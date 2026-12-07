@@ -2,7 +2,7 @@
 title: Build the lab test copy, a nested Proxmox VE on dev
 status: draft
 kind: automated
-trigger: before a change to the host, network or firewall layer runs on prod, so it can pass on dev first (D-0035 rule 3(a))
+trigger: before a change to the host, network or firewall layer runs on prod, so it can pass on dev first
 runner: an agent session on the agent box, while dev is down and VM 257 is gone
 outcome: VM 256 runs Proxmox VE 9.2 installed with no console, answers SSH as root with the box's key on its dev address, shows vmx or svm and /dev/kvm, so its own guests can use KVM, and has the fresh-host steps done (apt, iac@pve and its token, vmbr1, the nano image and the Debian 13 template), then holds its own SDN, VM 100 (OPNsense, WAN link-down) and CT 900 from the run folders, each with a second plan that shows no changes, its own address on mgmt, and VM 100 set up over its serial console with LAN on mgmt and SSH for root by the copy's own key on LAN only, configured by opnsense.yml, signing in through a throwaway Keycloak with the pinned os-openid-connect package, its WAN check passed on a bridge inside the copy, CT 900's tailnet client installed and never joined, and the copy's host firewall on; prove runs all of it and destroys; destroy removes it
 needs: the agent box with the lab-test wrapper (one install of the box's role; its default `agent_box_lab_test_default` gives the copy a made-up name, a `.invalid` domain and one dev address, and the inventory's `agent_box_lab_test` overrides any key); dev torn down and VM 257 destroyed; the node's free memory at least the copy's 7168 MiB plus the 2048 MiB margin; 5 GB free on the box; the host's kvm module with nested on
@@ -18,7 +18,7 @@ superseded-by:
 
 ## Why
 
-The host, network and firewall layer has no copy on dev, so a change to it can't pass on dev before prod, which D-0035 rule 3(a) asks for. The copy is one VM in pool dev that runs Proxmox VE itself. Later steps build its own SDN, OPNsense and connector container inside it with the same code that builds the real ones ([the spec](../specs/0008-lab-test-copy.md)). This runbook covers only the copy: the VM, its install and the check that its own guests can use KVM.
+The host, network and firewall layer has no copy on dev, so a change to it can't pass on dev before prod, as every prod run should. The copy is one VM in pool dev that runs Proxmox VE itself. Later steps build its own SDN, OPNsense and connector container inside it with the same code that builds the real ones ([the spec](../specs/0008-lab-test-copy.md)). This runbook covers only the copy: the VM, its install and the check that its own guests can use KVM.
 
 ## What is built
 

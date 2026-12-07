@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the docs checks (D-0019 rule 1). CI runs the same commands.
-# Usage: .github/docs-check/run.sh [front-matter|links|markdown|words|runbooks|figures|all]   (default: all)
+# Usage: .github/docs-check/run.sh [front-matter|links|markdown|words|runbooks|figures|guards|all]   (default: all)
 # Needs: python3 with requirements.txt installed; lychee 0.24.2 on PATH, or LYCHEE=/path/to/lychee;
 # for markdown, `npm ci --prefix .github/docs-check`; for words, Vale 3.25.1 on PATH, or VALE=/path/to/vale.
 # DOCS_BASE is the commit to compare with (default: where this branch left origin/main).
@@ -71,6 +71,12 @@ runbooks() {
   bash "$here/tests/test_runbook_paths.sh"
 }
 
+guards() {
+  # Retired-ID citations, stale counts, file names that disagree with titles, and owner decisions with no record (spec 0017).
+  python3 -I "$here/check_adr_guards.py" .
+  python3 -I "$here/tests/test_check_adr_guards.py"
+}
+
 figures() {
   # The drawings in docs/reference/images/ match the lists in build.py, which draws them.
   python3 -I docs/reference/images/build.py --check
@@ -83,6 +89,7 @@ case "${1:-all}" in
   words) words ;;
   runbooks) runbooks ;;
   figures) figures ;;
-  all) front_matter; links; markdown; words; runbooks; figures ;;
-  *) echo "usage: $0 [front-matter|links|markdown|words|runbooks|figures|all]" >&2; exit 2 ;;
+  guards) guards ;;
+  all) front_matter; links; markdown; words; runbooks; figures; guards ;;
+  *) echo "usage: $0 [front-matter|links|markdown|words|runbooks|figures|guards|all]" >&2; exit 2 ;;
 esac
