@@ -9,7 +9,8 @@
 # whose row counts differ fails. `addresses` swaps each peer address between 127.0.0.1 and the container name and back,
 # keeping each file's mode, owner and other lines. `proofs` needs a passed proof for every app (and Caddy's under
 # Docker once its private file exists): a missing or failed proof fails. A cutover whose final RDB fails its sha256
-# check starts no Valkey and no app. Nothing prints a value. Then the role: Docker
+# check starts no Valkey and no app. A command as an app user runs under env -i with only PATH and that user's own
+# HOME, USER, LOGNAME and runtime folder, and every command runs from /. Nothing prints a value. Then the role: Docker
 # by default, and the cutover's first task is `vps-backup backup`, with no way to pass a failed one, before any change.
 # Usage: .github/hosts-check/tests/test_vps_backup.sh   (needs python3 with yaml, tar)
 set -uo pipefail
@@ -17,7 +18,7 @@ cd "$(dirname "$0")/../../.." || exit 1
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 python3 -I - hosts/ansible/roles/vps_app_host "$t" "$PWD/.github/hosts-check/tests" <<'P'
-import contextlib, io, json, stat, sys
+import contextlib, io, json, os, stat, sys
 from pathlib import Path
 role, t = Path(sys.argv[1]), Path(sys.argv[2])
 sys.path.insert(0, sys.argv[3])
@@ -80,6 +81,17 @@ check(isinstance(folder2, Path) and m.manifest(folder2)["runtime"] == "podman" a
       any("podman exec -i paperclip-db pg_dump" in e and "runuser -u paperclip" in e for e in host.events) and
       any("podman unshare tar" in e for e in host.events),
       "under Podman it dumps as the paperclip user and reads Paperclip's data volume through podman unshare", out)
+# `vps-apply host` runs it with HOME and cwd inside root-only /var/lib/vps-apply: each command as an app user gets
+# that user's own HOME, USER, LOGNAME and runtime folder, and every command runs from /, or rootless Podman fails.
+as_paperclip = [c for c in host.calls if c[:4] == ["runuser", "-u", "paperclip", "--"]]
+want_env = ["env", "-i", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin",
+            f"HOME={host.home('paperclip')}", "USER=paperclip", "LOGNAME=paperclip",
+            f"XDG_RUNTIME_DIR=/run/user/{host.uid('paperclip')}"]
+check(as_paperclip and all(c[4:11] == want_env for c in as_paperclip) and
+      any("podman" in c and "unshare" in c for c in as_paperclip) and host.cwds and set(host.cwds) == {"/"},
+      "as the paperclip user each command runs under env -i with only PATH and its own HOME, USER, LOGNAME and runtime "
+      "folder, and every command runs from /",
+      (as_paperclip[:2], set(host.cwds)))
 (m.WORK / "runtime").write_text("docker\n")
 
 valkey.mode = "stuck"

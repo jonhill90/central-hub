@@ -77,10 +77,11 @@ def say(msg):
 
 
 def run(argv, label, stdin=None, stdout=None, timeout=600):
-    """Run a command; raise Fail(label) unless it exits 0. Its output is never printed."""
+    """Run a command from /; raise Fail(label) unless it exits 0. Its output is never printed. `vps-apply host`
+    starts this inside root-only /var/lib/vps-apply, where an app user's rootless Podman cannot even read its cwd."""
     try:
         r = subprocess.run(argv, stdin=stdin, stdout=stdout or subprocess.PIPE, stderr=subprocess.PIPE,
-                           timeout=timeout)
+                           timeout=timeout, cwd="/")
     except (OSError, subprocess.SubprocessError):
         raise Fail(label) from None
     if r.returncode != 0:
@@ -88,9 +89,16 @@ def run(argv, label, stdin=None, stdout=None, timeout=600):
     return r.stdout.decode(errors="replace") if stdout is None else ""
 
 
+USER_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
+
+
 def as_user(user, argv):
-    uid = pwd.getpwnam(user).pw_uid
-    return ["runuser", "-u", user, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", *argv]
+    """argv as `user`, in an emptied environment (`env -i`) holding only a fixed PATH and that user's own HOME, USER,
+    LOGNAME and runtime folder: runuser keeps the caller's environment, HOME included (root-only /var/lib/vps-apply
+    under `vps-apply host`), which rootless Podman cannot use."""
+    pw = pwd.getpwnam(user)
+    return ["runuser", "-u", user, "--", "env", "-i", f"PATH={USER_PATH}",
+            f"HOME={pw.pw_dir}", f"USER={user}", f"LOGNAME={user}", f"XDG_RUNTIME_DIR=/run/user/{pw.pw_uid}", *argv]
 
 
 def home(user):
