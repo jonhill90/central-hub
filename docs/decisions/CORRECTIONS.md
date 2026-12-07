@@ -6,6 +6,14 @@ It has four parts: decision changes, which the owner accepts by name; ID changes
 
 ## Decision changes
 
+### Accepted with the PR for spec 0022, which removes Starter-Hub from this repository
+
+The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). On 2026-12-07 the owner approved `GO-STARTER-REPO`, answering part R01 of the owner-review drafts for D-0067: Starter-Hub's repository is the public `jonhill90/starter-hub`. It was made from `git subtree split --prefix=hosts/starter-hub` (first commit `519fe99`), and its three CI jobs (`unit`, `ui` and `image`) passed in GitHub Actions run 47766259595. D-0067 rule 5 names the change below; spec [0022](../specs/0022-remove-starter-hub-after-standalone-repo-ci-pass.md) makes it.
+
+- 2026-12-07 · D-0067 extraction checklist step 7 · Starter-Hub moved to its own public repository, `jonhill90/starter-hub`, first commit `519fe99` (a `git subtree split` of `hosts/starter-hub/`, so its files keep their history); this repository removes `hosts/starter-hub/`, its four test files, `.github/hosts-check/starter-hub/`, the `starter-hub` job and target, and keeps the script's stage list and `--fit` under test (D-0067 rule 6) · the owner's `GO-STARTER-REPO` of 2026-12-07
+- 2026-12-07 · D-0020 Context, Confirmation, Exit path and More Information · D-0067 rule 5 on D-0020, accepted first: Starter-Hub lives in `jonhill90/starter-hub` and its rules moved with it unchanged; its unit tests are that repository's, and this repository tests the script's shape; the exit path archives that repository instead of deleting `hosts/starter-hub/` · the same approval
+- 2026-12-07 · `OWNER-REVIEW-DRAFTS.md` · part R01 answered, so its section and contents row are deleted; spec 0014, the rebuild runbook and `hosts/README.md` point at the new repository · the same approval
+
 ### Accepted with the PR for spec 0021, which applies the owner-review drafts
 
 The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). On 2026-12-07 the owner approved, by label, parts C05 (option A), C13, C20, C29, C30, C32, C34, C35 (option a) and N1 (option A) of the owner-review drafts that spec 0017 wrote, and accepted the proposed records D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0074. Later the same day the owner rejected D-0008's one decision register for both repositories and confirmed that each repository keeps its own `docs/decisions/`, so D-0008 is `rejected` and part C36 is not applied. Spec [0021](../specs/0021-accept-adrs-and-enable-platform-brand-logos.md) applies them. The drafts' sections for these parts are deleted from `OWNER-REVIEW-DRAFTS.md`, which keeps only the open parts C19 and R01, and their entries leave `.github/docs-check/adr_guards_allowlist.json`.
