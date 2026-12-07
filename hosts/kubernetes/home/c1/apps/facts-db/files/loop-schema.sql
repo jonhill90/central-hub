@@ -1,12 +1,12 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 1bb850b8, specs
--- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043, 0044, 0045, 0046, 0047, 0049 and 0050): its statements as they are there, without its BEGIN and COMMIT, then the
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 374f43ca, specs
+-- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043, 0044, 0045, 0046, 0047, 0049, 0050, 0056, 0057 and 0059): its statements as they are there, without its BEGIN and COMMIT, then the
 -- grants below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so
 -- it applies whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement
 -- creates only what is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK
 -- constraint with the same text (OR REPLACE, or DROP CONSTRAINT IF EXISTS then ADD), so no row is dropped, and nothing in
 -- schema public changes.
 -- The owner owns schema `loop` and its tables, so neither role below can alter, truncate or drop them.
--- Steps, events, the usage ledger, the retrieval log, the task board's events, the workbench's changes, the runtime facts and /chat's messages are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE,
+-- Steps, events, the usage ledger, the retrieval log, the task board's events, the workbench's changes, the runtime facts, /chat's messages and the ontology history are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE,
 -- whoever asks. A run row changes only its status, final node, receipt and observed fields, and never leaves DELIVERED or
 -- ABORTED. A steer message is consumed once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final.
 -- The workbench's agents, providers and models (spec 0035) are configuration, changed in place; a provider holds only a
@@ -49,8 +49,21 @@
 -- command and never a shell string, CPU, memory, disk and time bounds, an egress policy and the connectors it names,
 -- never a key), changed in place and deleted by loop-engine; facts_reader reads it. workbench_changes records each as a
 -- `box_template` row (its entity_kind CHECK adds 'box_template').
+-- A run may have a parent (spec 0056, loop.runs.parent_run_id, a child of a Task DAG wave) and park as WAITING_CHILDREN
+-- (runs_status_check, dropped if it exists and added again). loop.effect_ledger (spec 0056) holds every effect a run
+-- applied, append-only but for one change, an applied row marked compensated once by saga-compensate's rollback.
+-- loop.agent_messages (spec 0057) holds the typed messages runs send each other, acknowledged once and never changed
+-- otherwise; loop.ontology_versions holds the versioned ontology documents, whose content never changes, only their
+-- status, and loop.ontology_history their append-only propose, apply and rollback trail. loop.connector_approvals (spec
+-- 0059) holds the connector writes waiting for a person, each approved or rejected once and an approved one run once with
+-- its receipt; never deleted. facts_loader (loop-engine) reads, adds and changes all five as their triggers allow and only
+-- adds history rows; facts_reader reads the effect ledger and the ontology versions and history, and never the messages
+-- or the approvals, whose payloads and parameters are read only through loop-engine.
+-- Every statement from 374f43ca's file is additive on a b60a2655 database: five tables, one column and their indexes
+-- with IF NOT EXISTS, two CHECK constraints dropped if they exist and added again with one more value each, and
+-- functions and triggers with OR REPLACE. tests/test_facts_db_charts.sh applies b60a2655's file, adds rows, then this
+-- file twice on PostgreSQL 16 and checks every row is still there.
 -- No table needs an extension: embeddings are JSON text. A cost is NULL when it was not reported.
-
 
 -- 0x6c6f6f70 is 'loop' in ASCII: the key every migration of this file waits on.
 SELECT pg_advisory_xact_lock(1819242352);
@@ -62,7 +75,8 @@ CREATE TABLE IF NOT EXISTS loop.runs (
   graph_id       TEXT NOT NULL CHECK (length(graph_id) BETWEEN 1 AND 128),
   graph_sha256   TEXT NOT NULL CHECK (graph_sha256 ~ '^[0-9a-f]{64}$'),
   inputs         JSONB NOT NULL,
-  status         TEXT NOT NULL CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN')),
+  status         TEXT NOT NULL CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN',
+                                                'WAITING_CHILDREN')),
   final_node     TEXT,
   receipt        JSONB,
   receipt_sha256 TEXT CHECK (receipt_sha256 IS NULL OR receipt_sha256 ~ '^[0-9a-f]{64}$'),
@@ -77,10 +91,11 @@ ALTER TABLE loop.runs
   ADD COLUMN IF NOT EXISTS base_sha           TEXT CHECK (base_sha IS NULL OR base_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
   ADD COLUMN IF NOT EXISTS head_sha           TEXT CHECK (head_sha IS NULL OR head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
   ADD COLUMN IF NOT EXISTS cost_usd           NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0);
--- A table made by an older file has the old status list; this one replaces it with the same text each time.
+-- A table made by an older file has the old status list; this one replaces it with the same text each time
+-- (WAITING_CHILDREN, spec 0056, widens it: every row an older list allowed is still allowed).
 ALTER TABLE loop.runs DROP CONSTRAINT IF EXISTS runs_status_check;
 ALTER TABLE loop.runs ADD CONSTRAINT runs_status_check
-  CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN'));
+  CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN', 'WAITING_CHILDREN'));
 -- Spec 0040: whether the run was started as a dry run (stub executors), so a resume never turns a live run into a dry
 -- one. A row made before this column is taken as a dry run, the only kind a server started then.
 ALTER TABLE loop.runs
@@ -94,6 +109,12 @@ ALTER TABLE loop.runs
   ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS heartbeat_at     TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS runs_lease ON loop.runs (status, lease_expires_at);
+-- Spec 0056: the run that started this one (a task-dag-execute child, a repeated eval trial), NULL for a run a person or
+-- a trigger started. Loose text, as the task board's run links are: no foreign key, so no run is ever held by another.
+ALTER TABLE loop.runs
+  ADD COLUMN IF NOT EXISTS parent_run_id TEXT
+    CHECK (parent_run_id IS NULL OR parent_run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$');
+CREATE INDEX IF NOT EXISTS runs_parent ON loop.runs (parent_run_id) WHERE parent_run_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS loop.steps (
   seq                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -131,11 +152,11 @@ CREATE TABLE IF NOT EXISTS loop.events (
   created_at TIMESTAMPTZ NOT NULL
 );
 -- A table made by an older file has the old kind list; this one replaces it with the same text each time
--- (collision_override, spec 0028; reclaim_freed, spec 0031).
+-- (collision_override, spec 0028; reclaim_freed, spec 0031; agent_message, spec 0057).
 ALTER TABLE loop.events DROP CONSTRAINT IF EXISTS events_kind_check;
 ALTER TABLE loop.events ADD CONSTRAINT events_kind_check
   CHECK (kind IN ('created', 'resumed', 'ask', 'answer', 'steer', 'finished', 'collision_override',
-                  'reclaim_freed'));
+                  'reclaim_freed', 'agent_message'));
 CREATE INDEX IF NOT EXISTS events_run ON loop.events (run_id, event_id);
 
 CREATE TABLE IF NOT EXISTS loop.steer_inbox (
@@ -152,6 +173,81 @@ CREATE INDEX IF NOT EXISTS steer_inbox_run ON loop.steer_inbox (run_id, steer_id
 -- Spec 0032: the policy gate's usage ledger, one row per model call, append-only. The same columns as
 -- SqliteUsageLedger in src/loop_engine/policy_gate.py. run_id is NULL for a call outside a run; it is not a foreign
 -- key, so a run kept in a SQLite file can still be billed here. A cost is NULL when it was not reported, never 0.
+-- Spec 0056: the effect ledger, the same columns as the SQLite store's effect_ledger (src/loop_engine/checkpoint.py).
+CREATE TABLE IF NOT EXISTS loop.effect_ledger (
+  effect_id      TEXT PRIMARY KEY CHECK (effect_id ~ '^fx-[0-9a-f]{24}$'),
+  run_id         TEXT NOT NULL REFERENCES loop.runs (run_id),
+  step_id        TEXT CHECK (step_id IS NULL OR length(step_id) BETWEEN 1 AND 200),
+  effect_kind    TEXT NOT NULL CHECK (effect_kind IN ('child_run', 'task_created', 'fact_asserted', 'connector_call',
+                                                      'repo_gate', 'rollback')),
+  target_ref     TEXT NOT NULL CHECK (length(target_ref) BETWEEN 1 AND 300),
+  payload_json   JSONB NOT NULL CHECK (jsonb_typeof(payload_json) = 'object'),
+  status         TEXT NOT NULL CHECK (status IN ('applied', 'compensated', 'irreversible', 'recorded')),
+  compensated_by TEXT CHECK (compensated_by IS NULL OR compensated_by ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  created_at     TIMESTAMPTZ NOT NULL,
+  CHECK ((status = 'compensated') = (compensated_by IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS effect_ledger_run ON loop.effect_ledger (run_id, created_at);
+-- Spec 0057 widens the effect kinds (agent_message, ontology_change): every row an older list allowed is still allowed.
+ALTER TABLE loop.effect_ledger DROP CONSTRAINT IF EXISTS effect_ledger_effect_kind_check;
+ALTER TABLE loop.effect_ledger ADD CONSTRAINT effect_ledger_effect_kind_check
+  CHECK (effect_kind IN ('child_run', 'task_created', 'fact_asserted', 'connector_call', 'repo_gate', 'rollback',
+                         'agent_message', 'ontology_change'));
+
+-- Spec 0057: the agents' messages between runs, the same columns as the SQLite store's agent_messages
+-- (src/loop_engine/checkpoint.py). A message is sent once (its id comes from the two runs, the channel, the type and
+-- its key or payload), acknowledged once by the run it is to, and never deleted (guarded below).
+CREATE TABLE IF NOT EXISTS loop.agent_messages (
+  message_id    TEXT PRIMARY KEY CHECK (message_id ~ '^msg-[0-9a-f]{24}$'),
+  from_run_id   TEXT NOT NULL REFERENCES loop.runs (run_id),
+  to_run_id     TEXT NOT NULL REFERENCES loop.runs (run_id),
+  from_agent    TEXT CHECK (from_agent IS NULL OR from_agent ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  to_agent      TEXT CHECK (to_agent IS NULL OR to_agent ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  channel       TEXT NOT NULL CHECK (channel ~ '^[a-z0-9][a-z0-9_.:-]{0,63}$'),
+  message_type  TEXT NOT NULL CHECK (message_type IN ('request', 'reply', 'note', 'handoff', 'finding')),
+  in_reply_to   TEXT CHECK (in_reply_to IS NULL OR in_reply_to ~ '^msg-[0-9a-f]{24}$'),
+  payload_json  JSONB NOT NULL CHECK (jsonb_typeof(payload_json) = 'object'),
+  created_at    TIMESTAMPTZ NOT NULL,
+  acked_at      TIMESTAMPTZ,
+  CHECK (from_run_id <> to_run_id)
+);
+CREATE INDEX IF NOT EXISTS agent_messages_to ON loop.agent_messages (to_run_id, created_at);
+CREATE INDEX IF NOT EXISTS agent_messages_from ON loop.agent_messages (from_run_id, created_at);
+
+-- Spec 0057: the ontology's versions (ontology_evolve.py), the same columns as the SQLite store's. ontology.json in git
+-- stays the base; a version is a whole document drafted against the one in force, proposed, then applied (at most one
+-- active) or rolled back; its content never changes, only its status. ontology_history is append-only: every
+-- propose, apply and rollback, naming the sha256 of the document in force before (the rollback snapshot).
+CREATE TABLE IF NOT EXISTS loop.ontology_versions (
+  version_id         TEXT PRIMARY KEY CHECK (version_id ~ '^ov-[0-9a-f]{24}$'),
+  version            TEXT NOT NULL CHECK (version ~ '^[0-9]{1,3}\.[0-9]{1,4}$'),
+  base_version       TEXT NOT NULL CHECK (base_version ~ '^[0-9]{1,3}\.[0-9]{1,4}$'),
+  base_sha256        TEXT NOT NULL CHECK (base_sha256 ~ '^[0-9a-f]{64}$'),
+  document_json      JSONB NOT NULL CHECK (jsonb_typeof(document_json) = 'object'),
+  document_sha256    TEXT NOT NULL CHECK (document_sha256 ~ '^[0-9a-f]{64}$'),
+  patch_json         JSONB NOT NULL CHECK (jsonb_typeof(patch_json) = 'object'),
+  status             TEXT NOT NULL CHECK (status IN ('proposed', 'active', 'superseded', 'rolled_back')),
+  proposed_by_run_id TEXT CHECK (proposed_by_run_id IS NULL OR proposed_by_run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  created_at         TIMESTAMPTZ NOT NULL,
+  applied_at         TIMESTAMPTZ,
+  rolled_back_at     TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ontology_versions_one_active ON loop.ontology_versions (status)
+  WHERE status = 'active';
+CREATE TABLE IF NOT EXISTS loop.ontology_history (
+  seq             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  version_id      TEXT NOT NULL REFERENCES loop.ontology_versions (version_id),
+  action          TEXT NOT NULL CHECK (action IN ('propose', 'apply', 'rollback')),
+  from_version_id TEXT,
+  to_version_id   TEXT,
+  snapshot_sha256 TEXT NOT NULL CHECK (snapshot_sha256 ~ '^[0-9a-f]{64}$'),
+  actor           TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 128),
+  run_id          TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  effect_id       TEXT CHECK (effect_id IS NULL OR effect_id ~ '^fx-[0-9a-f]{24}$'),
+  created_at      TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ontology_history_version ON loop.ontology_history (version_id, seq);
+
 CREATE TABLE IF NOT EXISTS loop.usage_ledger (
   usage_id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   principal   TEXT NOT NULL CHECK (length(principal) BETWEEN 1 AND 128),
@@ -725,6 +821,32 @@ CREATE TABLE IF NOT EXISTS loop.box_templates (
   CHECK ((egress_policy = 'https_allowlist') = (allowed_hosts_json <> '[]'))
 );
 
+-- Spec 0059: the approval queue for connector writes (src/loop_engine/connector_approvals.py), the same columns as
+-- SqliteWorkbenchStore's. A write (comment_issue, create_pr, append_note, a Paperclip write) asked of an approval-gated
+-- connector is a pending row; a person approves or rejects it, and an approved one runs once and keeps its receipt.
+-- params_json never holds a key (the store refuses anything shaped like one). Never deleted; the trigger below allows
+-- only pending -> approved | rejected and approved -> executed | failed, and never a change to the request.
+CREATE TABLE IF NOT EXISTS loop.connector_approvals (
+  approval_id   TEXT PRIMARY KEY CHECK (approval_id ~ '^apr-[0-9a-f]{24}$'),
+  connector_id  TEXT NOT NULL CHECK (length(connector_id) BETWEEN 1 AND 64),
+  kind          TEXT NOT NULL CHECK (length(kind) BETWEEN 1 AND 32),
+  action        TEXT NOT NULL CHECK (length(action) BETWEEN 1 AND 64),
+  params_json   TEXT NOT NULL CHECK (length(params_json) <= 8192 AND params_json LIKE '{%}'),
+  run_id        TEXT CHECK (run_id IS NULL OR length(run_id) BETWEEN 1 AND 128),
+  requested_by  TEXT NOT NULL CHECK (length(requested_by) BETWEEN 1 AND 128),
+  status        TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'approved', 'rejected', 'executed', 'failed')),
+  decided_by    TEXT CHECK (decided_by IS NULL OR length(decided_by) BETWEEN 1 AND 128),
+  decided_at    TIMESTAMPTZ,
+  decision_note TEXT NOT NULL DEFAULT '' CHECK (length(decision_note) <= 500),
+  receipt_json  TEXT CHECK (receipt_json IS NULL OR receipt_json LIKE '{%}'),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((status = 'pending') = (decided_by IS NULL)),
+  CHECK ((status IN ('executed', 'failed')) = (receipt_json IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS connector_approvals_status ON loop.connector_approvals (status, created_at);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -789,6 +911,92 @@ $$;
 CREATE OR REPLACE TRIGGER steer_inbox_consumed_once BEFORE UPDATE ON loop.steer_inbox
   FOR EACH ROW EXECUTE FUNCTION loop.steer_consumed_once();
 
+-- Spec 0056: an effect is never deleted, and changes once at most, from applied to compensated, naming what compensated
+-- it; nothing else of the row ever changes.
+CREATE OR REPLACE FUNCTION loop.effect_compensated_once() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.status <> 'applied' OR NEW.status <> 'compensated' OR NEW.compensated_by IS NULL
+     OR NEW.effect_id <> OLD.effect_id OR NEW.run_id <> OLD.run_id OR NEW.step_id IS DISTINCT FROM OLD.step_id
+     OR NEW.effect_kind <> OLD.effect_kind OR NEW.target_ref <> OLD.target_ref
+     OR NEW.payload_json <> OLD.payload_json OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'loop.effect_ledger: an effect is marked compensated once and never changed otherwise';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE OR REPLACE TRIGGER effect_ledger_compensated_once BEFORE UPDATE ON loop.effect_ledger
+  FOR EACH ROW EXECUTE FUNCTION loop.effect_compensated_once();
+CREATE OR REPLACE TRIGGER effect_ledger_no_delete BEFORE DELETE ON loop.effect_ledger
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER effect_ledger_no_truncate BEFORE TRUNCATE ON loop.effect_ledger
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+
+-- Spec 0057: a message is acknowledged once and never changed otherwise, nor deleted; an ontology version's content
+-- never changes (only its status and times) and it is never deleted; the ontology history only grows.
+CREATE OR REPLACE FUNCTION loop.agent_message_acked_once() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.acked_at IS NOT NULL OR NEW.acked_at IS NULL
+     OR NEW.message_id <> OLD.message_id OR NEW.from_run_id <> OLD.from_run_id OR NEW.to_run_id <> OLD.to_run_id
+     OR NEW.from_agent IS DISTINCT FROM OLD.from_agent OR NEW.to_agent IS DISTINCT FROM OLD.to_agent
+     OR NEW.channel <> OLD.channel OR NEW.message_type <> OLD.message_type
+     OR NEW.in_reply_to IS DISTINCT FROM OLD.in_reply_to OR NEW.payload_json <> OLD.payload_json
+     OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'loop.agent_messages: a message is acknowledged once and never changed otherwise';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE OR REPLACE TRIGGER agent_messages_acked_once BEFORE UPDATE ON loop.agent_messages
+  FOR EACH ROW EXECUTE FUNCTION loop.agent_message_acked_once();
+CREATE OR REPLACE TRIGGER agent_messages_no_delete BEFORE DELETE ON loop.agent_messages
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER agent_messages_no_truncate BEFORE TRUNCATE ON loop.agent_messages
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+
+CREATE OR REPLACE FUNCTION loop.ontology_version_content_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.version_id <> OLD.version_id OR NEW.version <> OLD.version OR NEW.base_version <> OLD.base_version
+     OR NEW.base_sha256 <> OLD.base_sha256 OR NEW.document_json <> OLD.document_json
+     OR NEW.document_sha256 <> OLD.document_sha256 OR NEW.patch_json <> OLD.patch_json
+     OR NEW.proposed_by_run_id IS DISTINCT FROM OLD.proposed_by_run_id OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'loop.ontology_versions: a version''s content never changes, only its status';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE OR REPLACE TRIGGER ontology_versions_content_fixed BEFORE UPDATE ON loop.ontology_versions
+  FOR EACH ROW EXECUTE FUNCTION loop.ontology_version_content_fixed();
+CREATE OR REPLACE TRIGGER ontology_versions_no_delete BEFORE DELETE ON loop.ontology_versions
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER ontology_versions_no_truncate BEFORE TRUNCATE ON loop.ontology_versions
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER ontology_history_append_only BEFORE UPDATE OR DELETE ON loop.ontology_history
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER ontology_history_no_truncate BEFORE TRUNCATE ON loop.ontology_history
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+
+-- Spec 0059: a connector approval moves once from pending to approved or rejected, and once from approved to executed
+-- or failed; its request (connector, kind, action, parameters, run, requester, time) never changes, and it is never
+-- deleted.
+CREATE OR REPLACE FUNCTION loop.connector_approval_moves_once() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT ((OLD.status = 'pending' AND NEW.status IN ('approved', 'rejected'))
+          OR (OLD.status = 'approved' AND NEW.status IN ('executed', 'failed')))
+     OR NEW.approval_id <> OLD.approval_id OR NEW.connector_id <> OLD.connector_id OR NEW.kind <> OLD.kind
+     OR NEW.action <> OLD.action OR NEW.params_json <> OLD.params_json OR NEW.run_id IS DISTINCT FROM OLD.run_id
+     OR NEW.requested_by <> OLD.requested_by OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'loop.connector_approvals: an approval moves pending, approved or rejected, then executed or failed, once';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE OR REPLACE TRIGGER connector_approvals_moves_once BEFORE UPDATE ON loop.connector_approvals
+  FOR EACH ROW EXECUTE FUNCTION loop.connector_approval_moves_once();
+CREATE OR REPLACE TRIGGER connector_approvals_no_delete BEFORE DELETE ON loop.connector_approvals
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER connector_approvals_no_truncate BEFORE TRUNCATE ON loop.connector_approvals
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+
 CREATE OR REPLACE FUNCTION loop.run_identity_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.run_id <> OLD.run_id OR NEW.graph_id <> OLD.graph_id OR NEW.graph_sha256 <> OLD.graph_sha256
@@ -810,20 +1018,24 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- the schema by default; facts_reader (hub-mcp and central-hub-app, with the password they already have) reads every
 -- table but /chat's two (spec 0043: a transcript is read only through loop-engine) and the harness queue's jobs (spec
 -- 0044: a job's prompt may be an admin's chat) and the boxes' events (spec 0046: a box's log and terminal lines are read
--- only through loop-engine), so the scheduled triggers (spec 0047), the skill sources (spec 0049) and the box templates
--- (spec 0050) too; facts_loader (until loop-engine has a role
+-- only through loop-engine) and the runs' messages (spec 0057) and the connector approvals (spec 0059: their parameters
+-- and receipts are read only through loop-engine), so the scheduled triggers (spec 0047), the skill sources (spec 0049),
+-- the box templates (spec 0050), the effect ledger (spec 0056) and the ontology versions and history (spec 0057) too; facts_loader (until loop-engine has a role
 -- of its own) writes runs and the steer inbox, only adds steps,
 -- events, usage ledger rows, retrieval documents and chunks, retrieval log rows, task events, workbench changes (spec 0040), runtime facts (spec 0041), chat messages (spec 0043) and box events (spec 0046), reads, creates and edits
 -- tasks (never DELETE: a task is closed), chat threads (never DELETE: a thread is archived), the harness queue's
--- workers and jobs (spec 0044, never DELETE: a worker goes offline, a job ends) and box executions (spec 0046, never
--- DELETE: a box is stopped), and creates, edits and deletes the
+-- workers and jobs (spec 0044, never DELETE: a worker goes offline, a job ends), box executions (spec 0046, never
+-- DELETE: a box is stopped), effects (spec 0056: marked compensated once), runs' messages (spec 0057: acknowledged once),
+-- ontology versions (spec 0057: a status changes) and connector approvals (spec 0059: decided once, run once), only adds
+-- ontology history rows (spec 0057), and creates, edits and deletes the
 -- workbench's agents, providers and models (spec 0035), its connectors and plugins (spec 0042), the ontology
 -- projection (spec 0045, DELETE so a sync drops a kind or predicate the source no longer has), the scheduled
 -- triggers (spec 0047, DELETE so an admin removes one), the skill sources (spec 0049, DELETE likewise) and the box
 -- templates (spec 0050, DELETE likewise). No role here gets TRUNCATE, DELETE on anything but the five workbench tables,
 -- the three ontology tables, the scheduled triggers, the skill sources and the box templates, or UPDATE on anything but
 -- those, runs, the
--- steer inbox, tasks, chat threads, the harness queue's workers and jobs and box executions.
+-- steer inbox, tasks, chat threads, the harness queue's workers and jobs, box executions, effects, runs' messages,
+-- ontology versions and connector approvals; the triggers above narrow each UPDATE further.
 DO $$
 DECLARE
   who TEXT;
@@ -845,6 +1057,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA loop TO facts_reader;
 REVOKE ALL ON loop.chat_threads, loop.chat_messages FROM facts_reader;
 REVOKE ALL ON loop.harness_jobs FROM facts_reader;
 REVOKE ALL ON loop.box_events FROM facts_reader;
+REVOKE ALL ON loop.agent_messages, loop.connector_approvals FROM facts_reader;
 GRANT SELECT, INSERT, UPDATE ON loop.runs, loop.steer_inbox TO facts_loader;
 GRANT SELECT, INSERT ON loop.steps, loop.events TO facts_loader;
 GRANT SELECT, INSERT ON loop.usage_ledger, loop.rag_documents, loop.rag_chunks, loop.rag_retrievals TO facts_loader;
@@ -865,5 +1078,10 @@ GRANT SELECT, INSERT ON loop.box_events TO facts_loader;
 GRANT SELECT, INSERT, UPDATE, DELETE ON loop.scheduled_triggers TO facts_loader;
 GRANT SELECT, INSERT, UPDATE, DELETE ON loop.skill_sources TO facts_loader;
 GRANT SELECT, INSERT, UPDATE, DELETE ON loop.box_templates TO facts_loader;
+GRANT SELECT, INSERT, UPDATE ON loop.effect_ledger TO facts_loader;
+GRANT SELECT, INSERT, UPDATE ON loop.agent_messages, loop.ontology_versions TO facts_loader;
+GRANT SELECT, INSERT ON loop.ontology_history TO facts_loader;
+GRANT SELECT, INSERT, UPDATE ON loop.connector_approvals TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;
+GRANT USAGE, SELECT ON SEQUENCE loop.ontology_history_seq_seq TO facts_loader;

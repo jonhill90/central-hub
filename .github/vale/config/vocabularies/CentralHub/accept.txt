@@ -26,9 +26,24 @@ API token
 (?i)bi-temporal fact graph
 (?i)loop engine
 (?i)hub-mcp
-(?i)loop
+(?i)loop graph
+(?i)loop definition
 (?i)operational graph
+(?i)operational loop
+(?i)run
+(?i)loop
+(?i)topology
+(?i)receipt
 (?i)knowledge graph
 (?i)coordination graph
+(?i)task graph
+(?i)runtime fact
 (?i)harness
+(?i)subscription harness
+(?i)agent box
+(?i)live box
+(?i)connector
+(?i)vault
+workerRoute
+(?i)visual dictionary
 (?i)exit path

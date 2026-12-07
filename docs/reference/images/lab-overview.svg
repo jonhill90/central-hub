@@ -157,8 +157,8 @@
 <text x="656" y="554.5" font-size="15" font-weight="700" style="fill:var(--ink)">Central Hub</text>
 <text x="656" y="573.5" font-size="13" style="fill:var(--sub)">app, hub-mcp, loop-engine, facts-db</text>
 </g>
-<rect x="419.5" y="73.0" width="140.0" height="22" rx="11" style="fill:var(--pill);stroke:var(--git)" stroke-width="1.2"/><text x="489.5" y="88.5" text-anchor="middle" font-size="12.5" font-weight="600" style="fill:var(--git)">Argo CD reads main</text>
-<rect x="266.0" y="681.0" width="217.0" height="22" rx="11" style="fill:var(--pill);stroke:var(--net)" stroke-width="1.2"/><text x="374.5" y="696.5" text-anchor="middle" font-size="12.5" font-weight="600" style="fill:var(--net)">c1 to the VPS: app ports only</text>
+<rect x="416.8" y="73.0" width="145.4" height="22" rx="11" style="fill:var(--pill);stroke:var(--git)" stroke-width="1.2"/><text x="489.5" y="88.5" text-anchor="middle" font-size="13" font-weight="600" style="fill:var(--git)">Argo CD reads main</text>
+<rect x="261.6" y="681.0" width="225.7" height="22" rx="11" style="fill:var(--pill);stroke:var(--net)" stroke-width="1.2"/><text x="374.5" y="696.5" text-anchor="middle" font-size="13" font-weight="600" style="fill:var(--net)">c1 to the VPS: app ports only</text>
 <path d="M28 754h30" style="stroke:var(--net)" stroke-width="3.5" marker-end="url(#ah-net)"/>
 <text x="68" y="759" font-size="13" style="fill:var(--sub)">network</text>
 <path d="M140.3 754h30" style="stroke:var(--ctl)" stroke-width="3.5" marker-end="url(#ah-ctl)"/>

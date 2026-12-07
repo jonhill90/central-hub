@@ -10,6 +10,8 @@ Each word has one meaning. Status follows ISO 10241-1:
 
 "Instead of" lists the forms the word check flags, separated by `;`. A form written `/like this/` is a pattern.
 
+The runtime words that `central-hub-app`'s three services share (loop graph, run, operational loop, knowledge, coordination and task graph, harness, agent box, live box, connector, vault) mean here what they mean in that repository's `docs/glossary.md`, with the same preferred word; the concept map below the table shows how they relate.
+
 To add a word, propose one row in your own PR. The owner says yes or no. The check enforces only rows on `main` (D-0019 rule 6). The word check's files in `.github/vale/` are generated from this table by `.github/docs-check/gen_vale_terms.py`; never edit them by hand (D-0019 rule 5).
 
 | Term | Status | Meaning | Source | Instead of |
@@ -38,9 +40,66 @@ To add a word, propose one row in your own PR. The owner says yes or no. The che
 | bi-temporal fact graph | preferred | The agents' store of facts, where each fact keeps two times: when it was true in the world (valid time) and when it was recorded (transaction time), so a reader can ask what was known at any moment. Here it is app `facts-db`'s PostgreSQL 16 database on c1, read by `hub-mcp` and `central-hub-app` only. | R. T. Snodgrass, "Developing Time-Oriented Database Applications in SQL", 1999; specs [0012](specs/0012-hub-mcp-bitemporal-graph-read.md) and [0013](specs/0013-c1-facts-graph-postgres-and-delivery.md) | |
 | loop engine | preferred | The service that runs the agents' work loops from declarative graphs, with judge panels, risk routing, bounded rounds and append-only checkpoints, and treats a bad or missing result as blocked, never as a pass (fail closed). Here app `loop-engine` on c1, with its checkpoints in `facts-db`'s schema `loop`. | `services/loop-engine/README.md` in `jonhill90/central-hub-app` | |
 | hub-mcp | preferred | Central Hub's MCP server: tools that let an agent's client read the agent notebook, the fact graph, the loops and c1, and let an admin start, steer, approve and resume a loop. Here app `hub-mcp` on c1, behind Keycloak sign-in. Always written `hub-mcp`, the app's and chart's name. | Model Context Protocol specification (modelcontextprotocol.io); `services/mcp` in `jonhill90/central-hub-app` | hub MCP; Hub MCP; central-hub-mcp |
-| loop | preferred | One bounded run of one controller over one operational graph: it starts, takes a bounded number of rounds with a checkpoint after each step, and ends done, failed or blocked. A loop is the running instance, never the graph it follows and never a schedule; a scheduled trigger starts loops. | `services/loop-engine/README.md` in `jonhill90/central-hub-app` | |
-| operational graph | preferred | The declared shape of a piece of work: its tasks, the agents and judges that do and check them, the state passed between them, and the edges a loop may take. Kept as a file and run by the loop engine; here the loop graphs in `services/loop-engine/graphs/` of `jonhill90/central-hub-app` (16 at `b08a60c4`). It describes work, not knowledge. | the paper on graph engineering for agent loops, arXiv:2608.21156v2; `jonhill90/central-hub-app` specs 0047 and 0048 | |
-| knowledge graph | preferred | What the agents know, as typed and linked facts: the bi-temporal fact graph in `facts-db`, plus the ontology that names its entity kinds and predicates (`ontology.json` in `jonhill90/central-hub-app`, projected into tables `loop.ontology_*`; the paper's Layer 7). It holds facts, not work and not who does it. | `jonhill90/central-hub-app` specs 0041 and 0045; specs [0012](specs/0012-hub-mcp-bitemporal-graph-read.md) and [0013](specs/0013-c1-facts-graph-postgres-and-delivery.md) | |
-| coordination graph | preferred | Who can do what and who hands work to whom: the agents, their capabilities, skills and connectors, and the hand-offs between them. It describes the workers, not the work's steps (an operational graph) and not the facts (the knowledge graph). | `jonhill90/central-hub-app` spec 0043 | |
-| harness | preferred | Everything around the model that an agent works through: its loops, tools, APIs and the services between them. `central-hub-app`'s page `/harness` lists it from live sources and changes nothing. A harness is not a loop or a graph; a provider's own command-line client that `acpx` drives for a harness job (D-0009 here, proposed; not central-hub-app D-0009) is one part of it. | `jonhill90/central-hub-app` spec 0030, "`/harness`: the capability catalog"; spec 0044 | |
+| loop graph | preferred | A loop definition as a file: a JSON file of nodes (`script`, `worker`, `judge`, `ask`, `diamond`, `deliver`, `abort`), judge panels and edges that loop-engine validates and runs. Nineteen ship in `services/loop-engine/graphs/` of `jonhill90/central-hub-app` at `374f43ca`, the commit c1 pins: twelve delivery loops and seven operational loops. It describes work, not facts (the knowledge graph) and not who does it (the coordination graph). The same word, with the same meaning, as the app's glossary. | `jonhill90/central-hub-app` specs 0016 and 0057; the paper on graph engineering for agent loops, arXiv:2608.21156v2 | |
+| loop definition | admitted | What the app's `/loops` page calls a loop graph: its catalog is headed Loop Definitions, one card per file loop-engine's `GET /graphs` lists. Same meaning as loop graph. | `jonhill90/central-hub-app` spec 0049 | |
+| operational graph | admitted | This glossary's earlier word for a loop graph. Say loop graph; never shorten it to "operational", which names an operational loop. | `docs/glossary.md` in `jonhill90/central-hub-app` | |
+| operational loop | preferred | One of seven of the 19 loop graphs, the ones Central Hub runs on itself, made of deterministic script checks and, before any write, a person's approval: `task-dag-execute`, `error-recovery`, `contradiction-resolve`, `saga-compensate`, `ontology-evolve`, `graph-evolve`, `topology-route`. Every operational loop is a loop graph; the other twelve are delivery loops. They are Central Hub's own; the paper the loops cite names none of them. | `jonhill90/central-hub-app` specs 0047, 0048 and 0049; D-0069 (proposed) | |
+| run | preferred | One execution of one loop graph by one controller: a run id, its checkpointed steps and events, a status (`RUNNING`, `PAUSED_ASK`, `DELIVERED`, `ABORTED`, `FAILED`, `UNKNOWN`) and, once it stops, a receipt. It starts, takes a bounded number of rounds with a checkpoint after each step, and ends; a scheduled trigger starts runs. Dry unless started live. | `jonhill90/central-hub-app` specs 0019 and 0028 | |
+| loop | admitted | A loop graph together with its runs, as in "the PR review loop". For one execution say run; for the file say loop graph. Records written before spec 0018 use loop for one run. | `docs/glossary.md` in `jonhill90/central-hub-app` | |
+| topology | preferred | A loop graph's shape: its nodes, judge panels and edges, as loop-engine's `GET /graphs/<name>` answers it and the app's `/runs` draws it. Not `topology-route`, the operational loop that picks each agent's models. | `jonhill90/central-hub-app` spec 0028 | |
+| receipt | preferred | The record every stopped run returns and stores: its status, final node, rounds, tokens and every settled step with its verdict, hashed with SHA-256 so the result can be checked. It holds no time, so the same run gives the same receipt. | `jonhill90/central-hub-app` spec 0019 | |
+| knowledge graph | preferred | What the agents know: the bi-temporal fact graph in `facts-db`, the runtime facts beside it (`loop.runtime_facts`) and the ontology that names their kinds and predicates (`ontology.json` in `jonhill90/central-hub-app`, projected into tables `loop.ontology_*`; the paper's Layer 7). The app's `/facts` is one view of it. It holds facts, not work (a loop graph) and not who does it (the coordination graph). | `jonhill90/central-hub-app` specs 0030, 0041, 0045 and 0050; specs [0012](specs/0012-hub-mcp-bitemporal-graph-read.md) and [0013](specs/0013-c1-facts-graph-postgres-and-delivery.md) | |
+| coordination graph | preferred | Who can do what and who hands work to whom: the agents, what each may use (skills, connectors, models) and the hand-offs between them; the app draws it on `/agents`. It is not a loop graph and not the facts (the knowledge graph). | `jonhill90/central-hub-app` spec 0043 | |
+| task graph | preferred | The task board's dependency DAG: tasks joined by `depends_on`, drawn on the app's `/work` and run wave by wave by the operational loop `task-dag-execute`. It is work items, not a loop graph. | `jonhill90/central-hub-app` specs 0040 and 0047 | |
+| runtime fact | preferred | A fact an agent asserted or a delivered run proved while it worked, kept append-only in `loop.runtime_facts` in `facts-db` beside the notebook's fact graph and checked against the ontology; superseded by a new fact, never changed. facts-db's notebook refresh never wipes it. | `jonhill90/central-hub-app` spec 0041 | |
+| harness | preferred | Everything around a model that makes it an agent: its loop graphs, tools, APIs, seams and the services between them. This is the preferred meaning. Two other uses: the app's `/harness` page, its catalog, which lists it from live sources and changes nothing (say "the `/harness` page"); and a subscription harness (below). A harness is not a loop graph or a run. | `jonhill90/central-hub-app` specs 0030 and 0044 | |
+| subscription harness | preferred | A provider's own command-line client, such as `claude-acpx` or `codex-acpx`, that an acpx worker on the agent box drives for an `acpx_harness` provider (D-0009 here, proposed; not central-hub-app D-0009). Built, but off on c1 (loop-engine's `workerToken` and `workerRoute`). | `jonhill90/central-hub-app` spec 0044; D-0009 (proposed) | |
+| agent box | preferred | The platform's jumpbox VM that applies changes from code and would host the acpx worker. Alone, "agent box" always means this VM, never a live box; the folder `services/agent-box` in `jonhill90/central-hub-app` holds the live box's image. | [set-up-the-agent-box.md](runbooks/set-up-the-agent-box.md); D-0009 (proposed) | |
+| live box | preferred | A Kubernetes Job that loop-engine starts for an agent in namespace `hub-agents`, from a box template and the `services/agent-box` image, with a terminal and an optional watch sidecar. Not the agent box. On c1 behind loop-engine's `liveBoxes` switch. | `jonhill90/central-hub-app` specs 0042, 0046, 0050 and 0058; D-0014 (proposed) | agent box, for a Job |
+| connector | preferred | A saved system an agent may use (GitHub's `git_forge`, Obsidian, Paperclip, OpenBao, a lab host and others) in `loop.workbench_connectors`: a key reference and masked hint, never the key, an access mode, its last keyless probe and its read actions; a write waits in the approval queue (`loop.connector_approvals`). | `jonhill90/central-hub-app` specs 0042 and 0059 | |
+| vault | preferred | loop-engine's write-only store for keys saved on the app's `/connect`, named by a `secret_ref` such as `vault:providers/<id>`: a key goes in and is never read back out to a page. Backends `k8s-secret` (one Kubernetes Secret in loop-engine's namespace; c1's), `openbao` (built and tested against a real OpenBao in CI, off on c1) and `file`. Not the lab's OpenBao store, which gives the apps their deploy secrets. | `jonhill90/central-hub-app` spec 0045; D-0010 (proposed) | |
+| workerRoute | preferred | loop-engine's chart switch that adds a route from outside c1 to the acpx worker paths only, for a worker on the agent box; it needs `workerToken`. Off on c1. | `jonhill90/central-hub-app` spec 0044; [run-loop-engine-on-c1.md](runbooks/run-loop-engine-on-c1.md) Part 4 | |
+| visual dictionary | preferred | The app's `/dictionary`: 2,449 cards at `374f43ca`, every one of the owner's 1,453 inbox words and the 996 terms of arXiv:2608.21156v2, each with an animated picture, and the paper's word index. | `jonhill90/central-hub-app` specs 0055 and 0060 | |
 | exit path | preferred | How to remove or replace a part, written down with the part so it can be swapped (CLAUDE.md rule 6). | `docs/glossary.md` in `jonhill90/central-hub-app` | |
+
+## How the runtime words relate
+
+```mermaid
+flowchart LR
+  def["Loop graph, a loop definition (file)"]
+  op["Operational loop (7 of the 19)"]
+  run["Run (one execution)"]
+  steps["Steps, events, receipt"]
+  topo["Topology (nodes, panels, edges)"]
+  kg["Knowledge graph"]
+  fg["Fact graph and runtime facts"]
+  onto["Ontology"]
+  cg["Coordination graph (who hands work to whom)"]
+  tg["Task graph (task board DAG)"]
+  h1["Harness: everything around a model"]
+  h2["The /harness page"]
+  h3["Subscription harness (acpx)"]
+  abox["Agent box (jumpbox VM)"]
+  lbox["Live box (Job in hub-agents)"]
+  conn["Connector"]
+  vault["Vault (write-only keys)"]
+  wr["workerRoute (off on c1)"]
+
+  op -->|"is a"| def
+  def -->|"has a"| topo
+  def -->|"started as"| run
+  run --> steps
+  steps -->|"emit-facts"| fg
+  fg --> kg
+  onto --> kg
+  tg -->|"run by task-dag-execute"| run
+  cg -->|"agents use"| conn
+  conn -->|"key in"| vault
+  h2 -->|"lists"| h1
+  h3 -->|"part of"| h1
+  h3 -->|"runs on"| abox
+  abox -.->|"pulls jobs through"| wr
+  cg -->|"an agent may get a"| lbox
+```
+
+*In words:* a run is one execution of a loop graph, the file `/loops` calls a loop definition, and the seven operational loops are loop graphs too; a run's steps end in a receipt whose facts join the knowledge graph. The coordination graph says which agent uses which connector, a connector's key sits in the vault, a subscription harness runs on the agent box (a VM) and would reach loop-engine through the worker route, and a live box is a Job loop-engine starts for an agent.

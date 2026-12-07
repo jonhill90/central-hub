@@ -44,6 +44,106 @@ The `foss` workflow would fail a pull request that adds a Traefik image without 
 - **The custom build.** Caddy's Cloudflare module means the role builds an image on the VPS, and prunes the build cache after. That build is the one moving part Traefik avoids. CI now builds it on every pull request that touches `hosts/`, so a broken pin fails before the VPS sees it.
 - **Familiarity.** The owner runs Traefik already, so its dashboards, labels and failure modes are known. Caddy's are new to this stack.
 
+## The Traefik configuration a move would use
+
+This is the configuration step 2 of the exit path below would put next to `compose.yaml`, written out so the choice is between two real files. It is Traefik v3 (`ipAllowList`, not v2's `ipWhiteList`), and it keeps every rule the Caddy layout keeps: the file provider only (no Docker socket), no dashboard or API, one entry point that Compose publishes on the tailnet address's 443 only, the tailnet range first on every router, a wildcard certificate by Cloudflare's DNS-01 with Let's Encrypt's staging directory until the role names production, and the token and the zone read at run time from the same private file (`CF_DNS_API_TOKEN` and `VPS_DOMAIN`), so neither is in git. The routes and their backends are the ones in `hosts/vps-apps/caddy/apps.caddy`.
+
+`.github/docs-check/check_traefik_draft.py` reads the two blocks below from this page on every docs run and fails if either breaks one of those rules, if a route or backend differs from the Caddy file's, or if `ipWhiteList` comes back. It does not start Traefik: no Traefik image can enter a pull request until STD-0006 allows it (above).
+
+```yaml
+# traefik.yml: static configuration, read once at start
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+entryPoints:
+  # 8443 in the container; Compose publishes it on the tailnet address's 443 only. No port 80: DNS-01 needs none.
+  websecure:
+    address: ":8443"
+    http:
+      tls:
+        certResolver: cloudflare
+  # The health answer for `vps-apply status`, on loopback inside the container only and never published.
+  ping:
+    address: "127.0.0.1:8082"
+ping:
+  entryPoint: ping
+providers:
+  # Routes from one file only: no Docker provider, so no socket in any container (spec 0011).
+  file:
+    filename: /etc/traefik/dynamic.yml
+    watch: false
+api:
+  dashboard: false
+  insecure: false
+certificatesResolvers:
+  cloudflare:
+    acme:
+      # Staging until the role names production, on the VPS only. The token is lego's CF_DNS_API_TOKEN, from the private env file.
+      caServer: https://acme-staging-v02.api.letsencrypt.org/directory
+      storage: /data/acme.json
+      dnsChallenge:
+        provider: cloudflare
+        resolvers: ["1.1.1.1:53", "9.9.9.9:53"]
+log:
+  format: json
+```
+
+```yaml
+# dynamic.yml: the file provider's routes; VPS_DOMAIN is read from the environment by the file provider's template
+http:
+  middlewares:
+    # The tailnet's own range, judged by the connection's own address: no ipStrategy, so no X-Forwarded-For is trusted.
+    tailscale-only:
+      ipAllowList:
+        sourceRange: ["100.64.0.0/10"]
+    security-headers:
+      headers:
+        contentTypeNosniff: true
+        frameDeny: true
+        stsSeconds: 31536000
+        customResponseHeaders:
+          X-Robots-Tag: "none"
+          Server: ""
+  routers:
+    omniroute:
+      rule: 'Host(`omniroute.{{ env "VPS_DOMAIN" }}`)'
+      entryPoints: [websecure]
+      middlewares: [tailscale-only, security-headers]
+      service: omniroute
+      tls:
+        certResolver: cloudflare
+        domains:
+          - main: '{{ env "VPS_DOMAIN" }}'
+            sans: ['*.{{ env "VPS_DOMAIN" }}']
+    openclaw:
+      rule: 'Host(`openclaw.{{ env "VPS_DOMAIN" }}`)'
+      entryPoints: [websecure]
+      middlewares: [tailscale-only, security-headers]
+      service: openclaw
+      tls:
+        certResolver: cloudflare
+    paperclip:
+      rule: 'Host(`paperclip.{{ env "VPS_DOMAIN" }}`)'
+      entryPoints: [websecure]
+      middlewares: [tailscale-only, security-headers]
+      service: paperclip
+      tls:
+        certResolver: cloudflare
+  services:
+    omniroute:
+      loadBalancer:
+        # OmniRoute's alias on edge-omniroute, as in the Caddy file.
+        servers: [{url: "http://omniroute-edge:20128"}]
+    openclaw:
+      loadBalancer:
+        servers: [{url: "http://openclaw:18789"}]
+    paperclip:
+      loadBalancer:
+        servers: [{url: "http://paperclip:3100"}]
+```
+
+*In words:* Traefik listens on 8443 in its container, which Compose publishes on the tailnet address's 443 only, and reads its routes from one file. Each of the three routes, omniroute, openclaw and paperclip under the private zone, lets in only the tailnet's `100.64.0.0/10` first, then adds the same headers Caddy sets, and sends the request to the same backend as `apps.caddy`. One wildcard certificate comes from Let's Encrypt by Cloudflare's DNS-01 challenge. The token and the zone come from the private env file at run time. There is no dashboard, no API and no Docker socket.
+
 ## Exit path, either way
 
 D-0032 says the proxy is one container and one configuration, and either can replace the other without touching the apps. In this repository a move to Traefik would mean:

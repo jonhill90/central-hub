@@ -781,7 +781,7 @@ components:
     paid-edition-source: https://docs.github.com/en/get-started/learning-about-github/githubs-plans
     verdict: hosted
     exit-path: git moves anywhere; Forgejo (GPL-3.0) for code review and CI, with downloads mirrored to a local cache
-    sources: [url:api.github.com, url:github.com/jonhill90/, url:github.com/actions/, action:actions/]
+    sources: [url:api.github.com, url:github.com/jonhill90/, url:raw.githubusercontent.com/jonhill90/, url:github.com/actions/, action:actions/]
     carries: [url:github.com/, url:raw.githubusercontent.com/, image:ghcr.io/]
     checked: 2026-11-14
   - name: DeepWiki
