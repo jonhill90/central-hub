@@ -66,6 +66,7 @@ spec:
     spec:
       serviceAccountName: {{ $v.name }}
       automountServiceAccountToken: false
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: {{ $v.uid }}
@@ -76,6 +77,14 @@ spec:
         - name: tailscale
           image: {{ $v.image }}
           env:
+            # containerboot treats KUBERNETES_SERVICE_HOST as a signal to read the ServiceAccount token and store
+            # state in a Secret; this pod mounts no token (D-0046 rule 16) and keeps its state in memory (/state).
+            - name: KUBERNETES_SERVICE_HOST
+              value: ""
+            - name: KUBERNETES_SERVICE_PORT
+              value: ""
+            - name: TS_KUBE_SECRET
+              value: ""
             - name: TS_USERSPACE
               value: "true"
             - name: TS_HOSTNAME
