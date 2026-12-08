@@ -40,7 +40,7 @@
 		"tag:share-pod":      ["autogroup:admin"],
 %{ endif ~}
 %{ if vps_egress ~}
-		// The VPS egress proxy on c1 (apps/vps-egress, D-0066): holds no lab secret, reaches only three VPS ports
+		// The VPS egress proxy on c1 (apps/vps-egress, D-0046 rule 16): holds no lab secret, reaches only three VPS ports
 		"tag:c1-vps-egress":  ["autogroup:admin"],
 %{ endif ~}
 	},
@@ -86,7 +86,7 @@
 %{ if vps_egress ~}
 
 		// c1's egress proxy reaches the VPS on Paperclip (3100), OmniRoute (20128) and OpenClaw (18789) only, one way
-		// (D-0066 rule 2), for central-hub-app's pods.
+		// (D-0046 rule 16), for central-hub-app's pods.
 		// No grant names tag:c1-vps-egress as a destination, so the VPS gets no path back into c1 or the lab (D-0046 rule 3).
 		{"src": ["tag:c1-vps-egress"], "dst": ["tag:vps"], "ip": ["tcp:3100", "tcp:20128", "tcp:18789"]},
 %{ endif ~}

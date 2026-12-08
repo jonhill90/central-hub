@@ -349,7 +349,7 @@ components:
     checked: 2026-11-14
   - name: PostgreSQL
     kind: software
-    used-for: Keycloak's database, and Paperclip's on the VPS apps host (D-0066)
+    used-for: Keycloak's database, and Paperclip's on the VPS apps host (D-0046 rules 14 to 21)
     licence: PostgreSQL License
     licence-source: https://www.postgresql.org/about/license
     paid-edition: none; use "for any purpose, without fee"
@@ -730,7 +730,7 @@ components:
     checked: 2026-11-18
   - name: Paperclip
     kind: software
-    used-for: the agents' dispatch-only task control plane on the VPS apps host, two Quadlet units under user paperclip on loopback only, behind central-hub-app's API (D-0066)
+    used-for: the agents' dispatch-only task control plane on the VPS apps host, behind central-hub-app's API (D-0046 rules 14 to 21)
     licence: MIT
     licence-source: https://github.com/paperclipai/paperclip/blob/master/LICENSE
     paid-edition: none found; MIT repository with no paid tier

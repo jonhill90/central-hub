@@ -79,7 +79,7 @@ variable "share_pod_enabled" {
 
 variable "vps_egress_enabled" {
   description = <<-EOT
-    Whether the policy holds c1's VPS egress proxy (apps/vps-egress, D-0066 rule 2): tag:c1-vps-egress's
+    Whether the policy holds c1's VPS egress proxy (apps/vps-egress, D-0046 rule 16): tag:c1-vps-egress's
     tagOwners line, its one grant to tag:vps on tcp 3100 (Paperclip), tcp 20128 (OmniRoute) and tcp 18789
     (OpenClaw), for central-hub-app's pods, and its policy and SSH tests. No grant names the tag as a destination, so the VPS gets no path back. Off,
     the policy renders exactly as without this setting. Turning it on is its own tailnet apply

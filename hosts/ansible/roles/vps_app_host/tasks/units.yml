@@ -1,5 +1,5 @@
 ---
-# One app's Quadlet units (D-0046 rules 1 to 3, D-0066). Run once per app user, with vps_app_host_app set to its name.
+# One app's Quadlet units (D-0046 rules 1 to 3 and 14 to 21). Run once per app user, with vps_app_host_app set to its name.
 # Each unit file is copied from hosts/vps-apps/<app>/<unit>.container; the units are vps_app_host_units[<app>], in
 # start order, or the one unit <app>. They are installed and generated, and started here only once the app's secrets
 # file exists (`vps-apply secrets`, S5, and for the provider key, S7): each started when it is not running, restarted
@@ -86,7 +86,7 @@
 
 # The names each app's secrets file must set before it starts: the six OmniRoute 3.8.53 reads, for OpenClaw
 # and Hermes Agent the names `vps-apply secrets` writes once it has minted their OmniRoute key, and for Paperclip
-# its database's password and URL and its two signing secrets (D-0066 rule 6).
+# its database's password and URL and its two signing secrets (D-0046 rule 20).
 - name: The names each app needs in its secrets file
   ansible.builtin.set_fact:
     vps_app_host_required_names:

@@ -6,7 +6,7 @@
 # OpenClaw and Hermes Agent: skipped while OmniRoute is not running, then one OmniRoute key each, minted from a stand-in
 # OmniRoute's login and /api/keys, kept on a second run, first-start config written once and never overwritten, and
 # OpenClaw's proof passes on /healthz 200 only.
-# Paperclip (D-0066): its four names made, kept on a second run, and on two rotations in a row POSTGRES_PASSWORD and
+# Paperclip (D-0046 rules 14 to 21): its four names made, kept on a second run, and on two rotations in a row POSTGRES_PASSWORD and
 # DATABASE_URL kept (PostgreSQL stores its first password) while its two signing secrets are made again; a running
 # Paperclip restarted and waited for, a failed restart or health recorded as FAIL with exit 1; its database proof passes
 # only on a PostgreSQL reply and its own only on health 200 naming authenticated mode.

@@ -51,7 +51,7 @@ vps_app_host_public_ssh: false
 # checkout of reviewed main, so they are read from there. Each lands in its user's ~/.config/containers/systemd/.
 vps_app_host_units_dir: "{{ playbook_dir }}/../../vps-apps"
 # Each app user's units, in start order: hosts/vps-apps/<app>/<unit>.container. Paperclip runs its own database first
-# (D-0066). A user not named here runs one unit named after it.
+# (D-0046 rules 14 to 21). A user not named here runs one unit named after it.
 vps_app_host_units:
   paperclip: [paperclip-db, paperclip]
 
