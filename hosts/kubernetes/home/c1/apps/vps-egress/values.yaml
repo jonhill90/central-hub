@@ -20,15 +20,16 @@ proxyPort: 1056
 image: docker.io/tailscale/tailscale:v1.104.4@sha256:ed6480b33c6eb67c9cbd203ed42b9fb57e361986725b6856def71b7a3d9e276c
 uid: 65532
 # The pod's tailnet key: a reusable, ephemeral, pre-approved auth key tagged tag:c1-vps-egress only, at key
-# c1/vps-egress-authkey (property value) in OpenBao, through store openbao. confirmed false: no ExternalSecret and no
-# Deployment render, so Argo CD stays Healthy while the key is empty. Set it true (a real boolean) only after reading from the
-# box that the key holds the auth key; CI renders both cases (.github/hosts-check/run.sh, "vps-egress").
+# c1/vps-egress-authkey (property value) in OpenBao, through store openbao. true (a real boolean) since the box read that the
+# key holds the auth key and matches its SOPS copy (2026-12-08). false: no ExternalSecret and no Deployment render, so Argo CD
+# stays Healthy while the key is empty. CI renders both cases (.github/hosts-check/run.sh, "vps-egress").
 authKey:
   store: openbao
   source: vps-egress-authkey
-  confirmed: false
+  confirmed: true
 # Who may open the proxy port: only these apps' own pods (namespace -> app.kubernetes.io/name), each matching that app's own
-# egress policy to this port: central-hub-app and loop-engine (each with its own vpsEgress.enabled, off until this app is on).
+# egress policy to this port: central-hub-app and loop-engine (each with its own vpsEgress.enabled, which the root switches on
+# with this app and vpsEgressHost).
 # Another app is added here in the same PR that adds its matching egress rule and its HTTP proxy wiring.
 allowedClients:
   - {namespace: central-hub-app, name: central-hub-app}

@@ -29,7 +29,7 @@ The owner's go of 2026-12-06 turned on the four switches that need no secret and
 | `liveBoxes.tty` (Part 5, step 5) | `k8s`, through `pods/exec` | nothing; the watch relay needs `pods/portforward`, which is not granted |
 | `scheduler.enabled` (Part 6) | `true`, `tickSeconds: 30` | an enabled trigger |
 | `paperclip.enabled` (Part 7) | `true` | `vpsEgress.enabled`, before a call reaches the VPS |
-| `vpsEgress.enabled` (Part 7, step 2) | `false`; wired, with `loop-engine` in vps-egress's `allowedClients` | the root's `vpsEgressEnabled` and `vpsEgressHost`, then a pull request |
+| `vpsEgress.enabled` (Part 7, step 2) | `false` in the file; `true` on c1, passed by the root with `vpsEgressEnabled` on and `vpsEgressHost` set, and `loop-engine` in vps-egress's `allowedClients` | nothing more on c1; a cluster with no `vpsEgressHost` (dev) leaves it off |
 | `maxConcurrentRuns` (Part 8) | `8` | nothing |
 | `starterSeed.enabled` (Part 9) | `true`; init container `starter-seed` | nothing: the rows are keyless and off |
 | `workerToken.enabled` (Part 4, step 2) | `true`; ExternalSecret `loop-engine-worker-token` reads `worker-token` of `c1/loop-engine` | nothing in the cluster |
@@ -40,26 +40,26 @@ The owner's go of 2026-12-06 turned on the four switches that need no secret and
 
 ## The switches in plain words, and what can cost money
 
-**On (10).** The worker token's secret is already in OpenBao; the others need none:
+**On (11).** The worker token's and the proxy's secrets are already in OpenBao; the others need none:
 
 - **The vault** keeps keys the owner saves in `/connect`.
 - **Live workbench runs** may call a model for real. A run is still dry unless it asks to be live.
 - **Live agent boxes** may start a box as a Job in `hub-agents`.
 - **Box tokens** give each live box its own short-lived token, so it can post its heartbeat and its own lines.
 - **The box terminal** opens a shell in a running box's container, for an admin.
-- **The Paperclip adapter** answers its connector's actions. A call to Paperclip on the VPS still waits for the proxy.
+- **The Paperclip adapter** answers its connector's actions, and its calls reach Paperclip on the VPS through the proxy.
+- **The VPS egress proxy for loop-engine** (`vpsEgress`, from the root's `vpsEgressEnabled` and `vpsEgressHost`) carries calls to Paperclip, OmniRoute and OpenClaw on the VPS, one way.
 - **The scheduler** starts each enabled trigger's run on time. That run is dry unless its payload says `"dry_run": false`.
 - **The starter seed** writes the starter agents, tasks and templates once, all off or drafts, at each pod start.
 - **The worker token** (`workerToken`) lets the agent box's harness worker call the four worker routes, and nothing else.
 - **The worker's route** (`workerRoute`) opens those routes and `GET /healthz` on the Gateway's https listener. No harness job reaches the agent box until its worker runs (Part 4, step 4).
 
-**Off (4).** Each waits for a secret the owner makes, or for the switch before it:
+**Off (3).** Each waits for a secret the owner makes, or for the switch before it:
 
 - **Provider keys from OpenBao** (`providerSecrets`).
-- **The VPS egress proxy for loop-engine** (`vpsEgress`). Until it is on, a Paperclip call answers `egress_not_allowed`.
 - **loop-engine's own role**: `loopApp` in `apps/facts-db`, then `factsDb.user`.
 
-**What c1 costs.** c1 runs on the Proxmox host at home, so it costs nothing beyond the home's electricity. None of the ten switches that are on spends money by itself.
+**What c1 costs.** c1 runs on the Proxmox host at home, so it costs nothing beyond the home's electricity. None of the eleven switches that are on spends money by itself.
 
 **What can cost money.** Each of these is something a person sets up on purpose:
 
@@ -88,20 +88,20 @@ flowchart LR
   HA -->|"hub-agent-box pods on 8090"| LE
   LB --> BT["liveBoxes.boxTokens<br/>ON"]
   LB --> TTY["liveBoxes.tty k8s<br/>ON"]
-  PC["paperclip<br/>ON"] -.->|"needs the proxy"| LVE["loop-engine vpsEgress<br/>OFF, wired"]
-  TP["tailnet policy vps_egress_enabled<br/>default OFF"] --> VE["vpsEgressEnabled<br/>OFF"]
-  AK["c1/vps-egress-authkey<br/>+ authKey.confirmed OFF"] --> VE
-  HOST["vpsEgressHost<br/>empty until Ansible sets it"] --> VE
+  PC["paperclip<br/>ON"] -->|"through the proxy"| LVE["loop-engine vpsEgress<br/>ON from the root"]
+  TP["tailnet policy vps_egress_enabled<br/>applied ON"] --> VE["vpsEgressEnabled<br/>ON"]
+  AK["c1/vps-egress-authkey<br/>+ authKey.confirmed ON"] --> VE
+  HOST["vpsEgressHost<br/>set by Ansible on c1, empty on dev"] --> VE
   HOST -->|"vpsEgress.host"| LVE
   HOST -->|"vpsEgress.host"| CV
-  VE --> CV["central-hub-app vpsEgress<br/>OFF, wired"]
+  VE --> CV["central-hub-app vpsEgress<br/>ON from the root"]
   VE --> LVE
   CV --> VPS["Paperclip, OmniRoute, OpenClaw<br/>on the VPS tailnet name"]
   LVE --> VPS
   L16["D-0046 rule 16 tailnet listener<br/>Docker Compose, not rootless Podman"] --> VPS
 ```
 
-*In words:* `loopEngineEnabled` and the chart's `confirmed` (both on) make loop-engine, and its `api-token` feeds the loop controls of hub-mcp and central-hub-app (both on). Live workbench runs (on) need at least one key or worker source: provider keys from OpenBao (off, Part 1), the vault in a Kubernetes Secret (on, Part 3) or the worker token (on, Part 4). The worker token is also what the worker's route needs (on, Part 4), and the route is what the acpx harness worker on the agent box calls; that worker waits for its own apply (Part 4, step 4). The scheduler (on, Part 6) starts runs that are live only when the trigger's payload says `"dry_run": false` and live runs are on; every run counts against `maxConcurrentRuns` (8, Part 8). The vault in OpenBao would need `openbaoInCluster` first. Live boxes (on, Part 5) make namespace `hub-agents` (D-0014), and loop-engine's NetworkPolicy admits that namespace's `hub-agent-box` pods on 8090. Over the boxes, box tokens (on) give each box its own token in a Secret there, and the terminal (`tty` `k8s`, on) execs into a box's pod. The Paperclip adapter (on, Part 7) answers, but its calls to the VPS wait for loop-engine's own `vpsEgress` (off, Part 7 step 2), which is wired to the proxy and listed in its `allowedClients`. On the VPS side, the tailnet policy's `vps_egress_enabled`, the proxy's auth key and its `authKey.confirmed`, and the VPS's tailnet name in `vpsEgressHost` (set by Ansible, `k8s_gitops_source_vps_egress_host`) all come before `vpsEgressEnabled` (off), which comes with loop-engine's and central-hub-app's `vpsEgress` (both off); the call lands only where the VPS listens on its tailnet address (D-0046 rule 16), which its Docker Compose project does (`hosts/vps-apps/compose.yaml`, spec 0023) and rootless Podman never did (D-0032).
+*In words:* `loopEngineEnabled` and the chart's `confirmed` (both on) make loop-engine, and its `api-token` feeds the loop controls of hub-mcp and central-hub-app (both on). Live workbench runs (on) need at least one key or worker source: provider keys from OpenBao (off, Part 1), the vault in a Kubernetes Secret (on, Part 3) or the worker token (on, Part 4). The worker token is also what the worker's route needs (on, Part 4), and the route is what the acpx harness worker on the agent box calls; that worker waits for its own apply (Part 4, step 4). The scheduler (on, Part 6) starts runs that are live only when the trigger's payload says `"dry_run": false` and live runs are on; every run counts against `maxConcurrentRuns` (8, Part 8). The vault in OpenBao would need `openbaoInCluster` first. Live boxes (on, Part 5) make namespace `hub-agents` (D-0014), and loop-engine's NetworkPolicy admits that namespace's `hub-agent-box` pods on 8090. Over the boxes, box tokens (on) give each box its own token in a Secret there, and the terminal (`tty` `k8s`, on) execs into a box's pod. The Paperclip adapter (on, Part 7) calls the VPS through loop-engine's own `vpsEgress` (on, Part 7 step 2), which is listed in the proxy's `allowedClients`. The tailnet policy's `vps_egress_enabled` (applied), the proxy's auth key and its `authKey.confirmed` (on), and the VPS's tailnet name in `vpsEgressHost` (set by Ansible, `k8s_gitops_source_vps_egress_host`) all come before `vpsEgressEnabled` (on). With that name set, the root also turns on loop-engine's and central-hub-app's `vpsEgress`; on a cluster without it (dev), the proxy renders only its namespace and both clients stay off. The call lands only where the VPS listens on its tailnet address (D-0046 rule 16), which its Docker Compose project does (`hosts/vps-apps/compose.yaml`, spec 0023) and rootless Podman never did (D-0032).
 
 ## Part 1: live model runs
 
@@ -233,11 +233,11 @@ The way back: `scheduler.enabled: false`. The pod restarts without the flags, an
    expect: after Argo CD's sync, the pod's env has `LOOP_ENGINE_PAPERCLIP_ENABLED=1`, and `GET /workbench/paperclip/status` says `enabled` true and `proxy` not configured.
    why: the switch (app spec 0059) lets the `paperclip` connector's five actions run like any connector's; a write is queued for a person's approval on an approval-gated connector and refused on a read-only one. Paperclip runs on the VPS, which c1 reaches only through the vps-egress proxy; until step 2 loop-engine is given no proxy, so a call answers `egress_not_allowed`. Nothing else renders. ※ [values.yaml, paperclip](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
 
-2. The proxy. First the root's `vpsEgressEnabled: true` with vps-egress's `authKey.confirmed: true` (after the owner's tailnet policy apply and the auth key in `c1/vps-egress-authkey`), and the VPS's tailnet name (its MagicDNS name, never a `100.x` address) in the prod inventory as `k8s_gitops_source_vps_egress_host`, applied with `c1-ansible apply gitops <id>`; the VPS's Paperclip must allow that name too (`vps-apply host`, which reads it from `tailscale status --self --json`). Then, by pull request, in `apps/loop-engine/values.yaml` and `apps/central-hub-app/values.yaml`: `vpsEgress.enabled: true`.
+2. The proxy. First the root's `vpsEgressEnabled: true` with vps-egress's `authKey.confirmed: true` (after the owner's tailnet policy apply and the auth key in `c1/vps-egress-authkey`), and the VPS's tailnet name (its MagicDNS name, never a `100.x` address) in the prod inventory as `k8s_gitops_source_vps_egress_host`, applied with `c1-ansible apply gitops <id>`; the VPS's Paperclip must allow that name too (`vps-apply host`, which reads it from `tailscale status --self --json`). With both set, the root passes `vpsEgress.enabled: true` to loop-engine and central-hub-app (its `switchAllParameters`); their own values files keep `false`, so a cluster with no `vpsEgressHost` (dev) renders them as before. All of it is on c1 since 2026-12-08.
    expect: after Argo CD's sync, the pod's env has `LOOP_ENGINE_VPS_EGRESS_PROXY=http://vps-egress.vps-egress.svc.cluster.local:1056` and `LOOP_ENGINE_VPS_EGRESS_HOSTS` with the VPS's tailnet name, `GET /workbench/paperclip/status` says `proxy` configured, and a read action on a `paperclip` connector at `http://<tailnet name>:3100` answers 200, not `egress_not_allowed` and not 403.
-   why: the root passes `vpsEgressHost` to both charts as `vpsEgress.host`, and the switch adds the two variables and one egress rule to the vps-egress pods on 1056; vps-egress's `allowedClients` already lists `loop-engine`, and the test refuses the switch without it. The chart refuses a host that is an IP (the app refuses address literals) and a proxy URL in the short `.svc` form (the app accepts only `.svc.cluster.local`). ※ [values.yaml, vpsEgress](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
+   why: the root passes `vpsEgressHost` to both charts as `vpsEgress.host` and, with `vpsEgressEnabled`, the switch, which adds the two variables and one egress rule to the vps-egress pods on 1056; vps-egress's `allowedClients` already lists `loop-engine`, and the test refuses the switch without it. The chart refuses a host that is an IP (the app refuses address literals) and a proxy URL in the short `.svc` form (the app accepts only `.svc.cluster.local`). ※ [values.yaml, vpsEgress](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
 
-The way back: `vpsEgress.enabled: false` drops the proxy, and a call answers `egress_not_allowed` again. `paperclip.enabled: false`; every Paperclip action then answers `paperclip_disabled`.
+The way back: the root's `vpsEgressEnabled: false` removes the proxy's Application and stops passing `vpsEgress.enabled` to both clients, and a call answers `egress_not_allowed` again. `paperclip.enabled: false`; every Paperclip action then answers `paperclip_disabled`.
 
 ## Part 8: the run limit
 

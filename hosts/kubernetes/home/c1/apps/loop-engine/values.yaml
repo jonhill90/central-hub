@@ -147,13 +147,15 @@ paperclip:
   enabled: true
 
 # The VPS egress proxy (apps/vps-egress, D-0046 rule 16): serve's one-way path to the VPS's Paperclip over the tailnet. false
-# (a real boolean), as now: nothing renders for it, and a call to the VPS answers egress_not_allowed. true (with confirmed)
+# here (a real boolean): nothing renders for it, and a call to the VPS answers egress_not_allowed, as on a cluster with no
+# vpsEgressHost (dev). On c1 the root passes true with vpsEgressEnabled and vpsEgressHost both set (its
+# switchAllParameters), so standalone renders stay valid without a host. true (with confirmed)
 # gives serve LOOP_ENGINE_VPS_EGRESS_PROXY (proxyURL) and LOOP_ENGINE_VPS_EGRESS_HOSTS (host), and the NetworkPolicy one
 # egress rule to the proxy's own pods (namespace/name) on `port`. host is the VPS's tailnet name, private (CLAUDE.md rule 4):
 # the root Application sets it from vpsEgressHost. It must be a DNS name, never an IP (the app's _hosts refuses address
 # literals). proxyURL must be http:// to <name>.<namespace>.svc.cluster.local:<port>: the app accepts a proxy only on
 # loopback or a host ending in .svc.cluster.local, so the short .svc form would turn every call into egress_not_allowed.
-# Turn it on in the same PR as vps-egress's own switch, with {namespace: loop-engine, name: loop-engine} in that chart's
+# The root turns it on only with vps-egress's own switch, and {namespace: loop-engine, name: loop-engine} is in that chart's
 # allowedClients (test_loop_engine_chart.sh refuses the one without the other).
 vpsEgress:
   enabled: false
