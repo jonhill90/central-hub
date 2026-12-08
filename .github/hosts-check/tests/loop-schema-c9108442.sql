@@ -1,0 +1,1087 @@
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 374f43ca, specs
+-- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043, 0044, 0045, 0046, 0047, 0049, 0050, 0056, 0057 and 0059): its statements as they are there, without its BEGIN and COMMIT, then the
+-- grants below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so
+-- it applies whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement
+-- creates only what is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK
+-- constraint with the same text (OR REPLACE, or DROP CONSTRAINT IF EXISTS then ADD), so no row is dropped, and nothing in
+-- schema public changes.
+-- The owner owns schema `loop` and its tables, so neither role below can alter, truncate or drop them.
+-- Steps, events, the usage ledger, the retrieval log, the task board's events, the workbench's changes, the runtime facts, /chat's messages and the ontology history are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE,
+-- whoever asks. A run row changes only its status, final node, receipt and observed fields, and never leaves DELIVERED or
+-- ABORTED. A steer message is consumed once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final.
+-- The workbench's agents, providers and models (spec 0035) are configuration, changed in place; a provider holds only a
+-- reference to its key and a masked hint, never the key, which workbench_providers_no_key checks. Their change trail
+-- (spec 0040, loop.workbench_changes) is append-only, and facts_loader only adds to it. The task board's
+-- tasks (spec 0039) change in place, each change growing the task's version by one. The runtime facts (spec 0041,
+-- loop.runtime_facts) are append-only too: facts_loader reads and adds to them, and a fact is superseded by a new row.
+-- The workbench's connectors and plugins (spec 0042) are configuration like its agents; a connector holds only a
+-- reference to its key and a masked hint, which workbench_connectors_no_key checks, and workbench_changes records their
+-- changes too (its entity_kind CHECK is put back with 'connector' and 'plugin' added).
+-- /chat's threads (spec 0043, loop.chat_threads) change in place and are never deleted; their messages
+-- (loop.chat_messages) are append-only. A transcript is private: facts_loader (loop-engine) reads, adds and edits threads
+-- and only adds messages, and facts_reader gets neither table.
+-- A run holds a lease its controller renews (spec 0044, loop.runs' lease columns). The subscription harness queue's
+-- workers and jobs (spec 0044, loop.harness_workers and loop.harness_jobs) change in place and are never deleted; an
+-- acpx_harness provider holds no key and no URL. A job's prompt may be an admin's chat: facts_loader (loop-engine) reads,
+-- adds and edits both tables, and facts_reader reads the workers and never the jobs.
+-- A provider's or connector's secret_ref may also be vault:providers/<slug> or vault:connectors/<slug> (spec 0045), a key
+-- the workbench's own vault holds, never this database; workbench_changes records a vault write or removal as a `secret`
+-- row, never the value. loop.ontology_meta, loop.ontology_kinds and loop.ontology_predicates (spec 0045) are a generated
+-- projection of ontology.json, replaced whole by loop-engine: facts_loader reads, adds, edits and deletes them, and
+-- facts_reader reads them.
+-- An agent names the connectors bound to it (spec 0046, loop.workbench_agents' connector_ids_json). loop.box_executions
+-- (spec 0046) holds each box launched for an agent, changed in place and never deleted; loop.box_events is its
+-- append-only lifecycle, log and terminal lines. workbench_changes records a connector's action and a box's launch,
+-- command and stop (its entity_kind CHECK adds 'box', its op CHECK 'executed'). A box's log is private: facts_loader
+-- (loop-engine) reads, adds and edits executions and only adds events, and facts_reader reads the executions and never the
+-- events.
+-- A provider names its lane (spec 0047, loop.workbench_providers' lane: api, open_weight_fast or subscription, the last
+-- only for an acpx_harness provider), and a provider and model the speed their last live call measured (tokens_per_sec,
+-- latency_ms, measured_at). loop.scheduled_triggers (spec 0047) holds the loops serve's opt-in scheduler starts, changed
+-- in place and deleted by loop-engine; its payload holds a run's inputs and nothing shaped like a key, so facts_reader
+-- reads it. workbench_changes records a trigger made, changed, deleted or run now (its entity_kind CHECK adds 'schedule').
+-- A connector may also be openbao, kubernetes, paperclip or tailscale (spec 0049, workbench_connectors_kind_check, dropped
+-- if it exists and added again). loop.skill_sources (spec 0049) holds the marketplaces, plugin repositories and custom
+-- skills an admin adds beside the pinned catalog (a URL and ref, or a skill's markdown, never a key), changed in place and
+-- deleted by loop-engine; facts_reader reads it. workbench_changes records each as a `skill_source` row (its entity_kind
+-- CHECK adds 'skill_source').
+-- loop.box_templates (spec 0050) holds the agent-box templates an admin builds on /agents (a digest-pinned image, an argv
+-- command and never a shell string, CPU, memory, disk and time bounds, an egress policy and the connectors it names,
+-- never a key), changed in place and deleted by loop-engine; facts_reader reads it. workbench_changes records each as a
+-- `box_template` row (its entity_kind CHECK adds 'box_template').
+-- A run may have a parent (spec 0056, loop.runs.parent_run_id, a child of a Task DAG wave) and park as WAITING_CHILDREN
+-- (runs_status_check, dropped if it exists and added again). loop.effect_ledger (spec 0056) holds every effect a run
+-- applied, append-only but for one change, an applied row marked compensated once by saga-compensate's rollback.
+-- loop.agent_messages (spec 0057) holds the typed messages runs send each other, acknowledged once and never changed
+-- otherwise; loop.ontology_versions holds the versioned ontology documents, whose content never changes, only their
+-- status, and loop.ontology_history their append-only propose, apply and rollback trail. loop.connector_approvals (spec
+-- 0059) holds the connector writes waiting for a person, each approved or rejected once and an approved one run once with
+-- its receipt; never deleted. facts_loader (loop-engine) reads, adds and changes all five as their triggers allow and only
+-- adds history rows; facts_reader reads the effect ledger and the ontology versions and history, and never the messages
+-- or the approvals, whose payloads and parameters are read only through loop-engine.
+-- Every statement from 374f43ca's file is additive on a b60a2655 database: five tables, one column and their indexes
+-- with IF NOT EXISTS, two CHECK constraints dropped if they exist and added again with one more value each, and
+-- functions and triggers with OR REPLACE. tests/test_facts_db_charts.sh applies b60a2655's file, adds rows, then this
+-- file twice on PostgreSQL 16 and checks every row is still there.
+-- No table needs an extension: embeddings are JSON text. A cost is NULL when it was not reported.
+
+-- 0x6c6f6f70 is 'loop' in ASCII: the key every migration of this file waits on.
+SELECT pg_advisory_xact_lock(1819242352);
+
+CREATE SCHEMA IF NOT EXISTS loop;
+
+CREATE TABLE IF NOT EXISTS loop.runs (
+  run_id         TEXT PRIMARY KEY CHECK (run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  graph_id       TEXT NOT NULL CHECK (length(graph_id) BETWEEN 1 AND 128),
+  graph_sha256   TEXT NOT NULL CHECK (graph_sha256 ~ '^[0-9a-f]{64}$'),
+  inputs         JSONB NOT NULL,
+  status         TEXT NOT NULL CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN',
+                                                'WAITING_CHILDREN')),
+  final_node     TEXT,
+  receipt        JSONB,
+  receipt_sha256 TEXT CHECK (receipt_sha256 IS NULL OR receipt_sha256 ~ '^[0-9a-f]{64}$'),
+  created_at     TIMESTAMPTZ NOT NULL,
+  updated_at     TIMESTAMPTZ NOT NULL
+);
+-- Spec 0028: the run's changed files (the collision check's input), and what the engine observed of it.
+ALTER TABLE loop.runs
+  ADD COLUMN IF NOT EXISTS changed_files_json TEXT NOT NULL DEFAULT '[]',
+  ADD COLUMN IF NOT EXISTS harness            TEXT CHECK (harness IS NULL OR harness ~ '^[a-z][a-z0-9-]{0,31}$'),
+  ADD COLUMN IF NOT EXISTS session_id         TEXT CHECK (session_id IS NULL OR length(session_id) BETWEEN 1 AND 256),
+  ADD COLUMN IF NOT EXISTS base_sha           TEXT CHECK (base_sha IS NULL OR base_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  ADD COLUMN IF NOT EXISTS head_sha           TEXT CHECK (head_sha IS NULL OR head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  ADD COLUMN IF NOT EXISTS cost_usd           NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0);
+-- A table made by an older file has the old status list; this one replaces it with the same text each time
+-- (WAITING_CHILDREN, spec 0056, widens it: every row an older list allowed is still allowed).
+ALTER TABLE loop.runs DROP CONSTRAINT IF EXISTS runs_status_check;
+ALTER TABLE loop.runs ADD CONSTRAINT runs_status_check
+  CHECK (status IN ('RUNNING', 'PAUSED_ASK', 'DELIVERED', 'ABORTED', 'FAILED', 'UNKNOWN', 'WAITING_CHILDREN'));
+-- Spec 0040: whether the run was started as a dry run (stub executors), so a resume never turns a live run into a dry
+-- one. A row made before this column is taken as a dry run, the only kind a server started then.
+ALTER TABLE loop.runs
+  ADD COLUMN IF NOT EXISTS dry_run BOOLEAN NOT NULL DEFAULT TRUE;
+-- Spec 0044: the run's lease (Audit #11). The controller running it names itself in lease_owner and renews
+-- lease_expires_at with each heartbeat; a RUNNING or UNKNOWN run whose lease ran out and that no controller holds is
+-- reclaimed to FAILED (a reclaim_freed event says lease_expired), so a crashed worker never keeps its slot. NULL for a
+-- run no lease was taken on (a row made before these columns, or `loop-engine run`).
+ALTER TABLE loop.runs
+  ADD COLUMN IF NOT EXISTS lease_owner      TEXT CHECK (lease_owner IS NULL OR lease_owner ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
+  ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS heartbeat_at     TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS runs_lease ON loop.runs (status, lease_expires_at);
+-- Spec 0056: the run that started this one (a task-dag-execute child, a repeated eval trial), NULL for a run a person or
+-- a trigger started. Loose text, as the task board's run links are: no foreign key, so no run is ever held by another.
+ALTER TABLE loop.runs
+  ADD COLUMN IF NOT EXISTS parent_run_id TEXT
+    CHECK (parent_run_id IS NULL OR parent_run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$');
+CREATE INDEX IF NOT EXISTS runs_parent ON loop.runs (parent_run_id) WHERE parent_run_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS loop.steps (
+  seq                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_id               TEXT NOT NULL REFERENCES loop.runs (run_id),
+  step_index           INTEGER NOT NULL CHECK (step_index >= 0),
+  node_id              TEXT NOT NULL,
+  round_num            INTEGER NOT NULL CHECK (round_num >= 1),
+  status               TEXT NOT NULL CHECK (status IN ('ok', 'crash', 'timeout', 'malformed')),
+  verdict              TEXT CHECK (verdict IN ('PASS', 'FAIL', 'BLOCKED', 'ESCALATE', 'YES', 'NO')),
+  output               JSONB NOT NULL,
+  reviewed_diff_sha256 TEXT CHECK (reviewed_diff_sha256 IS NULL OR reviewed_diff_sha256 ~ '^[0-9a-f]{64}$'),
+  receipt_sha256       TEXT NOT NULL CHECK (receipt_sha256 ~ '^[0-9a-f]{64}$'),
+  tokens_in            BIGINT NOT NULL DEFAULT 0 CHECK (tokens_in >= 0),
+  tokens_out           BIGINT NOT NULL DEFAULT 0 CHECK (tokens_out >= 0),
+  next_node            TEXT,
+  created_at           TIMESTAMPTZ NOT NULL
+);
+ALTER TABLE loop.steps
+  ADD COLUMN IF NOT EXISTS cost_usd      NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0),
+  ADD COLUMN IF NOT EXISTS by_model_json TEXT;
+CREATE INDEX IF NOT EXISTS steps_run_index ON loop.steps (run_id, step_index);
+-- Spec 0040: a step index settles once a run. A crashed worker's row is unsettled and its retry is a new row at the
+-- same index, so the rule holds for settled rows only (status ok, or a verdict): two controllers cannot both settle it.
+CREATE UNIQUE INDEX IF NOT EXISTS steps_run_step_uniq ON loop.steps (run_id, step_index)
+  WHERE status = 'ok' OR verdict IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS loop.events (
+  event_id   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_id     TEXT NOT NULL REFERENCES loop.runs (run_id),
+  kind       TEXT NOT NULL CHECK (kind IN ('created', 'resumed', 'ask', 'answer', 'steer', 'finished',
+                                         'collision_override', 'reclaim_freed')),
+  node_id    TEXT,
+  step_index INTEGER CHECK (step_index IS NULL OR step_index >= 0),
+  body       JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL
+);
+-- A table made by an older file has the old kind list; this one replaces it with the same text each time
+-- (collision_override, spec 0028; reclaim_freed, spec 0031; agent_message, spec 0057).
+ALTER TABLE loop.events DROP CONSTRAINT IF EXISTS events_kind_check;
+ALTER TABLE loop.events ADD CONSTRAINT events_kind_check
+  CHECK (kind IN ('created', 'resumed', 'ask', 'answer', 'steer', 'finished', 'collision_override',
+                  'reclaim_freed', 'agent_message'));
+CREATE INDEX IF NOT EXISTS events_run ON loop.events (run_id, event_id);
+
+CREATE TABLE IF NOT EXISTS loop.steer_inbox (
+  steer_id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_id              TEXT NOT NULL REFERENCES loop.runs (run_id),
+  message             TEXT NOT NULL CHECK (length(message) BETWEEN 1 AND 4000),
+  created_at          TIMESTAMPTZ NOT NULL,
+  consumed_step_index INTEGER CHECK (consumed_step_index IS NULL OR consumed_step_index >= 0),
+  consumed_at         TIMESTAMPTZ,
+  CHECK ((consumed_step_index IS NULL) = (consumed_at IS NULL))
+);
+CREATE INDEX IF NOT EXISTS steer_inbox_run ON loop.steer_inbox (run_id, steer_id);
+
+-- Spec 0032: the policy gate's usage ledger, one row per model call, append-only. The same columns as
+-- SqliteUsageLedger in src/loop_engine/policy_gate.py. run_id is NULL for a call outside a run; it is not a foreign
+-- key, so a run kept in a SQLite file can still be billed here. A cost is NULL when it was not reported, never 0.
+-- Spec 0056: the effect ledger, the same columns as the SQLite store's effect_ledger (src/loop_engine/checkpoint.py).
+CREATE TABLE IF NOT EXISTS loop.effect_ledger (
+  effect_id      TEXT PRIMARY KEY CHECK (effect_id ~ '^fx-[0-9a-f]{24}$'),
+  run_id         TEXT NOT NULL REFERENCES loop.runs (run_id),
+  step_id        TEXT CHECK (step_id IS NULL OR length(step_id) BETWEEN 1 AND 200),
+  effect_kind    TEXT NOT NULL CHECK (effect_kind IN ('child_run', 'task_created', 'fact_asserted', 'connector_call',
+                                                      'repo_gate', 'rollback')),
+  target_ref     TEXT NOT NULL CHECK (length(target_ref) BETWEEN 1 AND 300),
+  payload_json   JSONB NOT NULL CHECK (jsonb_typeof(payload_json) = 'object'),
+  status         TEXT NOT NULL CHECK (status IN ('applied', 'compensated', 'irreversible', 'recorded')),
+  compensated_by TEXT CHECK (compensated_by IS NULL OR compensated_by ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  created_at     TIMESTAMPTZ NOT NULL,
+  CHECK ((status = 'compensated') = (compensated_by IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS effect_ledger_run ON loop.effect_ledger (run_id, created_at);
+-- Spec 0057 widens the effect kinds (agent_message, ontology_change): every row an older list allowed is still allowed.
+ALTER TABLE loop.effect_ledger DROP CONSTRAINT IF EXISTS effect_ledger_effect_kind_check;
+ALTER TABLE loop.effect_ledger ADD CONSTRAINT effect_ledger_effect_kind_check
+  CHECK (effect_kind IN ('child_run', 'task_created', 'fact_asserted', 'connector_call', 'repo_gate', 'rollback',
+                         'agent_message', 'ontology_change'));
+
+-- Spec 0057: the agents' messages between runs, the same columns as the SQLite store's agent_messages
+-- (src/loop_engine/checkpoint.py). A message is sent once (its id comes from the two runs, the channel, the type and
+-- its key or payload), acknowledged once by the run it is to, and never deleted (guarded below).
+CREATE TABLE IF NOT EXISTS loop.agent_messages (
+  message_id    TEXT PRIMARY KEY CHECK (message_id ~ '^msg-[0-9a-f]{24}$'),
+  from_run_id   TEXT NOT NULL REFERENCES loop.runs (run_id),
+  to_run_id     TEXT NOT NULL REFERENCES loop.runs (run_id),
+  from_agent    TEXT CHECK (from_agent IS NULL OR from_agent ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  to_agent      TEXT CHECK (to_agent IS NULL OR to_agent ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  channel       TEXT NOT NULL CHECK (channel ~ '^[a-z0-9][a-z0-9_.:-]{0,63}$'),
+  message_type  TEXT NOT NULL CHECK (message_type IN ('request', 'reply', 'note', 'handoff', 'finding')),
+  in_reply_to   TEXT CHECK (in_reply_to IS NULL OR in_reply_to ~ '^msg-[0-9a-f]{24}$'),
+  payload_json  JSONB NOT NULL CHECK (jsonb_typeof(payload_json) = 'object'),
+  created_at    TIMESTAMPTZ NOT NULL,
+  acked_at      TIMESTAMPTZ,
+  CHECK (from_run_id <> to_run_id)
+);
+CREATE INDEX IF NOT EXISTS agent_messages_to ON loop.agent_messages (to_run_id, created_at);
+CREATE INDEX IF NOT EXISTS agent_messages_from ON loop.agent_messages (from_run_id, created_at);
+
+-- Spec 0057: the ontology's versions (ontology_evolve.py), the same columns as the SQLite store's. ontology.json in git
+-- stays the base; a version is a whole document drafted against the one in force, proposed, then applied (at most one
+-- active) or rolled back; its content never changes, only its status. ontology_history is append-only: every
+-- propose, apply and rollback, naming the sha256 of the document in force before (the rollback snapshot).
+CREATE TABLE IF NOT EXISTS loop.ontology_versions (
+  version_id         TEXT PRIMARY KEY CHECK (version_id ~ '^ov-[0-9a-f]{24}$'),
+  version            TEXT NOT NULL CHECK (version ~ '^[0-9]{1,3}\.[0-9]{1,4}$'),
+  base_version       TEXT NOT NULL CHECK (base_version ~ '^[0-9]{1,3}\.[0-9]{1,4}$'),
+  base_sha256        TEXT NOT NULL CHECK (base_sha256 ~ '^[0-9a-f]{64}$'),
+  document_json      JSONB NOT NULL CHECK (jsonb_typeof(document_json) = 'object'),
+  document_sha256    TEXT NOT NULL CHECK (document_sha256 ~ '^[0-9a-f]{64}$'),
+  patch_json         JSONB NOT NULL CHECK (jsonb_typeof(patch_json) = 'object'),
+  status             TEXT NOT NULL CHECK (status IN ('proposed', 'active', 'superseded', 'rolled_back')),
+  proposed_by_run_id TEXT CHECK (proposed_by_run_id IS NULL OR proposed_by_run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  created_at         TIMESTAMPTZ NOT NULL,
+  applied_at         TIMESTAMPTZ,
+  rolled_back_at     TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ontology_versions_one_active ON loop.ontology_versions (status)
+  WHERE status = 'active';
+CREATE TABLE IF NOT EXISTS loop.ontology_history (
+  seq             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  version_id      TEXT NOT NULL REFERENCES loop.ontology_versions (version_id),
+  action          TEXT NOT NULL CHECK (action IN ('propose', 'apply', 'rollback')),
+  from_version_id TEXT,
+  to_version_id   TEXT,
+  snapshot_sha256 TEXT NOT NULL CHECK (snapshot_sha256 ~ '^[0-9a-f]{64}$'),
+  actor           TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 128),
+  run_id          TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  effect_id       TEXT CHECK (effect_id IS NULL OR effect_id ~ '^fx-[0-9a-f]{24}$'),
+  created_at      TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ontology_history_version ON loop.ontology_history (version_id, seq);
+
+CREATE TABLE IF NOT EXISTS loop.usage_ledger (
+  usage_id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  principal   TEXT NOT NULL CHECK (length(principal) BETWEEN 1 AND 128),
+  run_id      TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  model       TEXT NOT NULL CHECK (length(model) BETWEEN 1 AND 256),
+  tokens_in   INTEGER NOT NULL CHECK (tokens_in >= 0),
+  tokens_out  INTEGER NOT NULL CHECK (tokens_out >= 0),
+  cost_usd    NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0),
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS usage_ledger_principal_time ON loop.usage_ledger (principal, recorded_at);
+
+-- Spec 0033: documents for retrieval, their chunks, and the log of every search (the citation trail). The same columns
+-- as SqliteRagStore in src/loop_engine/rag_store.py. A document is stored once per content_sha256, the key facts-db's
+-- evidence.content_sha256 holds. An embedding is a JSON array, or NULL; a search without one says so in the log.
+CREATE TABLE IF NOT EXISTS loop.rag_documents (
+  doc_id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  source_ref     TEXT NOT NULL CHECK (length(source_ref) BETWEEN 1 AND 2048),
+  content_sha256 TEXT NOT NULL UNIQUE CHECK (content_sha256 ~ '^[0-9a-f]{64}$'),
+  title          TEXT CHECK (title IS NULL OR length(title) BETWEEN 1 AND 512),
+  recorded_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS loop.rag_chunks (
+  chunk_id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  doc_id         BIGINT NOT NULL REFERENCES loop.rag_documents (doc_id),
+  chunk_index    INTEGER NOT NULL CHECK (chunk_index >= 0),
+  content        TEXT NOT NULL,
+  token_count    INTEGER NOT NULL CHECK (token_count >= 0),
+  chunk_sha256   TEXT NOT NULL CHECK (chunk_sha256 ~ '^[0-9a-f]{64}$'),
+  embedding_json TEXT CHECK (embedding_json IS NULL OR jsonb_typeof(embedding_json::jsonb) = 'array'),
+  UNIQUE (doc_id, chunk_index)
+);
+CREATE INDEX IF NOT EXISTS rag_chunks_fts ON loop.rag_chunks USING GIN (to_tsvector('english', content));
+
+CREATE TABLE IF NOT EXISTS loop.rag_retrievals (
+  retrieval_id     BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_id           TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  query_text       TEXT NOT NULL CHECK (length(query_text) BETWEEN 1 AND 4000),
+  chunk_ids_json   TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(chunk_ids_json::jsonb) = 'array'),
+  vector_search_ok BOOLEAN NOT NULL,
+  fallback_reason  TEXT,
+  recorded_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((vector_search_ok AND fallback_reason IS NULL)
+         OR (NOT vector_search_ok AND fallback_reason IS NOT NULL
+             AND fallback_reason IN ('no_query_embedding', 'no_chunk_embeddings', 'dimension_mismatch',
+                                     'vector_probe_error')))
+);
+CREATE INDEX IF NOT EXISTS rag_retrievals_run ON loop.rag_retrievals (run_id, retrieval_id);
+
+-- Spec 0035: the workbench's agents, model providers and models, which the web app edits through loop-engine serve.
+-- The same columns as SqliteWorkbenchStore in src/loop_engine/workbench.py. Mutable configuration: no append-only
+-- trigger. A provider's key is never stored: secret_ref names where it is (an OpenBao path or an environment
+-- variable), and key_hint is at most 16 masked characters to tell keys apart.
+CREATE TABLE IF NOT EXISTS loop.workbench_agents (
+  agent_id             TEXT PRIMARY KEY CHECK (agent_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  display_name         TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 128),
+  handle               TEXT NOT NULL CHECK (handle ~ '^@[a-z0-9][a-z0-9_-]{0,63}$'),
+  role                 TEXT NOT NULL DEFAULT '' CHECK (length(role) <= 500),
+  status               TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('running', 'idle', 'paused', 'draft')),
+  owner                TEXT NOT NULL DEFAULT 'Jon' CHECK (length(owner) BETWEEN 1 AND 128),
+  soul_md              TEXT NOT NULL DEFAULT '' CHECK (length(soul_md) <= 16000),
+  rules_json           TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(rules_json::jsonb) = 'array'),
+  skills_json          TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(skills_json::jsonb) = 'array'),
+  tools_json           TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(tools_json::jsonb) = 'array'),
+  primary_model        TEXT CHECK (primary_model IS NULL OR length(primary_model) BETWEEN 1 AND 256),
+  fallback_model       TEXT CHECK (fallback_model IS NULL OR length(fallback_model) BETWEEN 1 AND 256),
+  rpm_limit            INTEGER NOT NULL DEFAULT 30 CHECK (rpm_limit >= 0),
+  daily_tokens_limit   INTEGER NOT NULL DEFAULT 1000000 CHECK (daily_tokens_limit >= 0),
+  daily_cost_usd_limit NUMERIC(10,6) CHECK (daily_cost_usd_limit IS NULL OR daily_cost_usd_limit >= 0),
+  max_delegation_depth INTEGER NOT NULL DEFAULT 1 CHECK (max_delegation_depth BETWEEN 0 AND 5),
+  box_runtime          TEXT NOT NULL DEFAULT 'k8s-job' CHECK (box_runtime IN ('k8s-job', 'container', 'none')),
+  box_target           TEXT NOT NULL DEFAULT 'c1' CHECK (box_target IN ('c1', 'talos', 'azure')),
+  box_gui_vnc          BOOLEAN NOT NULL DEFAULT FALSE,
+  version              INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+  created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Spec 0046: the saved connectors (loop.workbench_connectors' ids) bound to the agent, which its prompts list; the store
+-- checks each names a connector that exists, and a bound connector cannot be deleted.
+ALTER TABLE loop.workbench_agents
+  ADD COLUMN IF NOT EXISTS connector_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(connector_ids_json::jsonb) = 'array');
+
+CREATE TABLE IF NOT EXISTS loop.workbench_providers (
+  provider_id     TEXT PRIMARY KEY CHECK (provider_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  display_name    TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 128),
+  kind            TEXT NOT NULL CHECK (kind IN ('anthropic', 'openai', 'openai_compatible', 'ollama')),
+  base_url        TEXT NOT NULL CHECK (length(base_url) BETWEEN 1 AND 512),
+  secret_ref      TEXT CHECK (secret_ref IS NULL OR secret_ref ~ '^(openbao|env):[A-Za-z0-9/_.-]{1,128}$'),
+  key_hint        TEXT CHECK (key_hint IS NULL OR length(key_hint) BETWEEN 1 AND 16),
+  enabled         BOOLEAN NOT NULL DEFAULT TRUE,
+  status          TEXT NOT NULL DEFAULT 'not_connected'
+                  CHECK (status IN ('connected', 'not_connected', 'degraded', 'unknown')),
+  latency_ms      INTEGER CHECK (latency_ms IS NULL OR latency_ms >= 0),
+  last_checked_at TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Spec 0040: a probe answered 401 or 403 is auth_required, never connected. Replaced with the same text each time.
+ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_status_check;
+ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_status_check
+  CHECK (status IN ('connected', 'auth_required', 'not_connected', 'degraded', 'unknown'));
+-- Spec 0044: an acpx_harness provider is a subscription harness reached through the pull queue (no key, no URL: its
+-- base_url is acpx://<harness>). Replaced with the same text each time.
+ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_kind_check;
+ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_kind_check
+  CHECK (kind IN ('anthropic', 'openai', 'openai_compatible', 'ollama', 'acpx_harness'));
+ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_harness_keyless;
+ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_harness_keyless CHECK (
+  (kind = 'acpx_harness') = (base_url ~ '^acpx://')
+  AND (kind <> 'acpx_harness'
+       OR (base_url IN ('acpx://claude-acpx', 'acpx://codex-acpx', 'acpx://gemini-acpx')
+           AND secret_ref IS NULL AND key_hint IS NULL))
+);
+-- Spec 0045: the column's own shape takes vault: too. Replaced with the same text each time.
+-- Spec 0047: the provider's lane (NULL: api, or subscription for an acpx_harness one) and the speed its last live call
+-- measured, NULL until one did. An acpx_harness provider is the subscription lane and no other provider is.
+ALTER TABLE loop.workbench_providers
+  ADD COLUMN IF NOT EXISTS lane           TEXT CHECK (lane IS NULL OR lane IN ('api', 'open_weight_fast', 'subscription')),
+  ADD COLUMN IF NOT EXISTS tokens_per_sec NUMERIC(10,2) CHECK (tokens_per_sec IS NULL OR tokens_per_sec >= 0),
+  ADD COLUMN IF NOT EXISTS measured_at    TIMESTAMPTZ;
+ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_lane_kind;
+ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_lane_kind
+  CHECK (lane IS NULL OR (lane = 'subscription') = (kind = 'acpx_harness'));
+ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_secret_ref_check;
+ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_secret_ref_check
+  CHECK (secret_ref IS NULL OR secret_ref ~ '^(openbao|env|vault):[A-Za-z0-9/_.-]{1,128}$');
+-- The store's rule again, so a row written around it cannot hold a key either: a reference is an upper-case variable,
+-- a path of segments or (spec 0045) vault:providers/<slug>, none holds a key's prefix or a long hex or token run, and a
+-- hint shows at most 6 letters or digits. Replaced with the same text each time.
+ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_providers_no_key;
+ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_no_key CHECK (
+  (secret_ref IS NULL
+   OR ((secret_ref ~ '^env:[A-Z_][A-Z0-9_]*$' OR secret_ref ~ '^openbao:[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$'
+        OR secret_ref ~ '^vault:providers/[a-z0-9][a-z0-9_-]{0,63}$')
+       AND secret_ref !~ '[:/]\.\.?(/|$)'
+       AND secret_ref !~* '[:/](sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-)'
+       AND secret_ref !~ '[0-9a-fA-F]{32}' AND secret_ref !~ '[A-Za-z0-9+_=-]{40}'))
+  AND (key_hint IS NULL
+   OR (key_hint !~* '(^|[[:space:]:/=])(sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|bearer[[:space:]])'
+       AND length(regexp_replace(key_hint, '[^[:alnum:]]', '', 'g')) <= 6))
+);
+
+CREATE TABLE IF NOT EXISTS loop.workbench_models (
+  model_id          TEXT PRIMARY KEY CHECK (length(model_id) BETWEEN 1 AND 256),
+  provider_id       TEXT NOT NULL REFERENCES loop.workbench_providers (provider_id) ON DELETE CASCADE,
+  display_name      TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 128),
+  context_window    INTEGER CHECK (context_window IS NULL OR context_window > 0),
+  capabilities_json TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(capabilities_json::jsonb) = 'array'),
+  enabled           BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Spec 0038: a model's price in US dollars a million tokens, NULL when unpriced (never 0 for unknown); a chat call is
+-- priced only when both are set.
+ALTER TABLE loop.workbench_models
+  ADD COLUMN IF NOT EXISTS input_cost_per_mtok  NUMERIC(10,6) CHECK (input_cost_per_mtok IS NULL OR input_cost_per_mtok >= 0),
+  ADD COLUMN IF NOT EXISTS output_cost_per_mtok NUMERIC(10,6) CHECK (output_cost_per_mtok IS NULL OR output_cost_per_mtok >= 0);
+-- Spec 0047: what the model's last live call (a /chat turn or a live run's step) measured, NULL until one did.
+ALTER TABLE loop.workbench_models
+  ADD COLUMN IF NOT EXISTS latency_ms     INTEGER CHECK (latency_ms IS NULL OR latency_ms >= 0),
+  ADD COLUMN IF NOT EXISTS tokens_per_sec NUMERIC(10,2) CHECK (tokens_per_sec IS NULL OR tokens_per_sec >= 0),
+  ADD COLUMN IF NOT EXISTS measured_at    TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS workbench_models_provider ON loop.workbench_models (provider_id);
+
+-- Spec 0040: every change to an agent, provider or model, append-only (guarded below). The same columns as
+-- SqliteWorkbenchStore's workbench_changes. `summary` holds only safe metadata (the fields changed, a base_url's host,
+-- a secret_ref, which names where a key is kept), never a key or a field's free text.
+CREATE TABLE IF NOT EXISTS loop.workbench_changes (
+  seq            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  entity_kind    TEXT NOT NULL CHECK (entity_kind IN ('agent', 'provider', 'model')),
+  entity_id      TEXT NOT NULL CHECK (length(entity_id) BETWEEN 1 AND 256),
+  op             TEXT NOT NULL CHECK (op IN ('created', 'updated', 'deleted')),
+  actor          TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 128),
+  changed_fields JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(changed_fields) = 'array'),
+  summary        TEXT NOT NULL DEFAULT '' CHECK (length(summary) <= 1000),
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS workbench_changes_entity ON loop.workbench_changes (entity_kind, entity_id, seq);
+-- Spec 0042: connectors and plugins are changed and recorded the same way. Spec 0045: and a vault write or removal, a
+-- `secret` row ("secret saved" or "secret removed", never the value); spec 0047: and a scheduled trigger made, changed,
+-- deleted or run now (`schedule`); spec 0049: and a skill source added, changed or deleted (`skill_source`); spec 0050:
+-- and a box template added, changed or deleted (`box_template`). Replaced with the same text each time.
+ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_entity_kind_check;
+ALTER TABLE loop.workbench_changes ADD CONSTRAINT workbench_changes_entity_kind_check
+  CHECK (entity_kind IN ('agent', 'provider', 'model', 'connector', 'plugin', 'secret', 'box', 'schedule',
+                         'skill_source', 'box_template'));
+-- Spec 0046: a connector's action run (op executed: its action, status and latency, never its parameters or answer),
+-- and a box launched (created), sent a command (executed) or stopped (updated). Replaced with the same text each time.
+ALTER TABLE loop.workbench_changes DROP CONSTRAINT IF EXISTS workbench_changes_op_check;
+ALTER TABLE loop.workbench_changes ADD CONSTRAINT workbench_changes_op_check
+  CHECK (op IN ('created', 'updated', 'deleted', 'executed'));
+
+-- Spec 0042: the systems agents may reach (connectors) and the skills and plugins installed for them. The same columns
+-- as SqliteWorkbenchStore's. Mutable configuration, as the agents are: a row changes in place and its version grows by
+-- one. A connector holds no key, as a provider holds none: secret_ref names where it is kept and key_hint is at most 16
+-- masked characters; its status is what the last probe (which sends no key) found.
+CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
+  id              TEXT PRIMARY KEY CHECK (id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  name            TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  kind            TEXT NOT NULL CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu',
+                                               'mcp_server', 'git_forge', 'openbao', 'kubernetes', 'paperclip',
+                                               'tailscale')),
+  endpoint_url    TEXT NOT NULL CHECK (length(endpoint_url) BETWEEN 1 AND 512 AND endpoint_url ~ '^https?://'),
+  access_mode     TEXT NOT NULL DEFAULT 'read_only' CHECK (access_mode IN ('read_only', 'approval_gated')),
+  secret_ref      TEXT CHECK (secret_ref IS NULL OR secret_ref ~ '^(openbao|env):[A-Za-z0-9/_.-]{1,128}$'),
+  key_hint        TEXT CHECK (key_hint IS NULL OR length(key_hint) BETWEEN 1 AND 16),
+  enabled         BOOLEAN NOT NULL DEFAULT TRUE,
+  status          TEXT NOT NULL DEFAULT 'not_tested'
+                  CHECK (status IN ('not_tested', 'connected', 'auth_required', 'unreachable', 'error')),
+  last_latency_ms INTEGER CHECK (last_latency_ms IS NULL OR last_latency_ms >= 0),
+  last_checked_at TIMESTAMPTZ,
+  notes           TEXT NOT NULL DEFAULT '' CHECK (length(notes) <= 1000),
+  version         INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Spec 0049: the secret store (OpenBao), a Kubernetes cluster's API, a Paperclip instance and the Tailscale API are
+-- kinds too; a database
+-- made before them has the old CHECK, replaced with the same text each time.
+ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_kind_check;
+ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_kind_check
+  CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge',
+                  'openbao', 'kubernetes', 'paperclip', 'tailscale'));
+-- Spec 0045: the column's own shape takes vault: too. Replaced with the same text each time.
+ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_secret_ref_check;
+ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_secret_ref_check
+  CHECK (secret_ref IS NULL OR secret_ref ~ '^(openbao|env|vault):[A-Za-z0-9/_.-]{1,128}$');
+-- workbench_providers_no_key's rule again, for a connector (its vault: references under connectors/), and for its
+-- endpoint_url too (a key in a URL's path is still a key). Replaced with the same text each time.
+ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_no_key;
+ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_no_key CHECK (
+  endpoint_url !~* '[:/=](sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-)'
+  AND endpoint_url !~ '[0-9a-fA-F]{32}' AND endpoint_url !~ '[A-Za-z0-9+_=-]{40}'
+  AND (secret_ref IS NULL
+   OR ((secret_ref ~ '^env:[A-Z_][A-Z0-9_]*$' OR secret_ref ~ '^openbao:[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$'
+        OR secret_ref ~ '^vault:connectors/[a-z0-9][a-z0-9_-]{0,63}$')
+       AND secret_ref !~ '[:/]\.\.?(/|$)'
+       AND secret_ref !~* '[:/](sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-)'
+       AND secret_ref !~ '[0-9a-fA-F]{32}' AND secret_ref !~ '[A-Za-z0-9+_=-]{40}'))
+  AND (key_hint IS NULL
+   OR (key_hint !~* '(^|[[:space:]:/=])(sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abprs]-|bearer[[:space:]])'
+       AND length(regexp_replace(key_hint, '[^[:alnum:]]', '', 'g')) <= 6))
+);
+
+CREATE TABLE IF NOT EXISTS loop.workbench_plugins (
+  id           TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 80
+                                       AND id ~ '^(skill|plugin|mcp_bundle):[a-z0-9][a-z0-9._-]{0,63}$'),
+  kind         TEXT NOT NULL CHECK (kind IN ('skill', 'plugin', 'mcp_bundle')),
+  name         TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  source_repo  TEXT NOT NULL DEFAULT '' CHECK (source_repo = '' OR source_repo ~ '^[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,100}$'),
+  pinned_ref   TEXT NOT NULL DEFAULT '' CHECK (pinned_ref ~ '^[A-Za-z0-9._/+-]{0,64}$'),
+  sha256       TEXT NOT NULL DEFAULT '' CHECK (sha256 = '' OR sha256 ~ '^[0-9a-f]{64}$'),
+  category     TEXT NOT NULL DEFAULT 'general' CHECK (category ~ '^[a-z][a-z0-9-]{0,39}$'),
+  description  TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+  enabled      BOOLEAN NOT NULL DEFAULT TRUE,
+  installed_by TEXT NOT NULL DEFAULT 'owner' CHECK (length(installed_by) BETWEEN 1 AND 128),
+  version      INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (split_part(id, ':', 1) = kind)
+);
+
+-- Spec 0039: the shared task board. The same columns as SqliteWorkStore in src/loop_engine/work_store.py. A task changes
+-- in place, its version growing by one with each change (optimistic concurrency); it is closed as done or cancelled,
+-- never deleted while it has events. Who assigned, claimed or handed it off is loose text, not a foreign key, so an
+-- agent of the catalog or an outside harness (an MCP client) can hold a task as a workbench agent can. Its events are
+-- append-only, guarded below like loop.events.
+CREATE TABLE IF NOT EXISTS loop.work_tasks (
+  id                TEXT PRIMARY KEY CHECK (id ~ '^[a-z0-9][a-z0-9._-]{0,79}$'),
+  title             TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 200),
+  description       TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 16000),
+  status            TEXT NOT NULL DEFAULT 'ready'
+                    CHECK (status IN ('backlog', 'ready', 'in_progress', 'review', 'blocked', 'done', 'cancelled')),
+  priority          TEXT NOT NULL DEFAULT 'p1' CHECK (priority IN ('p0', 'p1', 'p2', 'p3')),
+  assignee_agent_id TEXT CHECK (assignee_agent_id IS NULL OR assignee_agent_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  created_by        TEXT NOT NULL DEFAULT 'owner' CHECK (created_by ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  claimed_by        TEXT CHECK (claimed_by IS NULL OR claimed_by ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  claimed_at        TIMESTAMPTZ,
+  parent_task_id    TEXT CHECK (parent_task_id IS NULL OR parent_task_id ~ '^[a-z0-9][a-z0-9._-]{0,79}$'),
+  run_id            TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  repo              TEXT NOT NULL DEFAULT '' CHECK (length(repo) <= 100),
+  spec_ref          TEXT NOT NULL DEFAULT '' CHECK (length(spec_ref) <= 64),
+  labels            JSONB NOT NULL DEFAULT '[]'::jsonb
+                    CHECK (jsonb_typeof(labels) = 'array' AND jsonb_array_length(labels) <= 20),
+  acceptance        JSONB NOT NULL DEFAULT '[]'::jsonb
+                    CHECK (jsonb_typeof(acceptance) = 'array' AND jsonb_array_length(acceptance) <= 30),
+  version           INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((claimed_by IS NULL) = (claimed_at IS NULL))
+);
+-- Spec 0040: the ids of the tasks this one waits on (at most 20, no cycle; work_store.py checks both).
+ALTER TABLE loop.work_tasks
+  ADD COLUMN IF NOT EXISTS depends_on JSONB NOT NULL DEFAULT '[]'::jsonb
+    CHECK (jsonb_typeof(depends_on) = 'array' AND jsonb_array_length(depends_on) <= 20);
+CREATE INDEX IF NOT EXISTS work_tasks_board ON loop.work_tasks (status, priority, updated_at DESC);
+CREATE INDEX IF NOT EXISTS work_tasks_assignee ON loop.work_tasks (assignee_agent_id);
+CREATE INDEX IF NOT EXISTS work_tasks_run ON loop.work_tasks (run_id);
+
+CREATE TABLE IF NOT EXISTS loop.work_events (
+  seq        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  task_id    TEXT NOT NULL REFERENCES loop.work_tasks (id) ON DELETE RESTRICT,
+  kind       TEXT NOT NULL CHECK (kind IN ('created', 'updated', 'claimed', 'released', 'handoff', 'status_changed',
+                                           'comment', 'run_linked')),
+  actor      TEXT NOT NULL CHECK (actor ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  from_agent TEXT CHECK (from_agent IS NULL OR from_agent ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  to_agent   TEXT CHECK (to_agent IS NULL OR to_agent ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  body       TEXT NOT NULL DEFAULT '' CHECK (length(body) <= 8000),
+  meta       JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(meta) = 'object'),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS work_events_task ON loop.work_events (task_id, seq);
+
+-- Spec 0041: the runtime facts, what agents assert and delivered runs prove while they work, kept here in schema loop so
+-- facts-db's notebook refresh (which empties and refills public.*) never wipes them. The same columns as
+-- SqliteRuntimeFactsStore in src/loop_engine/runtime_facts.py. Append-only (guarded below): a fact is superseded by a new
+-- row naming it in supersedes_fact_id, at most once (the unique index), never by an UPDATE. Every row is checked against
+-- the ontology (src/loop_engine/ontology.py) before it is written; evidence_sha256 is the hash of the evidence, which is
+-- not kept here.
+CREATE TABLE IF NOT EXISTS loop.runtime_facts (
+  fact_id            TEXT PRIMARY KEY CHECK (fact_id ~ '^rf-[0-9a-f]{8,64}$'),
+  subject            TEXT NOT NULL CHECK (subject ~ '^[a-z][a-z-]{0,15}:[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$'),
+  predicate          TEXT NOT NULL CHECK (predicate ~ '^[a-z][a-z_]{0,31}$'),
+  object             TEXT NOT NULL CHECK (length(object) BETWEEN 1 AND 500),
+  trust_grade        TEXT NOT NULL CHECK (trust_grade IN ('measured_live', 'sourced', 'inferred', 'not_tested')),
+  evidence_kind      TEXT NOT NULL CHECK (evidence_kind IN ('probe', 'doc', 'run_receipt', 'test_output',
+                                                            'operator_assertion', 'inferred')),
+  evidence_ref       TEXT NOT NULL CHECK (length(evidence_ref) BETWEEN 1 AND 500),
+  evidence_sha256    TEXT NOT NULL CHECK (evidence_sha256 ~ '^[0-9a-f]{64}$'),
+  valid_from         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  valid_to           TIMESTAMPTZ,
+  supersedes_fact_id TEXT REFERENCES loop.runtime_facts (fact_id) ON DELETE RESTRICT,
+  source_run_id      TEXT CHECK (source_run_id IS NULL OR source_run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  actor              TEXT NOT NULL DEFAULT 'loop-engine' CHECK (length(actor) BETWEEN 1 AND 128),
+  recorded_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (valid_to IS NULL OR valid_to > valid_from),
+  CHECK (supersedes_fact_id IS NULL OR supersedes_fact_id <> fact_id)
+);
+CREATE INDEX IF NOT EXISTS runtime_facts_subject ON loop.runtime_facts (subject, predicate, recorded_at DESC);
+CREATE INDEX IF NOT EXISTS runtime_facts_object ON loop.runtime_facts (object);
+CREATE UNIQUE INDEX IF NOT EXISTS runtime_facts_supersedes_once ON loop.runtime_facts (supersedes_fact_id)
+  WHERE supersedes_fact_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS runtime_facts_run ON loop.runtime_facts (source_run_id);
+
+-- Spec 0043: /chat's threads and their messages, on the workbench's database. The same columns as SqliteWorkbenchStore's
+-- (src/loop_engine/chat_threads.py reads and writes them). A thread is one agent's conversation and changes in place
+-- (renamed, archived, linked to a task or a run, loose text as the task board's links are); it is never deleted. Its
+-- messages are append-only (guarded below), numbered by seq within the thread: a user prompt, an assistant reply with
+-- its usage ledger row's usage_id, or a system receipt of a turn refused (blocked) or failed (error). What is kept is
+-- redacted of anything that looks like a credential. No grant: a transcript is read only through loop-engine.
+CREATE TABLE IF NOT EXISTS loop.chat_threads (
+  thread_id       TEXT PRIMARY KEY CHECK (thread_id ~ '^ct-[0-9a-f]{8,64}$'),
+  agent_id        TEXT NOT NULL CHECK (agent_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  title           TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 120),
+  task_id         TEXT CHECK (task_id IS NULL OR task_id ~ '^[a-z0-9][a-z0-9._-]{0,79}$'),
+  run_id          TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  archived        BOOLEAN NOT NULL DEFAULT FALSE,
+  message_count   INTEGER NOT NULL DEFAULT 0 CHECK (message_count >= 0),
+  last_message_at TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS chat_threads_agent ON loop.chat_threads (agent_id, archived, updated_at);
+
+CREATE TABLE IF NOT EXISTS loop.chat_messages (
+  message_id    TEXT PRIMARY KEY CHECK (message_id ~ '^cm-[0-9a-f]{8,64}$'),
+  thread_id     TEXT NOT NULL REFERENCES loop.chat_threads (thread_id) ON DELETE RESTRICT,
+  seq           INTEGER NOT NULL CHECK (seq >= 1),
+  role          TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+  content       TEXT NOT NULL CHECK (length(content) <= 32000),
+  provider_id   TEXT CHECK (provider_id IS NULL OR provider_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  model_id      TEXT CHECK (model_id IS NULL OR length(model_id) BETWEEN 1 AND 256),
+  usage_id      TEXT CHECK (usage_id IS NULL OR usage_id ~ '^[0-9]{1,19}$'),
+  tokens_in     INTEGER NOT NULL DEFAULT 0 CHECK (tokens_in >= 0),
+  tokens_out    INTEGER NOT NULL DEFAULT 0 CHECK (tokens_out >= 0),
+  cost_usd      NUMERIC(10,6) CHECK (cost_usd IS NULL OR cost_usd >= 0),
+  status        TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'blocked', 'error')),
+  metadata_json TEXT NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(metadata_json::jsonb) = 'object'),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (thread_id, seq),
+  CHECK (status = 'ok' OR role = 'system')
+);
+
+-- Spec 0044: the subscription meta-harness's pull queue. A worker off the cluster (an agent box) registers the harnesses
+-- it can run through acpx (claude-acpx, codex-acpx, gemini-acpx) and heartbeats; it polls for a job, which is claimed in
+-- one transaction (FOR UPDATE SKIP LOCKED, so two workers never claim the same one) under a lease it renews while it
+-- runs, then completes it. A job is a /chat turn or a live run's step: its prompt and the context injected into it
+-- (skills, facts, the ontology's version), its result and counts. Both tables change in place and are never deleted; a
+-- job that waited too long is expired. The same columns as SqliteWorkbenchStore's (src/loop_engine/harness_dispatch.py).
+-- host_label is a generic label (agent-box), never an address. A job's prompt may be an admin's chat: facts_reader reads
+-- the workers, never the jobs.
+CREATE TABLE IF NOT EXISTS loop.harness_workers (
+  worker_id         TEXT PRIMARY KEY CHECK (worker_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  display_name      TEXT NOT NULL CHECK (length(display_name) BETWEEN 1 AND 128),
+  host_label        TEXT NOT NULL DEFAULT 'agent-box' CHECK (host_label ~ '^[a-z0-9][a-z0-9._-]{0,63}$'
+                                                      AND host_label !~ '^[0-9._-]+$'),
+  harnesses_json    TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(harnesses_json::jsonb) = 'array'),
+  status            TEXT NOT NULL DEFAULT 'online' CHECK (status IN ('online', 'busy', 'offline')),
+  active_job_id     TEXT CHECK (active_job_id IS NULL OR active_job_id ~ '^hj-[0-9a-f]{8,64}$'),
+  last_heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS loop.harness_jobs (
+  job_id           TEXT PRIMARY KEY CHECK (job_id ~ '^hj-[0-9a-f]{8,64}$'),
+  job_kind         TEXT NOT NULL CHECK (job_kind IN ('chat', 'loop_step')),
+  harness          TEXT NOT NULL CHECK (harness IN ('claude-acpx', 'codex-acpx', 'gemini-acpx')),
+  agent_id         TEXT NOT NULL CHECK (agent_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  thread_id        TEXT CHECK (thread_id IS NULL OR thread_id ~ '^ct-[0-9a-f]{8,64}$'),
+  run_id           TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  step_id          TEXT CHECK (step_id IS NULL OR length(step_id) BETWEEN 1 AND 128),
+  status           TEXT NOT NULL DEFAULT 'queued'
+                   CHECK (status IN ('queued', 'claimed', 'running', 'completed', 'failed', 'cancelled', 'expired')),
+  prompt_text      TEXT NOT NULL CHECK (length(prompt_text) BETWEEN 1 AND 400000),
+  context_json     TEXT NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(context_json::jsonb) = 'object'),
+  result_text      TEXT CHECK (result_text IS NULL OR length(result_text) <= 64000),
+  error_text       TEXT CHECK (error_text IS NULL OR length(error_text) <= 1000),
+  tokens_in        INTEGER NOT NULL DEFAULT 0 CHECK (tokens_in >= 0),
+  tokens_out       INTEGER NOT NULL DEFAULT 0 CHECK (tokens_out >= 0),
+  duration_ms      INTEGER NOT NULL DEFAULT 0 CHECK (duration_ms >= 0),
+  claimed_by       TEXT CHECK (claimed_by IS NULL OR claimed_by ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  lease_expires_at TIMESTAMPTZ,
+  heartbeat_at     TIMESTAMPTZ,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  completed_at     TIMESTAMPTZ,
+  CHECK ((status IN ('queued', 'expired', 'cancelled')) OR claimed_by IS NOT NULL),
+  CHECK ((status IN ('completed', 'failed', 'cancelled', 'expired')) = (completed_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS harness_jobs_queue ON loop.harness_jobs (status, harness, created_at);
+CREATE INDEX IF NOT EXISTS harness_jobs_thread ON loop.harness_jobs (thread_id);
+CREATE INDEX IF NOT EXISTS harness_jobs_run ON loop.harness_jobs (run_id);
+
+-- Spec 0045: a generated projection of ontology.json (src/loop_engine/ontology.py, sync_ontology_projection), the
+-- same columns as SqliteWorkbenchStore's. The file in git is the source; these rows are replaced whole, in one
+-- transaction, whenever its sha256 or any row differs, so they change in place and no trigger guards them.
+CREATE TABLE IF NOT EXISTS loop.ontology_meta (
+  version         TEXT PRIMARY KEY CHECK (length(version) BETWEEN 1 AND 16),
+  sha256          TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  kind_count      INTEGER NOT NULL CHECK (kind_count >= 0),
+  predicate_count INTEGER NOT NULL CHECK (predicate_count >= 0),
+  synced_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS loop.ontology_kinds (
+  kind        TEXT PRIMARY KEY CHECK (kind ~ '^[a-z][a-z-]{0,15}$'),
+  label       TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 64),
+  description TEXT NOT NULL CHECK (length(description) <= 500),
+  version     TEXT NOT NULL CHECK (length(version) BETWEEN 1 AND 16),
+  synced_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS loop.ontology_predicates (
+  predicate          TEXT PRIMARY KEY CHECK (predicate ~ '^[a-z][a-z_]{0,31}$'),
+  subject_kinds_json TEXT NOT NULL CHECK (jsonb_typeof(subject_kinds_json::jsonb) IN ('array', 'string')),
+  object_kinds_json  TEXT NOT NULL CHECK (jsonb_typeof(object_kinds_json::jsonb) IN ('array', 'string')),
+  object_scalar      BOOLEAN NOT NULL DEFAULT FALSE,
+  cardinality        TEXT NOT NULL CHECK (cardinality IN ('one', 'many')),
+  description        TEXT NOT NULL CHECK (length(description) <= 500),
+  version            TEXT NOT NULL CHECK (length(version) BETWEEN 1 AND 16),
+  synced_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Spec 0046: the boxes launched for agents (src/loop_engine/box_live.py), the same columns as SqliteWorkbenchStore's. A
+-- box is one hardened Kubernetes Job and its default-deny NetworkPolicy in k8s_namespace (box_runner.py builds both),
+-- or, with dry_run, the two built and nothing applied. It changes in place (its status, pod, exit code and how many of
+-- its pod's log lines are kept, log_lines_read) and is never deleted. dry_run and log_lines_read are this spec's own
+-- additions to the approved columns: without them a dry run could not be told from a real one, nor a log read again
+-- without repeating lines. Its events are append-only (guarded below), each one line of at most 4,000 characters,
+-- redacted before it is written: lifecycle (what loop-engine did and saw), stdout and stderr (the pod's log and a
+-- command's output) and terminal (a command an admin sent, or a note). facts_reader reads the boxes, never the events.
+CREATE TABLE IF NOT EXISTS loop.box_executions (
+  box_id          TEXT PRIMARY KEY CHECK (box_id ~ '^bx-[0-9a-f]{8,64}$'),
+  agent_id        TEXT NOT NULL CHECK (agent_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  run_id          TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  target          TEXT NOT NULL CHECK (target IN ('c1', 'talos', 'azure', 'local')),
+  k8s_namespace   TEXT NOT NULL CHECK (k8s_namespace ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+  k8s_job_name    TEXT NOT NULL CHECK (k8s_job_name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+  pod_name        TEXT CHECK (pod_name IS NULL OR pod_name ~ '^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$'),
+  status          TEXT NOT NULL DEFAULT 'queued'
+                  CHECK (status IN ('queued', 'creating', 'running', 'succeeded', 'failed', 'stopped')),
+  exit_code       INTEGER CHECK (exit_code IS NULL OR exit_code BETWEEN 0 AND 255),
+  command_summary TEXT NOT NULL DEFAULT '' CHECK (length(command_summary) <= 200),
+  created_by      TEXT NOT NULL CHECK (length(created_by) BETWEEN 1 AND 128),
+  dry_run         BOOLEAN NOT NULL DEFAULT FALSE,
+  log_lines_read  INTEGER NOT NULL DEFAULT 0 CHECK (log_lines_read >= 0),
+  started_at      TIMESTAMPTZ,
+  finished_at     TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((status IN ('succeeded', 'failed', 'stopped')) = (finished_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS box_executions_agent ON loop.box_executions (agent_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS box_executions_status ON loop.box_executions (status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.box_events (
+  seq        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  box_id     TEXT NOT NULL REFERENCES loop.box_executions (box_id) ON DELETE RESTRICT,
+  kind       TEXT NOT NULL CHECK (kind IN ('lifecycle', 'stdout', 'stderr', 'terminal')),
+  line       TEXT NOT NULL CHECK (length(line) <= 4000),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS box_events_box ON loop.box_events (box_id, seq);
+
+-- Spec 0047: the loops serve's opt-in scheduler starts (src/loop_engine/scheduler.py), the same columns as
+-- SqliteWorkbenchStore's. Configuration changed in place, as the connectors are. graph_id is a graph file's name in
+-- serve's --graphs-dir; payload_json is the run's inputs and mode, {"inputs": {...}, "dry_run": bool}, checked to hold
+-- nothing shaped like a key, so facts_reader may read it. A due row is claimed by compare and set on next_run_at (the
+-- UPDATE names the next_run_at it read), so two ticks or two servers never start the same firing twice. next_run_at is
+-- NULL exactly when the trigger is off.
+CREATE TABLE IF NOT EXISTS loop.scheduled_triggers (
+  schedule_id      TEXT PRIMARY KEY CHECK (schedule_id ~ '^sch-[0-9a-f]{8,64}$'),
+  name             TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+  graph_id         TEXT NOT NULL CHECK (graph_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,122}\.json$'),
+  agent_id         TEXT CHECK (agent_id IS NULL OR agent_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  interval_seconds INTEGER NOT NULL CHECK (interval_seconds BETWEEN 60 AND 604800),
+  payload_json     TEXT NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(payload_json::jsonb) = 'object' AND length(payload_json) <= 65536),
+  enabled          BOOLEAN NOT NULL DEFAULT FALSE,
+  last_run_id      TEXT CHECK (last_run_id IS NULL OR last_run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
+  last_run_at      TIMESTAMPTZ,
+  next_run_at      TIMESTAMPTZ,
+  last_error       TEXT CHECK (last_error IS NULL OR length(last_error) <= 500),
+  created_by       TEXT NOT NULL CHECK (length(created_by) BETWEEN 1 AND 128),
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (enabled = (next_run_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS scheduled_triggers_due ON loop.scheduled_triggers (enabled, next_run_at);
+
+-- Spec 0049: the skill sources an admin adds on /connect/extensions beside the pinned jonhill90/skills catalog
+-- (src/loop_engine/skill_sources.py), the same columns as SqliteWorkbenchStore's. A git marketplace or a plugin
+-- repository is an https URL to a named public host and an optional ref; a custom skill is its SKILL.md text and no
+-- URL. Nothing here is a key (the store refuses anything shaped like one), so facts_reader may read it. Configuration,
+-- changed in place.
+CREATE TABLE IF NOT EXISTS loop.skill_sources (
+  source_id      TEXT PRIMARY KEY CHECK (source_id ~ '^src-[0-9a-f]{8,64}$'),
+  name           TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+  kind           TEXT NOT NULL CHECK (kind IN ('git_marketplace', 'plugin_repo', 'custom_skill')),
+  repo_url       TEXT CHECK (repo_url IS NULL OR (length(repo_url) BETWEEN 1 AND 512 AND repo_url ~ '^https://')),
+  ref            TEXT CHECK (ref IS NULL OR ref ~ '^[A-Za-z0-9._/+-]{1,128}$'),
+  description    TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 1000),
+  skill_markdown TEXT CHECK (skill_markdown IS NULL OR length(skill_markdown) BETWEEN 1 AND 65536),
+  enabled        BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by     TEXT NOT NULL CHECK (length(created_by) BETWEEN 1 AND 128),
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((kind = 'custom_skill') = (skill_markdown IS NOT NULL) AND (kind = 'custom_skill') = (repo_url IS NULL)
+         AND (kind <> 'custom_skill' OR ref IS NULL))
+);
+
+-- Spec 0050: the agent-box templates an admin builds on /agents (src/loop_engine/box_templates.py), the same columns as
+-- SqliteWorkbenchStore's. base_image is pinned by digest; command_json is an argv array (never `sh -c` and a string);
+-- the bounds are the Job's CPU, memory, ephemeral disk and deadline; egress_policy is the NetworkPolicy's shape
+-- (deny_all, loop_engine_only, or https_allowlist with the public hosts named in allowed_hosts_json). Nothing here is a
+-- key (the store refuses anything shaped like one), so facts_reader may read it. Configuration, changed in place.
+CREATE TABLE IF NOT EXISTS loop.box_templates (
+  template_id        TEXT PRIMARY KEY CHECK (template_id ~ '^bt-[0-9a-f]{16}$'),
+  name               TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 80),
+  description        TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 1000),
+  base_image         TEXT NOT NULL CHECK (length(base_image) <= 300 AND base_image ~ '@sha256:[0-9a-f]{64}$'),
+  command_json       TEXT NOT NULL DEFAULT '["sleep","1800"]' CHECK (length(command_json) BETWEEN 2 AND 8192
+                                                                     AND command_json LIKE '[%]'),
+  cpu_millicores     INTEGER NOT NULL DEFAULT 500 CHECK (cpu_millicores BETWEEN 100 AND 4000),
+  memory_mb          INTEGER NOT NULL DEFAULT 512 CHECK (memory_mb BETWEEN 128 AND 8192),
+  ephemeral_mb       INTEGER NOT NULL DEFAULT 1024 CHECK (ephemeral_mb BETWEEN 128 AND 10240),
+  timeout_seconds    INTEGER NOT NULL DEFAULT 1800 CHECK (timeout_seconds BETWEEN 60 AND 7200),
+  egress_policy      TEXT NOT NULL DEFAULT 'loop_engine_only'
+                       CHECK (egress_policy IN ('deny_all', 'loop_engine_only', 'https_allowlist')),
+  allowed_hosts_json TEXT NOT NULL DEFAULT '[]' CHECK (length(allowed_hosts_json) <= 8192 AND allowed_hosts_json LIKE '[%]'),
+  connector_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (length(connector_ids_json) <= 4096 AND connector_ids_json LIKE '[%]'),
+  created_by         TEXT NOT NULL CHECK (length(created_by) BETWEEN 1 AND 128),
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((egress_policy = 'https_allowlist') = (allowed_hosts_json <> '[]'))
+);
+
+-- Spec 0059: the approval queue for connector writes (src/loop_engine/connector_approvals.py), the same columns as
+-- SqliteWorkbenchStore's. A write (comment_issue, create_pr, append_note, a Paperclip write) asked of an approval-gated
+-- connector is a pending row; a person approves or rejects it, and an approved one runs once and keeps its receipt.
+-- params_json never holds a key (the store refuses anything shaped like one). Never deleted; the trigger below allows
+-- only pending -> approved | rejected and approved -> executed | failed, and never a change to the request.
+CREATE TABLE IF NOT EXISTS loop.connector_approvals (
+  approval_id   TEXT PRIMARY KEY CHECK (approval_id ~ '^apr-[0-9a-f]{24}$'),
+  connector_id  TEXT NOT NULL CHECK (length(connector_id) BETWEEN 1 AND 64),
+  kind          TEXT NOT NULL CHECK (length(kind) BETWEEN 1 AND 32),
+  action        TEXT NOT NULL CHECK (length(action) BETWEEN 1 AND 64),
+  params_json   TEXT NOT NULL CHECK (length(params_json) <= 8192 AND params_json LIKE '{%}'),
+  run_id        TEXT CHECK (run_id IS NULL OR length(run_id) BETWEEN 1 AND 128),
+  requested_by  TEXT NOT NULL CHECK (length(requested_by) BETWEEN 1 AND 128),
+  status        TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'approved', 'rejected', 'executed', 'failed')),
+  decided_by    TEXT CHECK (decided_by IS NULL OR length(decided_by) BETWEEN 1 AND 128),
+  decided_at    TIMESTAMPTZ,
+  decision_note TEXT NOT NULL DEFAULT '' CHECK (length(decision_note) <= 500),
+  receipt_json  TEXT CHECK (receipt_json IS NULL OR receipt_json LIKE '{%}'),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((status = 'pending') = (decided_by IS NULL)),
+  CHECK ((status IN ('executed', 'failed')) = (receipt_json IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS connector_approvals_status ON loop.connector_approvals (status, created_at);
+
+CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
+END
+$$;
+
+CREATE OR REPLACE TRIGGER steps_append_only BEFORE UPDATE OR DELETE ON loop.steps
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER steps_no_truncate BEFORE TRUNCATE ON loop.steps
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER events_append_only BEFORE UPDATE OR DELETE ON loop.events
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER events_no_truncate BEFORE TRUNCATE ON loop.events
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER steer_inbox_no_delete BEFORE DELETE ON loop.steer_inbox
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER steer_inbox_no_truncate BEFORE TRUNCATE ON loop.steer_inbox
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER runs_no_delete BEFORE DELETE ON loop.runs
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER runs_no_truncate BEFORE TRUNCATE ON loop.runs
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER usage_ledger_append_only BEFORE UPDATE OR DELETE ON loop.usage_ledger
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER usage_ledger_no_truncate BEFORE TRUNCATE ON loop.usage_ledger
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER rag_retrievals_append_only BEFORE UPDATE OR DELETE ON loop.rag_retrievals
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER rag_retrievals_no_truncate BEFORE TRUNCATE ON loop.rag_retrievals
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER work_events_append_only BEFORE UPDATE OR DELETE ON loop.work_events
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER work_events_no_truncate BEFORE TRUNCATE ON loop.work_events
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER workbench_changes_append_only BEFORE UPDATE OR DELETE ON loop.workbench_changes
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER workbench_changes_no_truncate BEFORE TRUNCATE ON loop.workbench_changes
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER runtime_facts_append_only BEFORE UPDATE OR DELETE ON loop.runtime_facts
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER runtime_facts_no_truncate BEFORE TRUNCATE ON loop.runtime_facts
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER chat_messages_append_only BEFORE UPDATE OR DELETE ON loop.chat_messages
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER chat_messages_no_truncate BEFORE TRUNCATE ON loop.chat_messages
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER box_events_append_only BEFORE UPDATE OR DELETE ON loop.box_events
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER box_events_no_truncate BEFORE TRUNCATE ON loop.box_events
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+
+CREATE OR REPLACE FUNCTION loop.steer_consumed_once() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.consumed_at IS NOT NULL
+     OR NEW.steer_id <> OLD.steer_id OR NEW.run_id <> OLD.run_id
+     OR NEW.message <> OLD.message OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'loop.steer_inbox: a message is consumed once and never changed';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE OR REPLACE TRIGGER steer_inbox_consumed_once BEFORE UPDATE ON loop.steer_inbox
+  FOR EACH ROW EXECUTE FUNCTION loop.steer_consumed_once();
+
+-- Spec 0056: an effect is never deleted, and changes once at most, from applied to compensated, naming what compensated
+-- it; nothing else of the row ever changes.
+CREATE OR REPLACE FUNCTION loop.effect_compensated_once() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.status <> 'applied' OR NEW.status <> 'compensated' OR NEW.compensated_by IS NULL
+     OR NEW.effect_id <> OLD.effect_id OR NEW.run_id <> OLD.run_id OR NEW.step_id IS DISTINCT FROM OLD.step_id
+     OR NEW.effect_kind <> OLD.effect_kind OR NEW.target_ref <> OLD.target_ref
+     OR NEW.payload_json <> OLD.payload_json OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'loop.effect_ledger: an effect is marked compensated once and never changed otherwise';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE OR REPLACE TRIGGER effect_ledger_compensated_once BEFORE UPDATE ON loop.effect_ledger
+  FOR EACH ROW EXECUTE FUNCTION loop.effect_compensated_once();
+CREATE OR REPLACE TRIGGER effect_ledger_no_delete BEFORE DELETE ON loop.effect_ledger
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER effect_ledger_no_truncate BEFORE TRUNCATE ON loop.effect_ledger
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+
+-- Spec 0057: a message is acknowledged once and never changed otherwise, nor deleted; an ontology version's content
+-- never changes (only its status and times) and it is never deleted; the ontology history only grows.
+CREATE OR REPLACE FUNCTION loop.agent_message_acked_once() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.acked_at IS NOT NULL OR NEW.acked_at IS NULL
+     OR NEW.message_id <> OLD.message_id OR NEW.from_run_id <> OLD.from_run_id OR NEW.to_run_id <> OLD.to_run_id
+     OR NEW.from_agent IS DISTINCT FROM OLD.from_agent OR NEW.to_agent IS DISTINCT FROM OLD.to_agent
+     OR NEW.channel <> OLD.channel OR NEW.message_type <> OLD.message_type
+     OR NEW.in_reply_to IS DISTINCT FROM OLD.in_reply_to OR NEW.payload_json <> OLD.payload_json
+     OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'loop.agent_messages: a message is acknowledged once and never changed otherwise';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE OR REPLACE TRIGGER agent_messages_acked_once BEFORE UPDATE ON loop.agent_messages
+  FOR EACH ROW EXECUTE FUNCTION loop.agent_message_acked_once();
+CREATE OR REPLACE TRIGGER agent_messages_no_delete BEFORE DELETE ON loop.agent_messages
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER agent_messages_no_truncate BEFORE TRUNCATE ON loop.agent_messages
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+
+CREATE OR REPLACE FUNCTION loop.ontology_version_content_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.version_id <> OLD.version_id OR NEW.version <> OLD.version OR NEW.base_version <> OLD.base_version
+     OR NEW.base_sha256 <> OLD.base_sha256 OR NEW.document_json <> OLD.document_json
+     OR NEW.document_sha256 <> OLD.document_sha256 OR NEW.patch_json <> OLD.patch_json
+     OR NEW.proposed_by_run_id IS DISTINCT FROM OLD.proposed_by_run_id OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'loop.ontology_versions: a version''s content never changes, only its status';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE OR REPLACE TRIGGER ontology_versions_content_fixed BEFORE UPDATE ON loop.ontology_versions
+  FOR EACH ROW EXECUTE FUNCTION loop.ontology_version_content_fixed();
+CREATE OR REPLACE TRIGGER ontology_versions_no_delete BEFORE DELETE ON loop.ontology_versions
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER ontology_versions_no_truncate BEFORE TRUNCATE ON loop.ontology_versions
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER ontology_history_append_only BEFORE UPDATE OR DELETE ON loop.ontology_history
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER ontology_history_no_truncate BEFORE TRUNCATE ON loop.ontology_history
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+
+-- Spec 0059: a connector approval moves once from pending to approved or rejected, and once from approved to executed
+-- or failed; its request (connector, kind, action, parameters, run, requester, time) never changes, and it is never
+-- deleted.
+CREATE OR REPLACE FUNCTION loop.connector_approval_moves_once() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT ((OLD.status = 'pending' AND NEW.status IN ('approved', 'rejected'))
+          OR (OLD.status = 'approved' AND NEW.status IN ('executed', 'failed')))
+     OR NEW.approval_id <> OLD.approval_id OR NEW.connector_id <> OLD.connector_id OR NEW.kind <> OLD.kind
+     OR NEW.action <> OLD.action OR NEW.params_json <> OLD.params_json OR NEW.run_id IS DISTINCT FROM OLD.run_id
+     OR NEW.requested_by <> OLD.requested_by OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'loop.connector_approvals: an approval moves pending, approved or rejected, then executed or failed, once';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE OR REPLACE TRIGGER connector_approvals_moves_once BEFORE UPDATE ON loop.connector_approvals
+  FOR EACH ROW EXECUTE FUNCTION loop.connector_approval_moves_once();
+CREATE OR REPLACE TRIGGER connector_approvals_no_delete BEFORE DELETE ON loop.connector_approvals
+  FOR EACH ROW EXECUTE FUNCTION loop.refuse_change();
+CREATE OR REPLACE TRIGGER connector_approvals_no_truncate BEFORE TRUNCATE ON loop.connector_approvals
+  FOR EACH STATEMENT EXECUTE FUNCTION loop.refuse_change();
+
+CREATE OR REPLACE FUNCTION loop.run_identity_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.run_id <> OLD.run_id OR NEW.graph_id <> OLD.graph_id OR NEW.graph_sha256 <> OLD.graph_sha256
+     OR NEW.inputs <> OLD.inputs OR NEW.created_at <> OLD.created_at
+     OR NEW.changed_files_json <> OLD.changed_files_json OR NEW.dry_run <> OLD.dry_run THEN
+    RAISE EXCEPTION 'loop.runs: a run''s identity, graph, inputs and changed files never change, nor dry_run';
+  END IF;
+  IF OLD.status IN ('DELIVERED', 'ABORTED') THEN
+    RAISE EXCEPTION 'loop.runs: a % run is final', OLD.status;
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
+  FOR EACH ROW EXECUTE FUNCTION loop.run_identity_fixed();
+
+-- Who may do what, set again from nothing on each run so a stray grant does not survive it: every role but the owner, and
+-- PUBLIC, loses everything on the schema, its tables (and so their columns), sequences and functions. Then nobody gets
+-- the schema by default; facts_reader (hub-mcp and central-hub-app, with the password they already have) reads every
+-- table but /chat's two (spec 0043: a transcript is read only through loop-engine) and the harness queue's jobs (spec
+-- 0044: a job's prompt may be an admin's chat) and the boxes' events (spec 0046: a box's log and terminal lines are read
+-- only through loop-engine) and the runs' messages (spec 0057) and the connector approvals (spec 0059: their parameters
+-- and receipts are read only through loop-engine), so the scheduled triggers (spec 0047), the skill sources (spec 0049),
+-- the box templates (spec 0050), the effect ledger (spec 0056) and the ontology versions and history (spec 0057) too; facts_loader (until loop-engine has a role
+-- of its own) writes runs and the steer inbox, only adds steps,
+-- events, usage ledger rows, retrieval documents and chunks, retrieval log rows, task events, workbench changes (spec 0040), runtime facts (spec 0041), chat messages (spec 0043) and box events (spec 0046), reads, creates and edits
+-- tasks (never DELETE: a task is closed), chat threads (never DELETE: a thread is archived), the harness queue's
+-- workers and jobs (spec 0044, never DELETE: a worker goes offline, a job ends), box executions (spec 0046, never
+-- DELETE: a box is stopped), effects (spec 0056: marked compensated once), runs' messages (spec 0057: acknowledged once),
+-- ontology versions (spec 0057: a status changes) and connector approvals (spec 0059: decided once, run once), only adds
+-- ontology history rows (spec 0057), and creates, edits and deletes the
+-- workbench's agents, providers and models (spec 0035), its connectors and plugins (spec 0042), the ontology
+-- projection (spec 0045, DELETE so a sync drops a kind or predicate the source no longer has), the scheduled
+-- triggers (spec 0047, DELETE so an admin removes one), the skill sources (spec 0049, DELETE likewise) and the box
+-- templates (spec 0050, DELETE likewise). No role here gets TRUNCATE, DELETE on anything but the five workbench tables,
+-- the three ontology tables, the scheduled triggers, the skill sources and the box templates, or UPDATE on anything but
+-- those, runs, the
+-- steer inbox, tasks, chat threads, the harness queue's workers and jobs, box executions, effects, runs' messages,
+-- ontology versions and connector approvals; the triggers above narrow each UPDATE further.
+DO $$
+DECLARE
+  who TEXT;
+BEGIN
+  FOR who IN SELECT rolname FROM pg_roles WHERE rolname <> current_user LOOP
+    EXECUTE format('REVOKE ALL ON SCHEMA loop FROM %I', who);
+    EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA loop FROM %I', who);
+    EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA loop FROM %I', who);
+    EXECUTE format('REVOKE ALL ON ALL FUNCTIONS IN SCHEMA loop FROM %I', who);
+  END LOOP;
+END
+$$;
+REVOKE ALL ON SCHEMA loop FROM PUBLIC;
+REVOKE ALL ON ALL TABLES IN SCHEMA loop FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA loop FROM PUBLIC;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA loop FROM PUBLIC;
+GRANT USAGE ON SCHEMA loop TO facts_reader, facts_loader;
+GRANT SELECT ON ALL TABLES IN SCHEMA loop TO facts_reader;
+REVOKE ALL ON loop.chat_threads, loop.chat_messages FROM facts_reader;
+REVOKE ALL ON loop.harness_jobs FROM facts_reader;
+REVOKE ALL ON loop.box_events FROM facts_reader;
+REVOKE ALL ON loop.agent_messages, loop.connector_approvals FROM facts_reader;
+GRANT SELECT, INSERT, UPDATE ON loop.runs, loop.steer_inbox TO facts_loader;
+GRANT SELECT, INSERT ON loop.steps, loop.events TO facts_loader;
+GRANT SELECT, INSERT ON loop.usage_ledger, loop.rag_documents, loop.rag_chunks, loop.rag_retrievals TO facts_loader;
+GRANT SELECT, INSERT ON loop.workbench_changes TO facts_loader;
+GRANT USAGE, SELECT ON SEQUENCE loop.workbench_changes_seq_seq TO facts_loader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workbench_agents, loop.workbench_providers, loop.workbench_models
+  TO facts_loader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workbench_connectors, loop.workbench_plugins TO facts_loader;
+GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
+GRANT SELECT, INSERT ON loop.work_events TO facts_loader;
+GRANT SELECT, INSERT ON loop.runtime_facts TO facts_loader;
+GRANT SELECT, INSERT, UPDATE ON loop.chat_threads TO facts_loader;
+GRANT SELECT, INSERT ON loop.chat_messages TO facts_loader;
+GRANT SELECT, INSERT, UPDATE ON loop.harness_workers, loop.harness_jobs TO facts_loader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON loop.ontology_meta, loop.ontology_kinds, loop.ontology_predicates TO facts_loader;
+GRANT SELECT, INSERT, UPDATE ON loop.box_executions TO facts_loader;
+GRANT SELECT, INSERT ON loop.box_events TO facts_loader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON loop.scheduled_triggers TO facts_loader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON loop.skill_sources TO facts_loader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON loop.box_templates TO facts_loader;
+GRANT SELECT, INSERT, UPDATE ON loop.effect_ledger TO facts_loader;
+GRANT SELECT, INSERT, UPDATE ON loop.agent_messages, loop.ontology_versions TO facts_loader;
+GRANT SELECT, INSERT ON loop.ontology_history TO facts_loader;
+GRANT SELECT, INSERT, UPDATE ON loop.connector_approvals TO facts_loader;
+GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
+GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;
+GRANT USAGE, SELECT ON SEQUENCE loop.ontology_history_seq_seq TO facts_loader;
