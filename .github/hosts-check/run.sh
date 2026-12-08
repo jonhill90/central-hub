@@ -347,6 +347,8 @@ PY
     ! grep -q '^kind: Deployment$' "$von" || ! grep -q '^kind: Service$' "$von" || ! grep -q '^kind: NetworkPolicy$' "$von" ||
     ! grep -q 'value: --advertise-tags=tag:c1-vps-egress$' "$von" ||
     ! grep -A1 'name: TS_OUTBOUND_HTTP_PROXY_LISTEN' "$von" | grep -q 'value: ":1056"' ||
+    ! grep -A1 'name: KUBERNETES_SERVICE_HOST' "$von" | grep -q 'value: ""' ||
+    ! grep -A1 'name: TS_KUBE_SECRET' "$von" | grep -q 'value: ""' ||
     [ "$(grep -c 'kubernetes.io/metadata.name: ' "$von")" != 3 ] || ! grep -q 'kubernetes.io/metadata.name: kube-system$' "$von" ||
     ! grep -A3 'kubernetes.io/metadata.name: central-hub-app$' "$von" | grep -q 'app.kubernetes.io/name: central-hub-app$' ||
     ! grep -A3 'kubernetes.io/metadata.name: loop-engine$' "$von" | grep -q 'app.kubernetes.io/name: loop-engine$' ||
