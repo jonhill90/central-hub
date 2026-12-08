@@ -91,8 +91,7 @@ roots = {
     "all-on-c1": on + private + ["--set", "openbaoInCluster=true"],
 }
 # Parts a chart renders only after a switch of its own, which no root value sets yet.
-extra = {"vps-egress": [["--set", "authKey.confirmed=true"]],
-         "loop-engine": [["--set", "workerToken.enabled=true"]]}
+extra = {"vps-egress": [["--set", "authKey.confirmed=true"]]}
 
 bad, count, rendered = [], 0, set()
 for case, sets in roots.items():

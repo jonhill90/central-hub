@@ -8,17 +8,17 @@ outcome: loop-engine starts live runs through its workbench agents (`/healthz` s
 needs: the agent box's prod store wrapper (`secrets-store-prod`) and read-only c1 account (`c1-read`); c1's Argo CD reading central-hub main
 private-values: [c1/loop-engine-providers, c1/facts-db]
 files: [hosts/kubernetes/home/c1/apps/loop-engine/, hosts/kubernetes/home/c1/apps/facts-db/, hosts/kubernetes/home/c1/apps/vps-egress/values.yaml, hosts/ansible/roles/k8s_gitops/templates/source-argocd.yaml.j2, .github/hosts-check/tests/test_openbao_container.sh, hosts/kubernetes/home/c1/root/values.yaml, hosts/ansible/roles/agent_box/templates/central-hub-harness-worker.service.j2, hosts/ansible/roles/agent_box/defaults/main.yml, .github/hosts-check/tests/test_loop_engine_chart.sh, .github/hosts-check/tests/test_loop_engine_openbao_vault.sh, .github/hosts-check/tests/test_facts_db_charts.sh, .github/hosts-check/tests/test_secret_store_conditions.sh]
-last-tested: not yet replayed as a whole, so still draft. Parts 1 (liveWorkbench), 3 (the k8s-secret vault), 5 (live boxes) and 6 (the scheduler) were turned on in c1's values by pull request with the owner's go of 2026-12-06, and no receipt of those steps on c1 is recorded here; Parts 2 and 4 and "The vault in OpenBao" have never run on c1. CI rehearses and does not run c1; it renders c1's live values, every switch on and off and the worker's route, runs files/loop-schema.sql twice and files/loop-app.sql on PostgreSQL 16, and (spec 0018) runs the app's OpenBao vault against a real OpenBao container. Spec 0020 set Part 5's box tokens and terminal, Part 7's Paperclip adapter and Part 8's run limit in c1's values by pull request, with no receipt on c1 recorded here. Spec 0024 set Part 9's starter seed in c1's values by pull request; its command ran twice on a scratch PostgreSQL 16 with c1's own loop-schema.sql (19 rows, then 0), with no receipt on c1 recorded here
+last-tested: not yet replayed as a whole, so still draft. Parts 1 (liveWorkbench), 3 (the k8s-secret vault), 5 (live boxes) and 6 (the scheduler) were turned on in c1's values by pull request with the owner's go of 2026-12-06, and no receipt of those steps on c1 is recorded here. Part 4 step 1 was done by the owner (`secrets-store-prod compare` reported SOPS and OpenBao equal, and the box's token file is in place), and steps 2 and 3 were set in c1's values by pull request with the owner's go of 2026-12-08, with no receipt on c1 recorded here; step 4 has not run. Part 2 and "The vault in OpenBao" have never run on c1. CI rehearses and does not run c1; it renders c1's live values, every switch on and off and the worker's route, runs files/loop-schema.sql twice and files/loop-app.sql on PostgreSQL 16, and (spec 0018) runs the app's OpenBao vault against a real OpenBao container. Spec 0020 set Part 5's box tokens and terminal, Part 7's Paperclip adapter and Part 8's run limit in c1's values by pull request, with no receipt on c1 recorded here. Spec 0024 set Part 9's starter seed in c1's values by pull request; its command ran twice on a scratch PostgreSQL 16 with c1's own loop-schema.sql (19 rows, then 0), with no receipt on c1 recorded here
 superseded-by:
 ---
 
 # Run loop-engine on c1 with live model runs and its own database role
 
-`loop-engine` (namespace `loop-engine`, [its chart](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)) starts with every switch below off: every run dry, no provider key, and checkpoints in `facts-db`'s schema `loop` as `facts_loader`, the role that also owns the graph's tables in schema `public`. On c1, eight of them are on now ([Where c1 stands](#where-c1-stands)), so live runs are on. Each part below is one switch, opt-in and reversible, and changes nothing until its pull request merges. The parts are independent; do any first, except that the worker's route (Part 4) waits for the worker token.
+`loop-engine` (namespace `loop-engine`, [its chart](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)) starts with every switch below off: every run dry, no provider key, and checkpoints in `facts-db`'s schema `loop` as `facts_loader`, the role that also owns the graph's tables in schema `public`. On c1, ten of them are on now ([Where c1 stands](#where-c1-stands)), so live runs are on. Each part below is one switch, opt-in and reversible, and changes nothing until its pull request merges. The parts are independent; do any first, except that the worker's route (Part 4) waits for the worker token.
 
 ## Where c1 stands
 
-The owner's go of 2026-12-06 turned on the four switches that need no secret and no command on a machine. Spec 0020, with the owner's go, turned on three more (box tokens, the box terminal and the Paperclip adapter) and raised the run limit from 2 to 8. Spec 0024 turned on the starter seed. Each one is live once its pull request merges and Argo CD syncs.
+The owner's go of 2026-12-06 turned on the four switches that need no secret and no command on a machine. Spec 0020, with the owner's go, turned on three more (box tokens, the box terminal and the Paperclip adapter) and raised the run limit from 2 to 8. Spec 0024 turned on the starter seed. The owner's go of 2026-12-08, after the worker token was put in OpenBao, turned on the worker token and the worker's route (Part 4, steps 2 and 3). Each one is live once its pull request merges and Argo CD syncs.
 
 | Switch | c1 | Still waits |
 |---|---|---|
@@ -32,15 +32,15 @@ The owner's go of 2026-12-06 turned on the four switches that need no secret and
 | `vpsEgress.enabled` (Part 7, step 2) | `false`; wired, with `loop-engine` in vps-egress's `allowedClients` | the root's `vpsEgressEnabled` and `vpsEgressHost`, then a pull request |
 | `maxConcurrentRuns` (Part 8) | `8` | nothing |
 | `starterSeed.enabled` (Part 9) | `true`; init container `starter-seed` | nothing: the rows are keyless and off |
+| `workerToken.enabled` (Part 4, step 2) | `true`; ExternalSecret `loop-engine-worker-token` reads `worker-token` of `c1/loop-engine` | nothing in the cluster |
+| `workerRoute.enabled` (Part 4, step 3) | `true`; HTTPRoute `loop-engine-worker` and CiliumNetworkPolicy `loop-engine-gateway-ingress` | the box's worker (step 4) |
 | `providerSecrets.enabled` (Part 1) | `false` | the store key, then a pull request |
-| `workerToken.enabled` (Part 4) | `false` | the owner's `worker-token` in `c1/loop-engine` in OpenBao, then a pull request |
-| `workerRoute.enabled` (Part 4) | `false` | `workerToken.enabled: true` first; the chart refuses it without |
 | `loopApp.enabled`, in `apps/facts-db` (Part 2) | `false` | the owner's `loop-app-password` in the store, then a pull request |
 | `factsDb.user` (Part 2) | `facts_loader` | `loopApp.enabled: true` first; then `loop_app` |
 
 ## The switches in plain words, and what can cost money
 
-**On (8).** These need no secret:
+**On (10).** The worker token's secret is already in OpenBao; the others need none:
 
 - **The vault** keeps keys the owner saves in `/connect`.
 - **Live workbench runs** may call a model for real. A run is still dry unless it asks to be live.
@@ -50,16 +50,16 @@ The owner's go of 2026-12-06 turned on the four switches that need no secret and
 - **The Paperclip adapter** answers its connector's actions. A call to Paperclip on the VPS still waits for the proxy.
 - **The scheduler** starts each enabled trigger's run on time. That run is dry unless its payload says `"dry_run": false`.
 - **The starter seed** writes the starter agents, tasks and templates once, all off or drafts, at each pod start.
+- **The worker token** (`workerToken`) lets the agent box's harness worker call the four worker routes, and nothing else.
+- **The worker's route** (`workerRoute`) opens those routes and `GET /healthz` on the Gateway's https listener. No harness job reaches the agent box until its worker runs (Part 4, step 4).
 
-**Off (6).** Each waits for a secret the owner makes, or for the switch before it:
+**Off (4).** Each waits for a secret the owner makes, or for the switch before it:
 
 - **Provider keys from OpenBao** (`providerSecrets`).
 - **The VPS egress proxy for loop-engine** (`vpsEgress`). Until it is on, a Paperclip call answers `egress_not_allowed`.
-- **The worker token** (`workerToken`).
-- **The worker's route** (`workerRoute`). Until it is on, no harness job reaches the agent box.
 - **loop-engine's own role**: `loopApp` in `apps/facts-db`, then `factsDb.user`.
 
-**What c1 costs.** c1 runs on the Proxmox host at home, so it costs nothing beyond the home's electricity. None of the eight switches that are on spends money by itself.
+**What c1 costs.** c1 runs on the Proxmox host at home, so it costs nothing beyond the home's electricity. None of the ten switches that are on spends money by itself.
 
 **What can cost money.** Each of these is something a person sets up on purpose:
 
@@ -78,9 +78,9 @@ flowchart LR
   TOK --> CHA["central-hub-app loopControl<br/>ON"]
   PS["providerSecrets<br/>OFF"] --> LW["liveWorkbench<br/>ON"]
   SV["secretVault k8s-secret<br/>ON"] --> LW
-  WT["workerToken<br/>OFF"] --> LW
-  WT --> WR["workerRoute<br/>OFF"]
-  WR --> ACPX["acpx harness worker<br/>on the agent box: waits"]
+  WT["workerToken<br/>ON"] --> LW
+  WT --> WR["workerRoute<br/>ON"]
+  WR --> ACPX["acpx harness worker<br/>on the agent box: waits for step 4"]
   SCH["scheduler<br/>ON"] -->|"dry_run false"| LW
   LW --> RUNS["live runs<br/>maxConcurrentRuns 8"]
   OIC["openbaoInCluster<br/>OFF in the file"] -.->|"only for backend openbao"| SV
@@ -101,7 +101,7 @@ flowchart LR
   L16["D-0046 rule 16 tailnet listener<br/>not live under Podman"] --> VPS
 ```
 
-*In words:* `loopEngineEnabled` and the chart's `confirmed` (both on) make loop-engine, and its `api-token` feeds the loop controls of hub-mcp and central-hub-app (both on). Live workbench runs (on) need at least one key or worker source: provider keys from OpenBao (off, Part 1), the vault in a Kubernetes Secret (on, Part 3, so this is the one in use) or the worker token (off, Part 4). The worker token is also what the worker's route needs (off, Part 4), and the route is what the acpx harness worker on the agent box waits for. The scheduler (on, Part 6) starts runs that are live only when the trigger's payload says `"dry_run": false` and live runs are on; every run counts against `maxConcurrentRuns` (8, Part 8). The vault in OpenBao would need `openbaoInCluster` first. Live boxes (on, Part 5) make namespace `hub-agents` (D-0014), and loop-engine's NetworkPolicy admits that namespace's `hub-agent-box` pods on 8090. Over the boxes, box tokens (on) give each box its own token in a Secret there, and the terminal (`tty` `k8s`, on) execs into a box's pod. The Paperclip adapter (on, Part 7) answers, but its calls to the VPS wait for loop-engine's own `vpsEgress` (off, Part 7 step 2), which is wired to the proxy and listed in its `allowedClients`. On the VPS side, the tailnet policy's `vps_egress_enabled`, the proxy's auth key and its `authKey.confirmed`, and the VPS's tailnet name in `vpsEgressHost` (set by Ansible, `k8s_gitops_source_vps_egress_host`) all come before `vpsEgressEnabled` (off), which comes with loop-engine's and central-hub-app's `vpsEgress` (both off); the call lands only once the VPS listens on its tailnet address (D-0046 rule 16), which it doesn't under rootless Podman (D-0032).
+*In words:* `loopEngineEnabled` and the chart's `confirmed` (both on) make loop-engine, and its `api-token` feeds the loop controls of hub-mcp and central-hub-app (both on). Live workbench runs (on) need at least one key or worker source: provider keys from OpenBao (off, Part 1), the vault in a Kubernetes Secret (on, Part 3) or the worker token (on, Part 4). The worker token is also what the worker's route needs (on, Part 4), and the route is what the acpx harness worker on the agent box calls; that worker waits for its own apply (Part 4, step 4). The scheduler (on, Part 6) starts runs that are live only when the trigger's payload says `"dry_run": false` and live runs are on; every run counts against `maxConcurrentRuns` (8, Part 8). The vault in OpenBao would need `openbaoInCluster` first. Live boxes (on, Part 5) make namespace `hub-agents` (D-0014), and loop-engine's NetworkPolicy admits that namespace's `hub-agent-box` pods on 8090. Over the boxes, box tokens (on) give each box its own token in a Secret there, and the terminal (`tty` `k8s`, on) execs into a box's pod. The Paperclip adapter (on, Part 7) answers, but its calls to the VPS wait for loop-engine's own `vpsEgress` (off, Part 7 step 2), which is wired to the proxy and listed in its `allowedClients`. On the VPS side, the tailnet policy's `vps_egress_enabled`, the proxy's auth key and its `authKey.confirmed`, and the VPS's tailnet name in `vpsEgressHost` (set by Ansible, `k8s_gitops_source_vps_egress_host`) all come before `vpsEgressEnabled` (off), which comes with loop-engine's and central-hub-app's `vpsEgress` (both off); the call lands only once the VPS listens on its tailnet address (D-0046 rule 16), which it doesn't under rootless Podman (D-0032).
 
 ## Part 1: live model runs
 
@@ -170,7 +170,7 @@ The way back: `secretVault.backend: k8s-secret` and `clients: []`. The keys in t
 
 ## Part 4: the harness worker on the agent box
 
-The worker (app spec 0044) polls `loop-engine` for queued harness jobs and runs each one through acpx as the box's session user, with that user's own claude and codex logins. It reaches `loop-engine` at `https://loop-worker.apps.c1.prod.<zone>`, the chart's `workerRoute`, which is off until the worker token exists (step 3).
+The worker (app spec 0044) polls `loop-engine` for queued harness jobs and runs each one through acpx as the box's session user, with that user's own claude and codex logins. It reaches `loop-engine` at `https://loop-worker.apps.c1.prod.<zone>`, the chart's `workerRoute` (step 3). On c1, steps 1 to 3 are done (the owner's go of 2026-12-08); step 4 waits.
 
 1. The owner makes the worker token, at least 32 random characters that differ from the API token, and puts it in OpenBao on the box: `secrets-store-prod put c1/loop-engine worker-token`, with the value on stdin and never as an argument, then `secrets-store-prod compare`. The owner writes the same value to `/var/lib/agent-box-harness-worker/worker-token` on the box, owned by the session user, mode `0600`.
    expect: `secrets-store-prod compare` lists `c1/loop-engine` as equal, and never prints a value.

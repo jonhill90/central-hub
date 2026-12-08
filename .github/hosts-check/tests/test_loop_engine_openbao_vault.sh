@@ -40,8 +40,9 @@ chart=$c1/apps/loop-engine
 store=$c1/apps/openbao-store
 off=(--set secretVault.backend=disabled --set liveWorkbench.enabled=false --set liveBoxes.enabled=false
   --set liveBoxes.boxTokens=false --set liveBoxes.tty=off --set paperclip.enabled=false
-  --set scheduler.enabled=false --set starterSeed.enabled=false)
-le() { helm template loop-engine "$chart" --namespace loop-engine "$@"; }
+  --set scheduler.enabled=false --set starterSeed.enabled=false --set workerToken.enabled=false --set workerRoute.enabled=false)
+# The zone, as the root Application passes it (c1's live workerRoute needs it).
+le() { helm template loop-engine "$chart" --namespace loop-engine --set zone=example.com "$@"; }
 
 # 1
 le > "$out/loop-engine-live.yaml"
