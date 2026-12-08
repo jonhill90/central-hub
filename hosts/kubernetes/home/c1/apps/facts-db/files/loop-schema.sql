@@ -1,5 +1,6 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 374f43ca, specs
--- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043, 0044, 0045, 0046, 0047, 0049, 0050, 0056, 0057 and 0059): its statements as they are there, without its BEGIN and COMMIT, then the
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at f4f62d08, specs
+-- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043, 0044, 0045, 0046, 0047, 0049, 0050, 0056, 0057,
+-- 0059, 0078 and 0080): its statements as they are there, without its BEGIN and COMMIT, then the
 -- grants below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so
 -- it applies whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement
 -- creates only what is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK
@@ -59,10 +60,15 @@
 -- its receipt; never deleted. facts_loader (loop-engine) reads, adds and changes all five as their triggers allow and only
 -- adds history rows; facts_reader reads the effect ledger and the ontology versions and history, and never the messages
 -- or the approvals, whose payloads and parameters are read only through loop-engine.
--- Every statement from 374f43ca's file is additive on a b60a2655 database: five tables, one column and their indexes
--- with IF NOT EXISTS, two CHECK constraints dropped if they exist and added again with one more value each, and
--- functions and triggers with OR REPLACE. tests/test_facts_db_charts.sh applies b60a2655's file, adds rows, then this
--- file twice on PostgreSQL 16 and checks every row is still there.
+-- A connector may also be cloudflare (spec 0078, workbench_connectors_kind_check, dropped if it exists and added again).
+-- loop.studio_dashboards (spec 0080) holds /studio's dashboard workspaces (pages of widget cards, as JSON of at most
+-- 256 KiB that holds no key), each replaced whole by its last writer, whom updated_by names, or deleted; no trigger
+-- guards it. facts_loader (loop-engine) reads, saves, replaces and deletes them, and facts_reader never reads them (a
+-- person's own dashboards, read only through loop-engine).
+-- Every statement from f4f62d08's file is additive on a 374f43ca database (the file c1 ran before this roll): one table
+-- with IF NOT EXISTS, and one CHECK constraint dropped if it exists and added again with one more value.
+-- tests/test_facts_db_charts.sh applies b60a2655's file and 374f43ca's, adds rows, then this file twice on PostgreSQL 16
+-- and checks every row is still there.
 -- No table needs an extension: embeddings are JSON text. A cost is NULL when it was not reported.
 
 -- 0x6c6f6f70 is 'loop' in ASCII: the key every migration of this file waits on.
@@ -449,7 +455,7 @@ CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
   name            TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
   kind            TEXT NOT NULL CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu',
                                                'mcp_server', 'git_forge', 'openbao', 'kubernetes', 'paperclip',
-                                               'tailscale')),
+                                               'tailscale', 'cloudflare')),
   endpoint_url    TEXT NOT NULL CHECK (length(endpoint_url) BETWEEN 1 AND 512 AND endpoint_url ~ '^https?://'),
   access_mode     TEXT NOT NULL DEFAULT 'read_only' CHECK (access_mode IN ('read_only', 'approval_gated')),
   secret_ref      TEXT CHECK (secret_ref IS NULL OR secret_ref ~ '^(openbao|env):[A-Za-z0-9/_.-]{1,128}$'),
@@ -464,12 +470,12 @@ CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- Spec 0049: the secret store (OpenBao), a Kubernetes cluster's API, a Paperclip instance and the Tailscale API are
--- kinds too; a database
+-- kinds too, and spec 0078 Cloudflare's API; a database
 -- made before them has the old CHECK, replaced with the same text each time.
 ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_kind_check;
 ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_kind_check
   CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge',
-                  'openbao', 'kubernetes', 'paperclip', 'tailscale'));
+                  'openbao', 'kubernetes', 'paperclip', 'tailscale', 'cloudflare'));
 -- Spec 0045: the column's own shape takes vault: too. Replaced with the same text each time.
 ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_secret_ref_check;
 ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_secret_ref_check
@@ -847,6 +853,18 @@ CREATE TABLE IF NOT EXISTS loop.connector_approvals (
 );
 CREATE INDEX IF NOT EXISTS connector_approvals_status ON loop.connector_approvals (status, created_at);
 
+-- Spec 0080: /studio's dashboards (src/loop_engine/studio_dashboards.py), the same columns as SqliteWorkbenchStore's.
+-- Configuration, replaced whole in place by PUT and removed by DELETE, so no trigger guards it; payload_json is the
+-- workspace of pages and cards, checked by the store (shape, size, nothing shaped like a key) before it is written.
+CREATE TABLE IF NOT EXISTS loop.studio_dashboards (
+  id            TEXT PRIMARY KEY CHECK (id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+  name          TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  payload_json  TEXT NOT NULL CHECK (length(payload_json) <= 262144 AND payload_json LIKE '{%}'),
+  updated_by    TEXT NOT NULL CHECK (length(updated_by) BETWEEN 1 AND 128),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -1019,7 +1037,8 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- table but /chat's two (spec 0043: a transcript is read only through loop-engine) and the harness queue's jobs (spec
 -- 0044: a job's prompt may be an admin's chat) and the boxes' events (spec 0046: a box's log and terminal lines are read
 -- only through loop-engine) and the runs' messages (spec 0057) and the connector approvals (spec 0059: their parameters
--- and receipts are read only through loop-engine), so the scheduled triggers (spec 0047), the skill sources (spec 0049),
+-- and receipts are read only through loop-engine) and the studio dashboards (spec 0080: a person's own dashboards are
+-- read only through loop-engine), so the scheduled triggers (spec 0047), the skill sources (spec 0049),
 -- the box templates (spec 0050), the effect ledger (spec 0056) and the ontology versions and history (spec 0057) too; facts_loader (until loop-engine has a role
 -- of its own) writes runs and the steer inbox, only adds steps,
 -- events, usage ledger rows, retrieval documents and chunks, retrieval log rows, task events, workbench changes (spec 0040), runtime facts (spec 0041), chat messages (spec 0043) and box events (spec 0046), reads, creates and edits
@@ -1031,9 +1050,9 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- workbench's agents, providers and models (spec 0035), its connectors and plugins (spec 0042), the ontology
 -- projection (spec 0045, DELETE so a sync drops a kind or predicate the source no longer has), the scheduled
 -- triggers (spec 0047, DELETE so an admin removes one), the skill sources (spec 0049, DELETE likewise) and the box
--- templates (spec 0050, DELETE likewise). No role here gets TRUNCATE, DELETE on anything but the five workbench tables,
--- the three ontology tables, the scheduled triggers, the skill sources and the box templates, or UPDATE on anything but
--- those, runs, the
+-- templates (spec 0050, DELETE likewise) and the studio dashboards (spec 0080, DELETE so a person removes one). No role
+-- here gets TRUNCATE, DELETE on anything but the five workbench tables, the three ontology tables, the scheduled
+-- triggers, the skill sources, the box templates and the studio dashboards, or UPDATE on anything but those, runs, the
 -- steer inbox, tasks, chat threads, the harness queue's workers and jobs, box executions, effects, runs' messages,
 -- ontology versions and connector approvals; the triggers above narrow each UPDATE further.
 DO $$
@@ -1058,6 +1077,7 @@ REVOKE ALL ON loop.chat_threads, loop.chat_messages FROM facts_reader;
 REVOKE ALL ON loop.harness_jobs FROM facts_reader;
 REVOKE ALL ON loop.box_events FROM facts_reader;
 REVOKE ALL ON loop.agent_messages, loop.connector_approvals FROM facts_reader;
+REVOKE ALL ON loop.studio_dashboards FROM facts_reader;
 GRANT SELECT, INSERT, UPDATE ON loop.runs, loop.steer_inbox TO facts_loader;
 GRANT SELECT, INSERT ON loop.steps, loop.events TO facts_loader;
 GRANT SELECT, INSERT ON loop.usage_ledger, loop.rag_documents, loop.rag_chunks, loop.rag_retrievals TO facts_loader;
@@ -1082,6 +1102,7 @@ GRANT SELECT, INSERT, UPDATE ON loop.effect_ledger TO facts_loader;
 GRANT SELECT, INSERT, UPDATE ON loop.agent_messages, loop.ontology_versions TO facts_loader;
 GRANT SELECT, INSERT ON loop.ontology_history TO facts_loader;
 GRANT SELECT, INSERT, UPDATE ON loop.connector_approvals TO facts_loader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON loop.studio_dashboards TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.ontology_history_seq_seq TO facts_loader;
