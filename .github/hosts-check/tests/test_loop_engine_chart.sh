@@ -3,9 +3,10 @@
 # switch off (the baseline each switch is checked against), and with confirmed false.
 # Root: loopEngineEnabled true (the default since the owner's go of 2026-12-03) makes the loop-engine Application (with the
 # zone and the vault's ignoreDifferences) and project namespace; false makes neither, and nothing named loop-engine; a quoted
-# "true" is refused. c1's live values (the owner's go of 2026-12-06, and spec 0020's) are the baseline plus secretVault
-# k8s-secret, liveWorkbench, liveBoxes (with boxTokens and tty k8s), paperclip, scheduler and starterSeed, byte for byte, with
-# maxConcurrentRuns 8, and no route. Chart, baseline: confirmed true
+# "true" is refused. c1's live values (the owner's go of 2026-12-06, spec 0020's and the owner's go of 2026-12-08), rendered
+# with the zone as the root passes it, are the baseline plus secretVault k8s-secret, liveWorkbench, liveBoxes (with boxTokens
+# and tty k8s), paperclip, scheduler, starterSeed, workerToken and workerRoute, byte for byte, with maxConcurrentRuns 8.
+# Chart, baseline: confirmed true
 # renders the exact Deployment (no service links, restricted, the token and DSN by variable name only), a ClusterIP-only
 # Service, the NetworkPolicy (8090 from hub-mcp and central-hub-app only; DNS, facts-db on 5432 and public HTTPS out), the
 # Certificate and the two ExternalSecrets, each reading one property; confirmed false renders only the Namespace and the
@@ -19,7 +20,7 @@
 # may only get, patch and update that one Secret, its RoleBinding and egress to the API server, and needs the root's
 # ignoreDifferences on that Secret's data; openbao is tested in test_loop_engine_openbao_vault.sh; any other backend, or one
 # of the chart's own Secrets as the vault, is refused.
-# workerToken off (the default) adds nothing; on adds ExternalSecret loop-engine-worker-token (creationPolicy Owner, property
+# workerToken off (the baseline) adds nothing; on adds ExternalSecret loop-engine-worker-token (creationPolicy Owner, property
 # worker-token of c1/loop-engine only), LOOP_ENGINE_WORKER_TOKEN from it and --worker-token-env, in the server container only;
 # none of the chart's own Secrets may be it, and the API token's or the database password's property is refused. liveBoxes off (the
 # default) adds nothing; on adds --allow-live-boxes, LOOP_ENGINE_BOX_NAMESPACE, LOOP_ENGINE_BOX_IMAGE (refused unless
@@ -38,7 +39,7 @@
 # adds nothing; on adds --enable-scheduler and --scheduler-tick-seconds (tickSeconds, 1 to 3600) to serve's command and
 # nothing else. starterSeed off adds nothing; on (app spec 0053) adds init container starter-seed after facts-pgpass, running
 # `seed-starter --pg-dsn-env LOOP_ENGINE_PG_DSN` with serve's image, workingDir, securityContext, mounts and PYTHONPATH, DSN
-# and password-file variables (never the API token), and nothing else. workerRoute off (the live value) adds nothing; on (only with workerToken and the zone) adds HTTPRoute
+# and password-file variables (never the API token), and nothing else. workerRoute off (the baseline) adds nothing; on (only with workerToken and the zone) adds HTTPRoute
 # loop-engine-worker on the Gateway's https listener, matching POST under /workbench/harness and GET /healthz only, and a
 # CiliumNetworkPolicy that lets the Gateway reach 8090; no other path, no http route and nothing else changes.
 # Bad values are refused. facts-db's live clients list loop-engine. Its client hub-mcp: loopControl on (the
@@ -64,12 +65,14 @@ helm template root "$c1/root" "${root[@]}" --set loopEngineEnabled=true > "$out/
 # Every switch off: the baseline each switch below is checked against, one at a time.
 base=(--namespace loop-engine --set secretVault.backend=disabled --set liveWorkbench.enabled=false
   --set liveBoxes.enabled=false --set liveBoxes.boxTokens=false --set liveBoxes.tty=off --set paperclip.enabled=false
-  --set scheduler.enabled=false --set starterSeed.enabled=false)
-# c1's live values (the default render) and the same switches turned on over the baseline by hand.
-helm template loop-engine "$chart" --namespace loop-engine > "$out/app-c1-loop-engine-live.yaml"
+  --set scheduler.enabled=false --set starterSeed.enabled=false --set workerToken.enabled=false --set workerRoute.enabled=false)
+# c1's live values (the default render, with the zone the root Application passes, which workerRoute needs) and the same
+# switches turned on over the baseline by hand.
+helm template loop-engine "$chart" --namespace loop-engine --set zone=example.com > "$out/app-c1-loop-engine-live.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set secretVault.backend=k8s-secret --set liveWorkbench.enabled=true \
   --set liveBoxes.enabled=true --set liveBoxes.boxTokens=true --set liveBoxes.tty=k8s --set paperclip.enabled=true \
-  --set scheduler.enabled=true --set starterSeed.enabled=true > "$tmp/le-live-by-hand.yaml"
+  --set scheduler.enabled=true --set starterSeed.enabled=true --set workerToken.enabled=true --set workerRoute.enabled=true \
+  --set zone=example.com > "$tmp/le-live-by-hand.yaml"
 helm template loop-engine "$chart" --namespace loop-engine --set confirmed=false > "$tmp/le-off.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set confirmed=false > "$tmp/le-off-base.yaml"
 helm template loop-engine "$chart" "${base[@]}" > "$tmp/le-base.yaml"
@@ -119,11 +122,9 @@ helm template loop-engine "$chart" "${base[@]}" --set scheduler.enabled=true --s
 helm template loop-engine "$chart" "${base[@]}" "${providers[@]}" --set liveWorkbench.enabled=true \
   --set liveBoxes.enabled=true --set workerToken.enabled=true --set secretVault.backend=k8s-secret \
   --set scheduler.enabled=true --set scheduler.tickSeconds=1 > "$out/app-c1-loop-engine-all-switches.yaml"
-# The worker's route: over the baseline with the worker token, and over c1's live values with it.
+# The worker's route over the baseline with the worker token (c1's live values have both on: the live render above).
 helm template loop-engine "$chart" "${base[@]}" --set workerToken.enabled=true --set workerRoute.enabled=true \
   --set zone=example.com > "$out/app-c1-loop-engine-worker-route.yaml"
-helm template loop-engine "$chart" --namespace loop-engine --set workerToken.enabled=true --set workerRoute.enabled=true \
-  --set zone=example.com > "$out/app-c1-loop-engine-live-worker-route.yaml"
 hm=$c1/apps/hub-mcp
 hmon=(--set auth.issuer=https://sso.example.com/realms/lab)
 helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" > "$tmp/hm-default.yaml"
@@ -449,13 +450,14 @@ if le_live["secretVault"]["backend"] == "k8s-secret":
 else:
     assert "ignoreDifferences" not in root_le, root_le
 
-# The harness queue's worker token (app spec 0044). Off (the live values): nothing of it in the on render above.
-assert le_live["workerToken"] == {"enabled": False, "secretName": "loop-engine-worker-token", "secretKey": "worker-token",
+# The harness queue's worker token (app spec 0044). On in the live values (the owner's go of 2026-12-08). Off (the
+# baseline): nothing of it in the on render above; every word of it in the live render.
+assert le_live["workerToken"] == {"enabled": True, "secretName": "loop-engine-worker-token", "secretKey": "worker-token",
                                   "store": "openbao", "key": "c1/loop-engine", "property": "worker-token"}, \
     le_live["workerToken"]
 for word in ("LOOP_ENGINE_WORKER_TOKEN", "--worker-token-env", "loop-engine-worker-token", "worker-token"):
     assert word not in on_text, word
-    assert word not in (out / "app-c1-loop-engine-live.yaml").read_text(), word
+    assert word in (out / "app-c1-loop-engine-live.yaml").read_text(), word
 # On: ExternalSecret loop-engine-worker-token reads property worker-token of c1/loop-engine only (never api-token), owned by
 # ESO so it comes back after rebuild-prod (D-0038); the server container alone gets the variable from it, and serve its name.
 # Nothing else changes.
@@ -700,21 +702,26 @@ for name, alone, flags in (("le-live-vault.yaml", "app-c1-loop-engine-vault.yaml
     assert lvdep == one(sv, "Deployment"), name
     assert [x for x in lv if x["kind"] != "Deployment"] == [x for x in sv if x["kind"] != "Deployment"], name
 
-# c1's live values (the owner's go of 2026-12-06, and spec 0020's): the baseline with secretVault k8s-secret, liveWorkbench,
-# liveBoxes (boxTokens, tty k8s), paperclip and scheduler on, byte for byte the same switches set by hand; no provider keys,
-# no worker token, no route.
+# c1's live values (the owner's go of 2026-12-06, spec 0020's and the owner's go of 2026-12-08): the baseline with
+# secretVault k8s-secret, liveWorkbench, liveBoxes (boxTokens, tty k8s), paperclip, scheduler, starterSeed, workerToken and
+# workerRoute on, byte for byte the same switches set by hand (with the root's zone); no provider keys. The zone stays empty
+# here: only the root Application passes it.
 assert (out / "app-c1-loop-engine-live.yaml").read_text() == (tmp / "le-live-by-hand.yaml").read_text()
-assert le_live["providerSecrets"]["enabled"] is False and le_live["workerToken"]["enabled"] is False
-assert le_live["workerRoute"] == {"enabled": False, "host": "loop-worker",
+assert le_live["providerSecrets"]["enabled"] is False
+assert le_live["workerToken"]["enabled"] is True and le_live["workerRoute"]["enabled"] is True
+assert le_live["workerRoute"] == {"enabled": True, "host": "loop-worker",
                                   "gateway": {"name": "apps", "namespace": "gateway", "hostSuffix": "apps.c1.prod"}}, \
     le_live["workerRoute"]
 assert le_live["zone"] == "", le_live["zone"]
 ld = docs(out / "app-c1-loop-engine-live.yaml")
-assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in ld) == sorted(set(kinds + added + badded))
-assert not any(x["kind"] in ("HTTPRoute", "Ingress", "Gateway", "ClusterRole", "ClusterRoleBinding") for x in ld)
+radded = ["HTTPRoute/loop-engine-worker", "CiliumNetworkPolicy/loop-engine-gateway-ingress"]
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in ld) == sorted(set(kinds + added + badded + radded + [wes_name]))
+assert [x["metadata"]["name"] for x in ld if x["kind"] == "HTTPRoute"] == ["loop-engine-worker"]
+assert not any(x["kind"] in ("Ingress", "Gateway", "ClusterRole", "ClusterRoleBinding") for x in ld)
 assert not any(x["kind"] == "ExternalSecret" and x["metadata"]["name"] == "loop-engine-providers" for x in ld)
 assert one(ld, "NetworkPolicy") == one(bd, "NetworkPolicy")
-assert one(ld, "CiliumNetworkPolicy") == one(vd, "CiliumNetworkPolicy")
+assert one(ld, "CiliumNetworkPolicy", "loop-engine-kube-apiserver") == one(vd, "CiliumNetworkPolicy")
+assert one(ld, "ExternalSecret", "loop-engine-worker-token") == wes
 assert one(ld, "Secret", "workbench-secrets") == one(vd, "Secret", "workbench-secrets")
 assert one(ld, "Role", "loop-engine-vault") == one(vd, "Role", "loop-engine-vault")
 assert one(ld, "Role", "loop-engine-boxes") == one(docs(out / "app-c1-loop-engine-box-tokens.yaml"), "Role", "loop-engine-boxes")
@@ -722,22 +729,23 @@ assert one(ld, "Namespace", "hub-agents") == one(bd, "Namespace", "hub-agents")
 lpod = one(ld, "Deployment")["spec"]["template"]["spec"]
 assert lpod["automountServiceAccountToken"] is True
 (lsrv,) = lpod["containers"]
-assert lsrv["command"] == srv["command"] + ["--allow-live-workbench", "--allow-live-boxes", "--enable-scheduler",
-                                            "--scheduler-tick-seconds", "30"], lsrv["command"]
+assert lsrv["command"] == srv["command"] + ["--allow-live-workbench", "--worker-token-env", "LOOP_ENGINE_WORKER_TOKEN",
+                                            "--allow-live-boxes", "--enable-scheduler", "--scheduler-tick-seconds",
+                                            "30"], lsrv["command"]
 assert [e for e in lsrv["env"] if e["name"].startswith("LOOP_ENGINE_") and e["name"] not in env] == (
-    vault_env + box_env + tokens_env + tty_env + paperclip_env)
+    vault_env + worker_env + box_env + tokens_env + tty_env + paperclip_env)
 # The vault's Secret and the root's ignoreDifferences on its data, and the box namespace and the project, go together (both
 # checked above with these live values).
 assert vault_ignore in root_le["ignoreDifferences"] and "hub-agents" in extra
 
 
-# The worker's route (app spec 0044). Off (the live values): no HTTPRoute and no Gateway ingress in any render above.
+# The worker's route (app spec 0044). On in the live values (the owner's go of 2026-12-08). Off (the baseline): no
+# HTTPRoute and no Gateway ingress in any render above but the live one.
 for path in out.glob("app-c1-loop-engine-*.yaml"):
-    if "worker-route" not in path.name:
+    if "worker-route" not in path.name and path.name != "app-c1-loop-engine-live.yaml":
         assert "HTTPRoute" not in path.read_text() and "gateway-ingress" not in path.read_text(), path.name
 # On, over the worker token: the worker render plus the route and the Gateway's ingress to 8090, nothing else.
 rd = docs(out / "app-c1-loop-engine-worker-route.yaml")
-radded = ["HTTPRoute/loop-engine-worker", "CiliumNetworkPolicy/loop-engine-gateway-ingress"]
 assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in rd) == sorted(kinds + radded + [wes_name])
 assert [x for x in rd if f'{x["kind"]}/{x["metadata"]["name"]}' not in radded] == wd
 route = one(rd, "HTTPRoute")
@@ -786,8 +794,8 @@ assert one(rd, "CiliumNetworkPolicy", "loop-engine-gateway-ingress")["spec"] == 
     "endpointSelector": {"matchLabels": {"app.kubernetes.io/name": "loop-engine"}},
     "ingress": [{"fromEntities": ["ingress"], "toPorts": [{"ports": [{"port": "8090", "protocol": "TCP"}]}]}]}
 assert one(rd, "NetworkPolicy") == one(d, "NetworkPolicy")
-# Over c1's live values: the live render plus the worker token and the same two objects.
-lr = docs(out / "app-c1-loop-engine-live-worker-route.yaml")
+# c1's live values: the same two objects and the same worker token in the live render.
+lr = ld
 assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in lr) == sorted(set(kinds + added + badded + radded + [wes_name]))
 assert one(lr, "ExternalSecret", "loop-engine-worker-token") == wes
 assert one(lr, "HTTPRoute") == route
@@ -955,7 +963,8 @@ for path in (out / "app-c1-loop-engine-on.yaml", tmp / "hm-off.yaml", out / "app
 print("test_loop_engine_chart: renders ok")
 EOF
 
-# Refused: quoted booleans, a missing or short commit, bad ports and run limits, no clients, a non-https source.
+# Refused: quoted booleans, a missing or short commit, bad ports and run limits, no clients, a non-https source. Each chart
+# render below gets the zone as the root passes it, so c1's live workerRoute is not the reason a case is refused.
 if helm template root "$c1/root" "${root[@]}" --set-string loopEngineEnabled=true > /dev/null 2>&1; then
   echo "loop-engine: the root should refuse a quoted loopEngineEnabled" >&2; exit 1
 fi
@@ -971,7 +980,7 @@ for bad in "--set-string confirmed=true" "--set-string confirmed=false" \
   "--set confirmed=true --set token.key=" \
   "--set-string providerSecrets.enabled=true" "--set providerSecrets.enabled=true"; do
   # shellcheck disable=SC2086 # $bad is a list of words on purpose
-  if helm template loop-engine "$chart" --namespace loop-engine $bad > /dev/null 2>&1; then
+  if helm template loop-engine "$chart" --namespace loop-engine --set zone=example.com $bad > /dev/null 2>&1; then
     echo "loop-engine: should not render with $bad" >&2; exit 1
   fi
 done
@@ -982,13 +991,13 @@ for entries in '[]' '[{"key":"c1/providers","property":"anthropic"}]' \
   '[{"secretKey":"..data","key":"c1/providers","property":"anthropic"}]' '[{"secretKey":"a","key":"c1/providers"}]' \
   '[{"secretKey":"a","key":"a;b","property":"p"}]' \
   '[{"secretKey":"a","key":"k","property":"p"},{"secretKey":"a","key":"k","property":"q"}]'; do
-  if helm template loop-engine "$chart" --namespace loop-engine --set providerSecrets.enabled=true \
+  if helm template loop-engine "$chart" --namespace loop-engine --set zone=example.com --set providerSecrets.enabled=true \
     --set-json "providerSecrets.entries=$entries" > /dev/null 2>&1; then
     echo "loop-engine: should not render with providerSecrets.entries=$entries" >&2; exit 1
   fi
 done
-if helm template loop-engine "$chart" --namespace loop-engine "${providers[@]}" --set providerSecrets.mountPath=../x \
-  > /dev/null 2>&1; then
+if helm template loop-engine "$chart" --namespace loop-engine --set zone=example.com "${providers[@]}" \
+  --set providerSecrets.mountPath=../x > /dev/null 2>&1; then
   echo "loop-engine: should not render with providerSecrets.mountPath=../x" >&2; exit 1
 fi
 # Live runs and the role refused, each for its own reason: case|the refusal's words.
@@ -1081,10 +1090,10 @@ for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be 
   "--set starterSeed.enabled=null|starterSeed.enabled must be a real boolean" \
   "--set-string workerRoute.enabled=true|workerRoute.enabled must be a real boolean" \
   "--set-string workerRoute.enabled=false|workerRoute.enabled must be a real boolean" \
-  "--set workerRoute.enabled=true --set zone=example.com|workerRoute.enabled true needs workerToken.enabled true" \
+  "--set workerRoute.enabled=true --set workerToken.enabled=false|workerRoute.enabled true needs workerToken.enabled true" \
   "${base[*]} --set workerRoute.enabled=true --set zone=example.com|workerRoute.enabled true needs workerToken.enabled true" \
   "--set workerRoute.enabled=true --set-string workerToken.enabled=true --set zone=example.com|workerToken.enabled must be a real boolean" \
-  "--set workerRoute.enabled=true --set workerToken.enabled=true|workerRoute.enabled true needs zone" \
+  "--set workerRoute.enabled=true --set workerToken.enabled=true --set zone=|workerRoute.enabled true needs zone" \
   "--set workerRoute.enabled=true --set workerToken.enabled=true --set zone=a;b|workerRoute.enabled true needs zone" \
   "--set workerRoute.enabled=true --set workerToken.enabled=true --set zone=example.com --set workerRoute.host=|needs workerRoute.host, one DNS label" \
   "--set workerRoute.enabled=true --set workerToken.enabled=true --set zone=example.com --set workerRoute.host=Loop_Worker|needs workerRoute.host, one DNS label" \
@@ -1094,7 +1103,7 @@ for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be 
   "--set workerRoute.enabled=true --set workerToken.enabled=true --set zone=example.com --set workerRoute.gateway.hostSuffix=|needs workerRoute.gateway.hostSuffix"; do
   b=${c%%|*} want=${c#*|}
   # shellcheck disable=SC2086 # $b is a list of words on purpose
-  if err=$(helm template loop-engine "$chart" --namespace loop-engine $b 2>&1 > /dev/null); then
+  if err=$(helm template loop-engine "$chart" --namespace loop-engine --set zone=example.com $b 2>&1 > /dev/null); then
     echo "loop-engine: should not render with $b" >&2; exit 1
   fi
   if [[ $err != *"$want"* ]]; then

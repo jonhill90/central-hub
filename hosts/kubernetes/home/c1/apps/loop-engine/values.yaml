@@ -92,7 +92,8 @@ secretVault:
     prefix: c1/workbench
     caConfigMap: openbao-ca
 
-# The subscription harness queue's worker token (app spec 0044, serve's --worker-token-env), off until the owner turns it on.
+# The subscription harness queue's worker token (app spec 0044, serve's --worker-token-env), on since the owner's go of
+# 2026-12-08, after property worker-token of c1/loop-engine was written to OpenBao.
 # false (a real boolean): serve gets no worker token, so the worker routes answer no pull worker, and nothing renders for it.
 # true (with confirmed): ExternalSecret secretName (creationPolicy Owner) reads property `property` of OpenBao key `key`
 # through store `store` (D-0038: app secrets in OpenBao, so the Secret comes back after rebuild-prod with no hand-made
@@ -101,7 +102,7 @@ secretVault:
 # so neither the API token's property nor any of the chart's own Secrets is taken. Put the value in OpenBao before turning it
 # on (docs/runbooks/run-loop-engine-on-c1.md, Part 4): until then the ExternalSecret is not Ready and the pod waits.
 workerToken:
-  enabled: false
+  enabled: true
   secretName: loop-engine-worker-token
   secretKey: worker-token
   store: openbao
@@ -183,7 +184,7 @@ scheduler:
 starterSeed:
   enabled: true
 
-# The harness worker's way in from the agent box (app spec 0044), off until the worker token exists. true (a real boolean,
+# The harness worker's way in from the agent box (app spec 0044), on since the owner's go of 2026-12-08. true (a real boolean,
 # with confirmed and workerToken.enabled true; the chart refuses it without the worker token) adds HTTPRoute <name>-worker on
 # Gateway gateway.name's https listener for <host>.<hostSuffix>.<zone>, which the lab's wildcard DNS name (in the tailnet's
 # split DNS too) and the Gateway's wildcard certificate already cover, so it needs no DNS or certificate change. The route
@@ -191,7 +192,7 @@ starterSeed:
 # and /runs among them, finds no route. A CiliumNetworkPolicy lets the Gateway reach `port`. No http route or redirect, and
 # no short name. false: nothing renders for it.
 workerRoute:
-  enabled: false
+  enabled: true
   host: loop-worker
   gateway:
     name: apps
