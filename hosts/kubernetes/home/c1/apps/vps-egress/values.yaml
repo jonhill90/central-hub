@@ -1,5 +1,5 @@
-# The VPS egress proxy (D-0046 rule 16): tailscaled in userspace mode with its HTTP proxy, so central-hub-app reaches
-# Paperclip, OmniRoute and OpenClaw on the VPS over the tailnet. The tailnet policy (hosts/terraform/home/tailnet-policy,
+# The VPS egress proxy (D-0046 rule 16): tailscaled in userspace mode with its HTTP proxy, so central-hub-app and loop-engine
+# reach Paperclip, OmniRoute and OpenClaw on the VPS over the tailnet. The tailnet policy (hosts/terraform/home/tailnet-policy,
 # vps_egress_enabled) lets tag:c1-vps-egress reach tag:vps on those three ports only and names the tag as no one's
 # destination, so the VPS can't reach back. The pod holds no lab secret and no Kubernetes credential; its one secret is its
 # own tailnet key, good for nothing else. Swapping it for another forwarder changes only this chart.
@@ -13,7 +13,8 @@ ports:
   omniroute: 20128
   openclaw: 18789
 # The HTTP proxy's port inside c1 (tailscaled --outbound-http-proxy-listen). Clients set
-# HTTP_PROXY=http://vps-egress.vps-egress.svc:1056 for the VPS's tailnet name only.
+# LOOP_ENGINE_VPS_EGRESS_PROXY=http://vps-egress.vps-egress.svc.cluster.local:1056 for the VPS's tailnet name only (the app
+# accepts a proxy host ending in .svc.cluster.local only, so the short .svc form is refused).
 proxyPort: 1056
 # The same tailscale/tailscale v1.104.4 image as apps/share-pod, by the same digest (no new image).
 image: docker.io/tailscale/tailscale:v1.104.4@sha256:ed6480b33c6eb67c9cbd203ed42b9fb57e361986725b6856def71b7a3d9e276c
@@ -27,10 +28,11 @@ authKey:
   source: vps-egress-authkey
   confirmed: false
 # Who may open the proxy port: only these apps' own pods (namespace -> app.kubernetes.io/name), each matching that app's own
-# egress policy to this port. central-hub-app only, for now (apps/central-hub-app, vpsEgress.enabled, off until this app is on).
+# egress policy to this port: central-hub-app and loop-engine (each with its own vpsEgress.enabled, off until this app is on).
 # Another app is added here in the same PR that adds its matching egress rule and its HTTP proxy wiring.
 allowedClients:
   - {namespace: central-hub-app, name: central-hub-app}
+  - {namespace: loop-engine, name: loop-engine}
 resources:
   requests: {cpu: 10m, memory: 48Mi}
   limits: {memory: 192Mi}

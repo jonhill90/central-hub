@@ -19,8 +19,9 @@
 # may only get, patch and update that one Secret, its RoleBinding and egress to the API server, and needs the root's
 # ignoreDifferences on that Secret's data; openbao is tested in test_loop_engine_openbao_vault.sh; any other backend, or one
 # of the chart's own Secrets as the vault, is refused.
-# workerToken off (the default) adds nothing; on adds LOOP_ENGINE_WORKER_TOKEN from the existing Secret it names and
-# --worker-token-env, in the server container only, and none of the chart's own Secrets may be it. liveBoxes off (the
+# workerToken off (the default) adds nothing; on adds ExternalSecret loop-engine-worker-token (creationPolicy Owner, property
+# worker-token of c1/loop-engine only), LOOP_ENGINE_WORKER_TOKEN from it and --worker-token-env, in the server container only;
+# none of the chart's own Secrets may be it, and the API token's or the database password's property is refused. liveBoxes off (the
 # default) adds nothing; on adds --allow-live-boxes, LOOP_ENGINE_BOX_NAMESPACE, LOOP_ENGINE_BOX_IMAGE (refused unless
 # pinned by digest) and LOOP_ENGINE_NAMESPACE (the release's own, app spec 0050), the box namespace (Pod Security restricted), a Role there on Jobs, NetworkPolicies, pods, pods/log and pods/exec only and its RoleBinding, the pod's token
 # and egress to the API server, nothing cluster-wide and no Secret; it needs that namespace in the root's
@@ -28,7 +29,12 @@
 # boxTokens on (app spec 0058) adds LOOP_ENGINE_BOX_TOKENS and only create and delete on Secrets to the box Role, and tty
 # k8s adds LOOP_ENGINE_BOX_TTY and nothing else (pods/exec is already granted; no pods/portforward); either without live
 # boxes, a quoted boxTokens and a tty other than off or k8s are refused. paperclip on (app spec 0059) adds
-# LOOP_ENGINE_PAPERCLIP_ENABLED and nothing else. scheduler off (the default)
+# LOOP_ENGINE_PAPERCLIP_ENABLED and nothing else. vpsEgress off (the live value) adds nothing; on adds
+# LOOP_ENGINE_VPS_EGRESS_PROXY (the .svc.cluster.local URL of vps-egress's Service) and LOOP_ENGINE_VPS_EGRESS_HOSTS (the
+# VPS's tailnet name) last in the server's env and one egress rule to the vps-egress pods on 1056 before public HTTPS, and
+# nothing else; a quoted switch, no host, an IP for a host, the short .svc URL and a URL that is not the policy's proxy are
+# refused, vps-egress's allowedClients must list loop-engine while it is on, and the root passes vpsEgressHost as
+# vpsEgress.host. scheduler off (the default)
 # adds nothing; on adds --enable-scheduler and --scheduler-tick-seconds (tickSeconds, 1 to 3600) to serve's command and
 # nothing else. starterSeed off adds nothing; on (app spec 0053) adds init container starter-seed after facts-pgpass, running
 # `seed-starter --pg-dsn-env LOOP_ENGINE_PG_DSN` with serve's image, workingDir, securityContext, mounts and PYTHONPATH, DSN
@@ -95,13 +101,17 @@ helm template loop-engine "$chart" "${base[@]}" --set liveBoxes.enabled=true > "
 helm template loop-engine "$chart" "${base[@]}" --set liveBoxes.enabled=true --set workerToken.enabled=true \
   --set secretVault.backend=k8s-secret > "$out/app-c1-loop-engine-boxes-worker-vault.yaml"
 helm template loop-engine "$chart" "${base[@]}" --namespace other --set liveBoxes.enabled=true --set liveBoxes.namespace=boxes \
-  --set workerToken.enabled=true --set workerToken.secretName=wt --set workerToken.key=t > "$tmp/le-boxes-other.yaml"
+  --set workerToken.enabled=true --set workerToken.secretName=wt --set workerToken.secretKey=t > "$tmp/le-boxes-other.yaml"
 # App spec 0058's box tokens and terminal, each alone over the boxes, and app spec 0059's Paperclip adapter alone.
 helm template loop-engine "$chart" "${base[@]}" --set liveBoxes.enabled=true --set liveBoxes.boxTokens=true \
   > "$out/app-c1-loop-engine-box-tokens.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set liveBoxes.enabled=true --set liveBoxes.tty=k8s \
   > "$out/app-c1-loop-engine-box-tty.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set paperclip.enabled=true > "$out/app-c1-loop-engine-paperclip.yaml"
+# The VPS egress proxy over the baseline (the root passes the host from vpsEgressHost).
+helm template loop-engine "$chart" "${base[@]}" --set vpsEgress.enabled=true --set vpsEgress.host=vps.example.ts.net \
+  > "$out/app-c1-loop-engine-vps-egress.yaml"
+helm template root "$c1/root" "${root[@]}" --set vpsEgressHost=vps.example.ts.net > "$tmp/root-vps-egress-host.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set scheduler.enabled=true > "$out/app-c1-loop-engine-scheduler.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set starterSeed.enabled=true > "$out/app-c1-loop-engine-starter-seed.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set scheduler.enabled=true --set scheduler.tickSeconds=3600 \
@@ -440,14 +450,25 @@ else:
     assert "ignoreDifferences" not in root_le, root_le
 
 # The harness queue's worker token (app spec 0044). Off (the live values): nothing of it in the on render above.
-assert le_live["workerToken"] == {"enabled": False, "secretName": "loop-engine-worker-token", "key": "worker-token"}, \
+assert le_live["workerToken"] == {"enabled": False, "secretName": "loop-engine-worker-token", "secretKey": "worker-token",
+                                  "store": "openbao", "key": "c1/loop-engine", "property": "worker-token"}, \
     le_live["workerToken"]
-for word in ("LOOP_ENGINE_WORKER_TOKEN", "--worker-token-env", "loop-engine-worker-token"):
+for word in ("LOOP_ENGINE_WORKER_TOKEN", "--worker-token-env", "loop-engine-worker-token", "worker-token"):
     assert word not in on_text, word
-# On: the server container alone gets the variable, from the existing Secret (no Secret or ExternalSecret is made), and serve
-# its name. Nothing else changes.
+    assert word not in (out / "app-c1-loop-engine-live.yaml").read_text(), word
+# On: ExternalSecret loop-engine-worker-token reads property worker-token of c1/loop-engine only (never api-token), owned by
+# ESO so it comes back after rebuild-prod (D-0038); the server container alone gets the variable from it, and serve its name.
+# Nothing else changes.
 wd = docs(out / "app-c1-loop-engine-worker.yaml")
-assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in wd) == kinds
+wes_name = "ExternalSecret/loop-engine-worker-token"
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in wd) == sorted(kinds + [wes_name])
+wes = one(wd, "ExternalSecret", "loop-engine-worker-token")
+assert wes["metadata"] == {"name": "loop-engine-worker-token", "namespace": "loop-engine"}, wes["metadata"]
+assert wes["spec"] == {"refreshInterval": "1h", "secretStoreRef": {"kind": "ClusterSecretStore", "name": "openbao"},
+                       "target": {"name": "loop-engine-worker-token", "creationPolicy": "Owner"},
+                       "data": [{"secretKey": "worker-token",
+                                 "remoteRef": {"key": "c1/loop-engine", "property": "worker-token"}}]}, wes["spec"]
+assert wes["spec"]["data"][0]["remoteRef"]["property"] != le_live["token"]["property"]
 wpod = one(wd, "Deployment")["spec"]["template"]["spec"]
 (wsrv,) = wpod["containers"]
 assert wsrv["command"] == srv["command"] + ["--worker-token-env", "LOOP_ENGINE_WORKER_TOKEN"], wsrv["command"]
@@ -455,7 +476,7 @@ worker_env = [e for e in wsrv["env"] if e["name"] == "LOOP_ENGINE_WORKER_TOKEN"]
 assert worker_env == [{"name": "LOOP_ENGINE_WORKER_TOKEN",
                        "valueFrom": {"secretKeyRef": {"name": "loop-engine-worker-token", "key": "worker-token"}}}], worker_env
 assert {**wpod, "containers": [{**wsrv, "command": srv["command"], "env": [e for e in wsrv["env"] if e not in worker_env]}]} == pod
-assert [x for x in wd if x["kind"] != "Deployment"] == [x for x in d if x["kind"] != "Deployment"]
+assert [x for x in wd if x["kind"] != "Deployment" and x is not wes] == [x for x in d if x["kind"] != "Deployment"]
 
 # Live agent boxes (app spec 0046). On in the live values. Off (the baseline): nothing of them in the on render above, and
 # the root's project
@@ -520,7 +541,7 @@ assert [x for x in bd if x["kind"] not in ("Deployment", "NetworkPolicy") and f'
     x for x in d if x["kind"] not in ("Deployment", "NetworkPolicy")]
 # All three on: the vault's and the boxes' objects side by side, one API-server egress, and serve's flags in order.
 ad = docs(out / "app-c1-loop-engine-boxes-worker-vault.yaml")
-assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in ad) == sorted(set(kinds + added + badded))
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in ad) == sorted(set(kinds + added + badded + [wes_name]))
 assert one(ad, "Deployment")["spec"]["template"]["spec"]["containers"][0]["command"][-3:] == [
     "--worker-token-env", "LOOP_ENGINE_WORKER_TOKEN", "--allow-live-boxes"]
 # Another release namespace and box namespace move the binding's subject, the Role, the Namespace and the variable together.
@@ -572,6 +593,50 @@ assert psrv["env"] == srv["env"] + paperclip_env, psrv["env"]
 assert {**ppod, "containers": [{**psrv, "env": srv["env"]}]} == pod
 assert [x for x in pd if x["kind"] != "Deployment"] == [x for x in d if x["kind"] != "Deployment"]
 
+# The VPS egress proxy (apps/vps-egress, D-0046 rule 16). Off in the live values: nothing of it in any render above.
+ve_values = yaml.safe_load((c1 / "apps/vps-egress/values.yaml").read_text())
+assert le_live["vpsEgress"] == {"enabled": False, "host": "",
+                                "proxyURL": "http://vps-egress.vps-egress.svc.cluster.local:1056",
+                                "namespace": "vps-egress", "name": "vps-egress", "port": 1056}, le_live["vpsEgress"]
+# The proxy URL is vps-egress's own Service, in the .svc.cluster.local form the app accepts (never the short .svc form).
+assert le_live["vpsEgress"]["proxyURL"] == f'http://{ve_values["name"]}.{le_live["vpsEgress"]["namespace"]}.svc.cluster.local:{ve_values["proxyPort"]}'
+assert le_live["vpsEgress"]["port"] == ve_values["proxyPort"] and le_live["vpsEgress"]["name"] == ve_values["name"]
+for path in (out / "app-c1-loop-engine-on.yaml", out / "app-c1-loop-engine-live.yaml"):
+    for word in ("LOOP_ENGINE_VPS_EGRESS", "kubernetes.io/metadata.name: vps-egress", "1056"):
+        assert word not in path.read_text(), (path.name, word)
+# On: the two variables last in the server's env, one egress rule to the proxy's own pods on 1056 before public HTTPS, and
+# nothing else in any object.
+ved = docs(out / "app-c1-loop-engine-vps-egress.yaml")
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in ved) == kinds
+vepod = one(ved, "Deployment")["spec"]["template"]["spec"]
+(vesrv,) = vepod["containers"]
+assert vesrv["env"] == srv["env"] + [
+    {"name": "LOOP_ENGINE_VPS_EGRESS_PROXY", "value": "http://vps-egress.vps-egress.svc.cluster.local:1056"},
+    {"name": "LOOP_ENGINE_VPS_EGRESS_HOSTS", "value": "vps.example.ts.net"}], vesrv["env"]
+assert {**vepod, "containers": [{**vesrv, "env": srv["env"]}]} == pod
+ve_rule = {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "vps-egress"}},
+                   "podSelector": {"matchLabels": {"app.kubernetes.io/name": "vps-egress"}}}],
+           "ports": [{"protocol": "TCP", "port": 1056}]}
+base_eg = one(d, "NetworkPolicy")["spec"]["egress"]
+venp = one(ved, "NetworkPolicy")["spec"]
+assert venp["egress"] == base_eg[:-1] + [ve_rule] + base_eg[-1:], venp["egress"]
+assert {**venp, "egress": base_eg} == one(d, "NetworkPolicy")["spec"]
+assert [x for x in ved if x["kind"] not in ("Deployment", "NetworkPolicy")] == [
+    x for x in d if x["kind"] not in ("Deployment", "NetworkPolicy")]
+# The proxy lets loop-engine's own pods in: its allowedClients must list loop-engine while the switch is on (the one without the
+# other would answer 409 egress_not_allowed, or open the proxy to a pod with no egress to it). Listed now, ahead of the flip.
+le_client = {"namespace": "loop-engine", "name": "loop-engine"}
+if le_live["vpsEgress"]["enabled"]:
+    assert le_client in ve_values["allowedClients"], ve_values["allowedClients"]
+assert ve_values["allowedClients"] == [{"namespace": "central-hub-app", "name": "central-hub-app"}, le_client], \
+    ve_values["allowedClients"]
+# The root passes vpsEgressHost as vpsEgress.host only when it is set, so the default root above is unchanged.
+assert root_values["apps"]["loop-engine"]["rootParameters"] == {"vpsEgress.host": "vpsEgressHost"}
+assert root_values["apps"]["central-hub-app"]["rootParameters"] == {"vpsEgress.host": "vpsEgressHost"}
+assert root_values["vpsEgressHost"] == "" and root_values["vpsEgressEnabled"] is False
+host_le = one(docs(tmp / "root-vps-egress-host.yaml"), "Application", "loop-engine")["spec"]["source"]["helm"]["parameters"]
+assert host_le == [{"name": "vpsEgress.host", "value": "vps.example.ts.net"}, {"name": "zone", "value": "example.com"}], host_le
+
 # The loop scheduler (app spec 0047). On in the live values. Off (the baseline): nothing of it in the on render above.
 assert le_live["scheduler"] == {"enabled": True, "tickSeconds": 30}, le_live["scheduler"]
 for word in ("--enable-scheduler", "--scheduler-tick-seconds", "LOOP_ENGINE_ENABLE_SCHEDULER"):
@@ -617,7 +682,7 @@ assert [c["name"] for c in lseed] == ["fetch", "deps", "facts-pgpass", "starter-
 # Every switch on: serve's flags in order, and the scheduler adds no object to the others'.
 xd = docs(out / "app-c1-loop-engine-all-switches.yaml")
 assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in xd) == sorted(
-    set(kinds + added + badded + ["ExternalSecret/loop-engine-providers"]))
+    set(kinds + added + badded + ["ExternalSecret/loop-engine-providers", wes_name]))
 assert one(xd, "Deployment")["spec"]["template"]["spec"]["containers"][0]["command"][len(srv["command"]):] == [
     "--allow-live-workbench", "--worker-token-env", "LOOP_ENGINE_WORKER_TOKEN", "--allow-live-boxes",
     "--enable-scheduler", "--scheduler-tick-seconds", "1"]
@@ -673,7 +738,7 @@ for path in out.glob("app-c1-loop-engine-*.yaml"):
 # On, over the worker token: the worker render plus the route and the Gateway's ingress to 8090, nothing else.
 rd = docs(out / "app-c1-loop-engine-worker-route.yaml")
 radded = ["HTTPRoute/loop-engine-worker", "CiliumNetworkPolicy/loop-engine-gateway-ingress"]
-assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in rd) == sorted(kinds + radded)
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in rd) == sorted(kinds + radded + [wes_name])
 assert [x for x in rd if f'{x["kind"]}/{x["metadata"]["name"]}' not in radded] == wd
 route = one(rd, "HTTPRoute")
 assert route["metadata"] == {"name": "loop-engine-worker", "namespace": "loop-engine"}, route["metadata"]
@@ -723,7 +788,8 @@ assert one(rd, "CiliumNetworkPolicy", "loop-engine-gateway-ingress")["spec"] == 
 assert one(rd, "NetworkPolicy") == one(d, "NetworkPolicy")
 # Over c1's live values: the live render plus the worker token and the same two objects.
 lr = docs(out / "app-c1-loop-engine-live-worker-route.yaml")
-assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in lr) == sorted(set(kinds + added + badded + radded))
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in lr) == sorted(set(kinds + added + badded + radded + [wes_name]))
+assert one(lr, "ExternalSecret", "loop-engine-worker-token") == wes
 assert one(lr, "HTTPRoute") == route
 assert one(lr, "CiliumNetworkPolicy", "loop-engine-gateway-ingress") == one(rd, "CiliumNetworkPolicy",
                                                                             "loop-engine-gateway-ingress")
@@ -954,8 +1020,29 @@ for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be 
   "--set workerToken.enabled=true --set workerToken.secretName=loop-engine-api-token|is another Secret of the chart" \
   "--set workerToken.enabled=true --set workerToken.secretName=loop-engine-facts-db|is another Secret of the chart" \
   "--set workerToken.enabled=true --set workerToken.secretName=workbench-secrets|is another Secret of the chart" \
-  "--set workerToken.enabled=true --set workerToken.key=|needs workerToken.key, a Secret key" \
-  "--set workerToken.enabled=true --set workerToken.key=a/b|needs workerToken.key, a Secret key" \
+  "--set workerToken.enabled=true --set workerToken.secretKey=|needs workerToken.secretKey, a Secret key" \
+  "--set workerToken.enabled=true --set workerToken.secretKey=a/b|needs workerToken.secretKey, a Secret key" \
+  "--set workerToken.enabled=true --set workerToken.store=|needs workerToken.store, a plain name" \
+  "--set workerToken.enabled=true --set workerToken.key=|needs workerToken.key, a plain name" \
+  "--set workerToken.enabled=true --set workerToken.key=a;b|needs workerToken.key, a plain name" \
+  "--set workerToken.enabled=true --set workerToken.property=|needs workerToken.property, a plain name" \
+  "--set workerToken.enabled=true --set workerToken.property=api-token|workerToken.property api-token of c1/loop-engine is another secret of the chart" \
+  "--set workerToken.enabled=true --set workerToken.key=c1/facts-db --set workerToken.property=loader-password|is another secret of the chart" \
+  "--set-string vpsEgress.enabled=true|vpsEgress.enabled must be a real boolean" \
+  "--set-string vpsEgress.enabled=false|vpsEgress.enabled must be a real boolean" \
+  "--set vpsEgress.enabled=null|vpsEgress.enabled must be a real boolean" \
+  "--set vpsEgress.enabled=true|needs vpsEgress.host, the VPS's tailnet DNS name" \
+  "--set vpsEgress.enabled=true --set vpsEgress.host=100.64.0.7|needs vpsEgress.host, the VPS's tailnet DNS name" \
+  "--set vpsEgress.enabled=true --set vpsEgress.host=vps|needs vpsEgress.host, the VPS's tailnet DNS name" \
+  "--set vpsEgress.enabled=true --set vpsEgress.host=VPS.Example.ts.net|needs vpsEgress.host, the VPS's tailnet DNS name" \
+  "--set vpsEgress.enabled=true --set vpsEgress.host=vps.example.ts.net:3100|needs vpsEgress.host, the VPS's tailnet DNS name" \
+  "--set vpsEgress.enabled=true --set vpsEgress.host=vps.example.ts.net --set vpsEgress.proxyURL=http://vps-egress.vps-egress.svc:1056|needs vpsEgress.proxyURL" \
+  "--set vpsEgress.enabled=true --set vpsEgress.host=vps.example.ts.net --set vpsEgress.proxyURL=https://vps-egress.vps-egress.svc.cluster.local:1056|needs vpsEgress.proxyURL" \
+  "--set vpsEgress.enabled=true --set vpsEgress.host=vps.example.ts.net --set vpsEgress.proxyURL=http://127.0.0.1:1056|needs vpsEgress.proxyURL" \
+  "--set vpsEgress.enabled=true --set vpsEgress.host=vps.example.ts.net --set vpsEgress.proxyURL=http://other.vps-egress.svc.cluster.local:1056|vpsEgress.proxyURL must name the proxy the NetworkPolicy lets the pod reach" \
+  "--set vpsEgress.enabled=true --set vpsEgress.host=vps.example.ts.net --set vpsEgress.port=1057|vpsEgress.proxyURL must name the proxy the NetworkPolicy lets the pod reach" \
+  "--set vpsEgress.enabled=true --set vpsEgress.host=vps.example.ts.net --set vpsEgress.port=0|needs vpsEgress.port, a whole number from 1 to 65535" \
+  "--set vpsEgress.enabled=true --set vpsEgress.host=vps.example.ts.net --set vpsEgress.namespace=|needs vpsEgress.namespace, a Kubernetes name" \
   "--set-string liveBoxes.enabled=true|liveBoxes.enabled must be a real boolean" \
   "--set liveBoxes.enabled=true --set liveBoxes.namespace=|needs liveBoxes.namespace, a Kubernetes namespace name" \
   "--set liveBoxes.enabled=true --set liveBoxes.namespace=Hub_Agents|needs liveBoxes.namespace, a Kubernetes namespace name" \

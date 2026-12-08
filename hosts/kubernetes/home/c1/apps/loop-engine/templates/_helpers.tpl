@@ -9,9 +9,12 @@ disabled, k8s-secret or openbao, with k8s-secret a secretName that is a Kubernet
 and with openbao an https address, a plain role, auth and KV mounts, a prefix of 1 to 8 plain segments, a CA ConfigMap that
 is a Kubernetes name, and the store's namespace and port;
 workerToken.enabled a real boolean, and true only with a secretName that is a Kubernetes name and none of the chart's own
-Secrets and a plain key; liveBoxes.enabled a real boolean, and true only with a namespace that is a Kubernetes name and not
+Secrets, a plain secretKey, a plain store, key and property, and a key and property that are not the API token's or the
+database password's; liveBoxes.enabled a real boolean, and true only with a namespace that is a Kubernetes name and not
 the release's own, default or a kube- one, and an image pinned by digest; liveBoxes.boxTokens a real boolean and liveBoxes.tty
 off or k8s, each on only with liveBoxes.enabled true; paperclip.enabled a real boolean; scheduler.enabled a real boolean, and true only with a tickSeconds from 1 to 3600;
+vpsEgress.enabled a real boolean, and true only with a host that is a DNS name and not an IP, a proxy namespace and name that are
+Kubernetes names, a port from 1 to 65535 and a proxyURL of http://<name>.<namespace>.svc.cluster.local:<port>;
 starterSeed.enabled a real boolean; workerRoute.enabled a real boolean, and true only with workerToken.enabled true, a host that is one DNS label, plain names for
 the Gateway and its hostSuffix, and the zone from the root Application.
 */ -}}
@@ -153,8 +156,19 @@ the Gateway and its hostSuffix, and the zone from the root Application.
 {{- if or (has (toString $wt.secretName) $own) (eq (toString $wt.secretName) (toString $sv.secretName)) }}
 {{- fail (printf "workerToken.secretName %s is another Secret of the chart; the worker token is its own" $wt.secretName) }}
 {{- end }}
-{{- if not (regexMatch "^[A-Za-z0-9_.-]+$" (toString $wt.key)) }}
-{{- fail "workerToken.enabled true needs workerToken.key, a Secret key (letters, digits, _ . -)" }}
+{{- if not (regexMatch "^[A-Za-z0-9_.-]+$" (toString $wt.secretKey)) }}
+{{- fail "workerToken.enabled true needs workerToken.secretKey, a Secret key (letters, digits, _ . -)" }}
+{{- end }}
+{{- range $key := list "store" "key" "property" }}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_./-]*$" (toString (index $wt $key))) }}
+{{- fail (printf "workerToken.enabled true needs workerToken.%s, a plain name (letters, digits, _ . / -)" $key) }}
+{{- end }}
+{{- end }}
+{{- /* Never the API token or the database password: the worker token is its own value, read from its own property. */ -}}
+{{- $apiToken := printf "%s#%s" (toString $v.token.key) (toString $v.token.property) }}
+{{- $taken := list $apiToken (printf "%s#%s" (toString $v.factsDb.key) (toString $v.factsDb.property)) }}
+{{- if has (printf "%s#%s" (toString $wt.key) (toString $wt.property)) $taken }}
+{{- fail (printf "workerToken.property %s of %s is another secret of the chart; the worker token is its own property" $wt.property $wt.key) }}
 {{- end }}
 {{- end }}
 {{- /* A live run calls its provider with a key from the OpenBao mount or the vault, or hands its turn to the worker. */ -}}
@@ -192,6 +206,32 @@ the Gateway and its hostSuffix, and the zone from the root Application.
 {{- end }}
 {{- if not (kindIs "bool" $v.paperclip.enabled) }}
 {{- fail "paperclip.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- $ve := $v.vpsEgress }}
+{{- if not (kindIs "bool" $ve.enabled) }}
+{{- fail "vpsEgress.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if $ve.enabled }}
+{{- /* The app's own checks (egress_proxy.py): the VPS by name only, never an address literal; the proxy on .svc.cluster.local. */ -}}
+{{- $h := toString $ve.host }}
+{{- if or (not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$" $h)) (regexMatch "^[0-9.]+$" $h) }}
+{{- fail "vpsEgress.enabled true needs vpsEgress.host, the VPS's tailnet DNS name (never an IP), set by the root Application (vpsEgressHost)" }}
+{{- end }}
+{{- range $key := list "namespace" "name" }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString (index $ve $key))) }}
+{{- fail (printf "vpsEgress.enabled true needs vpsEgress.%s, a Kubernetes name" $key) }}
+{{- end }}
+{{- end }}
+{{- $p := $ve.port }}
+{{- if not (and (or (kindIs "float64" $p) (kindIs "int64" $p)) (eq (float64 (int $p)) (float64 $p)) (gt (int $p) 0) (lt (int $p) 65536)) }}
+{{- fail "vpsEgress.enabled true needs vpsEgress.port, a whole number from 1 to 65535" }}
+{{- end }}
+{{- if not (regexMatch "^http://[a-z0-9.-]+\\.svc\\.cluster\\.local:[0-9]+$" (toString $ve.proxyURL)) }}
+{{- fail "vpsEgress.enabled true needs vpsEgress.proxyURL, http://<service>.<namespace>.svc.cluster.local:<port> (the app refuses the short .svc form)" }}
+{{- end }}
+{{- if ne (toString $ve.proxyURL) (printf "http://%s.%s.svc.cluster.local:%d" (toString $ve.name) (toString $ve.namespace) (int $p)) }}
+{{- fail "vpsEgress.proxyURL must name the proxy the NetworkPolicy lets the pod reach: http://<name>.<namespace>.svc.cluster.local:<port>" }}
+{{- end }}
 {{- end }}
 {{- $sch := $v.scheduler }}
 {{- if not (kindIs "bool" $sch.enabled) }}

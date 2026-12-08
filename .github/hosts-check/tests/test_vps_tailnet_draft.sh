@@ -6,8 +6,10 @@
 # ${TAILNET_IPV4} only, its allowed origin is that address, it joins no network but its four (so no way out), no
 # service publishes on 0.0.0.0, :: or with no address, and the role copies compose.yaml alone and passes no -f. The
 # render, with every published port on 127.0.0.1 or the tailnet address, is checked with real `docker compose config`
-# in tests/test_vps_compose_config.sh.
-# Usage: .github/hosts-check/tests/test_vps_tailnet_draft.sh   (needs python3 with yaml)
+# in tests/test_vps_compose_config.sh. The role's .env is rendered with Ansible's own filters: PAPERCLIP_ALLOWED_HOSTNAMES
+# holds paperclip.<VPS_DOMAIN> (when set), the VPS's tailnet name and its tailnet address, so c1's vps-egress proxy can
+# call Paperclip by name.
+# Usage: .github/hosts-check/tests/test_vps_tailnet_draft.sh   (needs python3 with yaml and ansible-core)
 set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
 python3 -I - hosts/vps-apps hosts <<'P'
@@ -59,5 +61,43 @@ check(m and [x.strip() for x in m.group(1).split(",")] == ["compose.yaml", "valk
       m.group(1) if m else "copy loop not found")
 check("['docker', 'compose', '--project-directory'" in tasks and "'-f'" not in tasks and "--file" not in tasks,
       "the role's Compose commands pass no -f, so only compose.yaml is read")
+
+# PAPERCLIP_ALLOWED_HOSTNAMES in the role's .env, rendered with Ansible's own filters and tests: c1's vps-egress proxy
+# calls Paperclip by the VPS's tailnet name, so the name read from `tailscale status --self --json` (trailing dot
+# stripped) is allowed beside paperclip.<VPS_DOMAIN> and the tailnet address, and a missing or odd name is left out.
+import json
+import jinja2
+from ansible.plugins.filter.core import FilterModule
+from ansible.plugins.test.core import TestModule
+by_name = {t.get("name"): t for t in yaml.safe_load(tasks)}
+check(by_name.get("Read this host's tailnet DNS name", {}).get("ansible.builtin.command") == "tailscale status --self --json",
+      "the role reads the tailnet name with `tailscale status --self --json` (no `tailscale set`, `up` or login)")
+env_task = by_name.get("The project's .env, from this host's own values", {})
+env = jinja2.Environment()
+env.filters.update(FilterModule().filters())
+env.tests.update(TestModule().tests())
+content = env.from_string(env_task.get("ansible.builtin.copy", {}).get("content", ""))
+def allowed(dom, dns_name, raw=None):
+    status = raw if raw is not None else json.dumps({"Self": {"DNSName": dns_name}})
+    out = content.render(vps_app_host_vps_domain_cmd={"stdout": dom}, vps_app_host_tailnet_ip={"stdout_lines": ["100.64.0.7"]},
+                         vps_app_host_tailnet_status={"stdout": status}, vps_app_host_acme_ca="https://acme.example.test",
+                         vps_app_host_pw={u: ["x", "1000", "1000", "", f"/home/{u}"] for u in ("valkey", "caddy")},
+                         vps_app_host_app_users=[],
+                         vps_app_host_caddy_user="caddy")
+    got = [x for x in out.splitlines() if x.startswith("PAPERCLIP_ALLOWED_HOSTNAMES=")]
+    return got[0].split("=", 1)[1] if got else None
+for dom, name, raw, want, what in (
+        ("example.test", "vps.tail.example.", None, "paperclip.example.test,vps.tail.example,100.64.0.7",
+         "with VPS_DOMAIN: paperclip.<domain>, the tailnet name (trailing dot stripped) and the tailnet address"),
+        ("", "vps.tail.example.", None, "vps.tail.example,100.64.0.7",
+         "without VPS_DOMAIN: the tailnet name and the tailnet address"),
+        ("example.test", "", None, "paperclip.example.test,100.64.0.7",
+         "with no tailnet name (MagicDNS off): paperclip.<domain> and the tailnet address"),
+        ("", "", "{}", "100.64.0.7", "with no domain and no Self: the tailnet address alone"),
+        ("", "bad name,with comma.", None, "100.64.0.7", "a name that is not a DNS name is left out")):
+    got = allowed(dom, name, raw)
+    check(got == want, f"PAPERCLIP_ALLOWED_HOSTNAMES {what}", got)
+lens = [(i, len(x)) for i, x in enumerate(tasks.splitlines(), 1) if len(x) > 160]
+check(not lens, "every line of the role's docker.yml is 160 characters or fewer (yamllint)", lens)
 sys.exit(fail)
 P

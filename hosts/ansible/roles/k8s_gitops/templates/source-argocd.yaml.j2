@@ -79,6 +79,10 @@ spec:
         - name: shareTarget
           value: "{{ k8s_gitops_source_share_target }}"
 {% endif %}
+{% if k8s_gitops_source_vps_egress_host | default('') | length > 0 %}
+        - name: vpsEgressHost
+          value: "{{ k8s_gitops_source_vps_egress_host }}"
+{% endif %}
 {% if k8s_gitops_source_app_secrets_store | default('') | length > 0 %}
         - name: appSecretsStore
           value: "{{ k8s_gitops_source_app_secrets_store }}"

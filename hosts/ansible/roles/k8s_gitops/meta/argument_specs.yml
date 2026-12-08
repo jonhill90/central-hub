@@ -84,6 +84,11 @@ argument_specs:
         description: >-
           The shared node the share pod forwards to, <address>:<port>. Private. Passed to the root chart
           as shareTarget; empty, the share-pod app renders nothing.
+      k8s_gitops_source_vps_egress_host:
+        type: str
+        description: >-
+          The VPS's tailnet DNS name, private: a name, never an address. Passed to the root chart as vpsEgressHost for
+          the vps-egress proxy (apps/vps-egress) and its clients; empty, the root passes none.
       k8s_gitops_source_app_secrets_store:
         type: str
         default: ""

@@ -55,6 +55,10 @@ k8s_gitops_source_gateway_https: "{{ k8s_gateway_https | default(true) }}"
 # Private, no default: the shared node the share pod forwards to, as <address>:<port>, passed to the
 # root chart as `shareTarget` (apps/share-pod). Left unset, the share-pod app renders nothing.
 # k8s_gitops_source_share_target: <address>:<port>
+# Private, no default: the VPS's tailnet DNS name (MagicDNS FQDN, a name and never a 100.x address), passed to
+# the root chart as `vpsEgressHost` for the vps-egress proxy and its clients. Left unset, the root passes none, and
+# vps-egress renders only its Namespace and ServiceAccount even with vpsEgressEnabled on.
+# k8s_gitops_source_vps_egress_host: <tailnet FQDN>
 # Whether local-path names each volume's folder <namespace>/<claim>, passed to the root chart as
 # `localPathStableFolders` only when true. Dev turns it on, so its restore of prod's backup puts each
 # folder where the claim will look (TASK-0240, agent pick 205). c1 keeps false: its StorageClass's

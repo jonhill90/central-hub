@@ -299,9 +299,12 @@ PY
   # vps-egress (D-0046 rule 16): off by default twice. The root makes its Application and project namespace only with
   # vpsEgressEnabled true, and the chart renders only its namespace and ServiceAccount until vpsTailnetHost is set and
   # authKey.confirmed is a real true; with both, the ExternalSecret on c1/vps-egress-authkey, the Deployment, the Service and
-  # the NetworkPolicy render and are schema-checked below. Its one client is central-hub-app, whose egress policy allows the
-  # proxy's port only with its own vpsEgress.enabled true (off by default, so its policy renders as before); through it the app
-  # reaches Paperclip (3100), OmniRoute (20128) and OpenClaw (18789) on the VPS, one way.
+  # the NetworkPolicy render and are schema-checked below. Its two clients are central-hub-app and loop-engine, whose egress
+  # policies allow the proxy's port only with their own vpsEgress.enabled true (off by default, so each renders as before);
+  # through it they reach Paperclip (3100), OmniRoute (20128) and OpenClaw (18789) on the VPS, one way. The root passes
+  # vpsEgressHost to both as vpsEgress.host; with it on, central-hub-app's app container gets LOOP_ENGINE_VPS_EGRESS_PROXY
+  # (the .svc.cluster.local form the app accepts) and LOOP_ENGINE_VPS_EGRESS_HOSTS (loop-engine's own are in
+  # tests/test_loop_engine_chart.sh).
   local ve=hosts/kubernetes/home/c1/apps/vps-egress
   helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
     --set vpsEgressEnabled=true --set vpsEgressHost=vps.example.ts.net > "$work/rendered/root-c1-vps-egress.yaml"
@@ -310,6 +313,10 @@ PY
     ! grep -qE '^      namespace: vps-egress$' "$work/rendered/root-c1-vps-egress.yaml" ||
     ! grep -A1 'name: "vpsTailnetHost"' "$work/rendered/root-c1-vps-egress.yaml" | grep -q 'value: "vps.example.ts.net"'; then
     echo "vps-egress: the root should make its Application, project namespace and host parameter only with vpsEgressEnabled true" >&2; return 1
+  fi
+  if [ "$(grep -A1 'name: "vpsEgress.host"' "$work/rendered/root-c1-vps-egress.yaml" | grep -c 'value: "vps.example.ts.net"')" != 2 ] ||
+    grep -q 'vpsEgress.host' "$work/rendered/root-c1.yaml"; then
+    echo "vps-egress: the root should pass vpsEgressHost to loop-engine and central-hub-app as vpsEgress.host only when it is set" >&2; return 1
   fi
   helm template vps-egress "$ve" --namespace vps-egress --set vpsTailnetHost=vps.example.ts.net > "$work/rendered/app-c1-vps-egress-unconfirmed.yaml"
   if grep -qE '^kind: (Deployment|ExternalSecret|Service|NetworkPolicy)$' "$work/rendered/app-c1-vps-egress.yaml" \
@@ -323,14 +330,15 @@ PY
     ! grep -q '^kind: Deployment$' "$von" || ! grep -q '^kind: Service$' "$von" || ! grep -q '^kind: NetworkPolicy$' "$von" ||
     ! grep -q 'value: --advertise-tags=tag:c1-vps-egress$' "$von" ||
     ! grep -A1 'name: TS_OUTBOUND_HTTP_PROXY_LISTEN' "$von" | grep -q 'value: ":1056"' ||
-    [ "$(grep -c 'kubernetes.io/metadata.name: ' "$von")" != 2 ] || ! grep -q 'kubernetes.io/metadata.name: kube-system$' "$von" ||
+    [ "$(grep -c 'kubernetes.io/metadata.name: ' "$von")" != 3 ] || ! grep -q 'kubernetes.io/metadata.name: kube-system$' "$von" ||
     ! grep -A3 'kubernetes.io/metadata.name: central-hub-app$' "$von" | grep -q 'app.kubernetes.io/name: central-hub-app$' ||
+    ! grep -A3 'kubernetes.io/metadata.name: loop-engine$' "$von" | grep -q 'app.kubernetes.io/name: loop-engine$' ||
     ! grep -q 'central-hub/vps-paperclip: "[^"]*:3100"' "$von" ||
     ! grep -q 'central-hub/vps-omniroute: "[^"]*:20128"' "$von" ||
     ! grep -q 'central-hub/vps-openclaw: "[^"]*:18789"' "$von" ||
     ! grep -q 'except: \[10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10\]' "$von" ||
     [ "$(grep -o 'tailscale/tailscale:[^ ]*' "$von")" != "$(grep -o 'tailscale/tailscale:[^ ]*' hosts/kubernetes/home/c1/apps/share-pod/values.yaml)" ]; then
-    echo "vps-egress: with a host and authKey.confirmed true, expected the c1/vps-egress-authkey key, the Deployment on tag:c1-vps-egress with its proxy on 1056, the Service, the three VPS port annotations (3100, 20128, 18789), the policy letting in central-hub-app's own pods only (the one client whose egress allows 1056) and not the lab's ranges, and share-pod's image" >&2; return 1
+    echo "vps-egress: with a host and authKey.confirmed true, expected the c1/vps-egress-authkey key, the Deployment on tag:c1-vps-egress with its proxy on 1056, the Service, the three VPS port annotations (3100, 20128, 18789), the policy letting in central-hub-app's and loop-engine's own pods only (the two clients whose egress allows 1056) and not the lab's ranges, and share-pod's image" >&2; return 1
   fi
   if helm template vps-egress "$ve" --namespace vps-egress --set vpsTailnetHost=vps.example.ts.net \
     --set-string authKey.confirmed=true > /dev/null 2>&1; then
@@ -339,14 +347,28 @@ PY
   if grep -q 'app.kubernetes.io/name: vps-egress' "$work/rendered/app-central-hub-app-oidc.yaml"; then
     echo "central-hub-app: with vpsEgress.enabled false (the default), its egress policy should not name the vps-egress proxy" >&2; return 1
   fi
-  helm template central-hub-app "$app" --namespace central-hub-app --set vpsEgress.enabled=true > "$work/rendered/app-central-hub-app-vps-egress.yaml"
-  if ! grep -B3 'app.kubernetes.io/name: vps-egress$' "$work/rendered/app-central-hub-app-vps-egress.yaml" | grep -q 'kubernetes.io/metadata.name: vps-egress$' ||
-    ! grep -A2 'app.kubernetes.io/name: vps-egress$' "$work/rendered/app-central-hub-app-vps-egress.yaml" | grep -q -- '- {protocol: TCP, port: 1056}'; then
-    echo "central-hub-app: with vpsEgress.enabled true, its egress policy should allow the vps-egress proxy's own pods on 1056" >&2; return 1
+  if grep -q 'LOOP_ENGINE_VPS_EGRESS_' "$work/rendered/app-central-hub-app-oidc.yaml"; then
+    echo "central-hub-app: with vpsEgress.enabled false (the default), the app should get no LOOP_ENGINE_VPS_EGRESS_* variable" >&2; return 1
   fi
-  if helm template central-hub-app "$app" --namespace central-hub-app --set-string vpsEgress.enabled=true > /dev/null 2>&1; then
-    echo "central-hub-app: a quoted vpsEgress.enabled string should not render" >&2; return 1
+  helm template central-hub-app "$app" --namespace central-hub-app --set vpsEgress.enabled=true --set vpsEgress.host=vps.example.ts.net \
+    > "$work/rendered/app-central-hub-app-vps-egress.yaml"
+  local cve=$work/rendered/app-central-hub-app-vps-egress.yaml
+  if ! grep -B3 'app.kubernetes.io/name: vps-egress$' "$cve" | grep -q 'kubernetes.io/metadata.name: vps-egress$' ||
+    ! grep -A2 'app.kubernetes.io/name: vps-egress$' "$cve" | grep -q -- '- {protocol: TCP, port: 1056}' ||
+    [ "$(grep -c -- '- {name: LOOP_ENGINE_VPS_EGRESS_PROXY, value: "http://vps-egress.vps-egress.svc.cluster.local:1056"}' "$cve")" != 1 ] ||
+    [ "$(grep -c -- '- {name: LOOP_ENGINE_VPS_EGRESS_HOSTS, value: "vps.example.ts.net"}' "$cve")" != 1 ]; then
+    echo "central-hub-app: with vpsEgress.enabled true, expected the egress rule to the proxy's own pods on 1056 and the app's LOOP_ENGINE_VPS_EGRESS_PROXY and _HOSTS" >&2; return 1
   fi
+  # Refused: a quoted switch, no host, an IP for a host, and the short .svc proxy URL the app would refuse.
+  local cbad
+  for cbad in "--set-string vpsEgress.enabled=true" "--set vpsEgress.enabled=true" \
+    "--set vpsEgress.enabled=true --set vpsEgress.host=100.64.0.7" \
+    "--set vpsEgress.enabled=true --set vpsEgress.host=vps.example.ts.net --set vpsEgress.proxyURL=http://vps-egress.vps-egress.svc:1056"; do
+    # shellcheck disable=SC2086 # $cbad is a list of words on purpose
+    if helm template central-hub-app "$app" --namespace central-hub-app $cbad > /dev/null 2>&1; then
+      echo "central-hub-app: should not render with $cbad" >&2; return 1
+    fi
+  done
   # central-hub-app's source.path: "" builds at the repository root with no SRC_PATH; services/web (the live value) adds SRC_PATH
   # and one cd before npm ci, and nothing else; a path that leaves the checkout does not render.
   helm template central-hub-app "$app" --namespace central-hub-app --set source.path= \
@@ -545,6 +567,12 @@ EOF
   if ! grep -q 'name: openbaoStoreHost' "$work/rendered/gitops-source-argocd-openbao-store-host.yaml" ||
     grep -q 'openbaoStoreHost' "$work/rendered/gitops-source-argocd-openbao.yaml"; then
     echo "manifests: k8s_gitops should pass openbaoStoreHost only when k8s_gitops_source_openbao_store_host is set" >&2
+    return 1
+  fi
+  # Ansible passes the VPS's tailnet name to the root only when it is set (cases.txt, vps-egress case).
+  if ! grep -A1 'name: vpsEgressHost' "$work/rendered/gitops-source-argocd-vps-egress.yaml" | grep -q 'value: "vps.example.ts.net"' ||
+    grep -q 'vpsEgressHost' "$work/rendered/gitops-source-argocd.yaml"; then
+    echo "manifests: k8s_gitops should pass vpsEgressHost only when k8s_gitops_source_vps_egress_host is set" >&2
     return 1
   fi
   if [ "$(grep -cE -- '- name: "?boxHost"?$' "$work/rendered/root-c1-openbao-store-host.yaml")" != 1 ] ||
