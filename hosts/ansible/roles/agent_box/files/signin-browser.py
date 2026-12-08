@@ -14,6 +14,7 @@ Twelve apps (Mealie, Home Assistant and Headlamp added once they had Keycloak cl
                             photographed, and the line says what the address answered (an HTTP 404 is said, not hidden).
 The screenshot is <shots-dir>/<n>-<app>.png, taken after the sign-in (or where it stopped; any text typed into a form is cleared first). The exit
 is 0 unless an app is "failed". One Keycloak one-time code is used once: the script waits for the next 30-second window between sign-ins.
+The hub's line also counts its 14 routes (HUB_ROUTES) and ten of them are photographed, 201-home.png to 210-facts.png.
 """
 import base64
 import hashlib
@@ -35,6 +36,13 @@ SHOTS_DIR = {"d": "."}  # set by main(): where the extra hill90 page screenshots
 ORDER = ("hub", "hill90", "jellyfin", "grafana", "argocd", "pve", "mealie", "homeassistant", "headlamp", "sso", "openbao", "ntfy", "opnsense")
 NO_SSO_NOTE = {"opnsense": "its own login page"}
 LAST_WINDOW = {"w": None}
+# central-hub-app's default routes, each opened signed in after the hub's data checks. The ones named here are also photographed as
+# <n>-<label>.png (201 to 210), names the signin-check wrapper's shot action accepts.
+HUB_ROUTES = ("/", "/work", "/runs", "/loops", "/chat", "/agents", "/systems", "/connect", "/connect/identity", "/notebook", "/facts",
+              "/studio", "/harness", "/dictionary")
+HUB_SHOTS = {"/": (201, "home"), "/loops": (202, "loops"), "/studio": (203, "studio"), "/systems": (204, "systems"),
+             "/connect": (205, "connect"), "/connect/identity": (206, "identity"), "/chat": (207, "chat"), "/harness": (208, "harness"),
+             "/runs": (209, "runs"), "/facts": (210, "facts")}
 
 
 def totp(seed, digits, period, offset=0):
@@ -106,6 +114,51 @@ def api(page, url):
         let b = null; if (r.status === 200) { try { b = await r.json(); } catch (e) { b = {}; } } return [r.status, b]; }""", url)
 
 
+def hub_routes(page, base):
+    """Open every route in HUB_ROUTES in the signed-in session. Each must answer HTTP 200, stay on the hub (not bounce to /auth/ or
+    Keycloak), show more than 40 characters of text, throw no uncaught page error, and fit the 1280-wide viewport with no sideways
+    scroll. Raises naming the routes that did not (paths only: never page text or an error's message)."""
+    host = urlsplit(base).netloc
+    errors = []
+    page.on("pageerror", lambda e: errors.append(1))
+    ok, failed, page_errors, overflow = 0, [], 0, 0
+    for path in HUB_ROUTES:
+        before = len(errors)
+        resp = page.goto(base + path, wait_until="load", timeout=60000)
+        page.wait_for_timeout(2000)  # client-side data loads after "load"; some pages (chat, runs) keep a stream open, so not networkidle
+        where = urlsplit(page.url)
+        status = resp.status if resp else None
+        text = page.evaluate("() => document.body ? document.body.innerText.trim().length : 0")
+        wide = not page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 2")
+        if path in HUB_SHOTS:
+            try:
+                shot(page, os.path.join(SHOTS_DIR["d"], "%d-%s.png" % HUB_SHOTS[path]))
+            except Exception:
+                pass
+        thrown = len(errors) - before
+        page_errors += thrown
+        overflow += wide
+        why = []
+        if status != 200:
+            why.append("HTTP %s" % status)
+        if where.netloc != host or where.path.startswith("/auth/"):
+            why.append("bounced to sign-in")
+        if text <= 40:
+            why.append("%d chars" % text)
+        if thrown:
+            why.append("%d pageerrors" % thrown)
+        if wide:
+            why.append("overflow")
+        if why:
+            failed.append("%s %s" % (path, "/".join(why)))
+        else:
+            ok += 1
+    summary = "%d/%d routes HTTP 200, %d pageerrors, %d overflow" % (ok, len(HUB_ROUTES), page_errors, overflow)
+    if failed:
+        raise RuntimeError("failed %s; %s" % (", ".join(failed), summary))  # the failing routes first: main keeps 120 characters
+    return summary
+
+
 def sign_in_app(app, page, cfg):
     kc = cfg["base"]
     if app == "hub":
@@ -131,7 +184,9 @@ def sign_in_app(app, page, cfg):
         rows = page.locator("h3:has-text(\"Guests\") + table.sys-table tbody tr").count()  # only the table right after the Guests heading: Nodes and Storage still draw when no guest is listed
         if rows < 1:
             raise RuntimeError("/systems shows no guest rows (%s)" % re.sub(r"\s+", " ", page.inner_text("body"))[:120])
-        return "the hub opens, /api/v1/catalog answers HTTP 200 for the test user, /notebook lists %s notes and /systems lists %d guests" % (notes, rows)
+        routes = hub_routes(page, cfg["hub_base"])
+        return "the hub opens, /api/v1/catalog answers HTTP 200 for the test user, /notebook lists %s notes, /systems lists %d guests, %s" % (
+            notes, rows, routes)
     if app == "hill90":
         # hill90-app (Auth.js): a protected page sends the browser to its sign-in page, whose one button goes to Keycloak.
         page.goto(cfg["hill90_base"] + "/dashboard", wait_until="networkidle", timeout=60000)
