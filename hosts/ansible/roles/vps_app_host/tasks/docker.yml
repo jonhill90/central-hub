@@ -138,6 +138,13 @@
   changed_when: false
   failed_when: vps_app_host_tailnet_ip.stdout_lines[0] | default('') is not match('^100\.')
 
+# c1's vps-egress proxy calls Paperclip by this host's tailnet name (a name, never an IP), so the name joins the
+# allowed hostnames. It is read here at apply time and lands only in the host's .env, never in git.
+- name: Read this host's tailnet DNS name
+  ansible.builtin.command: tailscale status --self --json
+  register: vps_app_host_tailnet_status
+  changed_when: false
+
 - name: Look for the owner's private file Caddy needs
   ansible.builtin.stat:
     path: "{{ vps_app_host_caddy_env }}"
@@ -162,7 +169,8 @@
   no_log: true
   when: vps_app_host_caddy_env_file.stat.exists
 
-# No secret, host name or domain: uids, gids, home folders, the tailnet address and the ACME directory.
+# No secret: uids, gids, home folders, the tailnet address and name, the domain Caddy serves and the ACME directory.
+# The name and domain are read on the host at apply time, so none of them is in git.
 - name: The project's .env, from this host's own values
   vars:
     vps_app_host_pw: "{{ ansible_facts.getent_passwd }}"
@@ -177,7 +185,10 @@
       ACME_CA_SERVER={{ vps_app_host_acme_ca }}
       {% set _dom = (vps_app_host_vps_domain_cmd.stdout | default('') | trim) %}
       {% set _ip = vps_app_host_tailnet_ip.stdout_lines[0] %}
-      PAPERCLIP_ALLOWED_HOSTNAMES={{ ('paperclip.' ~ _dom ~ ',' ~ _ip) if _dom else _ip }}
+      {% set _self = (vps_app_host_tailnet_status.stdout | default('{}', true) | from_json).get('Self') or {} %}
+      {% set _fqdn = (_self.get('DNSName') or '') | lower | regex_replace('[.]$', '') %}
+      {% set _fqdn = _fqdn if _fqdn is match('^[a-z0-9-]+([.][a-z0-9-]+)+$') else '' %}
+      PAPERCLIP_ALLOWED_HOSTNAMES={{ [('paperclip.' ~ _dom) if _dom else '', _fqdn, _ip] | select | join(',') }}
       VALKEY_UID={{ vps_app_host_pw['valkey'][1] }}
       VALKEY_GID={{ vps_app_host_pw['valkey'][2] }}
       CADDY_UID={{ vps_app_host_pw[vps_app_host_caddy_user][1] }}

@@ -93,14 +93,20 @@ secretVault:
     caConfigMap: openbao-ca
 
 # The subscription harness queue's worker token (app spec 0044, serve's --worker-token-env), off until the owner turns it on.
-# false (a real boolean): serve gets no worker token, so the worker routes answer no pull worker. true (with confirmed): the
-# server container gets LOOP_ENGINE_WORKER_TOKEN from key `key` of Secret secretName, which must already exist in this
-# namespace (the chart makes no Secret and no ExternalSecret for it), and serve gets --worker-token-env LOOP_ENGINE_WORKER_TOKEN.
-# The token reaches only the worker routes and must differ from the API token, so none of the chart's own Secrets is taken.
+# false (a real boolean): serve gets no worker token, so the worker routes answer no pull worker, and nothing renders for it.
+# true (with confirmed): ExternalSecret secretName (creationPolicy Owner) reads property `property` of OpenBao key `key`
+# through store `store` (D-0038: app secrets in OpenBao, so the Secret comes back after rebuild-prod with no hand-made
+# object) into Secret key `secretKey`; the server container gets LOOP_ENGINE_WORKER_TOKEN from it, and serve gets
+# --worker-token-env LOOP_ENGINE_WORKER_TOKEN. The token reaches only the worker routes and must differ from the API token,
+# so neither the API token's property nor any of the chart's own Secrets is taken. Put the value in OpenBao before turning it
+# on (docs/runbooks/run-loop-engine-on-c1.md, Part 4): until then the ExternalSecret is not Ready and the pod waits.
 workerToken:
   enabled: false
   secretName: loop-engine-worker-token
-  key: worker-token
+  secretKey: worker-token
+  store: openbao
+  key: c1/loop-engine
+  property: worker-token
 
 # Live agent boxes (app spec 0046, serve's --allow-live-boxes), on since the owner's go of 2026-12-06. false (a real boolean):
 # serve gets no flag, a box launch is a dry run, and nothing renders for it. true (with confirmed): serve gets
@@ -134,11 +140,27 @@ liveBoxes:
 
 # The Paperclip adapter (app spec 0059, serve's LOOP_ENGINE_PAPERCLIP_ENABLED), on since the owner's go (spec 0020). A real
 # boolean. true (with confirmed) gives serve LOOP_ENGINE_PAPERCLIP_ENABLED=1 and nothing else: the paperclip connector's
-# actions run like any connector's, and a call to the VPS answers egress_not_allowed until serve is given the vps-egress
-# proxy (root's vpsEgressEnabled is false, and this chart sets no LOOP_ENGINE_VPS_EGRESS_* variable).
+# actions run like any connector's, and a call to the VPS answers egress_not_allowed until vpsEgress below is on.
 # false: no variable, and every Paperclip action answers paperclip_disabled.
 paperclip:
   enabled: true
+
+# The VPS egress proxy (apps/vps-egress, D-0046 rule 16): serve's one-way path to the VPS's Paperclip over the tailnet. false
+# (a real boolean), as now: nothing renders for it, and a call to the VPS answers egress_not_allowed. true (with confirmed)
+# gives serve LOOP_ENGINE_VPS_EGRESS_PROXY (proxyURL) and LOOP_ENGINE_VPS_EGRESS_HOSTS (host), and the NetworkPolicy one
+# egress rule to the proxy's own pods (namespace/name) on `port`. host is the VPS's tailnet name, private (CLAUDE.md rule 4):
+# the root Application sets it from vpsEgressHost. It must be a DNS name, never an IP (the app's _hosts refuses address
+# literals). proxyURL must be http:// to <name>.<namespace>.svc.cluster.local:<port>: the app accepts a proxy only on
+# loopback or a host ending in .svc.cluster.local, so the short .svc form would turn every call into egress_not_allowed.
+# Turn it on in the same PR as vps-egress's own switch, with {namespace: loop-engine, name: loop-engine} in that chart's
+# allowedClients (test_loop_engine_chart.sh refuses the one without the other).
+vpsEgress:
+  enabled: false
+  host: ""
+  proxyURL: "http://vps-egress.vps-egress.svc.cluster.local:1056"
+  namespace: vps-egress
+  name: vps-egress
+  port: 1056
 
 # The loop scheduler (app spec 0047, serve's --enable-scheduler), on since the owner's go of 2026-12-06. false (a real boolean):
 # serve gets no flag, so no scheduled trigger fires on its own (/workbench/schedules says so, and Run Now still starts a

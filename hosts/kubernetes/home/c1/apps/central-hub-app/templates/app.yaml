@@ -6,7 +6,8 @@ Restricted pod security, no ServiceAccount token, egress to DNS and public addre
 runner), ingress only from the Gateway. The fact graph (spec 0013-c1-facts-graph-postgres-and-delivery, Track B) is off by
 default: a SQLite file in the notebook checkout (feed.factsFile), or the read-only facts-db connection (factsDb.enabled), never both.
 The admin-only loop control routes (spec 0025 of the app repository) are off by default too: loopControl.enabled adds the
-loop-engine API's URL, its token file and one egress rule to it.
+loop-engine API's URL, its token file and one egress rule to it. vpsEgress.enabled (off) adds the vps-egress proxy's URL and
+the VPS's tailnet name to the app container and one egress rule to the proxy's pods.
 */ -}}
 {{- $v := .Values }}
 {{- if not (has $v.auth.mode (list "off" "oidc")) }}
@@ -31,6 +32,18 @@ loop-engine API's URL, its token file and one egress rule to it.
 {{- $loopControl := and (eq $v.auth.mode "oidc") $v.loopControl.enabled }}
 {{- if not (kindIs "bool" $v.vpsEgress.enabled) }}
 {{- fail "vpsEgress.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if $v.vpsEgress.enabled }}
+{{- $ve := $v.vpsEgress }}
+{{- /* The app's own checks (workbench-control.ts, c1-egress.ts): the VPS by name only; the proxy on .svc.cluster.local. */ -}}
+{{- $dns := "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$" }}
+{{- if or (not (regexMatch $dns (toString $ve.host))) (regexMatch "^[0-9.]+$" (toString $ve.host)) }}
+{{- fail "vpsEgress.enabled true needs vpsEgress.host, the VPS's tailnet DNS name (never an IP), set by the root Application (vpsEgressHost)" }}
+{{- end }}
+{{- $proxy := printf "http://%s.%s.svc.cluster.local:%v" (toString $ve.name) (toString $ve.namespace) $ve.port }}
+{{- if ne (toString $ve.proxyURL) $proxy }}
+{{- fail "vpsEgress.enabled true needs vpsEgress.proxyURL, http://<name>.<namespace>.svc.cluster.local:<port> (never the short .svc form)" }}
+{{- end }}
 {{- end }}
 {{- /* source.path "": build.sh exactly as in files/, building at the repository root. Set: the build steps run in that folder
 of the checkout, one cd before npm ci, and nothing else in the pod changes. */ -}}
@@ -191,6 +204,11 @@ spec:
             - {name: LOOP_ENGINE_API_URL, value: {{ $v.loopControl.url | quote }}}
             - {name: LOOP_ENGINE_API_TOKEN_FILE, value: /run/secrets/loop-engine/api-token}
             - {name: LOOP_ENGINE_ADMIN_GROUPS, value: {{ $v.loopControl.adminGroups | quote }}}
+{{- end }}
+{{- if $v.vpsEgress.enabled }}
+            # The VPS egress proxy (apps/vps-egress): /connect's Paperclip connector reaches the VPS's tailnet name through it.
+            - {name: LOOP_ENGINE_VPS_EGRESS_PROXY, value: {{ $v.vpsEgress.proxyURL | quote }}}
+            - {name: LOOP_ENGINE_VPS_EGRESS_HOSTS, value: {{ $v.vpsEgress.host | quote }}}
 {{- end }}
           ports:
             - {name: http, containerPort: {{ $v.port }}}

@@ -90,8 +90,8 @@ panelCheckSuspended: false
 # runner under the same name. false renders nothing.
 notebookRunner: false
 
-# The VPS egress proxy (app vps-egress, D-0046 rule 16): central-hub-app reaches Paperclip, OmniRoute and OpenClaw on the VPS
-# through it, one way.
+# The VPS egress proxy (app vps-egress, D-0046 rule 16): central-hub-app and loop-engine reach Paperclip, OmniRoute and OpenClaw
+# on the VPS through it, one way.
 # false, as now: no Application, no namespace in the project. Set true only with the tailnet policy's vps_egress_enabled applied
 # and c1/vps-egress-authkey in OpenBao; the chart then waits for its own authKey.confirmed too.
 vpsEgressEnabled: false
@@ -109,7 +109,10 @@ factsDbEnabled: true
 # false: no Application, no namespace in the project.
 loopEngineEnabled: true
 
-# The VPS's tailnet name the proxy's clients aim at. Private; set by Ansible. Empty, as now: the app renders its namespace only.
+# The VPS's tailnet name (a DNS name, never an IP) the proxy's clients aim at. Private; set by Ansible
+# (k8s_gitops_source_vps_egress_host). Passed to vps-egress as vpsTailnetHost and to loop-engine and central-hub-app as
+# vpsEgress.host, which they use only with their own vpsEgress.enabled. Empty, as now: none of the three gets it, and
+# vps-egress renders its namespace only.
 vpsEgressHost: ""
 
 # The shared node the share pod forwards to, <address>:<port>. Private; set by Ansible
@@ -297,6 +300,9 @@ apps:
     # No feed on a cluster the box's timer does not write for (dev, hubFeed false): its ExternalSecrets would never be Ready.
     switchOffParameters:
       feed.enabled: hubFeed
+    # The VPS's tailnet name for its vpsEgress (the /connect Paperclip connector), passed only when vpsEgressHost is set.
+    rootParameters:
+      vpsEgress.host: vpsEgressHost
     autoSync: true
     # Prunes: #1031 stopped the loop's token object, and with prune false the old one stayed, so the app stayed OutOfSync and
     # Degraded. Everything the app makes is in its own chart, so an object that leaves git should leave the cluster.
@@ -351,10 +357,13 @@ apps:
         name: workbench-secrets
         namespace: loop-engine
         jsonPointers: [/data]
+    # The VPS's tailnet name for its vpsEgress (Paperclip calls through vps-egress), passed only when vpsEgressHost is set.
+    rootParameters:
+      vpsEgress.host: vpsEgressHost
     autoSync: true
     prune: true
   # The VPS egress proxy (D-0046 rule 16): a small pod with its own tailnet identity (tag:c1-vps-egress) whose HTTP proxy lets
-  # central-hub-app (its only client for now) reach the VPS on three ports: Paperclip, OmniRoute and OpenClaw. It holds no
+  # central-hub-app and loop-engine (its two clients) reach the VPS on three ports: Paperclip, OmniRoute and OpenClaw. It holds no
   # lab secret and no Kubernetes credential. Made only with vpsEgressEnabled true.
   vps-egress:
     namespace: vps-egress
