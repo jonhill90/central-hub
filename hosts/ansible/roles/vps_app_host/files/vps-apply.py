@@ -6,7 +6,7 @@ through sudo with these first arguments only (/etc/sudoers.d/vps-apply):
 
   vps-apply host <commit>     check out <commit> of central-hub, which must be on main, and run
                               hosts/ansible/playbooks/vps-app-host.yml on this host, locally
-  vps-apply secrets           make each host secret that does not exist yet (S5), Paperclip's (D-0066),
+  vps-apply secrets           make each host secret that does not exist yet (S5), Paperclip's (D-0046 rules 14 to 21),
                               and once OmniRoute runs, one OmniRoute API key each for OpenClaw and Hermes Agent
   vps-apply secrets rotate    make every host secret again, but the passwords an app stored at first start
   vps-apply status            what is applied, which secrets exist (never a value), each app's service
@@ -94,12 +94,12 @@ agent:
 APP_CONFIGS = {"openclaw": ("openclaw.json", json.dumps(OPENCLAW_CONFIG, indent=2) + "\n"),
                "hermes": ("config.yaml", HERMES_CONFIG)}
 PAPERCLIP_USER = "paperclip"
-# Paperclip's secrets file names (D-0066 rule 6). POSTGRES_PASSWORD is its database's; DATABASE_URL carries it.
+# Paperclip's secrets file names (D-0046 rule 20). POSTGRES_PASSWORD is its database's; DATABASE_URL carries it.
 PAPERCLIP_NAMES = ("POSTGRES_PASSWORD", "DATABASE_URL", "BETTER_AUTH_SECRET", "PAPERCLIP_AGENT_JWT_SECRET")
 PAPERCLIP_DB_PORT = 5432
 PAPERCLIP_URL = "http://127.0.0.1:3100"
 # Seconds to wait for Paperclip's health after this run restarted it: its first start ran its migrations and answered
-# after 23 s on 2026-11-30 (D-0066).
+# after 23 s on 2026-11-30 (D-0046 rule 17).
 PAPERCLIP_WAIT = 120
 APPS = ("omniroute", "openclaw", "hermes", "paperclip")
 # Each app user's units in start order, where it runs more than the one named after it.
@@ -423,7 +423,7 @@ def make_app_secrets(rotate, omniroute_restarted):
 
 
 def make_paperclip_secrets(rotate):
-    """Paperclip's secrets file (D-0066 rule 6), restarted with it when it runs. Returns the fixed labels of what
+    """Paperclip's secrets file (D-0046 rule 20), restarted with it when it runs. Returns the fixed labels of what
     failed; prints names and proofs only, never a value."""
     try:
         home = app_home(PAPERCLIP_USER)
@@ -793,7 +793,7 @@ def find_key(doc, key):
 
 
 def paperclip_proof(base=None):
-    """/api/health answers 200 and names authenticated mode (D-0066 rule 6). Only the status and whether the mode
+    """/api/health answers 200 and names authenticated mode (D-0046 rule 20). Only the status and whether the mode
     matched are printed, never the body."""
     base = base or PAPERCLIP_URL
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

@@ -66,7 +66,7 @@ flowchart LR
     C["Caddy, tailnet address :443<br/>or Traefik, the owner's pick"]
     O["omniroute<br/>tailnet address and 127.0.0.1 :20128"]
     W["openclaw<br/>tailnet address and 127.0.0.1 :18789"]
-    P["paperclip, 127.0.0.1:3100<br/>tailnet address with the draft override"]
+    P["paperclip<br/>tailnet address and 127.0.0.1 :3100"]
     V["valkey container<br/>internal network valkey"]
     D["paperclip-db<br/>internal network paperclip-db"]
     H["hermes, no port"]
@@ -82,10 +82,10 @@ flowchart LR
   TD["owner's tailnet devices"] -->|"443"| C
   X["c1 vps-egress<br/>D-0046 rule 16, off"] -->|"20128"| O
   X -->|"18789"| W
-  X -.->|"3100, once the override is live"| P
+  X -->|"3100"| P
 ```
 
-*In words:* now (D-0032's read-only check of 2026-12-06), each app runs in rootless Podman under its own Linux user: OmniRoute, OpenClaw, Hermes Agent (no port) and Paperclip with its PostgreSQL, every port on the host's 127.0.0.1 only, Paperclip on 127.0.0.1:3100. Valkey runs as a host service, not a container, and there is no proxy at all, so the owner opens Paperclip only by an SSH tunnel over the tailnet, and c1 has no way in. After the cutover (spec 0011, `hosts/vps-apps/compose.yaml`), the same apps run as one Docker Compose project, Valkey becomes a container, and each pair that talks shares one internal network of its own. A proxy listens on the VPS's tailnet address only, on 443: Caddy as built (`hosts/vps-apps/caddy/`), or Traefik if the owner picks it (D-0032, [the draft comparison](vps-proxy-caddy-vs-traefik-draft.md)). OmniRoute's 20128 and OpenClaw's 18789 are published on the tailnet address beside 127.0.0.1. Paperclip's 3100 stays on 127.0.0.1 until the draft override `hosts/vps-apps/compose.tailnet.draft.yaml` also publishes it on the tailnet address. c1's vps-egress proxy (D-0046 rule 16, off: `vpsEgressEnabled: false`) is the only lab device the tailnet policy lets reach those ports, one way. The order of the steps to get there is in [D-0032](../decisions/0032-move-the-vps-to-docker-compose-behind-a-tailnet-only-proxy-and-serve-paperclip-on-the-tailnet.md) (proposed).
+*In words:* now (D-0032's read-only check of 2026-12-06), each app runs in rootless Podman under its own Linux user: OmniRoute, OpenClaw, Hermes Agent (no port) and Paperclip with its PostgreSQL, every port on the host's 127.0.0.1 only, Paperclip on 127.0.0.1:3100. Valkey runs as a host service, not a container, and there is no proxy at all, so the owner opens Paperclip only by an SSH tunnel over the tailnet, and c1 has no way in. After the cutover (spec 0011, `hosts/vps-apps/compose.yaml`), the same apps run as one Docker Compose project, Valkey becomes a container, and each pair that talks shares one internal network of its own. A proxy listens on the VPS's tailnet address only, on 443: Caddy as built (`hosts/vps-apps/caddy/`), or Traefik if the owner picks it (D-0032, [the draft comparison](vps-proxy-caddy-vs-traefik-draft.md)). OmniRoute's 20128, OpenClaw's 18789 and Paperclip's 3100 are published on the tailnet address beside 127.0.0.1 (`compose.yaml`, spec 0023). c1's vps-egress proxy (D-0046 rule 16, off: `vpsEgressEnabled: false`) is the only lab device the tailnet policy lets reach those ports, one way. The order of the steps to get there is in [D-0032](../decisions/0032-move-the-vps-to-docker-compose-behind-a-tailnet-only-proxy-and-serve-paperclip-on-the-tailnet.md) (proposed).
 
 ## Paperclip's loopback layout
 

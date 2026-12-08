@@ -1,4 +1,4 @@
-# Paperclip, the agents' task control plane (D-0066). Config only. Runs as Quadlet unit paperclip.service of Linux
+# Paperclip, the agents' task control plane (D-0046 rules 14 to 21). Config only. Runs as Quadlet unit paperclip.service of Linux
 # user `paperclip`, after paperclip-db.service. Pinned by digest, never built on the VPS.
 [Unit]
 Description=Paperclip control plane, rootless, loopback only
@@ -10,10 +10,10 @@ PartOf=paperclip-db.service
 After=paperclip-db.service
 
 [Container]
-# Release 2026.1106.0, built 2026-11-06T23:09:51Z (GHCR, read 2026-11-30); 24 days old then (STD-0003, D-0066 rule 4).
+# Release 2026.1106.0, built 2026-11-06T23:09:51Z (GHCR, read 2026-11-30); 24 days old then (STD-0003, D-0046 rule 18).
 Image=ghcr.io/paperclipai/paperclip@sha256:d6584f05cf57a4b26c117eb083725f18c1fe69ddafa7d16c9f8cce83f6fa17da
 ContainerName=paperclip
-# D-0066 rule 3: 1.5 GiB (836.3 MB measured idle on 2026-11-30).
+# D-0046 rule 17: 1.5 GiB (836.3 MB measured idle on 2026-11-30).
 Memory=1536m
 PodmanArgs=--memory-swap=1536m
 PidsLimit=512
@@ -30,12 +30,12 @@ EnvironmentFile=%h/.config/vps-apps/secrets.env
 Environment=PORT=3100
 Environment=HOST=0.0.0.0
 Environment=PAPERCLIP_HOME=/paperclip
-# D-0066 rule 6: authenticated mode only, never local_trusted.
+# D-0046 rule 20: authenticated mode only, never local_trusted.
 Environment=PAPERCLIP_DEPLOYMENT_MODE=authenticated
 Environment=PAPERCLIP_DEPLOYMENT_EXPOSURE=private
 # The address the owner opens through an SSH tunnel over the tailnet (D-0046 rule 3).
 Environment=PAPERCLIP_PUBLIC_URL=http://127.0.0.1:3100
-# D-0066 rule 6: the run-failure reports named in the 2026.1106.0 release notes stay off.
+# D-0046 rule 20: the run-failure reports named in the 2026.1106.0 release notes stay off.
 Environment=PAPERCLIP_SENTRY_RUN_FAILURES=off
 NoNewPrivileges=true
 

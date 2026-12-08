@@ -323,7 +323,7 @@ run "rejects_two_entries_with_one_group" {
   expect_failures = [var.external_tailnets]
 }
 
-# c1's VPS egress proxy (apps/vps-egress, D-0066 rule 2): one way, c1 to three VPS ports (Paperclip, OmniRoute, OpenClaw).
+# c1's VPS egress proxy (apps/vps-egress, D-0046 rule 16): one way, c1 to three VPS ports (Paperclip, OmniRoute, OpenClaw).
 
 run "vps_egress_off_renders_no_egress_tag" {
   command = plan
