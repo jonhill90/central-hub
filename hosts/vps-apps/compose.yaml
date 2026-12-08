@@ -200,6 +200,8 @@ services:
       PAPERCLIP_DEPLOYMENT_EXPOSURE: private
       # The tailnet address, so its UI answers there instead of 403 (spec 0023).
       PAPERCLIP_PUBLIC_URL: "http://${TAILNET_IPV4:?}:3100"
+      # Allow the Caddy hostname alongside the tailnet address when /etc/vps-apps/caddy.env sets VPS_DOMAIN.
+      PAPERCLIP_ALLOWED_HOSTNAMES: "${PAPERCLIP_ALLOWED_HOSTNAMES:-${TAILNET_IPV4:?}}"
       PAPERCLIP_SENTRY_RUN_FAILURES: "off"
     depends_on:
       paperclip-db: {condition: service_healthy}
@@ -208,7 +210,8 @@ services:
     <<: *app
     # Built here from caddy/Dockerfile: Caddy 2.11.9 plus caddy-dns/cloudflare v0.2.4, both stages pinned by digest.
     # Built when this tag is missing, so a new pin (a new tag) builds again; the role prunes the build cache after.
-    build: {context: ./caddy}
+    # Host network so xcaddy can reach proxy.golang.org when DOCKER-USER ends in DROP.
+    build: {context: ./caddy, network: host}
     # localhost/: a local name, never pulled from a registry.
     image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4
     container_name: caddy

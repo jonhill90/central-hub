@@ -138,6 +138,30 @@
   changed_when: false
   failed_when: vps_app_host_tailnet_ip.stdout_lines[0] | default('') is not match('^100\.')
 
+- name: Look for the owner's private file Caddy needs
+  ansible.builtin.stat:
+    path: "{{ vps_app_host_caddy_env }}"
+  register: vps_app_host_caddy_env_file
+
+# Read only the non-secret VPS_DOMAIN line (never the token) so Paperclip accepts its HTTPS hostname behind Caddy.
+- name: Read VPS_DOMAIN from Caddy's env file when present
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import re, sys
+        for line in open(sys.argv[1], encoding="utf-8"):
+            m = re.match(r"^\s*VPS_DOMAIN\s*=\s*([A-Za-z0-9.-]+)\s*$", line)
+            if m:
+                print(m.group(1))
+                break
+      - "{{ vps_app_host_caddy_env }}"
+  register: vps_app_host_vps_domain_cmd
+  changed_when: false
+  no_log: true
+  when: vps_app_host_caddy_env_file.stat.exists
+
 # No secret, host name or domain: uids, gids, home folders, the tailnet address and the ACME directory.
 - name: The project's .env, from this host's own values
   vars:
@@ -151,6 +175,8 @@
       # Written by role vps_app_host. No secret is here.
       TAILNET_IPV4={{ vps_app_host_tailnet_ip.stdout_lines[0] }}
       ACME_CA_SERVER={{ vps_app_host_acme_ca }}
+      {% set _vps_dom = (vps_app_host_vps_domain_cmd.stdout | default('') | trim) %}
+      PAPERCLIP_ALLOWED_HOSTNAMES={{ ('paperclip.' ~ _vps_dom ~ ',' ~ vps_app_host_tailnet_ip.stdout_lines[0]) if _vps_dom else vps_app_host_tailnet_ip.stdout_lines[0] }}
       VALKEY_UID={{ vps_app_host_pw['valkey'][1] }}
       VALKEY_GID={{ vps_app_host_pw['valkey'][2] }}
       CADDY_UID={{ vps_app_host_pw[vps_app_host_caddy_user][1] }}
@@ -174,11 +200,6 @@
     (vps_app_host_compose_config.stdout | from_json).services.values()
     | map(attribute='mem_limit') | list != (vps_app_host_compose_config.stdout | from_json).services.values()
     | map(attribute='memswap_limit') | list
-
-- name: Look for the owner's private file Caddy needs
-  ansible.builtin.stat:
-    path: "{{ vps_app_host_caddy_env }}"
-  register: vps_app_host_caddy_env_file
 
 - name: The cutover, from Podman to Docker
   ansible.builtin.command: "{{ vps_app_host_backup_path }} switch docker"
