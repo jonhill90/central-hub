@@ -24,9 +24,14 @@ data:
     for app in $APPS; do
       for kind in short long; do
         if [ "$kind" = short ]; then host="$app.$ZONE"; else host="$app.$APPS_DOMAIN.$ZONE"; fi
-        # %{ssl_verify_result} is 0 when the chain checks out against the lab CA.
-        out=$(curl -sS -o /dev/null --max-time 15 --cacert /ca/ca.crt \
-          --connect-to "::$GATEWAY:443" -w '%{http_code} %{ssl_verify_result}' "https://$host/" 2>&1)
+        # %{ssl_verify_result} is 0 when the chain checks out against the lab CA (when mounted) or the system CA store (ACME / Let's Encrypt).
+        if [ -s /ca/ca.crt ]; then
+          out=$(curl -sS -o /dev/null --max-time 15 --cacert /ca/ca.crt \
+            --connect-to "::$GATEWAY:443" -w '%{http_code} %{ssl_verify_result}' "https://$host/" 2>&1)
+        else
+          out=$(curl -sS -o /dev/null --max-time 15 \
+            --connect-to "::$GATEWAY:443" -w '%{http_code} %{ssl_verify_result}' "https://$host/" 2>&1)
+        fi
         rc=$?
         code=${out%% *}
         if [ "$rc" -eq 0 ] && [ "$code" -ge 200 ] && [ "$code" -lt 500 ]; then
@@ -92,4 +97,5 @@ spec:
               secret:
                 secretName: {{ .Values.tlsSecret }}
                 items: [{key: ca.crt, path: ca.crt}]
+                optional: true
 {{- end }}
