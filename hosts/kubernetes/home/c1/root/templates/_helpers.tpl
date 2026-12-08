@@ -6,6 +6,8 @@ Helm parameters for one child Application:
   Grafana's root_url). Escape dots inside a key with "\\.".
 - switchParameters: value path -> the name of a true/false root value; "true" is passed only when
   that root value is true, so a cluster that leaves it false renders exactly as before.
+- switchAllParameters: value path -> a list of root value names; "true" is passed only when every one is set (true, or a
+  text that is not empty), so a cluster that leaves any of them false or empty renders exactly as before.
 - switchOffParameters: value path -> the name of a true/false root value; "false" is passed only when
   that root value is false, so a cluster that leaves it true renders exactly as before.
 - rootParameters: value path -> the name of a text root value; passed only when that root value is
@@ -21,6 +23,18 @@ Both are private (CLAUDE.md rule 4): they live only in the root Application, set
 {{- $switches := list }}
 {{- range $path, $key := $app.switchParameters }}
 {{- if eq (toString (index $.root.Values $key)) "true" }}
+{{- $switches = append $switches $path }}
+{{- end }}
+{{- end }}
+{{- range $path, $keys := $app.switchAllParameters }}
+{{- $all := true }}
+{{- range $key := $keys }}
+{{- $value := toString (index $.root.Values $key) }}
+{{- if or (eq $value "") (eq $value "false") }}
+{{- $all = false }}
+{{- end }}
+{{- end }}
+{{- if $all }}
 {{- $switches = append $switches $path }}
 {{- end }}
 {{- end }}

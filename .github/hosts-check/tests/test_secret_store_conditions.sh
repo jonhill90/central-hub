@@ -90,8 +90,9 @@ roots = {
     "all-on": on + private + ["--set", "openbaoInCluster=true", "--set", "appSecretsStore=openbao"],
     "all-on-c1": on + private + ["--set", "openbaoInCluster=true"],
 }
-# Parts a chart renders only after a switch of its own, which no root value sets yet.
-extra = {"vps-egress": [["--set", "authKey.confirmed=true"]]}
+# Parts a chart renders only after a switch of its own, which no root value sets yet: none now (vps-egress's
+# authKey.confirmed is true in its live values, so the cases with vpsEgressHost render its ExternalSecret).
+extra = {}
 
 bad, count, rendered = [], 0, set()
 for case, sets in roots.items():

@@ -296,34 +296,51 @@ PY
   then
     echo "central-hub-app: the app container must mount only the snapshot, never the notebook token" >&2; return 1
   fi
-  # vps-egress (D-0046 rule 16): off by default twice. The root makes its Application and project namespace only with
-  # vpsEgressEnabled true, and the chart renders only its namespace and ServiceAccount until vpsTailnetHost is set and
-  # authKey.confirmed is a real true; with both, the ExternalSecret on c1/vps-egress-authkey, the Deployment, the Service and
-  # the NetworkPolicy render and are schema-checked below. Its two clients are central-hub-app and loop-engine, whose egress
-  # policies allow the proxy's port only with their own vpsEgress.enabled true (off by default, so each renders as before);
-  # through it they reach Paperclip (3100), OmniRoute (20128) and OpenClaw (18789) on the VPS, one way. The root passes
-  # vpsEgressHost to both as vpsEgress.host; with it on, central-hub-app's app container gets LOOP_ENGINE_VPS_EGRESS_PROXY
-  # (the .svc.cluster.local form the app accepts) and LOOP_ENGINE_VPS_EGRESS_HOSTS (loop-engine's own are in
-  # tests/test_loop_engine_chart.sh).
+  # vps-egress (D-0046 rule 16): on in the live values (vpsEgressEnabled, authKey.confirmed), and off twice when asked. The
+  # root makes its Application and project namespace only with vpsEgressEnabled true, and the chart renders only its namespace
+  # and ServiceAccount until vpsTailnetHost is set and authKey.confirmed is a real true; with both, the ExternalSecret on
+  # c1/vps-egress-authkey, the Deployment, the Service and the NetworkPolicy render and are schema-checked below. Its two
+  # clients are central-hub-app and loop-engine, whose egress policies allow the proxy's port only with their own
+  # vpsEgress.enabled true (false in each chart, so a standalone render needs no host); through it they reach Paperclip
+  # (3100), OmniRoute (20128) and OpenClaw (18789) on the VPS, one way. The root passes vpsEgressHost to both as
+  # vpsEgress.host, and vpsEgress.enabled true only with vpsEgressEnabled true and vpsEgressHost set (switchAllParameters),
+  # so a cluster with no host (dev, the default render) gets the proxy's namespace only and its clients as before. With it
+  # on, central-hub-app's app container gets LOOP_ENGINE_VPS_EGRESS_PROXY (the .svc.cluster.local form the app accepts) and
+  # LOOP_ENGINE_VPS_EGRESS_HOSTS (loop-engine's own are in tests/test_loop_engine_chart.sh).
   local ve=hosts/kubernetes/home/c1/apps/vps-egress
   helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
-    --set vpsEgressEnabled=true --set vpsEgressHost=vps.example.ts.net > "$work/rendered/root-c1-vps-egress.yaml"
-  if grep -qE '^  name: vps-egress$|namespace: vps-egress$|vpsTailnetHost' "$work/rendered/root-c1.yaml" ||
+    --set vpsEgressHost=vps.example.ts.net > "$work/rendered/root-c1-vps-egress.yaml"
+  helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
+    --set vpsEgressEnabled=false > "$work/rendered/root-c1-vps-egress-off.yaml"
+  helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
+    --set vpsEgressEnabled=false --set vpsEgressHost=vps.example.ts.net > "$work/rendered/root-c1-vps-egress-host-only.yaml"
+  if grep -qE '^  name: vps-egress$|namespace: vps-egress$|vpsTailnetHost' "$work/rendered/root-c1-vps-egress-off.yaml" \
+    "$work/rendered/root-c1-vps-egress-host-only.yaml" || grep -q 'vpsTailnetHost' "$work/rendered/root-c1.yaml" ||
+    ! grep -qE '^  name: vps-egress$' "$work/rendered/root-c1.yaml" ||
+    ! grep -qE '^      namespace: vps-egress$' "$work/rendered/root-c1.yaml" ||
     ! grep -qE '^  name: vps-egress$' "$work/rendered/root-c1-vps-egress.yaml" ||
     ! grep -qE '^      namespace: vps-egress$' "$work/rendered/root-c1-vps-egress.yaml" ||
     ! grep -A1 'name: "vpsTailnetHost"' "$work/rendered/root-c1-vps-egress.yaml" | grep -q 'value: "vps.example.ts.net"'; then
-    echo "vps-egress: the root should make its Application, project namespace and host parameter only with vpsEgressEnabled true" >&2; return 1
+    echo "vps-egress: the root should make its Application and project namespace only with vpsEgressEnabled true, and its host parameter only with vpsEgressHost set" >&2; return 1
   fi
   if [ "$(grep -A1 'name: "vpsEgress.host"' "$work/rendered/root-c1-vps-egress.yaml" | grep -c 'value: "vps.example.ts.net"')" != 2 ] ||
-    grep -q 'vpsEgress.host' "$work/rendered/root-c1.yaml"; then
+    [ "$(grep -A1 'name: "vpsEgress.host"' "$work/rendered/root-c1-vps-egress-host-only.yaml" | grep -c 'value: "vps.example.ts.net"')" != 2 ] ||
+    grep -q 'vpsEgress.host' "$work/rendered/root-c1.yaml" "$work/rendered/root-c1-vps-egress-off.yaml"; then
     echo "vps-egress: the root should pass vpsEgressHost to loop-engine and central-hub-app as vpsEgress.host only when it is set" >&2; return 1
   fi
-  helm template vps-egress "$ve" --namespace vps-egress --set vpsTailnetHost=vps.example.ts.net > "$work/rendered/app-c1-vps-egress-unconfirmed.yaml"
+  if [ "$(grep -A1 'name: "vpsEgress.enabled"' "$work/rendered/root-c1-vps-egress.yaml" | grep -c 'value: "true"')" != 2 ] ||
+    grep -q 'vpsEgress.enabled' "$work/rendered/root-c1.yaml" "$work/rendered/root-c1-vps-egress-off.yaml" \
+      "$work/rendered/root-c1-vps-egress-host-only.yaml"; then
+    echo "vps-egress: the root should switch on loop-engine's and central-hub-app's vpsEgress.enabled only with vpsEgressEnabled true and vpsEgressHost set" >&2; return 1
+  fi
+  helm template vps-egress "$ve" --namespace vps-egress --set vpsTailnetHost=vps.example.ts.net --set authKey.confirmed=false \
+    > "$work/rendered/app-c1-vps-egress-unconfirmed.yaml"
   if grep -qE '^kind: (Deployment|ExternalSecret|Service|NetworkPolicy)$' "$work/rendered/app-c1-vps-egress.yaml" \
     "$work/rendered/app-c1-vps-egress-unconfirmed.yaml"; then
     echo "vps-egress: without vpsTailnetHost and authKey.confirmed true, only the namespace and ServiceAccount should render" >&2; return 1
   fi
-  helm template vps-egress "$ve" --namespace vps-egress --set vpsTailnetHost=vps.example.ts.net --set authKey.confirmed=true \
+  # The live values with the host the root passes on c1.
+  helm template vps-egress "$ve" --namespace vps-egress --set vpsTailnetHost=vps.example.ts.net \
     > "$work/rendered/app-c1-vps-egress-on.yaml"
   local von=$work/rendered/app-c1-vps-egress-on.yaml
   if [ "$(grep -c 'remoteRef: {key: c1/vps-egress-authkey, property: value}' "$von")" != 1 ] ||
@@ -345,10 +362,10 @@ PY
     echo "vps-egress: a quoted authKey.confirmed string should not render" >&2; return 1
   fi
   if grep -q 'app.kubernetes.io/name: vps-egress' "$work/rendered/app-central-hub-app-oidc.yaml"; then
-    echo "central-hub-app: with vpsEgress.enabled false (the default), its egress policy should not name the vps-egress proxy" >&2; return 1
+    echo "central-hub-app: with vpsEgress.enabled false (the chart's own value), its egress policy should not name the vps-egress proxy" >&2; return 1
   fi
   if grep -q 'LOOP_ENGINE_VPS_EGRESS_' "$work/rendered/app-central-hub-app-oidc.yaml"; then
-    echo "central-hub-app: with vpsEgress.enabled false (the default), the app should get no LOOP_ENGINE_VPS_EGRESS_* variable" >&2; return 1
+    echo "central-hub-app: with vpsEgress.enabled false (the chart's own value), the app should get no LOOP_ENGINE_VPS_EGRESS_* variable" >&2; return 1
   fi
   helm template central-hub-app "$app" --namespace central-hub-app --set vpsEgress.enabled=true --set vpsEgress.host=vps.example.ts.net \
     > "$work/rendered/app-central-hub-app-vps-egress.yaml"

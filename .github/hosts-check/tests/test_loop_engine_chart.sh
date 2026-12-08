@@ -35,7 +35,7 @@
 # VPS's tailnet name) last in the server's env and one egress rule to the vps-egress pods on 1056 before public HTTPS, and
 # nothing else; a quoted switch, no host, an IP for a host, the short .svc URL and a URL that is not the policy's proxy are
 # refused, vps-egress's allowedClients must list loop-engine while it is on, and the root passes vpsEgressHost as
-# vpsEgress.host. scheduler off (the default)
+# vpsEgress.host and switches it on only with vpsEgressEnabled true and vpsEgressHost set. scheduler off (the default)
 # adds nothing; on adds --enable-scheduler and --scheduler-tick-seconds (tickSeconds, 1 to 3600) to serve's command and
 # nothing else. starterSeed off adds nothing; on (app spec 0053) adds init container starter-seed after facts-pgpass, running
 # `seed-starter --pg-dsn-env LOOP_ENGINE_PG_DSN` with serve's image, workingDir, securityContext, mounts and PYTHONPATH, DSN
@@ -115,6 +115,8 @@ helm template loop-engine "$chart" "${base[@]}" --set paperclip.enabled=true > "
 helm template loop-engine "$chart" "${base[@]}" --set vpsEgress.enabled=true --set vpsEgress.host=vps.example.ts.net \
   > "$out/app-c1-loop-engine-vps-egress.yaml"
 helm template root "$c1/root" "${root[@]}" --set vpsEgressHost=vps.example.ts.net > "$tmp/root-vps-egress-host.yaml"
+helm template root "$c1/root" "${root[@]}" --set vpsEgressHost=vps.example.ts.net --set vpsEgressEnabled=false \
+  > "$tmp/root-vps-egress-host-off.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set scheduler.enabled=true > "$out/app-c1-loop-engine-scheduler.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set starterSeed.enabled=true > "$out/app-c1-loop-engine-starter-seed.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set scheduler.enabled=true --set scheduler.tickSeconds=3600 \
@@ -595,7 +597,8 @@ assert psrv["env"] == srv["env"] + paperclip_env, psrv["env"]
 assert {**ppod, "containers": [{**psrv, "env": srv["env"]}]} == pod
 assert [x for x in pd if x["kind"] != "Deployment"] == [x for x in d if x["kind"] != "Deployment"]
 
-# The VPS egress proxy (apps/vps-egress, D-0046 rule 16). Off in the live values: nothing of it in any render above.
+# The VPS egress proxy (apps/vps-egress, D-0046 rule 16). Off in the chart's own values, so a render with no host (dev's, and
+# every one above) has nothing of it; the root switches it on for c1 (below).
 ve_values = yaml.safe_load((c1 / "apps/vps-egress/values.yaml").read_text())
 assert le_live["vpsEgress"] == {"enabled": False, "host": "",
                                 "proxyURL": "http://vps-egress.vps-egress.svc.cluster.local:1056",
@@ -626,18 +629,43 @@ assert {**venp, "egress": base_eg} == one(d, "NetworkPolicy")["spec"]
 assert [x for x in ved if x["kind"] not in ("Deployment", "NetworkPolicy")] == [
     x for x in d if x["kind"] not in ("Deployment", "NetworkPolicy")]
 # The proxy lets loop-engine's own pods in: its allowedClients must list loop-engine while the switch is on (the one without the
-# other would answer 409 egress_not_allowed, or open the proxy to a pod with no egress to it). Listed now, ahead of the flip.
+# other would answer 409 egress_not_allowed, or open the proxy to a pod with no egress to it).
 le_client = {"namespace": "loop-engine", "name": "loop-engine"}
-if le_live["vpsEgress"]["enabled"]:
+if le_live["vpsEgress"]["enabled"] or root_values["vpsEgressEnabled"]:
     assert le_client in ve_values["allowedClients"], ve_values["allowedClients"]
 assert ve_values["allowedClients"] == [{"namespace": "central-hub-app", "name": "central-hub-app"}, le_client], \
     ve_values["allowedClients"]
-# The root passes vpsEgressHost as vpsEgress.host only when it is set, so the default root above is unchanged.
+# The root passes vpsEgressHost as vpsEgress.host only when it is set, and vpsEgress.enabled true only with vpsEgressEnabled
+# (on, a real boolean, with vps-egress's own authKey.confirmed) and that host both set, so the default root above (no host,
+# as dev) is unchanged and a standalone render of either client never needs a host.
 assert root_values["apps"]["loop-engine"]["rootParameters"] == {"vpsEgress.host": "vpsEgressHost"}
 assert root_values["apps"]["central-hub-app"]["rootParameters"] == {"vpsEgress.host": "vpsEgressHost"}
-assert root_values["vpsEgressHost"] == "" and root_values["vpsEgressEnabled"] is False
-host_le = one(docs(tmp / "root-vps-egress-host.yaml"), "Application", "loop-engine")["spec"]["source"]["helm"]["parameters"]
-assert host_le == [{"name": "vpsEgress.host", "value": "vps.example.ts.net"}, {"name": "zone", "value": "example.com"}], host_le
+for client in ("loop-engine", "central-hub-app"):
+    assert root_values["apps"][client]["switchAllParameters"] == {"vpsEgress.enabled": ["vpsEgressEnabled", "vpsEgressHost"]}
+assert root_values["vpsEgressHost"] == "" and root_values["vpsEgressEnabled"] is True
+assert ve_values["authKey"]["confirmed"] is True and ve_values["vpsTailnetHost"] == ""
+for client in ("loop-engine", "central-hub-app"):
+    assert yaml.safe_load((c1 / f"apps/{client}/values.yaml").read_text())["vpsEgress"]["enabled"] is False, client
+ve_on = {"name": "vpsEgress.enabled", "value": "true"}
+ve_host = {"name": "vpsEgress.host", "value": "vps.example.ts.net"}
+zone_p = {"name": "zone", "value": "example.com"}
+def params(path, name):
+    apps = [x for x in docs(path) if x["kind"] == "Application" and x["metadata"]["name"] == name]
+    return apps[0]["spec"]["source"].get("helm", {}).get("parameters") if apps else None
+# No host (the default root, as dev): the proxy's Application with no host, and neither client switched on.
+assert params(tmp / "root-default.yaml", "loop-engine") == [zone_p], params(tmp / "root-default.yaml", "loop-engine")
+assert params(tmp / "root-default.yaml", "central-hub-app") is None
+assert params(tmp / "root-default.yaml", "vps-egress") is None
+# Host and switch (c1): both clients switched on with the host, and the proxy given the host.
+host_le = params(tmp / "root-vps-egress-host.yaml", "loop-engine")
+assert host_le == [ve_on, ve_host, zone_p], host_le
+assert params(tmp / "root-vps-egress-host.yaml", "central-hub-app") == [ve_on, ve_host]
+assert params(tmp / "root-vps-egress-host.yaml", "vps-egress") == [{"name": "vpsTailnetHost", "value": "vps.example.ts.net"}]
+# Host with the switch off: the host only, no switch, and no proxy Application.
+assert params(tmp / "root-vps-egress-host-off.yaml", "loop-engine") == [ve_host, zone_p]
+assert params(tmp / "root-vps-egress-host-off.yaml", "central-hub-app") == [ve_host]
+assert params(tmp / "root-vps-egress-host-off.yaml", "vps-egress") is None
+assert not [x for x in docs(tmp / "root-vps-egress-host-off.yaml") if x["metadata"]["name"] == "vps-egress"]
 
 # The loop scheduler (app spec 0047). On in the live values. Off (the baseline): nothing of it in the on render above.
 assert le_live["scheduler"] == {"enabled": True, "tickSeconds": 30}, le_live["scheduler"]
