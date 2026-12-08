@@ -175,8 +175,9 @@
       # Written by role vps_app_host. No secret is here.
       TAILNET_IPV4={{ vps_app_host_tailnet_ip.stdout_lines[0] }}
       ACME_CA_SERVER={{ vps_app_host_acme_ca }}
-      {% set _vps_dom = (vps_app_host_vps_domain_cmd.stdout | default('') | trim) %}
-      PAPERCLIP_ALLOWED_HOSTNAMES={{ ('paperclip.' ~ _vps_dom ~ ',' ~ vps_app_host_tailnet_ip.stdout_lines[0]) if _vps_dom else vps_app_host_tailnet_ip.stdout_lines[0] }}
+      {% set _dom = (vps_app_host_vps_domain_cmd.stdout | default('') | trim) %}
+      {% set _ip = vps_app_host_tailnet_ip.stdout_lines[0] %}
+      PAPERCLIP_ALLOWED_HOSTNAMES={{ ('paperclip.' ~ _dom ~ ',' ~ _ip) if _dom else _ip }}
       VALKEY_UID={{ vps_app_host_pw['valkey'][1] }}
       VALKEY_GID={{ vps_app_host_pw['valkey'][2] }}
       CADDY_UID={{ vps_app_host_pw[vps_app_host_caddy_user][1] }}
