@@ -731,6 +731,16 @@ EOF
     echo "manifests: with store openbao, expected 7 remoteRef keys under c1/, found $keys" >&2
     return 1
   fi
+  # share-pod runs containerboot with no token and its state in memory, like vps-egress: the Kubernetes service variables
+  # and TS_KUBE_SECRET must be empty, or containerboot stops with "error initializing kube client".
+  local spo=$work/rendered/app-c1-share-pod-openbao.yaml
+  if ! grep -q 'automountServiceAccountToken: false$' "$spo" || ! grep -q 'enableServiceLinks: false$' "$spo" ||
+    ! grep -A1 'name: KUBERNETES_SERVICE_HOST' "$spo" | grep -q 'value: ""' ||
+    ! grep -A1 'name: KUBERNETES_SERVICE_PORT' "$spo" | grep -q 'value: ""' ||
+    ! grep -A1 'name: TS_KUBE_SECRET' "$spo" | grep -q 'value: ""'; then
+    echo "share-pod: expected no token, enableServiceLinks false, and empty KUBERNETES_SERVICE_HOST, KUBERNETES_SERVICE_PORT and TS_KUBE_SECRET" >&2
+    return 1
+  fi
   # Jellyfin's admin password (plan step 8a): with adminSecret.store openbao an ExternalSecret reads c1/jellyfin-admin key password through
   # store openbao and the in-cluster generator is still rendered (the Application does not prune); with it unset the generator and its
   # CreatedOnce ExternalSecret are all there is. The root passes the store from appSecretsStore.

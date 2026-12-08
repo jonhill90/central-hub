@@ -1,6 +1,6 @@
 ---
 id: D-0072
-title: Mark each model provider's lane and measure its speed from live calls, and add an open-weight lane through OmniRoute on the VPS or a public host, which c1's loop-engine cannot reach on OmniRoute while vpsEgressEnabled is false
+title: Mark each model provider's lane and measure its speed from live calls, and add an open-weight lane through OmniRoute on the VPS, which c1's loop-engine reaches through vps-egress, or a public host
 status: accepted
 date: 2026-12-06
 decision-makers: [owner]
@@ -17,10 +17,10 @@ accepted-evidence:
   approval-names: "names D-0072 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
   check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
   merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
-revisit-when: vpsEgressEnabled is turned on or vps-egress admits loop-engine; the owner opens an account with an open-weight host; a local model server runs in the lab; or topology-route is asked to move agents between lanes
+revisit-when: vpsEgressEnabled is turned off or vps-egress stops admitting loop-engine; the owner opens an account with an open-weight host; a local model server runs in the lab; or topology-route is asked to move agents between lanes
 ---
 
-# Mark each model provider's lane and measure its speed from live calls, and add an open-weight lane through OmniRoute on the VPS or a public host, which c1's loop-engine cannot reach on OmniRoute while vpsEgressEnabled is false
+# Mark each model provider's lane and measure its speed from live calls, and add an open-weight lane through OmniRoute on the VPS, which c1's loop-engine reaches through vps-egress, or a public host
 
 ## Context and Problem Statement
 
@@ -36,13 +36,14 @@ Spec 0047 added three things:
 
 Spec 0048's topology-route loop scores models by reliability, provider health and measured speed. After an approval, it can move agents' primary and fallback models between lanes (D-0069).
 
-D-0046 already places OmniRoute on the VPS, with official provider APIs only (rule 8). c1 reaches it only through `apps/vps-egress` (rule 16), and that path is off:
+D-0046 already places OmniRoute on the VPS, with official provider APIs only (rule 8). c1 reaches it only through `apps/vps-egress` (rule 16), and that path is live:
 
-- `vpsEgressEnabled` is `false` in `hosts/kubernetes/home/c1/root/values.yaml`.
-- vps-egress's `allowedClients` lists central-hub-app only, and the model calls are loop-engine's.
-- loop-engine's egress allows public HTTPS and blocks lab addresses on purpose.
+- `vpsEgressEnabled` is `true` in `hosts/kubernetes/home/c1/root/values.yaml` (central-hub PR #1158).
+- vps-egress's `allowedClients` lists central-hub-app and loop-engine, and the model calls are loop-engine's.
+- loop-engine gets `LOOP_ENGINE_VPS_EGRESS_PROXY` and `LOOP_ENGINE_VPS_EGRESS_HOSTS` and one egress rule to the proxy's pods. Its other egress allows public HTTPS and blocks lab addresses on purpose.
+- central-hub-app spec 0075 (central-hub-app PR #81) sends the allowlisted OmniRoute providers through that proxy.
 
-So the OmniRoute preset cannot reach OmniRoute from c1 today. A public open-weight host is reachable from loop-engine once its key is saved in the vault.
+So the OmniRoute preset reaches OmniRoute from c1. A public open-weight host is reachable from loop-engine once its key is saved in the vault.
 
 ## Decision Drivers
 
@@ -54,7 +55,7 @@ So the OmniRoute preset cannot reach OmniRoute from c1 today. A public open-weig
 
 ## Considered Options
 
-1. **A lane on each provider with presets, with OmniRoute reached only through D-0046's path** (as built, with the path off).
+1. **A lane on each provider with presets, with OmniRoute reached only through D-0046's path** (as built; the path is now live).
 2. **Public open-weight hosts only**, with no OmniRoute preset.
 3. **No open-weight lane:** the API and subscription lanes only.
 
@@ -65,18 +66,18 @@ Proposed option: **1**.
 ```mermaid
 flowchart LR
   L[loop-engine on c1] -->|public HTTPS,<br/>key from vault| H[public open-weight host]
-  L -.-x|not an allowed client,<br/>vpsEgressEnabled false| V[vps-egress<br/>D-0046 rule 16]
-  V -.-> O[OmniRoute on the VPS<br/>official APIs only]
+  L -->|allowed client,<br/>vpsEgressEnabled true| V[vps-egress<br/>D-0046 rule 16]
+  V -->|tailnet| O[OmniRoute on the VPS<br/>official APIs only]
   L -->|wall time, output tokens| S[(lane and measured speed<br/>on provider and model)]
 ```
 
-*In words:* loop-engine can call a public open-weight host over HTTPS with a key from the vault. It cannot reach OmniRoute on the VPS, because vps-egress is off and does not list loop-engine. Each live call's wall time and output tokens are kept as the model's and provider's measured speed.
+*In words:* loop-engine can call a public open-weight host over HTTPS with a key from the vault. It reaches OmniRoute on the VPS through vps-egress, which is on and admits loop-engine. Each live call's wall time and output tokens are kept as the model's and provider's measured speed.
 
 ### Rules
 
 1. **A lane is a fact about a provider.** It is stored, or derived for a harness. A reader treats a missing lane as `api`.
 2. **Speed comes from live calls only.** `tokens_per_sec` is output tokens over the whole call's wall time. A call without both is unmeasured, never estimated.
-3. **OmniRoute is reached only through D-0046 rule 16's path.** Letting loop-engine use it needs three changes: `vpsEgressEnabled` turned on, loop-engine added to vps-egress's `allowedClients` with its own egress rule, and the proxy wiring in loop-engine's chart. The tailnet apply needs the owner's go.
+3. **OmniRoute is reached only through D-0046 rule 16's path.** Three changes let loop-engine use it, and all three are live on c1: `vpsEgressEnabled` turned on, loop-engine in vps-egress's `allowedClients` with its own egress rule, and the proxy wiring in loop-engine's chart. A tailnet apply on that path needs the owner's go.
 4. **A new open-weight account is the owner's call.** Saving a key for Groq, Cerebras, Together or another paid host waits for the owner's go, as any new paid account does.
 5. **A local model server needs its own path.** The vLLM and Ollama presets reach loopback or a cluster Service. No such server runs on c1, and a lab address is blocked.
 6. **Moving agents between lanes needs approval.** Only topology-route does it, after an `owner_approval` ask (D-0069).
@@ -85,13 +86,13 @@ flowchart LR
 
 - Good: `/connect` and `/agents` tell the lanes apart, with real speeds.
 - Good: the lane can be filled by a public host now, or by OmniRoute later, without a change to the app.
-- Bad: the OmniRoute preset is a form that cannot work on c1 until rule 3's changes land.
+- Bad: the OmniRoute lane on c1 depends on the VPS and the tailnet path being up; when either is down, its calls fail.
 - Bad: speed from non-streaming calls does not show time to first token.
 
 ### Confirmation
 
 - central-hub-app's tests for spec 0047 check the lane rules and the measured speed against a recording transport with a fixed clock.
-- In this repository, `.github/hosts-check/run.sh` renders vps-egress on and off, and `allowedClients` names the apps it admits.
+- In this repository, `.github/hosts-check/run.sh` renders vps-egress on and off, and `allowedClients` names the apps it admits, loop-engine among them.
 
 ### Exit path
 
@@ -111,5 +112,5 @@ The lane and speed columns can be ignored: every reader treats them as `api` and
 
 ## More Information
 
-- Sources: `central-hub-app` `docs/specs/0047-operational-loops-scheduler-and-open-weight-lane.md`, `docs/specs/0048-saga-ontology-evolve-and-topology-routing-loops.md` and `services/web/src/lib/open-weight.ts`, read at commit `b60a265`; this repository's `hosts/kubernetes/home/c1/root/values.yaml` (`vpsEgressEnabled`), `hosts/kubernetes/home/c1/apps/vps-egress/values.yaml` (`allowedClients`), `hosts/kubernetes/home/c1/apps/loop-engine/values.yaml`, D-0046 rules 8 and 16, D-0009, D-0010 and D-0069.
+- Sources: `central-hub-app` `docs/specs/0047-operational-loops-scheduler-and-open-weight-lane.md`, `docs/specs/0048-saga-ontology-evolve-and-topology-routing-loops.md` and `services/web/src/lib/open-weight.ts`, read at commit `b60a265`; this repository's `hosts/kubernetes/home/c1/root/values.yaml` (`vpsEgressEnabled`), `hosts/kubernetes/home/c1/apps/vps-egress/values.yaml` (`allowedClients`), `hosts/kubernetes/home/c1/apps/loop-engine/values.yaml` (`vpsEgress`), central-hub PRs #1158 and #1159, central-hub-app PR #81 (spec 0075), D-0046 rules 8 and 16, D-0009, D-0010 and D-0069.
 - Diagram: above.
