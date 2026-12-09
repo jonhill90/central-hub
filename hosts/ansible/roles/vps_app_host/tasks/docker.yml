@@ -257,13 +257,8 @@
 
 - name: Read Caddy's IP on internal edge-openclaw network
   ansible.builtin.command:
-    argv:
-      - docker
-      - inspect
-      - -f
-      - '{{ "{{(index .NetworkSettings.Networks \"vps-apps_edge-openclaw\").IPAddress}}" }}'
-      - caddy
-  register: vps_app_host_caddy_openclaw_ip
+    argv: [docker, inspect, caddy]
+  register: vps_app_host_caddy_inspect
   changed_when: false
   failed_when: false
   when: vps_app_host_caddy_env_file.stat.exists
@@ -278,9 +273,16 @@
         import json, pathlib, sys
         p = pathlib.Path(sys.argv[1])
         dom = sys.argv[2].strip()
-        cip = sys.argv[3].strip()
+        raw = sys.argv[3].strip()
         if not dom or not p.is_file():
             sys.exit(0)
+        cip = ""
+        if raw:
+            try:
+                nets = (json.loads(raw)[0].get("NetworkSettings") or {}).get("Networks") or {}
+                cip = ((nets.get("vps-apps_edge-openclaw") or {}).get("IPAddress") or "").strip()
+            except Exception:
+                cip = ""
         origin = f"https://openclaw.{dom}"
         d = json.loads(p.read_text())
         gw = d.setdefault("gateway", {})
@@ -301,13 +303,24 @@
             print("changed")
       - /home/openclaw/data/openclaw.json
       - "{{ vps_app_host_vps_domain_cmd.stdout | default('') | trim }}"
-      - "{{ vps_app_host_caddy_openclaw_ip.stdout | default('') | trim }}"
+      - "{{ vps_app_host_caddy_inspect.stdout | default('') }}"
   register: vps_app_host_openclaw_origin
   changed_when: "'changed' in (vps_app_host_openclaw_origin.stdout | default(''))"
   when: vps_app_host_caddy_env_file.stat.exists
 
 - name: Restart OpenClaw after updating its allowed origin
-  ansible.builtin.command: docker compose --project-directory {{ vps_app_host_compose_dir }} restart openclaw
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - --project-directory
+      - "{{ vps_app_host_compose_dir }}"
+      - up
+      - -d
+      - --wait
+      - --force-recreate
+      - --no-deps
+      - openclaw
   changed_when: true
   when: "'changed' in (vps_app_host_openclaw_origin.stdout | default(''))"
 
