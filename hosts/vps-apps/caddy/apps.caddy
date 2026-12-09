@@ -39,7 +39,8 @@
 		remote_ip 100.64.0.0/10
 	}
 	handle @paperclip {
-		reverse_proxy paperclip:3100
+		# Paperclip's alias on edge-paperclip: its container name could resolve to its egress address.
+		reverse_proxy paperclip-edge:3100
 	}
 	handle {
 		respond 404

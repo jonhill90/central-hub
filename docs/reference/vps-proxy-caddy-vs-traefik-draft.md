@@ -139,7 +139,7 @@ http:
         servers: [{url: "http://openclaw:18789"}]
     paperclip:
       loadBalancer:
-        servers: [{url: "http://paperclip:3100"}]
+        servers: [{url: "http://paperclip-edge:3100"}]
 ```
 
 *In words:* Traefik listens on 8443 in its container, which Compose publishes on the tailnet address's 443 only, and reads its routes from one file. Each of the three routes, omniroute, openclaw and paperclip under the private zone, lets in only the tailnet's `100.64.0.0/10` first, then adds the same headers Caddy sets, and sends the request to the same backend as `apps.caddy`. One wildcard certificate comes from Let's Encrypt by Cloudflare's DNS-01 challenge. The token and the zone come from the private env file at run time. There is no dashboard, no API and no Docker socket.

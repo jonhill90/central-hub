@@ -67,9 +67,9 @@ pc = json.load(open(sys.argv[1]))["services"]["paperclip"]
 ip = sys.argv[2]
 assert pc["environment"]["PAPERCLIP_PUBLIC_URL"] == f"http://{ip}:3100", pc["environment"]
 assert sorted(p.get("host_ip") for p in pc["ports"]) == sorted(["127.0.0.1", ip]), pc["ports"]
-assert {p.get("published") for p in pc["ports"]} == {"3100"} and "egress" not in pc["networks"], pc
+assert {p.get("published") for p in pc["ports"]} == {"3100"} and "egress" in pc["networks"] and "loop" not in pc["networks"], pc
 P
-then ok "Paperclip renders on 127.0.0.1 and the tailnet address only, with its allowed origin there and no egress"
+then ok "Paperclip renders on 127.0.0.1 and the tailnet address only, with its allowed origin there and egress for OAuth"
 else bad "Paperclip's tailnet listener or allowed origin does not render as spec 0023 says"; fi
 
 # 4
