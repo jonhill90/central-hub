@@ -33,25 +33,25 @@ Setup and day-to-day use: [Set up the secrets store](../runbooks/set-up-the-secr
 
 ## The VPS apps
 
-A rented server outside the home runs OmniRoute, OpenClaw, Hermes Agent and Paperclip in rootless Podman, with no reach into the lab (D-0046). That is the live layout on 2026-12-01. A second runtime, Docker Engine and Docker Compose behind a tailnet-only Caddy, is the default on `main` since [spec 0023](../specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md) (role variable `vps_app_host_runtime`, `docker`, after the owner's go `GO-VPS` of 2026-12-07) and has not run on the VPS or a rehearsal VM yet: the VPS moves at its next apply, which first takes and verifies a full backup itself and changes nothing if that fails (see [The Docker runtime](#the-docker-runtime-the-default-not-yet-live)). How the VPS sits on the tailnet is on [DNS and Tailscale](dns-and-tailscale.md#the-vps-on-the-tailnet-one-way-only).
+A rented server outside the home runs OmniRoute, OpenClaw, Hermes Agent, and Paperclip in Docker Engine and Docker Compose (project `vps-apps`) behind a tailnet-only Caddy, with no reach into the lab (D-0046, [spec 0011](../specs/0011-vps-docker-compose-caddy.md), [spec 0023](../specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md)). That Docker Compose layout is live on the VPS at `5206ec2d` (verified 2026-12-09: all seven containers `active` with `proof: pass`, including the authenticated Hermes web dashboard behind Caddy on `edge-hermes` -> `hermes-edge:9119`; see [The Docker runtime](#the-docker-runtime-live)). Rootless Podman (`vps_app_host_runtime: podman`) remains the rollback runtime via `vps-backup switch`. How the VPS sits on the tailnet is on [DNS and Tailscale](dns-and-tailscale.md#the-vps-on-the-tailnet-one-way-only).
 
 | Item | How it is set | Source |
 |---|---|---|
-| One user per app | Each app runs under its own Linux user, in that user's rootless Podman, as a Quadlet unit under `hosts/vps-apps/<app>/`. Under Docker each container runs as that user's uid and gid, on a data folder the user owns. | D-0046 rule 2 |
-| Loopback only | Every app binds to the host's 127.0.0.1. Nothing new listens on the public address, and every apply checks it. The owner reaches a dashboard by an SSH tunnel over the tailnet. Under Docker, OmniRoute's 20128, OpenClaw's 18789 and Paperclip's 3100 also bind the tailnet address, and Caddy's 443 binds that address only; none binds the public one. | D-0046 rule 3, the spec |
-| Memory caps | Each app has a memory cap, and the caps together stay inside the VPS's memory with room for the system. | D-0046 rules 1 and 17 |
-| Models | OmniRoute fronts the model providers for all the apps; no local model runs on the VPS. | D-0046 rules 1 and 6 |
-| Secrets | Made on the VPS by its own `vps-apply` wrapper, each in a mode 600 file of its app user, after SSH logins are narrowed and never before. A provider key comes from OpenBao through a job on the agent box, because the VPS can't reach OpenBao. | D-0046 rule 4 |
-| Images | Paperclip's image and its database's are release-pinned by digest (STD-0003). Under Docker every pulled image is pinned by digest, and Caddy's is built on the VPS from two digest-pinned stages. | D-0046 rule 18, the spec |
-| Backups | `vps-backup backup` (root only, the owner's own login) writes Paperclip's dump, Valkey's RDB, the data and secrets files as tar files and a manifest of sizes and sha256 into a root-only folder on the VPS. Valkey runs with `appendonly no`, so its RDB is its whole store. | the spec |
+| One user per app | Each container runs as its own Linux user's uid and gid on a data folder that user owns (`hermes` starts via `s6-overlay` with five capabilities and drops to `HERMES_UID`/`HERMES_GID`, and `caddy` runs as `caddy` with no capability). Under a Podman rollback, each app runs as a rootless Quadlet unit under `hosts/vps-apps/<app>/`. | D-0046 rule 2 |
+| Tailnet and loopback only | Nothing listens on `0.0.0.0` or the public address, and every apply checks it and verifies the `DOCKER-USER` drop guard. Caddy binds `<vps-tailnet-ip>:443` only (serving `omniroute.<zone>`, `openclaw.<zone>`, `hermes.<zone>`, and `paperclip.<zone>` to `100.64.0.0/10` only). OmniRoute's 20128, OpenClaw's 18789, and Paperclip's 3100 bind both `127.0.0.1` and `<vps-tailnet-ip>`. Valkey's 6379 and `paperclip-db`'s 5432 bind `127.0.0.1` only. Hermes Agent publishes no host port; its authenticated dashboard on container port 9119 is reached only through Caddy over internal network `edge-hermes`. | D-0046 rule 3, spec 0011, spec 0023 |
+| Memory caps | Each container has a memory cap (`valkey` 0.5 GiB, `omniroute` 2.5 GiB, `openclaw` 3 GiB, `hermes` 4 GiB, `paperclip-db` 0.5 GiB, `paperclip` 1.5 GiB, `caddy` 256 MiB), staying inside the VPS's memory with room for the system. | D-0046 rules 1, 2, and 17 |
+| Models | OmniRoute fronts the model providers for all the apps over dedicated internal networks (`llm-openclaw`, `llm-hermes`, `llm-paperclip`, alias `omniroute-llm`); no local model runs on the VPS. | D-0046 rules 1 and 6 |
+| Secrets | Made on the VPS by its own `vps-apply secrets` wrapper, each in a mode 600 file (`~<app>/.config/vps-apps/secrets.env`) of its app user (including `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD` for Hermes), after SSH logins are narrowed and never before. A provider key comes from OpenBao through a job on the agent box, because the VPS can't reach OpenBao. | D-0046 rule 4 |
+| Images | Every pulled image is pinned by digest (STD-0003), and Caddy's image is built locally on the VPS from two digest-pinned stages. | D-0046 rule 18, spec 0011 |
+| Backups | `vps-backup backup` (root only, invoked automatically before cutover or from the owner's root login) writes Paperclip's dump, Valkey's RDB, the data and secrets files as tar files, and a manifest of sizes and sha256 into a root-only folder on the VPS. Valkey runs with `appendonly no`, so its RDB is its whole store. | spec 0011, spec 0023 |
 
 Setup: [Set up the VPS app host](../runbooks/set-up-the-vps-app-host.md), [Set up OpenClaw on the VPS](../runbooks/set-up-openclaw-on-the-vps.md) and [Set up Hermes Agent on the VPS](../runbooks/set-up-hermes-agent-on-the-vps.md).
 
-### The VPS now and after the cutover
+### Before and after the Docker cutover (live)
 
 ```mermaid
 flowchart LR
-  subgraph NOW["Now: rootless Podman, one Linux user per app, no proxy"]
+  subgraph PREV["Before (Podman rollback target): one Linux user per app, no proxy"]
     direction TB
     N1["user omniroute<br/>OmniRoute 127.0.0.1:20128"]
     N2["user openclaw<br/>OpenClaw 127.0.0.1:18789"]
@@ -61,18 +61,19 @@ flowchart LR
     N1 --> N5
   end
   ST["owner's SSH tunnel<br/>over the tailnet"] --> N4
-  subgraph TGT["Target: Docker Engine and Compose, project vps-apps"]
+  subgraph LIVE["Live (5206ec2d): Docker Engine and Compose, project vps-apps"]
     direction TB
-    C["Caddy, tailnet address :443<br/>or Traefik, the owner's pick"]
+    C["Caddy<br/>tailnet address :443"]
     O["omniroute<br/>tailnet address and 127.0.0.1 :20128"]
     W["openclaw<br/>tailnet address and 127.0.0.1 :18789"]
+    H["hermes<br/>dashboard :9119, no host port"]
     P["paperclip<br/>tailnet address and 127.0.0.1 :3100"]
     V["valkey container<br/>internal network valkey"]
     D["paperclip-db<br/>internal network paperclip-db"]
-    H["hermes, no port"]
-    C -->|"edge-omniroute"| O
-    C -->|"edge-openclaw"| W
-    C -->|"edge-paperclip"| P
+    C -->|"edge-omniroute :20128"| O
+    C -->|"edge-openclaw :18789"| W
+    C -->|"edge-hermes :9119"| H
+    C -->|"edge-paperclip :3100"| P
     O -->|"valkey"| V
     P -->|"paperclip-db"| D
     W -->|"llm-openclaw"| O
@@ -80,16 +81,16 @@ flowchart LR
     P -->|"llm-paperclip"| O
   end
   TD["owner's tailnet devices"] -->|"443"| C
-  X["c1 vps-egress<br/>D-0046 rule 16, off"] -->|"20128"| O
+  X["c1 vps-egress<br/>D-0046 rule 16"] -->|"20128"| O
   X -->|"18789"| W
   X -->|"3100"| P
 ```
 
-*In words:* now (D-0032's read-only check of 2026-12-06), each app runs in rootless Podman under its own Linux user: OmniRoute, OpenClaw, Hermes Agent (no port) and Paperclip with its PostgreSQL, every port on the host's 127.0.0.1 only, Paperclip on 127.0.0.1:3100. Valkey runs as a host service, not a container, and there is no proxy at all, so the owner opens Paperclip only by an SSH tunnel over the tailnet, and c1 has no way in. After the cutover (spec 0011, `hosts/vps-apps/compose.yaml`), the same apps run as one Docker Compose project, Valkey becomes a container, and each pair that talks shares one internal network of its own. A proxy listens on the VPS's tailnet address only, on 443: Caddy as built (`hosts/vps-apps/caddy/`), or Traefik if the owner picks it (D-0032, [the draft comparison](vps-proxy-caddy-vs-traefik-draft.md)). OmniRoute's 20128, OpenClaw's 18789 and Paperclip's 3100 are published on the tailnet address beside 127.0.0.1 (`compose.yaml`, spec 0023). c1's vps-egress proxy (D-0046 rule 16, off: `vpsEgressEnabled: false`) is the only lab device the tailnet policy lets reach those ports, one way. The order of the steps to get there is in [D-0032](../decisions/0032-move-the-vps-to-docker-compose-behind-a-tailnet-only-proxy-and-serve-paperclip-on-the-tailnet.md) (proposed).
+*In words:* before the cutover, each app ran in rootless Podman under its own Linux user with every port on 127.0.0.1 only, Valkey as a host service, and no reverse proxy, requiring an SSH tunnel over the tailnet to open Paperclip. That Podman layout stays available as the rollback path. Live on `5206ec2d` (verified 2026-12-09), all seven services (`valkey`, `omniroute`, `openclaw`, `hermes`, `paperclip-db`, `paperclip`, and `caddy`) run in one Docker Compose project (`hosts/vps-apps/compose.yaml`) and report `active` with `proof: pass`. Each pair of containers that talks shares its own internal network using internal-only aliases (`omniroute-llm`, `omniroute-edge`, `openclaw-edge`, `hermes-edge`, `paperclip-edge`, and `paperclip-db-internal`). Caddy listens on `<vps-tailnet-ip>:443` only, rejects non-tailnet clients with `403`, and proxies `omniroute.<zone>`, `openclaw.<zone>`, `hermes.<zone>` (authenticated web dashboard on `hermes-edge:9119`), and `paperclip.<zone>`. OmniRoute's 20128, OpenClaw's 18789, and Paperclip's 3100 are also published on `<vps-tailnet-ip>` alongside 127.0.0.1 for c1's `vps-egress` proxy (D-0046 rule 16) and local proofs. The cutover decision record is [D-0032](../decisions/0032-move-the-vps-to-docker-compose-behind-a-tailnet-only-proxy-and-serve-paperclip-on-the-tailnet.md) (see also [the proxy comparison](vps-proxy-caddy-vs-traefik-draft.md)).
 
-## Paperclip's loopback layout
+## Paperclip's loopback layout (Podman rollback)
 
-Paperclip never runs an agent in its own container; its remote workers fetch work from it (D-0046 rule 14). Under Podman, the live runtime, it runs as the others do, with its own database beside it (D-0046 rule 15):
+Paperclip never runs an agent in its own container; its remote workers fetch work from it (D-0046 rule 14). Under the live Docker Compose runtime, Paperclip runs in project `vps-apps` alongside `paperclip-db` (see below). Under a Podman rollback (`vps_app_host_runtime: podman`), it returns to its loopback-only Quadlet layout (D-0046 rule 15):
 
 ```mermaid
 flowchart LR
@@ -109,37 +110,41 @@ flowchart LR
 - Its secrets are made on the VPS in a mode 600 file of the `paperclip` user, never in git, never printed, and never leave the VPS (D-0046 rule 20).
 - **Way off.** central-hub-app talks to Paperclip only through its own API contract, through one adapter, so Paperclip can be replaced without touching the callers (D-0046 rule 19).
 
-## The Docker runtime (the default, not yet live)
+## The Docker runtime (live)
 
-With `vps_app_host_runtime: docker` the same apps run as one Docker Compose project, `vps-apps`, from `hosts/vps-apps/compose.yaml`, behind Caddy ([the spec](../specs/0011-vps-docker-compose-caddy.md)). It is the role's default since spec 0023; nothing here has run on the VPS yet.
+With `vps_app_host_runtime: docker`, the role's default since [spec 0023](../specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md) and the live runtime on the VPS (verified at `5206ec2d` on 2026-12-09, all seven containers `active` with `proof: pass`), the apps run as one Docker Compose project, `vps-apps`, from `hosts/vps-apps/compose.yaml`, behind tailnet-only Caddy ([spec 0011](../specs/0011-vps-docker-compose-caddy.md)).
 
 ```mermaid
 flowchart LR
   T[tailnet device<br/>100.64.0.0/10] -->|443| C[caddy]
   X[c1 vps-egress] -->|20128, 18789<br/>tailnet address| O
   X -->|3100<br/>tailnet address| P
-  C -->|edge-omniroute| O[omniroute]
-  C -->|edge-openclaw| W[openclaw]
-  C -->|edge-paperclip| P[paperclip]
+  C -->|edge-omniroute :20128| O[omniroute]
+  C -->|edge-openclaw :18789| W[openclaw]
+  C -->|edge-hermes :9119| H[hermes]
+  C -->|edge-paperclip :3100| P[paperclip]
   O -->|valkey| V[valkey]
   W -->|llm-openclaw| O
-  H[hermes] -->|llm-hermes| O
+  H -->|llm-hermes| O
   P -->|llm-paperclip| O
   P -->|paperclip-db| D[paperclip-db]
-  O -->|egress| I((internet))
-  C -->|egress| I
+  C -->|egress| I((internet))
+  O -->|egress| I
+  W -->|egress| I
+  H -->|egress| I
+  P -->|egress| I
 ```
 
-*In words:* each pair of containers that talks shares one internal network of its own, and only Caddy and OmniRoute reach the internet. Caddy answers only addresses in the tailnet's range and closes any other connection with a 403.
+*In words:* each pair of containers that talks shares one internal network of its own using internal-only aliases (`omniroute-llm`, `omniroute-edge`, `openclaw-edge`, `hermes-edge`, `paperclip-edge`, and `paperclip-db-internal`). `caddy`, `omniroute`, `openclaw`, `hermes`, and `paperclip` join `egress` (`vps-egress`, `enable_icc: false`, so no inter-container traffic crosses it), while `valkey` and `paperclip-db` stay on `vps-loop` with zero internet egress. Caddy answers only addresses in `100.64.0.0/10` and closes any other connection with `403`.
 
 | Item | How it is set |
 |---|---|
 | Caddy's private values | `CF_DNS_API_TOKEN` (one zone, DNS edit) and `VPS_DOMAIN` in `/etc/vps-apps/caddy.env` on the VPS (root, mode 600), placed by the owner and later by OpenBao (`kv/vps/*`). Caddy reads the token at run time only, its admin API is off, and it stays off until that file exists. |
-| Certificate | One wildcard certificate for `*.<domain>` by Cloudflare's DNS-01 challenge, so the public certificate logs name no app (D-0045, the spec). |
-| Ports | Tailnet address: Caddy 443, OmniRoute 20128, OpenClaw 18789, Paperclip 3100 (spec 0023). Loopback: Valkey 6379, `paperclip-db` 5432, and 20128, 18789 and 3100 for the proofs. None on `0.0.0.0`. |
+| Certificate and DNS | One wildcard certificate for `*.<zone>` by Cloudflare's DNS-01 challenge, so public certificate logs name no app (D-0045, spec 0011). Private app names (`omniroute.<zone>`, `openclaw.<zone>`, `hermes.<zone>`, `paperclip.<zone>`) resolve to `<vps-tailnet-ip>` via Tailscale Split DNS to OPNsense Unbound host overrides, with zero public Cloudflare A records. |
+| Ports | `<vps-tailnet-ip>`: Caddy 443, OmniRoute 20128, OpenClaw 18789, Paperclip 3100 (spec 0023). Loopback (`127.0.0.1`): Valkey 6379, `paperclip-db` 5432, and 20128, 18789, and 3100 for local proofs. Hermes Agent publishes no host port; Caddy proxies `hermes.<zone>` to `hermes-edge:9119` over `edge-hermes`. None on `0.0.0.0`. |
 | The guard | `vps-apps-docker-user.service` fills Docker's `DOCKER-USER` chain so no published port takes a new connection from the public interface; every Docker apply checks the chain ends in its drop. |
-| App secrets | The same mode 600 files `vps-apply secrets` writes, read by each container as its `env_file`. Valkey's password stays in `/etc/valkey/vps-secret.conf`, mounted read-only. |
-| Cutover and rollback | `vps-backup switch`. The cutover's apply first runs `vps-backup backup` and stops before any change unless it passes; the switch then checks that backup is from the last six hours. In both directions the writers stop, a final backup is taken, and Valkey's RDB (sha256), PostgreSQL (row counts) and Paperclip's data are restored from it before any writer starts. |
+| App secrets | The mode 600 files `vps-apply secrets` writes (`~<app>/.config/vps-apps/secrets.env`), including `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD`, read by each container as its `env_file`. Valkey's password stays in `/etc/valkey/vps-secret.conf`, mounted read-only. |
+| Cutover and rollback | `vps-backup switch`. The cutover's apply first runs `vps-backup backup` and stops before any change unless it passes; the switch then checks that backup is from the last six hours. In both directions the writers stop, a final backup is taken, and Valkey's RDB (sha256), PostgreSQL (row counts), and Paperclip's data are restored from it before any writer starts. |
 
 Steps: [Set up the VPS app host](../runbooks/set-up-the-vps-app-host.md#the-docker-runtime).
 
