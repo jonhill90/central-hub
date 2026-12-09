@@ -255,14 +255,6 @@
   register: vps_app_host_up
   changed_when: "'Recreated' in vps_app_host_up.stderr or 'Created' in vps_app_host_up.stderr or 'Started' in vps_app_host_up.stderr"
 
-- name: Read Caddy's IP on internal edge-openclaw network
-  ansible.builtin.command:
-    argv: [docker, inspect, caddy]
-  register: vps_app_host_caddy_inspect
-  changed_when: false
-  failed_when: false
-  when: vps_app_host_caddy_env_file.stat.exists
-
 - name: Configure OpenClaw allowed origin and narrow trustedProxy for Caddy
   ansible.builtin.command:
     argv:
@@ -270,19 +262,21 @@
       - -I
       - -c
       - |
-        import json, pathlib, sys
+        import json, pathlib, subprocess, sys
         p = pathlib.Path(sys.argv[1])
         dom = sys.argv[2].strip()
-        raw = sys.argv[3].strip()
         if not dom or not p.is_file():
             sys.exit(0)
-        cip = ""
-        if raw:
-            try:
-                nets = (json.loads(raw)[0].get("NetworkSettings") or {}).get("Networks") or {}
-                cip = ((nets.get("vps-apps_edge-openclaw") or {}).get("IPAddress") or "").strip()
-            except Exception:
-                cip = ""
+        raw = subprocess.check_output(["docker", "inspect", "caddy"], text=True)
+        nets = (json.loads(raw)[0].get("NetworkSettings") or {}).get("Networks") or {}
+        net = next((v for k, v in nets.items() if k == "vps-apps_edge-openclaw" or k.endswith("_edge-openclaw")), {})
+        cip = (net.get("IPAddress") or "").strip()
+        if not cip:
+            raise SystemExit("edge-openclaw IP missing from docker inspect caddy")
+        want_proxies = [f"{cip}/32"]
+        cip6 = (net.get("GlobalIPv6Address") or "").strip()
+        if cip6:
+            want_proxies.append(f"{cip6}/128")
         origin = f"https://openclaw.{dom}"
         d = json.loads(p.read_text())
         gw = d.setdefault("gateway", {})
@@ -293,17 +287,14 @@
             cur.append(origin)
             ui["allowedOrigins"] = cur
             changed = True
-        if cip:
-            want_proxies = [f"{cip}/32"]
-            if gw.get("trustedProxies") != want_proxies:
-                gw["trustedProxies"] = want_proxies
-                changed = True
+        if gw.get("trustedProxies") != want_proxies:
+            gw["trustedProxies"] = want_proxies
+            changed = True
         if changed:
             p.write_text(json.dumps(d, indent=2) + "\n")
             print("changed")
-      - /home/openclaw/data/openclaw.json
+      - "{{ ansible_facts.getent_passwd['openclaw'][4] }}/data/openclaw.json"
       - "{{ vps_app_host_vps_domain_cmd.stdout | default('') | trim }}"
-      - "{{ vps_app_host_caddy_inspect.stdout | default('') }}"
   register: vps_app_host_openclaw_origin
   changed_when: "'changed' in (vps_app_host_openclaw_origin.stdout | default(''))"
   when: vps_app_host_caddy_env_file.stat.exists
