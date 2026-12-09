@@ -219,7 +219,7 @@ services:
     # Host network so xcaddy can reach proxy.golang.org when DOCKER-USER ends in DROP.
     build: {context: ./caddy, network: host}
     # localhost/: a local name, never pulled from a registry.
-    image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4
+    image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4-r2
     container_name: caddy
     # Started only once the private values exist (/etc/vps-apps/caddy.env): the role names this profile then.
     profiles: [edge]
