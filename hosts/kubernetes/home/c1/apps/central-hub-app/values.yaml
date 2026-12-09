@@ -137,7 +137,7 @@ loopControl:
 resources:
   build:
     requests: {cpu: 250m, memory: 512Mi}
-    limits: {memory: 1536Mi}
+    limits: {memory: 2Gi}
   run:
     requests: {cpu: 20m, memory: 96Mi}
     limits: {memory: 384Mi}
