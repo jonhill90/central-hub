@@ -66,7 +66,7 @@ APP_OMNIROUTE_V1 = "http://127.0.0.1:20128/v1"
 OPENCLAW_URL = "http://127.0.0.1:18789"
 # Each agent app's secrets file names. The first is its own OmniRoute API key, minted on this host.
 APP_NAMES = {"openclaw": ("OMNIROUTE_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENCLAW_GATEWAY_TOKEN"),
-             "hermes": ("OPENAI_API_KEY", "OPENAI_BASE_URL")}
+             "hermes": ("OPENAI_API_KEY", "OPENAI_BASE_URL", "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD")}
 # First-start config, written only when the file does not exist. No secret is in either: OpenClaw reads
 # its gateway token from OPENCLAW_GATEWAY_TOKEN when gateway.auth.token is unset and substitutes
 # ${OMNIROUTE_API_KEY} from its environment; Hermes reads the key named by model.key_env. Tools stay off
@@ -392,6 +392,10 @@ def make_app_secrets(rotate, omniroute_restarted):
         if app == "openclaw":
             want["OMNIROUTE_API_KEY"] = api
             want["OPENCLAW_GATEWAY_TOKEN"] = have.get("OPENCLAW_GATEWAY_TOKEN") or secrets.token_urlsafe(32)
+        elif app == "hermes":
+            want["HERMES_DASHBOARD_BASIC_AUTH_PASSWORD"] = (
+                have.get("HERMES_DASHBOARD_BASIC_AUTH_PASSWORD") or secrets.token_urlsafe(24)
+            )
         want = {k: want[k] for k in sorted(want)}
         # Names from the fixed list only, never read out of a dict that holds values.
         made = [k for k in sorted(names) if old.get(k) != want[k]]

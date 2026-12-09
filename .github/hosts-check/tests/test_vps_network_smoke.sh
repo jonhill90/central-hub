@@ -156,6 +156,7 @@ get paperclip paperclip-db-internal:5432 && ok "paperclip reaches its database b
   || bad "paperclip cannot reach paperclip-db-internal"
 get caddy omniroute-edge:20128 && ok "caddy reaches omniroute by its alias on edge-omniroute" || bad "caddy cannot reach omniroute-edge"
 get caddy openclaw-edge:18789 && ok "caddy reaches openclaw by its alias on edge-openclaw" || bad "caddy cannot reach openclaw-edge"
+get caddy hermes-edge:9119 && ok "caddy reaches hermes by its alias on edge-hermes" || bad "caddy cannot reach hermes-edge"
 get caddy paperclip-edge:3100 && ok "caddy reaches paperclip by its alias on edge-paperclip" || bad "caddy cannot reach paperclip-edge"
 get omniroute valkey:6379 && ok "omniroute reaches valkey" || bad "omniroute cannot reach valkey"
 get paperclip valkey:6379 && bad "paperclip reaches valkey (D-0046 rule 15)" || ok "paperclip does not reach valkey (D-0046 rule 15)"

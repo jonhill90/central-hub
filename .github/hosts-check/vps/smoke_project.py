@@ -22,7 +22,7 @@ import json
 
 BUSYBOX = "docker.io/library/busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
 # The port each app listens on inside its container (compose.yaml and the spec's table). Hermes Agent listens on none.
-LISTEN = {"valkey": [6379], "omniroute": [20128], "openclaw": [18789], "hermes": [], "paperclip-db": [5432],
+LISTEN = {"valkey": [6379], "omniroute": [20128], "openclaw": [18789], "hermes": [9119], "paperclip-db": [5432],
           "paperclip": [3100], "caddy": [8443]}
 KEEP = ("networks", "ports", "user", "cap_drop", "cap_add", "security_opt", "read_only", "mem_limit",
         "memswap_limit", "pids_limit", "container_name", "profiles")
