@@ -56,14 +56,14 @@ ROWS_SQL = ("SELECT table_schema || '.' || table_name || '|' || (xpath('/row/c/t
 # text before the host, the peer's name under Docker and the port after it.
 ADDRESS = {
     "omniroute": ("REDIS_URL", "@", "valkey", ":6379"),
-    "openclaw": ("OPENAI_BASE_URL", "http://", "omniroute", ":20128"),
-    "hermes": ("OPENAI_BASE_URL", "http://", "omniroute", ":20128"),
+    "openclaw": ("OPENAI_BASE_URL", "http://", "omniroute-llm", ":20128"),
+    "hermes": ("OPENAI_BASE_URL", "http://", "omniroute-llm", ":20128"),
     # paperclip-db's alias on its internal network (vps-apply's DOCKER_PEER): the container name could resolve to
     # its vps-loop address, where the traffic is dropped.
     "paperclip": ("DATABASE_URL", "@", "paperclip-db-internal", ":5432"),
 }
 # A peer name an earlier version wrote, matched so a run moves it to the name above.
-OLD_PEER = {"paperclip-db-internal": "paperclip-db"}
+OLD_PEER = {"paperclip-db-internal": "paperclip-db", "omniroute-llm": "omniroute"}
 CONFIGS = {"openclaw": "data/openclaw.json", "hermes": "data/config.yaml"}
 USAGE = "usage: vps-backup backup | check-recent | proofs | addresses docker|podman | switch docker|podman"
 

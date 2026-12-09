@@ -509,8 +509,8 @@ out, pw, env = secrets(False)
 a, pc = apps(), m.read_env(pc_file)
 recreated = [c[-1] for c in calls if c[:len(m.COMPOSE)] == m.COMPOSE and "--force-recreate" in c]
 if env["REDIS_URL"] == f"redis://:{pw}@valkey:6379" and pc["DATABASE_URL"].endswith(f"@paperclip-db-internal:{m.PAPERCLIP_DB_PORT}/paperclip") and \
-        a["openclaw"]["OPENAI_BASE_URL"] == a["hermes"]["OPENAI_BASE_URL"] == "http://omniroute:20128/v1" and \
-        "base_url: http://omniroute:20128/v1" in app_conf["hermes"].read_text() and "127.0.0.1" not in app_conf["hermes"].read_text() and \
+        a["openclaw"]["OPENAI_BASE_URL"] == a["hermes"]["OPENAI_BASE_URL"] == "http://omniroute-llm:20128/v1" and \
+        "base_url: http://omniroute-llm:20128/v1" in app_conf["hermes"].read_text() and "127.0.0.1" not in app_conf["hermes"].read_text() and \
         no_values(out, pw, env):
     ok("under Docker secrets writes the Docker addresses: valkey, paperclip-db-internal and omniroute, in a new config too")
 else: bad(f"docker addresses: {out!r}")

@@ -136,7 +136,7 @@ http:
         servers: [{url: "http://omniroute-edge:20128"}]
     openclaw:
       loadBalancer:
-        servers: [{url: "http://openclaw:18789"}]
+        servers: [{url: "http://openclaw-edge:18789"}]
     paperclip:
       loadBalancer:
         servers: [{url: "http://paperclip-edge:3100"}]

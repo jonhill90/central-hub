@@ -139,7 +139,7 @@ def runtime():
 # Under Docker, the alias compose.yaml gives a peer on the internal network it shares with its client, for a peer
 # that also shares the vps-loop bridge with it: there its container name can resolve to its vps-loop address, where
 # the traffic is dropped (enable_icc false).
-DOCKER_PEER = {"paperclip-db": "paperclip-db-internal"}
+DOCKER_PEER = {"paperclip-db": "paperclip-db-internal", "omniroute": "omniroute-llm"}
 
 
 def peer(name):

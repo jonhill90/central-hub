@@ -173,10 +173,10 @@ before = {p: p.read_text() for p in [*files.values(), conf]}
 host.chowns.clear()
 r, out = quiet(m.addresses, "docker")
 text = {a: p.read_text() for a, p in files.items()}
-check("@valkey:6379" in text["omniroute"] and "http://omniroute:20128/v1" in text["openclaw"] + text["hermes"] and
+check("@valkey:6379" in text["omniroute"] and "http://omniroute-llm:20128/v1" in text["openclaw"] + text["hermes"] and
       "@paperclip-db-internal:5432/paperclip" in text["paperclip"] and "127.0.0.1" not in "".join(text.values()) and
-      '"baseUrl": "http://omniroute:20128/v1"' in conf.read_text() and "http://127.0.0.1:9999" in conf.read_text() and
-      "base_url: http://omniroute:20128/v1" in (host.home("hermes") / "data/config.yaml").read_text(),
+      '"baseUrl": "http://omniroute-llm:20128/v1"' in conf.read_text() and "http://127.0.0.1:9999" in conf.read_text() and
+      "base_url: http://omniroute-llm:20128/v1" in (host.home("hermes") / "data/config.yaml").read_text(),
       "addresses docker writes the Docker names (paperclip-db's alias) into the secrets files and first-start configs, "
       "nothing else", text)
 check(all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in before) and len(host.chowns) == 6 and not leaked(out),

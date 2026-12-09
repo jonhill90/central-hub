@@ -32,7 +32,8 @@
 		remote_ip 100.64.0.0/10
 	}
 	handle @openclaw {
-		reverse_proxy openclaw:18789
+		# OpenClaw's alias on edge-openclaw: its container name could resolve to its egress address.
+		reverse_proxy openclaw-edge:18789
 	}
 	@paperclip {
 		host paperclip.{$VPS_DOMAIN}
