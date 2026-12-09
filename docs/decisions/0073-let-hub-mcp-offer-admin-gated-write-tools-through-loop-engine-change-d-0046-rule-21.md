@@ -28,11 +28,13 @@ This record covers what central-hub-app's specs 0039, 0041 and 0043 already buil
 
 D-0046 rule 21, accepted, reads: "`hub-mcp` stays read-only. It holds no write token and gets no route beyond c1's Gateway with Keycloak sign-in."
 
-hub-mcp, at `b60a265`, has 29 tools. Eighteen read. Eleven change state, and each needs a caller in `HUB_MCP_ADMIN_GROUPS`:
+hub-mcp, at `56b6517`, has 37 tools. Twenty-three read. Fourteen change state, and each needs a caller in `HUB_MCP_ADMIN_GROUPS`:
 
 - `loop_start`, `loop_steer`, `loop_approve` and `loop_resume` (spec 0024);
 - `work_create`, `work_claim`, `work_update`, `work_handoff`, `work_release` and `work_comment` (spec 0039);
-- `facts_assert` (spec 0041).
+- `facts_assert` (spec 0041);
+- `chat_send` (spec 0051) and `approval_decide` (spec 0059);
+- `gateway_invoke` (spec 0080, through hub-mcp's MCP gateway policy gate).
 
 Each write tool is one call to loop-engine's API. hub-mcp never writes the database itself: it reads schema `loop` as `facts_reader`.
 
@@ -59,13 +61,13 @@ Proposed option: **1**, with option 3 as the next change.
 
 ```mermaid
 flowchart LR
-  C[MCP client<br/>Keycloak sign-in] -->|c1 Gateway| H[hub-mcp<br/>29 tools]
+  C[MCP client<br/>Keycloak sign-in] -->|c1 Gateway| H[hub-mcp<br/>37 tools]
   H -->|read tools<br/>facts_reader| D[(facts-db<br/>schema loop)]
-  H -->|11 write tools<br/>admin groups only<br/>loop-engine API token| L[loop-engine]
+  H -->|14 write tools<br/>admin groups only<br/>loop-engine API token| L[loop-engine]
   L -->|facts_loader| D
 ```
 
-*In words:* a client signs in through Keycloak and reaches hub-mcp through c1's Gateway. Read tools read the database as `facts_reader`. The eleven write tools answer only callers in the admin groups, and each makes one call to loop-engine with loop-engine's API token. loop-engine alone writes the database.
+*In words:* a client signs in through Keycloak and reaches hub-mcp through c1's Gateway. Read tools read the database as `facts_reader`. The fourteen write tools answer only callers in the admin groups, and each loop-engine write makes one call to loop-engine with loop-engine's API token (`gateway_invoke` runs behind the MCP gateway policy gate). loop-engine alone writes the database.
 
 ### Rules
 
