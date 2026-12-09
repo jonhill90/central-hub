@@ -92,8 +92,8 @@ members = {}
 for n, v in s.items():
     for net in v.get("networks", []):
         members.setdefault(net, set()).add(n)
-check(members.get("egress") == {"caddy", "omniroute", "paperclip"},
-      "only Caddy, OmniRoute and Paperclip join egress", members.get("egress"))
+check(members.get("egress") == {"caddy", "omniroute", "openclaw", "hermes", "paperclip"},
+      "only Caddy, OmniRoute, OpenClaw, Hermes and Paperclip join egress", members.get("egress"))
 pairs = {"valkey": {"valkey", "omniroute"}, "paperclip-db": {"paperclip-db", "paperclip"},
          "llm-openclaw": {"omniroute", "openclaw"}, "llm-hermes": {"omniroute", "hermes"},
          "llm-paperclip": {"omniroute", "paperclip"}, "edge-omniroute": {"caddy", "omniroute"},
@@ -116,8 +116,11 @@ aliases = {n: {net: (cfg or {}).get("aliases") for net, cfg in v["networks"].ite
 aliases = {n: a for n, a in aliases.items() if a}
 both = {tuple(sorted((a, b))) for net in internal for a in members.get(net, ()) for b in members.get(net, ())
         if a != b and any(members.get(x, set()) >= {a, b} for x in ("egress", "loop"))}
-check(both == {("caddy", "omniroute"), ("caddy", "paperclip"), ("omniroute", "paperclip")} and
-      aliases == {"omniroute": {"edge-omniroute": ["omniroute-edge"], "llm-paperclip": ["omniroute-paperclip"]},
+check(both == {("caddy", "omniroute"), ("caddy", "openclaw"), ("caddy", "paperclip"),
+               ("hermes", "omniroute"), ("omniroute", "openclaw"), ("omniroute", "paperclip")} and
+      aliases == {"omniroute": {"edge-omniroute": ["omniroute-edge"], "llm-openclaw": ["omniroute-llm"],
+                                "llm-hermes": ["omniroute-llm"], "llm-paperclip": ["omniroute-llm"]},
+                  "openclaw": {"edge-openclaw": ["openclaw-edge"]},
                   "paperclip": {"edge-paperclip": ["paperclip-edge"]},
                   "paperclip-db": {"paperclip-db": ["paperclip-db-internal"]}},
       "every pair that also shares a bridge talks by an alias on its internal network only, keeping paperclip-db-internal",
@@ -126,8 +129,9 @@ pc = set(s["paperclip"]["networks"])
 check(not pc & {"valkey", "llm-openclaw", "llm-hermes", "loop"} and
       not any(members[n] >= {"paperclip", "openclaw"} or members[n] >= {"paperclip", "hermes"} for n in internal),
       "Paperclip shares no network with Valkey, OpenClaw or Hermes Agent (D-0046 rule 15)", pc)
-check(set(s["openclaw"]["networks"]) & {"egress"} == set() and s["hermes"]["networks"] == ["llm-hermes"],
-      "OpenClaw and Hermes Agent have no internet egress")
+check(set(s["openclaw"]["networks"]) == {"egress", "llm-openclaw", "edge-openclaw"} and
+      set(s["hermes"]["networks"]) == {"egress", "llm-hermes"},
+      "OpenClaw and Hermes join egress for OAuth/channels and stay isolated from Valkey and other apps")
 
 check(c.get("profiles") == ["edge"] and c.get("read_only") is True and
       c.get("env_file") == [{"path": "/etc/vps-apps/caddy.env", "required": False}],

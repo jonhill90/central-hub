@@ -78,7 +78,7 @@ def main(argv=None):
                 apps[m["host"][0]] = (m.get("remote_ip", {}).get("ranges"), [u["dial"] for h in leaf(r)
                                       if h.get("handler") == "reverse_proxy" for u in h.get("upstreams", [])])
     # OmniRoute by its alias on edge-omniroute: Caddy shares egress with it too, where its name could resolve.
-    upstreams = (("omniroute", "omniroute-edge:20128"), ("openclaw", "openclaw:18789"), ("paperclip", "paperclip-edge:3100"))
+    upstreams = (("omniroute", "omniroute-edge:20128"), ("openclaw", "openclaw-edge:18789"), ("paperclip", "paperclip-edge:3100"))
     want = {f"{a}.{args.domain}": (RANGE, [u]) for a, u in upstreams}
     check(apps == want, "each app route matches its own name and the tailnet range again, and proxies to its container "
           "on its edge network", apps)

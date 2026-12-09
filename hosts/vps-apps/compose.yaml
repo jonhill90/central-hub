@@ -20,8 +20,8 @@ x-app: &app
     options: {max-size: 10m, max-file: "3"}
 
 networks:
-  # The only network with a way out: Caddy (ACME and Cloudflare's API), OmniRoute (model providers) and Paperclip
-  # (Claude/Codex subscription OAuth, owner call 2026-12-08). No traffic between containers on it.
+  # The only network with a way out: Caddy, OmniRoute, OpenClaw, Hermes Agent, and Paperclip (OAuth subscriptions and
+  # tools, owner call 2026-12-08). No traffic between containers on it (enable_icc: false).
   egress:
     driver_opts:
       com.docker.network.bridge.name: vps-egress
@@ -33,9 +33,9 @@ networks:
       com.docker.network.bridge.name: vps-loop
       com.docker.network.bridge.enable_icc: "false"
   # Internal networks have no way out. Each joins exactly the two containers that talk.
-  # Pairs that also share a bridge above (Caddy/OmniRoute, Caddy/Paperclip and OmniRoute/Paperclip on egress) talk by
-  # an alias on their internal network only so container names never resolve to the bridge address where traffic drops:
-  # omniroute-edge, omniroute-paperclip, paperclip-edge (plus paperclip-db-internal for existing DATABASE_URL secrets).
+  # Pairs that also share egress talk by an alias on their internal network only so container names never resolve to
+  # the bridge address where traffic drops: omniroute-edge, omniroute-llm, openclaw-edge, paperclip-edge (plus
+  # paperclip-db-internal for existing DATABASE_URL secrets).
   valkey: {internal: true}          # valkey, omniroute
   paperclip-db: {internal: true}    # paperclip-db, paperclip
   llm-openclaw: {internal: true}    # omniroute, openclaw
@@ -86,10 +86,10 @@ services:
     networks:
       egress: {}
       valkey: {}
-      llm-openclaw: {}
-      llm-hermes: {}
-      # Paperclip's OmniRoute upstream: resolves on llm-paperclip only, never to OmniRoute's address on egress.
-      llm-paperclip: {aliases: [omniroute-paperclip]}
+      # App upstreams on each internal LLM network: resolve there only, never to OmniRoute's address on egress.
+      llm-openclaw: {aliases: [omniroute-llm]}
+      llm-hermes: {aliases: [omniroute-llm]}
+      llm-paperclip: {aliases: [omniroute-llm]}
       # Caddy's upstream: resolves on edge-omniroute only, never to OmniRoute's address on egress.
       edge-omniroute: {aliases: [omniroute-edge]}
     # Loopback for vps-apply's proof, and the tailnet address for D-0046 rule 16's grant from c1.
@@ -112,8 +112,13 @@ services:
     mem_limit: 3g
     memswap_limit: 3g
     pids_limit: 1024
-    # No egress: it reaches OmniRoute on llm-openclaw, and Caddy reaches it on edge-openclaw (D-0046 rule 9: tools off).
-    networks: [llm-openclaw, edge-openclaw, loop]
+    # Egress for OAuth subscriptions and channels (owner call 2026-12-08); Valkey, Hermes, Paperclip, and the lab stay
+    # out of reach (D-0046 rules 3 and 15).
+    networks:
+      egress: {}
+      llm-openclaw: {}
+      # Caddy's upstream: resolves on edge-openclaw only, never to OpenClaw's address on egress.
+      edge-openclaw: {aliases: [openclaw-edge]}
     # Loopback for vps-apply's proof, and the tailnet address for D-0046 rule 16's grant from c1.
     ports: ["127.0.0.1:18789:18789", "${TAILNET_IPV4:?}:18789:18789"]
     volumes: ["${OPENCLAW_HOME:?}/data:/home/node/.openclaw"]
@@ -138,8 +143,9 @@ services:
     mem_limit: 4g
     memswap_limit: 4g
     pids_limit: 1024
-    # No port and no way out: it reaches OmniRoute on llm-hermes only.
-    networks: [llm-hermes]
+    # Egress for OAuth subscriptions and channels (owner call 2026-12-08); reaches OmniRoute on llm-hermes only and
+    # stays isolated from Valkey, OpenClaw, Paperclip, and the home lab (D-0046 rules 3 and 15).
+    networks: [egress, llm-hermes]
     volumes: ["${HERMES_HOME:?}/data:/opt/data"]
     env_file: ["${HERMES_HOME:?}/.config/vps-apps/secrets.env"]
     environment:
@@ -219,7 +225,7 @@ services:
     # Host network so xcaddy can reach proxy.golang.org when DOCKER-USER ends in DROP.
     build: {context: ./caddy, network: host}
     # localhost/: a local name, never pulled from a registry.
-    image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4-r2
+    image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4-r3
     container_name: caddy
     # Started only once the private values exist (/etc/vps-apps/caddy.env): the role names this profile then.
     profiles: [edge]

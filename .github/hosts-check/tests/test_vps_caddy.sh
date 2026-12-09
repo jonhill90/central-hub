@@ -84,13 +84,16 @@ routes = {h.split()[1]: b for h, b in body if h.startswith("handle @") and h != 
 check(routes and set(routes) == set(matchers) and all("remote_ip 100.64.0.0/10" in matchers[r] for r in routes),
       "every route's matcher repeats the tailnet range", {r: matchers.get(r) for r in routes})
 upstream = {r: b[0] for r, b in routes.items()}
-check(upstream == {"@omniroute": "reverse_proxy omniroute-edge:20128", "@openclaw": "reverse_proxy openclaw:18789",
+check(upstream == {"@omniroute": "reverse_proxy omniroute-edge:20128", "@openclaw": "reverse_proxy openclaw-edge:18789",
                    "@paperclip": "reverse_proxy paperclip-edge:3100"} and
       all(f"host {r[1:]}.{{$VPS_DOMAIN}}" in matchers[r] for r in routes),
-      "the three routes send each app's name to its container on its edge network (OmniRoute and Paperclip by alias)", upstream)
+      "the three routes send each app's name to its container on its edge network by alias", upstream)
 c_nets = yaml.safe_load((d / "compose.yaml").read_text())["services"]["omniroute"]["networks"]
 check(c_nets.get("edge-omniroute") == {"aliases": ["omniroute-edge"]},
       "omniroute-edge is OmniRoute's alias on edge-omniroute, so Caddy never dials its egress address", c_nets)
+o_nets = yaml.safe_load((d / "compose.yaml").read_text())["services"]["openclaw"]["networks"]
+check(o_nets.get("edge-openclaw") == {"aliases": ["openclaw-edge"]},
+      "openclaw-edge is OpenClaw's alias on edge-openclaw, so Caddy never dials its egress address", o_nets)
 p_nets = yaml.safe_load((d / "compose.yaml").read_text())["services"]["paperclip"]["networks"]
 check(p_nets.get("edge-paperclip") == {"aliases": ["paperclip-edge"]},
       "paperclip-edge is Paperclip's alias on edge-paperclip, so Caddy never dials its egress address", p_nets)
