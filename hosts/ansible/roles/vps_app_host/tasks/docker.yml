@@ -286,7 +286,7 @@
 - name: Restart OpenClaw after updating its allowed origin
   ansible.builtin.command: docker compose --project-directory {{ vps_app_host_compose_dir }} restart openclaw
   changed_when: true
-  when: vps_app_host_openclaw_origin is changed
+  when: "'changed' in (vps_app_host_openclaw_origin.stdout | default(''))"
 
 # A fresh start, so Hermes writes its gateway state again as the folder's owner.
 - name: Make Hermes's container again after its data folder changed owner
