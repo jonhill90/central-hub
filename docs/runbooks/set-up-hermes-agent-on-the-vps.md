@@ -1,65 +1,71 @@
 ---
 title: Set up Hermes Agent on the VPS
-status: draft
+status: tested
 kind: automated
-trigger: once, after the VPS apps host is built and D-0046 is accepted; again after a change to Hermes Agent's unit file
+trigger: once, after the VPS apps host is built and D-0046 is accepted; again after a change to Hermes Agent's service definition in compose.yaml or Caddy's apps.caddy
 runner: the pipeline job .github/workflows/lab-vps-host.yml on the agent box's runner, through the box's `vps-host` wrapper
-outcome: Hermes Agent's gateway runs as a rootless Quadlet unit of Linux user `hermes` with no published port and no dashboard, and reaches only OmniRoute, with its own OmniRoute API key
-needs: the VPS apps host runbook done through its step 5, with OmniRoute active; D-0046 accepted; the private inventory value of that runbook
-private-values: [vps-name]
-files: [hosts/vps-apps/hermes/hermes.container, hosts/ansible/roles/vps_app_host/, hosts/ansible/roles/vps_app_host/files/vps-apply.py, docs/decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md]
-last-tested: not yet run
+outcome: Hermes Agent's gateway runs in Docker Compose project `vps-apps` under Linux user `hermes` with no host port published, serves its authenticated web dashboard on container port 9119 behind tailnet-only Caddy over internal network `edge-hermes`, and reaches OmniRoute over internal network `llm-hermes` with its own OmniRoute API key
+needs: the VPS apps host runbook active on Docker Compose with OmniRoute and Caddy passing; D-0046 accepted; private Split DNS and OPNsense Unbound override mapping hermes.<zone> to <vps-tailnet-ip>; the private inventory value of that runbook
+private-values: [vps-name, vps-domain]
+files: [hosts/vps-apps/compose.yaml, hosts/vps-apps/caddy/apps.caddy, hosts/vps-apps/hermes/hermes.container, hosts/ansible/roles/vps_app_host/, hosts/ansible/roles/vps_app_host/files/vps-apply.py, docs/decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md]
+last-tested: 2026-12-09, vps-apply host, secrets, and status on the VPS at central-hub 5206ec2d (all 7 Docker Compose services active with proof pass; authenticated Hermes web dashboard verified behind tailnet-only Caddy)
 superseded-by:
 ---
 
 # Set up Hermes Agent on the VPS
 
-**Status:** draft, not run. Written on 2026-11-28 from the unit file on `main`, [D-0046](../decisions/README.md) (still proposed), and Hermes Agent's README and docs ([README](https://github.com/NousResearch/hermes-agent), [Docker](https://hermes-agent.nousresearch.com/docs/user-guide/docker), [security](https://hermes-agent.nousresearch.com/docs/user-guide/security), [providers](https://hermes-agent.nousresearch.com/docs/integrations/providers)). The VPS was measured the same day: the user, linger and unit file exist, the unit is inactive, and no `secrets.env` exists. Updated on 2026-11-30 for slice VPS-2 from Hermes Agent's source at tag `v0.23.1` (`gateway/run_bootstrap.py`, `gateway/run_startup.py`, `hermes_cli/runtime_provider_backends.py`, `toolsets.py`, `docker/stage2-hook.sh`), checked only by the unit test `.github/hosts-check/tests/test_vps_apply.sh` against a stand-in OmniRoute. Anything marked *not tested* has not been seen working on the VPS.
+**Status:** tested. Live on the VPS at `5206ec2d` (2026-12-09) in Docker Compose project `vps-apps` behind tailnet-only Caddy, under accepted [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md). All seven Compose services (`valkey`, `omniroute`, `openclaw`, `hermes`, `paperclip-db`, `paperclip`, `caddy`) report `active` with `proof: pass`, and the authenticated Hermes web dashboard (`https://hermes.<zone>`) is verified live. Rootless Podman (`hosts/vps-apps/hermes/hermes.container`) stays in the repository only as the rollback path. Upstream references: Hermes Agent ([README](https://github.com/NousResearch/hermes-agent), [Docker](https://hermes-agent.nousresearch.com/docs/user-guide/docker), [security](https://hermes-agent.nousresearch.com/docs/user-guide/security), [providers](https://hermes-agent.nousresearch.com/docs/integrations/providers)) at release tag `v0.23.1`.
 
 ## What it builds
 
-- **Hermes Agent's gateway**, MIT, from the image `docker.io/nousresearch/hermes-agent`, pinned by digest. It runs under user `hermes` in rootless Podman with a 4 GiB memory cap and browser tools off (D-0046 rules 1 and 2). Data lives in `~/data`, mounted at the image's `/opt/data`.
-- **No published port and no dashboard.** The image exposes none, and `HERMES_DASHBOARD` stays unset. Hermes's own docs say its dashboard fails closed on a non-loopback bind without an auth provider and tie exposed dashboards to a June 2026 attack campaign, so a dashboard is a separate decision, not part of this runbook.
-- **The long-running command.** The unit sets `Exec=gateway run --replace`, the command Hermes's Docker page runs plus `--replace`, which takes over from a gateway PID left in `/opt/data` by an earlier start instead of refusing to start. With no chat platform set up, v0.23.1's gateway logs `No messaging platforms enabled.` and keeps running for cron jobs; it does not exit, so no API server (`API_SERVER_ENABLED`) is switched on and nothing listens. *Not tested:* the first start shows whether the image's entrypoint takes it as written.
-- **A route to OmniRoute and nothing else on the host.** The unit sets `Network=pasta:-T,20128`: pasta forwards only the container's loopback port 20128 to the host's `127.0.0.1:20128` (OmniRoute). Valkey's 6379 and OpenClaw's 18789 are not forwarded. *Not tested on the VPS.*
-- **Its own OmniRoute API key.** `vps-apply secrets` mints a key named `hermes-vps` over OmniRoute's loopback management API, as for [OpenClaw](set-up-openclaw-on-the-vps.md), and writes only `OPENAI_API_KEY` and `OPENAI_BASE_URL=http://127.0.0.1:20128/v1` to `~hermes/.config/vps-apps/secrets.env` (mode 0600). The key never leaves the VPS and is never printed.
-- **A first-start config, written once.** If `~hermes/data/config.yaml` does not exist, `vps-apply secrets` writes it (mode 0600): `model.provider: custom`, `model.base_url: http://127.0.0.1:20128/v1`, `model.default: auto` and `model.key_env: OPENAI_API_KEY`, so the key is read from the environment and is not in the file; and `agent.disabled_toolsets: [browser, terminal, code_execution, computer_use]`. An existing file is never overwritten. It must exist before the first start: the image's boot hook copies its own example config (OpenRouter) into `/opt/data` when none is there, and makes the file its in-container user's.
-- **No chat channel, no Nous Portal.** D-0046 rule 1 rules out a Nous Portal subscription, and rule 6 (J4) gives no bot token at first. The model comes from an API key through OmniRoute.
+- **Hermes Agent's gateway**, MIT, from `docker.io/nousresearch/hermes-agent`, pinned by digest (`v0.23.1`, built 2026-11-10) in `hosts/vps-apps/compose.yaml`. It runs in Docker Compose project `vps-apps` with a 4 GiB memory cap (`mem_limit: 4g`, `memswap_limit: 4g`), `pids_limit: 1024`, `no-new-privileges:true`, all capabilities dropped except the five needed by `s6-overlay` to remap to `HERMES_UID`/`HERMES_GID` and drop privileges (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID`), and browser tools off (D-0046 rules 1 and 2). Data lives in `~hermes/data`, mounted at `/opt/data`.
+- **Authenticated web dashboard behind tailnet-only Caddy, no host port published.** `compose.yaml` publishes no host port for `hermes`. It sets `HERMES_DASHBOARD=1`, `HERMES_DASHBOARD_HOST=0.0.0.0`, `HERMES_DASHBOARD_PORT=9119`, and `HERMES_DASHBOARD_BASIC_AUTH_USERNAME=admin`. `vps-apply secrets` generates `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD` on-host in `~hermes/.config/vps-apps/secrets.env` (mode 0600, owned by `hermes:hermes`), where it never leaves the VPS and is never printed. Caddy (`hosts/vps-apps/caddy/apps.caddy`) serves `https://hermes.<zone>` on `<vps-tailnet-ip>:443` only, enforces `remote_ip 100.64.0.0/10` (closing non-tailnet connections with `403`), and proxies over the internal network `edge-hermes` to `hermes-edge:9119`.
+- **The long-running command.** `compose.yaml` runs `["gateway", "run", "--replace"]`, taking over from any stale gateway PID left in `/opt/data` by an earlier start and updating `~hermes/data/gateway_state.json` (`gateway_state: running`).
+- **Isolated Docker networks.** `hermes` joins three Compose networks: `llm-hermes` (`internal: true`, reaching OmniRoute via internal alias `omniroute-llm:20128`), `edge-hermes` (`internal: true`, where `hermes` holds alias `hermes-edge` for Caddy on port `9119`), and `egress` (`vps-egress`, `enable_icc: false`, for OAuth subscriptions and channels). It stays isolated from Valkey, OpenClaw, Paperclip, `paperclip-db`, and the home lab (D-0046 rules 3 and 15). Under a Podman rollback, `hosts/vps-apps/hermes/hermes.container` forwards only OmniRoute's loopback port (`Network=pasta:-T,20128`).
+- **Its own OmniRoute API key and dashboard password.** `vps-apply secrets` mints a key named `hermes-vps` over OmniRoute's loopback management API, as for [OpenClaw](set-up-openclaw-on-the-vps.md), and writes `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD`, `OPENAI_API_KEY`, and `OPENAI_BASE_URL=http://omniroute-llm:20128/v1` (or `http://127.0.0.1:20128/v1` under Podman) to `~hermes/.config/vps-apps/secrets.env` (mode 0600). No secret leaves the VPS or is printed.
+- **A first-start config, written once.** If `~hermes/data/config.yaml` does not exist, `vps-apply secrets` writes it (mode 0600): `model.provider: custom`, `model.base_url: http://omniroute-llm:20128/v1` (under Docker), `model.default: auto`, and `model.key_env: OPENAI_API_KEY`, so the key is read from the environment and is not in the file; plus `agent.disabled_toolsets: [browser, terminal, code_execution, computer_use]`. An existing file is never overwritten. It must exist before the first start so the image's boot hook does not seed its OpenRouter example config.
+- **Private DNS, no public A record.** `hermes.<zone>` resolves to `<vps-tailnet-ip>` through Tailscale Split DNS forwarding to OPNsense Unbound host overrides. No public Cloudflare A, AAAA, or CNAME record is created; Cloudflare is used only for Caddy's wildcard `*.<zone>` DNS-01 TLS challenge.
+- **No Nous Portal.** D-0046 rule 1 rules out a Nous Portal subscription; models route through OmniRoute or the owner's configured providers.
 
 ## Before you start
 
-- The [VPS apps host runbook](set-up-the-vps-app-host.md) is done through its step 5, and `vps-apply status` shows `omniroute: active` and `omniroute proof: pass`.
-- D-0046 is accepted. A model answers only once OmniRoute has the owner's provider key (S6 and S7). Until `secrets.env` exists, the unit skips itself.
-- The image digest is at least two weeks old (STD-0003 rule 1). The file's digest is v0.23.1 (built 2026-11-10, checked on Docker Hub on 2026-11-28); check for a newer release as in step 1.
+- The [VPS apps host runbook](set-up-the-vps-app-host.md) is active on the Docker Compose runtime (`runtime: docker`), and `vps-apply status` shows `omniroute: active` (`omniroute proof: pass`) and `caddy: active` (`caddy proof: pass`, with `/etc/vps-apps/caddy.env` present).
+- D-0046 is accepted, and OmniRoute holds the owner's provider key (S6 and S7) so model requests answer.
+- Tailscale Split DNS and OPNsense Unbound include `hermes.<zone>` pointing to `<vps-tailnet-ip>`.
+- The image digest is at least two weeks old (STD-0003 rule 1). `compose.yaml` pins `v0.23.1` (built 2026-11-10); check for a newer release as in step 1 before upgrading.
 
 ## Steps
 
-1. **Check the pin.** Read the image's newest tag and date on Docker Hub. If one is at least two weeks old, change `Image=` and its comment in `hosts/vps-apps/hermes/hermes.container` by pull request.
+1. **Check the pin.** Read the image's newest tag and date on Docker Hub. If one is at least two weeks old, update the digest and its release-date comment in `hosts/vps-apps/compose.yaml` (and `hosts/vps-apps/hermes/hermes.container` for rollback parity) by pull request.
    expect: the merged file names one digest and its release date.
 2. **Apply the host role.** Start `lab-vps-host` with action `apply`.
-   expect: `failed=0`; the unit file on the VPS matches `main`.
-3. **Give it its model.** Start `lab-vps-host` with action `secrets` (`vps-apply secrets`, as user `deploy`).
-   expect: `vps-apply: hermes secrets: made OPENAI_API_KEY, OPENAI_BASE_URL; config.yaml: written`. If OmniRoute is not active yet, the line `skipped openclaw, hermes (omniroute not active yet)` and success; run it again once OmniRoute runs. A second run keeps the key and the config. *Not yet run on the VPS.*
-4. **Start the unit.** Start `lab-vps-host` with action `apply`. The role starts `hermes.service` only once its `secrets.env` sets `OPENAI_API_KEY` and `OPENAI_BASE_URL` (names only, with `no_log`).
-   expect: `vps-apply status` prints `hermes secrets: OPENAI_API_KEY, OPENAI_BASE_URL` and `hermes: active`. *Not yet run on the VPS.*
-5. **Check what it keeps.** Hermes learns skills and memory into `~/data`. That folder is the app's whole state; include it in the VPS's backup plan before anyone relies on it. *No backup of the VPS is set up by this runbook.*
+   expect: `failed=0`; `/opt/vps-apps/compose.yaml` and Caddy's `apps.caddy` on the VPS match `main`, the `DOCKER-USER` guard ends in its drop, and no port other than 22 listens on a public address.
+3. **Generate or verify its secrets.** Start `lab-vps-host` with action `secrets` (`vps-apply secrets`, as user `deploy`).
+   expect: on first run, `vps-apply: hermes secrets: made HERMES_DASHBOARD_BASIC_AUTH_PASSWORD, OPENAI_API_KEY, OPENAI_BASE_URL; config.yaml: written`. On an existing installation where only a new key (such as `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD`) is missing, `secrets` generates only the missing key, keeps `config.yaml`, and recreates the running `hermes` container (`vps-apply: hermes: restarted`). If OmniRoute is not active yet, `secrets` prints `skipped openclaw, hermes (omniroute not active yet)` and succeeds; run it again once OmniRoute is active. A subsequent run with no missing keys prints `made none; config.yaml: kept`.
+4. **Verify status and proofs.** Start `lab-vps-host` with action `status`.
+   expect: `vps-apply: runtime: docker`, all seven services (`valkey`, `omniroute`, `openclaw`, `hermes`, `paperclip-db`, `paperclip`, `caddy`) report `active` with `proof: pass`, including `vps-apply: hermes secrets: HERMES_DASHBOARD_BASIC_AUTH_PASSWORD, OPENAI_API_KEY, OPENAI_BASE_URL`, `vps-apply: hermes: active`, and `vps-apply: hermes proof: pass (gateway running, state written since the container started)`.
+5. **Verify the authenticated dashboard over the tailnet.** From a tailnet device, test unauthenticated requests to `https://hermes.<zone>` before signing in with username `admin` and `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD` from `~hermes/.config/vps-apps/secrets.env` (never print the password into a log).
+   expect: `GET /` returns `302` redirecting to `/login`; `GET /api/config`, `GET /api/sessions`, and `GET /api/env` return `401`; `GET /api/status` returns `200`.
+6. **Check what it keeps.** Hermes stores skills, memory, and `config.yaml` in `~hermes/data`. `vps-backup backup` archives `~hermes/data` and `secrets.env` into a root-only folder on the VPS; include off-site backup coverage before relying on state long term.
 
 ## Proofs
 
-- `ss -tlnH` on the VPS shows no new listener, and the apply's last task fails if any port other than 22 listens publicly.
-- `podman inspect hermes` as user `hermes` shows the 4 GiB limit and the pasta network with `-T,20128`. *Not tested.*
-- From inside the container, `127.0.0.1:20128` answers and `127.0.0.1:6379` and `127.0.0.1:18789` are refused. *Not tested.*
-- The gateway's log shows `No messaging platforms enabled.` and the unit stays `active` past a restart. *Not tested.*
-- A one-shot prompt through the gateway gets a reply from the provider. *Not tested.*
-- Tools: Hermes runs commands on the host unless a container backend is set, and its docs list command approval and container isolation. Which of its terminal backends is safe inside this unit is open; it gets its own proof like OpenClaw's rule 9 before any tool is switched on. *Not run.*
+- **Live Compose stack status (verified 2026-12-09 at `5206ec2d`):** `vps-apply status` reports `runtime: docker` and `active` with `proof: pass` for all seven services (`valkey`, `omniroute`, `openclaw`, `hermes`, `paperclip-db`, `paperclip`, `caddy`). For Hermes, `vps-apply status` prints `hermes secrets: HERMES_DASHBOARD_BASIC_AUTH_PASSWORD, OPENAI_API_KEY, OPENAI_BASE_URL` and `hermes proof: pass (gateway running, state written since the container started)`.
+- **Live authenticated dashboard gate (verified 2026-12-09 at `5206ec2d`):** Over tailnet HTTPS to `https://hermes.<zone>` via Caddy (`edge-hermes` -> `hermes-edge:9119`), unauthenticated requests return `302` -> `/login` on `/`, `401` on `/api/config`, `/api/sessions`, and `/api/env`, and `200` on `/api/status`.
+- **Network and exposure checks:** Every apply checks that no port other than 22 listens publicly and that Docker's `DOCKER-USER` chain ends in its drop. `hermes` publishes no host port; Caddy listens only on `<vps-tailnet-ip>:443`, accepts only `100.64.0.0/10`, and closes other connections with `403`.
+- **Automated CI checks:** `.github/hosts-check/tests/test_vps_compose.sh`, `test_vps_caddy.sh`, `test_vps_apply.sh`, and `test_vps_network_smoke.sh` check the `edge-hermes` network, `hermes-edge:9119` upstream alias, `HERMES_DASHBOARD=1` settings, `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD` generation, and tailnet-only Caddy routing.
+- **Tool execution boundary:** The first-start config disables `browser`, `terminal`, `code_execution`, and `computer_use`. Enabling any execution backend requires its own sandbox proof (D-0046 rule 9).
 
 ## Way back
 
-- To stop it: `systemctl --user stop hermes` as user `hermes`; the data stays.
-- To undo a unit change, revert the file and start `apply`.
-- To remove it, the owner deletes the user (a delete). The VPS itself is never torn down (D-0046 rule 10).
+- To stop Hermes only: `docker compose --project-directory /opt/vps-apps stop hermes` as root on the VPS; `~hermes/data` stays intact.
+- To rotate `OPENAI_API_KEY` and `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD`: run `lab-vps-host` with action `secrets-rotate`; `vps-apply` recreates the `hermes` container automatically.
+- To undo a Compose or Caddy change: revert the file on `main` and start `apply`.
+- To leave the Docker runtime: follow the rollback steps in [Set up the VPS apps host](set-up-the-vps-app-host.md#the-docker-runtime).
+- To remove it: the owner deletes user `hermes` (a delete). The VPS itself is never torn down (D-0046 rule 10).
 
 ## Related
 
 - [Set up the VPS apps host](set-up-the-vps-app-host.md)
 - [Set up OpenClaw on the VPS](set-up-openclaw-on-the-vps.md)
+- [Secrets and the VPS](../reference/secrets-and-vps.md)
