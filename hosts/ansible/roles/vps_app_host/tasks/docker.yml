@@ -245,34 +245,6 @@
   changed_when: true
   when: vps_app_host_hermes_foreign.stdout | default('') | length > 0
 
-- name: Allow OpenClaw's Caddy HTTPS origin in openclaw.json when VPS_DOMAIN is set
-  ansible.builtin.command:
-    argv:
-      - python3
-      - -I
-      - -c
-      - |
-        import json, pathlib, sys
-        p = pathlib.Path(sys.argv[1])
-        dom = sys.argv[2].strip()
-        if not dom or not p.is_file():
-            sys.exit(0)
-        origin = f"https://openclaw.{dom}"
-        d = json.loads(p.read_text())
-        gw = d.setdefault("gateway", {})
-        ui = gw.setdefault("controlUi", {})
-        cur = list(ui.get("allowedOrigins") or [])
-        if origin not in cur:
-            cur.append(origin)
-            ui["allowedOrigins"] = cur
-            p.write_text(json.dumps(d, indent=2) + "\n")
-            print("changed")
-      - /home/openclaw/data/openclaw.json
-      - "{{ vps_app_host_vps_domain_cmd.stdout | default('') | trim }}"
-  register: vps_app_host_openclaw_origin
-  changed_when: "'changed' in (vps_app_host_openclaw_origin.stdout | default(''))"
-  when: vps_app_host_caddy_env_file.stat.exists
-
 # Compose makes again any container whose settings or env_file values changed, and builds Caddy's image when its tag
 # is missing. Caddy's profile is named only once its private file exists.
 - name: Bring the project up
@@ -282,6 +254,57 @@
               + ['up', '-d', '--wait', '--remove-orphans'] }}"
   register: vps_app_host_up
   changed_when: "'Recreated' in vps_app_host_up.stderr or 'Created' in vps_app_host_up.stderr or 'Started' in vps_app_host_up.stderr"
+
+- name: Read Caddy's IP on internal edge-openclaw network
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - -f
+      - '{{ "{{(index .NetworkSettings.Networks \"vps-apps_edge-openclaw\").IPAddress}}" }}'
+      - caddy
+  register: vps_app_host_caddy_openclaw_ip
+  changed_when: false
+  failed_when: false
+  when: vps_app_host_caddy_env_file.stat.exists
+
+- name: Configure OpenClaw allowed origin and narrow trustedProxy for Caddy
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - -c
+      - |
+        import json, pathlib, sys
+        p = pathlib.Path(sys.argv[1])
+        dom = sys.argv[2].strip()
+        cip = sys.argv[3].strip()
+        if not dom or not p.is_file():
+            sys.exit(0)
+        origin = f"https://openclaw.{dom}"
+        d = json.loads(p.read_text())
+        gw = d.setdefault("gateway", {})
+        changed = False
+        ui = gw.setdefault("controlUi", {})
+        cur = list(ui.get("allowedOrigins") or [])
+        if origin not in cur:
+            cur.append(origin)
+            ui["allowedOrigins"] = cur
+            changed = True
+        if cip:
+            want_proxies = [f"{cip}/32"]
+            if gw.get("trustedProxies") != want_proxies:
+                gw["trustedProxies"] = want_proxies
+                changed = True
+        if changed:
+            p.write_text(json.dumps(d, indent=2) + "\n")
+            print("changed")
+      - /home/openclaw/data/openclaw.json
+      - "{{ vps_app_host_vps_domain_cmd.stdout | default('') | trim }}"
+      - "{{ vps_app_host_caddy_openclaw_ip.stdout | default('') | trim }}"
+  register: vps_app_host_openclaw_origin
+  changed_when: "'changed' in (vps_app_host_openclaw_origin.stdout | default(''))"
+  when: vps_app_host_caddy_env_file.stat.exists
 
 - name: Restart OpenClaw after updating its allowed origin
   ansible.builtin.command: docker compose --project-directory {{ vps_app_host_compose_dir }} restart openclaw
