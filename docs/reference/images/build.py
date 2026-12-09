@@ -413,7 +413,7 @@ OVERVIEW = dict(
     nodes={
         "gh": dict(x=14, y=176, w=172, t="GitHub", s="central-hub main", b="github", kind="git"),
         "owner": dict(x=14, y=352, w=172, t="The owner", s="browser, phone", glyph="user"),
-        "vps": dict(x=14, y=660, w=172, t="VPS app host", s="rootless Podman", b="podman", kind="ctl"),
+        "vps": dict(x=14, y=660, w=172, t="VPS app host", s="Docker Compose", b="docker", kind="ctl"),
         "box": dict(x=212, y=176, w=172, t="Agent box", s="VM: applies code", glyph="term", kind="ctl"),
         "dev": dict(x=212, y=264, w=172, t="Dev cluster", s="built, torn down", b="kubernetes"),
         "ct": dict(x=212, y=352, w=172, t="Remote access", s="subnet router", b="tailscale"),
@@ -458,7 +458,7 @@ WHOLE = dict(
     nodes={
         "owner": dict(x=14, y=176, w=172, t="The owner", s="from anywhere", glyph="user"),
         "gh": dict(x=14, y=492, w=172, t="GitHub", s="central-hub main", b="github", kind="git"),
-        "vps": dict(x=14, y=588, w=172, t="VPS app host", s="rootless Podman", b="podman", kind="ctl"),
+        "vps": dict(x=14, y=588, w=172, t="VPS app host", s="Docker Compose", b="docker", kind="ctl"),
         "ct": dict(x=212, y=176, w=172, t="Remote access", s="container", b="tailscale"),
         "fw": dict(x=212, y=264, w=172, t="Firewall", s="OPNsense VM", b="opnsense"),
         "hdd": dict(x=212, y=352, w=172, t="Backup HDD", s="same machine", glyph="disk", kind="data", risk=True, badge=3),
@@ -640,7 +640,7 @@ RUNTIME = dict(
         "fe": dict(x=14, y=114, w=972, h=136, label="Front ends: no state of their own"),
         "c1": dict(x=14, y=290, w=972, h=674, label="c1: prod Kubernetes", b="kubernetes", lr=True),
         "rt": dict(x=250, y=330, w=720, h=474, label="Central Hub shared runtime"),
-        "vps": dict(x=560, y=1000, w=426, h=116, label="VPS: rootless Podman, no lab reach", b="podman"),
+        "vps": dict(x=560, y=1000, w=426, h=116, label="VPS: Docker Compose, no lab reach", b="docker"),
     },
     nodes={
         "ag": dict(x=30, y=154, w=150, h=76, t="Antigravity", s="agent IDE|MCP client", glyph="term", kind="ctl"),

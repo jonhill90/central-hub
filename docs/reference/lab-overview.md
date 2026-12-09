@@ -17,7 +17,7 @@ The lab is one Proxmox host at home. On it, a firewall VM splits the lab into VL
 | Dev cluster | A copy of c1 on VLAN 30 that the box builds from code, fills with prod's newest backup and tears down, to prove a change before prod. | [Rebuild one cluster's Kubernetes layer](../runbooks/rebuild-k8s-layer-with-one-command.md) |
 | CI runner, desktop | Two VMs on VLAN 30 with no lab keys: one runs CI jobs, the other is the owner's remote desktop. | [Set up the CI runner](../runbooks/set-up-the-ci-runner.md), [Set up the desktop](../runbooks/set-up-the-desktop.md) |
 | Backups | Every night the Proxmox backup job copies the lab's guests to the host's backup HDD. The restic snapshots of c1's etcd and volumes, with a weekly restore test, are set to go to the same HDD; the runbook's `last-tested` line says where that target has been tested. | [c1 storage and backups](c1-storage-and-backups.md), [Back up c1 off the box](../runbooks/back-up-c1-off-box.md) |
-| VPS app host | A rented server outside the home. Each app has its own Linux user and rootless Podman, and nothing new listens on a public address (D-0046). | [Secrets and the VPS](secrets-and-vps.md), [Set up the VPS app host](../runbooks/set-up-the-vps-app-host.md) |
+| VPS app host | A rented server outside the home. Its apps run in one Docker Compose project behind tailnet-only Caddy (D-0032), and nothing new listens on a public address (D-0046). | [Secrets and the VPS](secrets-and-vps.md), [Set up the VPS app host](../runbooks/set-up-the-vps-app-host.md) |
 
 ## What c1 is made of
 
@@ -52,6 +52,6 @@ Red marks a part with no second copy today.
 
 ## Sources
 
-- In this repository: [architecture.md](../architecture.md), [STD-0002](../standards/0002-ip-address-plan.md) (the Home VLANs table), the runbooks linked above, and decisions D-0017, D-0021, D-0033, D-0040, D-0043, D-0046, D-0047, D-0050 to D-0054 in [decisions/](../decisions/README.md).
+- In this repository: [architecture.md](../architecture.md), [STD-0002](../standards/0002-ip-address-plan.md) (the Home VLANs table), the runbooks linked above, and decisions D-0017, D-0021, D-0032, D-0033, D-0040, D-0043, D-0046, D-0047, D-0050 to D-0054 in [decisions/](../decisions/README.md).
 - Upstream: Kubernetes [Components](https://kubernetes.io/docs/concepts/overview/components/), [Nodes](https://kubernetes.io/docs/concepts/architecture/nodes/), [Pods](https://kubernetes.io/docs/concepts/workloads/pods/) and [Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
 - No address, hostname or zone is drawn or named (CLAUDE.md rule 4).
