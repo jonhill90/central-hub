@@ -34,8 +34,8 @@ networks:
       com.docker.network.bridge.enable_icc: "false"
   # Internal networks have no way out. Each joins exactly the two containers that talk.
   # Pairs that also share egress talk by an alias on their internal network only so container names never resolve to
-  # the bridge address where traffic drops: omniroute-edge, omniroute-llm, openclaw-edge, paperclip-edge (plus
-  # paperclip-db-internal for existing DATABASE_URL secrets).
+  # the bridge address where traffic drops: omniroute-edge, omniroute-llm, openclaw-edge, hermes-edge, paperclip-edge
+  # (plus paperclip-db-internal for existing DATABASE_URL secrets).
   valkey: {internal: true}          # valkey, omniroute
   paperclip-db: {internal: true}    # paperclip-db, paperclip
   llm-openclaw: {internal: true}    # omniroute, openclaw
@@ -43,6 +43,7 @@ networks:
   llm-paperclip: {internal: true}   # omniroute, paperclip
   edge-omniroute: {internal: true}  # caddy, omniroute
   edge-openclaw: {internal: true}   # caddy, openclaw
+  edge-hermes: {internal: true}     # caddy, hermes
   edge-paperclip: {internal: true}  # caddy, paperclip
 
 services:
@@ -143,14 +144,23 @@ services:
     mem_limit: 4g
     memswap_limit: 4g
     pids_limit: 1024
-    # Egress for OAuth subscriptions and channels (owner call 2026-12-08); reaches OmniRoute on llm-hermes only and
-    # stays isolated from Valkey, OpenClaw, Paperclip, and the home lab (D-0046 rules 3 and 15).
-    networks: [egress, llm-hermes]
+    # Egress for OAuth subscriptions and channels (owner call 2026-12-08); reaches OmniRoute on llm-hermes and Caddy
+    # on edge-hermes only, staying isolated from Valkey, OpenClaw, Paperclip, and the home lab (D-0046 rules 3 and 15).
+    networks:
+      egress: {}
+      llm-hermes: {}
+      # Caddy's upstream: resolves on edge-hermes only, never to Hermes's address on egress.
+      edge-hermes: {aliases: [hermes-edge]}
     volumes: ["${HERMES_HOME:?}/data:/opt/data"]
     env_file: ["${HERMES_HOME:?}/.config/vps-apps/secrets.env"]
     environment:
       HERMES_UID: "${HERMES_UID:?}"
       HERMES_GID: "${HERMES_GID:?}"
+      # Built-in authenticated web dashboard behind tailnet-only Caddy (password generated on-host by vps-apply secrets).
+      HERMES_DASHBOARD: "1"
+      HERMES_DASHBOARD_HOST: "0.0.0.0"
+      HERMES_DASHBOARD_PORT: "9119"
+      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: "admin"
 
   paperclip-db:
     <<: *app
@@ -225,7 +235,7 @@ services:
     # Host network so xcaddy can reach proxy.golang.org when DOCKER-USER ends in DROP.
     build: {context: ./caddy, network: host}
     # localhost/: a local name, never pulled from a registry.
-    image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4-r3
+    image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4-r4
     container_name: caddy
     # Started only once the private values exist (/etc/vps-apps/caddy.env): the role names this profile then.
     profiles: [edge]
@@ -234,7 +244,7 @@ services:
     mem_limit: 256m
     memswap_limit: 256m
     pids_limit: 256
-    networks: [egress, edge-omniroute, edge-openclaw, edge-paperclip]
+    networks: [egress, edge-omniroute, edge-openclaw, edge-hermes, edge-paperclip]
     # 443 on the tailnet address only, never 0.0.0.0, to 8443 inside (no capability).
     ports: ["${TAILNET_IPV4:?}:443:8443"]
     volumes:

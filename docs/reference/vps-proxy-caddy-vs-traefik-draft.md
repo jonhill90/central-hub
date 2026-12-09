@@ -122,6 +122,13 @@ http:
       service: openclaw
       tls:
         certResolver: cloudflare
+    hermes:
+      rule: 'Host(`hermes.{{ env "VPS_DOMAIN" }}`)'
+      entryPoints: [websecure]
+      middlewares: [tailscale-only, security-headers]
+      service: hermes
+      tls:
+        certResolver: cloudflare
     paperclip:
       rule: 'Host(`paperclip.{{ env "VPS_DOMAIN" }}`)'
       entryPoints: [websecure]
@@ -137,6 +144,9 @@ http:
     openclaw:
       loadBalancer:
         servers: [{url: "http://openclaw-edge:18789"}]
+    hermes:
+      loadBalancer:
+        servers: [{url: "http://hermes-edge:9119"}]
     paperclip:
       loadBalancer:
         servers: [{url: "http://paperclip-edge:3100"}]

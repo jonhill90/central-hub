@@ -57,7 +57,10 @@ want_users = {n: f"${{{k}_UID:?}}:${{{k}_GID:?}}" for n, k in
               {"valkey": "VALKEY", "omniroute": "OMNIROUTE", "openclaw": "OPENCLAW", "paperclip-db": "PAPERCLIP",
                "paperclip": "PAPERCLIP", "caddy": "CADDY"}.items()}
 check(users == want_users and "user" not in s["hermes"] and
-      s["hermes"]["environment"] == {"HERMES_UID": "${HERMES_UID:?}", "HERMES_GID": "${HERMES_GID:?}"},
+      s["hermes"]["environment"].get("HERMES_UID") == "${HERMES_UID:?}" and
+      s["hermes"]["environment"].get("HERMES_GID") == "${HERMES_GID:?}" and
+      s["hermes"]["environment"].get("HERMES_DASHBOARD") == "1" and
+      s["hermes"]["environment"].get("HERMES_DASHBOARD_PORT") == "9119",
       "each container runs as its own user's uid and gid; Hermes Agent remaps its user to HERMES_UID and HERMES_GID",
       users)
 
@@ -97,7 +100,8 @@ check(members.get("egress") == {"caddy", "omniroute", "openclaw", "hermes", "pap
 pairs = {"valkey": {"valkey", "omniroute"}, "paperclip-db": {"paperclip-db", "paperclip"},
          "llm-openclaw": {"omniroute", "openclaw"}, "llm-hermes": {"omniroute", "hermes"},
          "llm-paperclip": {"omniroute", "paperclip"}, "edge-omniroute": {"caddy", "omniroute"},
-         "edge-openclaw": {"caddy", "openclaw"}, "edge-paperclip": {"caddy", "paperclip"}}
+         "edge-openclaw": {"caddy", "openclaw"}, "edge-hermes": {"caddy", "hermes"},
+         "edge-paperclip": {"caddy", "paperclip"}}
 internal = {n for n, v in nets.items() if (v or {}).get("internal") is True}
 check(internal == set(pairs) and all(members.get(n) == p for n, p in pairs.items()),
       "each internal network has exactly the two members the layout names",
@@ -116,21 +120,22 @@ aliases = {n: {net: (cfg or {}).get("aliases") for net, cfg in v["networks"].ite
 aliases = {n: a for n, a in aliases.items() if a}
 both = {tuple(sorted((a, b))) for net in internal for a in members.get(net, ()) for b in members.get(net, ())
         if a != b and any(members.get(x, set()) >= {a, b} for x in ("egress", "loop"))}
-check(both == {("caddy", "omniroute"), ("caddy", "openclaw"), ("caddy", "paperclip"),
+check(both == {("caddy", "hermes"), ("caddy", "omniroute"), ("caddy", "openclaw"), ("caddy", "paperclip"),
                ("hermes", "omniroute"), ("omniroute", "openclaw"), ("omniroute", "paperclip")} and
       aliases == {"omniroute": {"edge-omniroute": ["omniroute-edge"], "llm-openclaw": ["omniroute-llm"],
                                 "llm-hermes": ["omniroute-llm"], "llm-paperclip": ["omniroute-llm"]},
                   "openclaw": {"edge-openclaw": ["openclaw-edge"]},
+                  "hermes": {"edge-hermes": ["hermes-edge"]},
                   "paperclip": {"edge-paperclip": ["paperclip-edge"]},
                   "paperclip-db": {"paperclip-db": ["paperclip-db-internal"]}},
       "every pair that also shares a bridge talks by an alias on its internal network only, keeping paperclip-db-internal",
       (sorted(both), aliases))
 pc = set(s["paperclip"]["networks"])
-check(not pc & {"valkey", "llm-openclaw", "llm-hermes", "loop"} and
+check(not pc & {"valkey", "llm-openclaw", "llm-hermes", "edge-hermes", "loop"} and
       not any(members[n] >= {"paperclip", "openclaw"} or members[n] >= {"paperclip", "hermes"} for n in internal),
       "Paperclip shares no network with Valkey, OpenClaw or Hermes Agent (D-0046 rule 15)", pc)
 check(set(s["openclaw"]["networks"]) == {"egress", "llm-openclaw", "edge-openclaw"} and
-      set(s["hermes"]["networks"]) == {"egress", "llm-hermes"},
+      set(s["hermes"]["networks"]) == {"egress", "llm-hermes", "edge-hermes"},
       "OpenClaw and Hermes join egress for OAuth/channels and stay isolated from Valkey and other apps")
 
 check(c.get("profiles") == ["edge"] and c.get("read_only") is True and

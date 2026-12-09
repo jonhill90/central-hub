@@ -35,6 +35,14 @@
 		# OpenClaw's alias on edge-openclaw: its container name could resolve to its egress address.
 		reverse_proxy openclaw-edge:18789
 	}
+	@hermes {
+		host hermes.{$VPS_DOMAIN}
+		remote_ip 100.64.0.0/10
+	}
+	handle @hermes {
+		# Hermes's alias on edge-hermes: its container name could resolve to its egress address.
+		reverse_proxy hermes-edge:9119
+	}
 	@paperclip {
 		host paperclip.{$VPS_DOMAIN}
 		remote_ip 100.64.0.0/10
