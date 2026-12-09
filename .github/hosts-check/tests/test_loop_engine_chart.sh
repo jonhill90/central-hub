@@ -5,7 +5,7 @@
 # zone and the vault's ignoreDifferences) and project namespace; false makes neither, and nothing named loop-engine; a quoted
 # "true" is refused. c1's live values (the owner's go of 2026-12-06, spec 0020's and the owner's go of 2026-12-08), rendered
 # with the zone as the root passes it, are the baseline plus secretVault k8s-secret, liveWorkbench, liveBoxes (with boxTokens
-# and tty k8s), paperclip, scheduler, starterSeed, workerToken and workerRoute, byte for byte, with maxConcurrentRuns 8.
+# and tty k8s), paperclip, scheduler, starterSeed, workerToken, workerRoute and ragSync, byte for byte, with maxConcurrentRuns 8.
 # Chart, baseline: confirmed true
 # renders the exact Deployment (no service links, restricted, the token and DSN by variable name only), a ClusterIP-only
 # Service, the NetworkPolicy (8090 from hub-mcp and central-hub-app only; DNS, facts-db on 5432 and public HTTPS out), the
@@ -41,7 +41,10 @@
 # `seed-starter --pg-dsn-env LOOP_ENGINE_PG_DSN` with serve's image, workingDir, securityContext, mounts and PYTHONPATH, DSN
 # and password-file variables (never the API token), and nothing else. workerRoute off (the baseline) adds nothing; on (only with workerToken and the zone) adds HTTPRoute
 # loop-engine-worker on the Gateway's https listener, matching POST under /workbench/harness and GET /healthz only, and a
-# CiliumNetworkPolicy that lets the Gateway reach 8090; no other path, no http route and nothing else changes.
+# CiliumNetworkPolicy that lets the Gateway reach 8090; no other path, no http route and nothing else changes. ragSync off (the
+# baseline) adds nothing; on renders ExternalSecret loop-engine-feed-token, restricted CronJob loop-engine-rag-sync (reusing
+# existing node/python images, GIT_CONFIG_COUNT/http.extraHeader auth, stdlib rag-sync) and both rag-sync NetworkPolicies, and
+# the root switches it off when hubFeed is false.
 # Bad values are refused. facts-db's live clients list loop-engine. Its client hub-mcp: loopControl on (the
 # default), the token ExternalSecret, the read-only mount, the three HUB_MCP_* variables and one egress rule to the loop-engine
 # pods on 8090; off adds nothing; both charts pin one commit. Its client central-hub-app (app spec 0025): the same, with the
@@ -65,14 +68,15 @@ helm template root "$c1/root" "${root[@]}" --set loopEngineEnabled=true > "$out/
 # Every switch off: the baseline each switch below is checked against, one at a time.
 base=(--namespace loop-engine --set secretVault.backend=disabled --set liveWorkbench.enabled=false
   --set liveBoxes.enabled=false --set liveBoxes.boxTokens=false --set liveBoxes.tty=off --set paperclip.enabled=false
-  --set scheduler.enabled=false --set starterSeed.enabled=false --set workerToken.enabled=false --set workerRoute.enabled=false)
+  --set scheduler.enabled=false --set starterSeed.enabled=false --set workerToken.enabled=false --set workerRoute.enabled=false
+  --set ragSync.enabled=false)
 # c1's live values (the default render, with the zone the root Application passes, which workerRoute needs) and the same
 # switches turned on over the baseline by hand.
 helm template loop-engine "$chart" --namespace loop-engine --set zone=example.com > "$out/app-c1-loop-engine-live.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set secretVault.backend=k8s-secret --set liveWorkbench.enabled=true \
   --set liveBoxes.enabled=true --set liveBoxes.boxTokens=true --set liveBoxes.tty=k8s --set paperclip.enabled=true \
   --set scheduler.enabled=true --set starterSeed.enabled=true --set workerToken.enabled=true --set workerRoute.enabled=true \
-  --set zone=example.com > "$tmp/le-live-by-hand.yaml"
+  --set ragSync.enabled=true --set zone=example.com > "$tmp/le-live-by-hand.yaml"
 helm template loop-engine "$chart" --namespace loop-engine --set confirmed=false > "$tmp/le-off.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set confirmed=false > "$tmp/le-off-base.yaml"
 helm template loop-engine "$chart" "${base[@]}" > "$tmp/le-base.yaml"
@@ -127,6 +131,9 @@ helm template loop-engine "$chart" "${base[@]}" "${providers[@]}" --set liveWork
 # The worker's route over the baseline with the worker token (c1's live values have both on: the live render above).
 helm template loop-engine "$chart" "${base[@]}" --set workerToken.enabled=true --set workerRoute.enabled=true \
   --set zone=example.com > "$out/app-c1-loop-engine-worker-route.yaml"
+# Periodic RAG corpus sync CronJob over the baseline, and the root with hubFeed off (dev).
+helm template loop-engine "$chart" "${base[@]}" --set ragSync.enabled=true > "$out/app-c1-loop-engine-rag-sync.yaml"
+helm template root "$c1/root" "${root[@]}" --set hubFeed=false > "$tmp/root-hub-feed-off.yaml"
 hm=$c1/apps/hub-mcp
 hmon=(--set auth.issuer=https://sso.example.com/realms/lab)
 helm template hub-mcp "$hm" --namespace hub-mcp "${hmon[@]}" > "$tmp/hm-default.yaml"
@@ -233,7 +240,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "1397b3ade9afd7e7ce7710b7a4b661099f0e8d10", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "d090dfc28e7ca70433219ea8970b3eed8f82ab5f", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -743,11 +750,14 @@ assert le_live["workerRoute"] == {"enabled": True, "host": "loop-worker",
 assert le_live["zone"] == "", le_live["zone"]
 ld = docs(out / "app-c1-loop-engine-live.yaml")
 radded = ["HTTPRoute/loop-engine-worker", "CiliumNetworkPolicy/loop-engine-gateway-ingress"]
-assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in ld) == sorted(set(kinds + added + badded + radded + [wes_name]))
+rag_added = ["ExternalSecret/loop-engine-feed-token", "CronJob/loop-engine-rag-sync",
+             "NetworkPolicy/loop-engine-rag-sync", "NetworkPolicy/loop-engine-rag-sync-ingress"]
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in ld) == sorted(
+    set(kinds + added + badded + radded + rag_added + [wes_name]))
 assert [x["metadata"]["name"] for x in ld if x["kind"] == "HTTPRoute"] == ["loop-engine-worker"]
 assert not any(x["kind"] in ("Ingress", "Gateway", "ClusterRole", "ClusterRoleBinding") for x in ld)
 assert not any(x["kind"] == "ExternalSecret" and x["metadata"]["name"] == "loop-engine-providers" for x in ld)
-assert one(ld, "NetworkPolicy") == one(bd, "NetworkPolicy")
+assert one(ld, "NetworkPolicy", "loop-engine") == one(bd, "NetworkPolicy", "loop-engine")
 assert one(ld, "CiliumNetworkPolicy", "loop-engine-kube-apiserver") == one(vd, "CiliumNetworkPolicy")
 assert one(ld, "ExternalSecret", "loop-engine-worker-token") == wes
 assert one(ld, "Secret", "workbench-secrets") == one(vd, "Secret", "workbench-secrets")
@@ -824,7 +834,8 @@ assert one(rd, "CiliumNetworkPolicy", "loop-engine-gateway-ingress")["spec"] == 
 assert one(rd, "NetworkPolicy") == one(d, "NetworkPolicy")
 # c1's live values: the same two objects and the same worker token in the live render.
 lr = ld
-assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in lr) == sorted(set(kinds + added + badded + radded + [wes_name]))
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in lr) == sorted(
+    set(kinds + added + badded + radded + rag_added + [wes_name]))
 assert one(lr, "ExternalSecret", "loop-engine-worker-token") == wes
 assert one(lr, "HTTPRoute") == route
 assert one(lr, "CiliumNetworkPolicy", "loop-engine-gateway-ingress") == one(rd, "CiliumNetworkPolicy",
@@ -832,6 +843,106 @@ assert one(lr, "CiliumNetworkPolicy", "loop-engine-gateway-ingress") == one(rd, 
 assert one(lr, "Deployment")["spec"]["template"]["spec"]["containers"][0]["command"][len(srv["command"]):] == [
     "--allow-live-workbench", "--worker-token-env", "LOOP_ENGINE_WORKER_TOKEN", "--allow-live-boxes",
     "--enable-scheduler", "--scheduler-tick-seconds", "30"]
+
+# Periodic RAG corpus sync CronJob (templates/rag-sync.yaml). On in the live values. Off (the baseline): nothing of it.
+assert le_live["ragSync"] == {
+    "enabled": True, "schedule": "45 */6 * * *", "feedStore": "openbao", "feedKey": "c1/hub-feed",
+    "docsRepo": "https://github.com/jonhill90/central-hub.git",
+    "notebookRepo": "https://github.com/jonhill90/agent-notebook.git",
+    "corpusSize": "256Mi", "activeDeadlineSeconds": 900}, le_live["ragSync"]
+for word in ("loop-engine-rag-sync", "loop-engine-feed-token", "clone-corpus", "kind: CronJob"):
+    assert word not in on_text, word
+rsd = docs(out / "app-c1-loop-engine-rag-sync.yaml")
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in rsd) == sorted(kinds + rag_added)
+assert [x for x in rsd if f'{x["kind"]}/{x["metadata"]["name"]}' not in rag_added] == d
+rs_es = one(rsd, "ExternalSecret", "loop-engine-feed-token")
+assert rs_es["metadata"] == {"name": "loop-engine-feed-token", "namespace": "loop-engine"}
+assert rs_es["spec"] == {
+    "refreshInterval": "1m",
+    "secretStoreRef": {"kind": "ClusterSecretStore", "name": "openbao"},
+    "target": {"name": "loop-engine-feed-token", "creationPolicy": "Owner"},
+    "data": [{"secretKey": "notebook-token", "remoteRef": {"key": "c1/hub-feed", "property": "notebook-token"}}]}, rs_es["spec"]
+rs_cj = one(rsd, "CronJob", "loop-engine-rag-sync")
+assert rs_cj["metadata"] == {"name": "loop-engine-rag-sync", "namespace": "loop-engine"}
+rs_spec = rs_cj["spec"]
+assert rs_spec["schedule"] == "45 */6 * * *"
+assert rs_spec["concurrencyPolicy"] == "Forbid"
+assert rs_spec["successfulJobsHistoryLimit"] == 2 and rs_spec["failedJobsHistoryLimit"] == 2
+rs_job = rs_spec["jobTemplate"]["spec"]
+assert rs_job["activeDeadlineSeconds"] == 900
+assert rs_job["template"]["metadata"]["labels"] == {"app.kubernetes.io/name": "loop-engine-rag-sync"}
+rs_pod = rs_job["template"]["spec"]
+assert rs_pod["restartPolicy"] == "Never"
+assert rs_pod["serviceAccountName"] == "loop-engine"
+assert rs_pod["automountServiceAccountToken"] is False
+assert rs_pod["enableServiceLinks"] is False
+assert rs_pod["securityContext"] == {
+    "runAsNonRoot": True, "runAsUser": 1000, "runAsGroup": 1000, "fsGroup": 1000,
+    "seccompProfile": {"type": "RuntimeDefault"}}, rs_pod["securityContext"]
+rs_inits = {c["name"]: c for c in rs_pod["initContainers"]}
+assert list(rs_inits) == ["fetch", "clone-corpus"], list(rs_inits)
+assert rs_inits["fetch"]["image"] == node and rs_inits["clone-corpus"]["image"] == node
+assert rs_inits["fetch"]["command"] == ["/bin/sh", "/fetch/fetch.sh"]
+assert {e["name"]: e["value"] for e in rs_inits["fetch"]["env"]} == {
+    "REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
+    "COMMIT": "d090dfc28e7ca70433219ea8970b3eed8f82ab5f",
+    "SRC_PATH": "services/loop-engine"}
+assert not any(m["name"] in ("feed-token", "api-token") for m in rs_inits["fetch"]["volumeMounts"])
+clone_script = rs_inits["clone-corpus"]["args"][0]
+assert 'GIT_CONFIG_COUNT=2' in clone_script
+assert 'GIT_CONFIG_KEY_0="http.${NOTEBOOK_REPO}.extraHeader"' in clone_script
+assert 'GIT_CONFIG_KEY_1=http.followRedirects' in clone_script
+assert 'GIT_CONFIG_VALUE_1=false' in clone_script
+assert 'AUTHORIZATION: basic $(printf' in clone_script
+assert "--depth 1 --filter=blob:none --sparse" in clone_script
+assert "x-access-token:" in clone_script and "https://x-access-token" not in clone_script
+# docsRepo is cloned and checked out before GIT_CONFIG_COUNT is exported (never sends feed token to central-hub).
+assert clone_script.index("sparse-checkout set docs") < clone_script.index("GIT_CONFIG_COUNT=2")
+assert "01-notes/01a-atomic 01-notes/01h-handbook 02-projects 03-areas" in clone_script
+assert {e["name"]: e["value"] for e in rs_inits["clone-corpus"]["env"]} == {
+    "DOCS_REPO": "https://github.com/jonhill90/central-hub.git",
+    "NOTEBOOK_REPO": "https://github.com/jonhill90/agent-notebook.git"}
+assert any(m["name"] == "feed-token" and m.get("readOnly") is True for m in rs_inits["clone-corpus"]["volumeMounts"])
+assert not any(m["name"] == "api-token" for m in rs_inits["clone-corpus"]["volumeMounts"])
+(rs_sync,) = rs_pod["containers"]
+assert rs_sync["name"] == "sync" and rs_sync["image"] == py
+assert rs_sync["command"] == [
+    "python", "-m", "loop_engine", "rag-sync",
+    "--url", "http://loop-engine.loop-engine.svc:8090",
+    "--token-file", "/run/secrets/loop-engine/api-token",
+    "--root", "central-hub:docs=/corpus/central-hub/docs",
+    "--root", "agent-notebook:01-notes/01a-atomic=/corpus/agent-notebook/01-notes/01a-atomic",
+    "--root", "agent-notebook:01-notes/01h-handbook=/corpus/agent-notebook/01-notes/01h-handbook",
+    "--root", "agent-notebook:02-projects=/corpus/agent-notebook/02-projects",
+    "--root", "agent-notebook:03-areas=/corpus/agent-notebook/03-areas",
+    "--json"], rs_sync["command"]
+assert {e["name"]: e["value"] for e in rs_sync["env"]} == {
+    "PYTHONPATH": "/app/src", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1", "HOME": "/tmp"}
+assert rs_sync["resources"] == {"requests": {"cpu": "20m", "memory": "64Mi"}, "limits": {"memory": "256Mi"}}
+assert any(m == {"name": "api-token", "mountPath": "/run/secrets/loop-engine", "readOnly": True}
+           for m in rs_sync["volumeMounts"])
+assert not any(m["name"] == "feed-token" for m in rs_sync["volumeMounts"])
+for c in rs_pod["initContainers"] + rs_pod["containers"]:
+    assert c["securityContext"] == {
+        "allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]}}, c["name"]
+assert one(rsd, "NetworkPolicy", "loop-engine-rag-sync")["spec"] == {
+    "podSelector": {"matchLabels": {"app.kubernetes.io/name": "loop-engine-rag-sync"}},
+    "policyTypes": ["Egress"],
+    "egress": [{"to": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "loop-engine"}}}],
+                "ports": [{"protocol": "TCP", "port": 8090}]}]}
+assert one(rsd, "NetworkPolicy", "loop-engine-rag-sync-ingress")["spec"] == {
+    "podSelector": {"matchLabels": {"app.kubernetes.io/name": "loop-engine"}},
+    "policyTypes": ["Ingress"],
+    "ingress": [{"from": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "loop-engine-rag-sync"}}}],
+                 "ports": [{"protocol": "TCP", "port": 8090}]}]}
+for k, n in (("ExternalSecret", "loop-engine-feed-token"), ("CronJob", "loop-engine-rag-sync"),
+             ("NetworkPolicy", "loop-engine-rag-sync"), ("NetworkPolicy", "loop-engine-rag-sync-ingress")):
+    assert one(ld, k, n) == one(rsd, k, n), (k, n)
+# Root turns ragSync off when hubFeed is false (dev), matching hub-mcp and central-hub-app.
+assert root_values["apps"]["loop-engine"]["switchOffParameters"] == {"ragSync.enabled": "hubFeed"}
+assert params(tmp / "root-hub-feed-off.yaml", "loop-engine") == [
+    {"name": "ragSync.enabled", "value": "false"}, zone_p], params(tmp / "root-hub-feed-off.yaml", "loop-engine")
 
 
 # hub-mcp, the loop-engine API's client. Both charts (and central-hub-app's, below) run one commit of the app repository.
@@ -844,7 +955,7 @@ def hm_parts(path):
     return ds, pod, srv, env, egress
 
 
-pin = "1397b3ade9afd7e7ce7710b7a4b661099f0e8d10"
+pin = "d090dfc28e7ca70433219ea8970b3eed8f82ab5f"
 le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
@@ -1128,7 +1239,24 @@ for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be 
   "--set workerRoute.enabled=true --set workerToken.enabled=true --set zone=example.com --set workerRoute.host=a.b|needs workerRoute.host, one DNS label" \
   "--set workerRoute.enabled=true --set workerToken.enabled=true --set zone=example.com --set workerRoute.gateway.name=|needs workerRoute.gateway.name" \
   "--set workerRoute.enabled=true --set workerToken.enabled=true --set zone=example.com --set workerRoute.gateway.namespace=a/b|needs workerRoute.gateway.namespace" \
-  "--set workerRoute.enabled=true --set workerToken.enabled=true --set zone=example.com --set workerRoute.gateway.hostSuffix=|needs workerRoute.gateway.hostSuffix"; do
+  "--set workerRoute.enabled=true --set workerToken.enabled=true --set zone=example.com --set workerRoute.gateway.hostSuffix=|needs workerRoute.gateway.hostSuffix" \
+  "--set secretVault.backend=k8s-secret --set secretVault.secretName=loop-engine-feed-token|is the chart's own Secret" \
+  "--set workerToken.enabled=true --set workerToken.secretName=loop-engine-feed-token|is another Secret of the chart" \
+  "--set-string ragSync.enabled=true|ragSync.enabled must be a real boolean" \
+  "--set-string ragSync.enabled=false|ragSync.enabled must be a real boolean" \
+  "--set ragSync.enabled=null|ragSync.enabled must be a real boolean" \
+  "--set ragSync.enabled=true --set ragSync.schedule=|needs ragSync.schedule, a five-field numeric cron schedule" \
+  "--set ragSync.enabled=true --set ragSync.schedule=@hourly|needs ragSync.schedule, a five-field numeric cron schedule" \
+  "--set ragSync.enabled=true --set ragSync.docsRepo=http://github.com/jonhill90/central-hub.git|needs ragSync.docsRepo, an https clone URL" \
+  "--set ragSync.enabled=true --set ragSync.docsRepo=|needs ragSync.docsRepo, an https clone URL" \
+  "--set ragSync.enabled=true --set ragSync.notebookRepo=http://github.com/jonhill90/agent-notebook.git|needs ragSync.notebookRepo, an https clone URL" \
+  "--set ragSync.enabled=true --set ragSync.notebookRepo=https://|needs ragSync.notebookRepo, an https clone URL" \
+  "--set ragSync.enabled=true --set ragSync.feedStore=|needs ragSync.feedStore, a plain name" \
+  "--set ragSync.enabled=true --set ragSync.feedKey=a;b|needs ragSync.feedKey, a plain name" \
+  "--set ragSync.enabled=true --set ragSync.corpusSize=0Mi|needs ragSync.corpusSize, a positive Kubernetes size quantity" \
+  "--set ragSync.enabled=true --set ragSync.activeDeadlineSeconds=0|needs ragSync.activeDeadlineSeconds, a whole number from 1 to 86400" \
+  "--set ragSync.enabled=true --set ragSync.activeDeadlineSeconds=86401|needs ragSync.activeDeadlineSeconds, a whole number from 1 to 86400" \
+  "--set ragSync.enabled=true --set-string ragSync.activeDeadlineSeconds=900|needs ragSync.activeDeadlineSeconds, a whole number from 1 to 86400"; do
   b=${c%%|*} want=${c#*|}
   # shellcheck disable=SC2086 # $b is a list of words on purpose
   if err=$(helm template loop-engine "$chart" --namespace loop-engine --set zone=example.com $b 2>&1 > /dev/null); then
@@ -1136,6 +1264,24 @@ for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be 
   fi
   if [[ $err != *"$want"* ]]; then
     echo "loop-engine: $b refused for another reason: $err" >&2; exit 1
+  fi
+done
+# Invalid five-field cron schedules (spaces/globs quoted properly).
+for c in "60 * * * *|needs ragSync.schedule, a five-field numeric cron schedule" \
+  "0 24 * * *|needs ragSync.schedule, a five-field numeric cron schedule" \
+  "0 0 0 * *|needs ragSync.schedule, a five-field numeric cron schedule" \
+  "0 0 * 13 *|needs ragSync.schedule, a five-field numeric cron schedule" \
+  "0 0 * * 8|needs ragSync.schedule, a five-field numeric cron schedule" \
+  "* * * *|needs ragSync.schedule, a five-field numeric cron schedule" \
+  "0 0 * * * *|needs ragSync.schedule, a five-field numeric cron schedule" \
+  "10-5 * * * *|runs backwards"; do
+  sched=${c%%|*} want=${c#*|}
+  if err=$(helm template loop-engine "$chart" --namespace loop-engine --set zone=example.com \
+    --set ragSync.enabled=true --set "ragSync.schedule=$sched" 2>&1 > /dev/null); then
+    echo "loop-engine: should not render with ragSync.schedule=$sched" >&2; exit 1
+  fi
+  if [[ $err != *"$want"* ]]; then
+    echo "loop-engine: ragSync.schedule=$sched refused for another reason: $err" >&2; exit 1
   fi
 done
 # hub-mcp refuses: quoted switches, confirmed without enabled, a URL that is not the loop-engine Service on `port`, a bad port,
