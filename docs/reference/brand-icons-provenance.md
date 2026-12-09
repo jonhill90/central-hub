@@ -35,7 +35,7 @@ Path data under CC0 has no copyright to grant. A mark's **trademark** stays with
 | `codex` | Codex | Lobe Icons static SVG 1.104.0 | MIT | `@lobehub/icons-static-svg` `icons/codex.svg` | central-hub-runtime (Codex CLI) |
 | `containerd` | containerd | Simple Icons 16.37.0 | CC0-1.0 | [`icons/containerd.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/containerd.svg) | whole-lab, c1-parts |
 | `discord` | Discord | Simple Icons 16.37.0 | CC0-1.0 | [`icons/discord.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/discord.svg) | central-hub-runtime (not connected yet) |
-| `docker` | Docker | Simple Icons 16.37.0 | CC0-1.0 | [`icons/docker.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/docker.svg) | none yet |
+| `docker` | Docker | Simple Icons 16.37.0 | CC0-1.0 | [`icons/docker.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/docker.svg) | lab-overview, whole-lab, central-hub-runtime (the VPS) |
 | `etcd` | etcd | Simple Icons 16.37.0 | CC0-1.0 | [`icons/etcd.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/etcd.svg) | c1-parts |
 | `github` | GitHub | Simple Icons 16.37.0 | CC0-1.0 | [`icons/github.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/github.svg) | lab-overview, whole-lab, argo-ansible, central-hub-runtime |
 | `grafana` | Grafana | Simple Icons 16.37.0 | CC0-1.0 | [`icons/grafana.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/grafana.svg) | lab-overview, c1-parts, keycloak-realms |
@@ -53,12 +53,12 @@ Path data under CC0 has no copyright to grant. A mark's **trademark** stays with
 | `opentofu` | OpenTofu | Simple Icons 16.37.0 | CC0-1.0 | [`icons/opentofu.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/opentofu.svg) | argo-ansible |
 | `opnsense` | OPNsense | Simple Icons 16.37.0 | CC0-1.0 | [`icons/opnsense.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/opnsense.svg) | lab-overview, whole-lab, keycloak-realms |
 | `paperclip` | Paperclip | central-hub-app's own drawing | the owner's own | none: plain stroked geometry | central-hub-runtime |
-| `podman` | Podman | Simple Icons 16.37.0 | CC0-1.0 | [`icons/podman.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/podman.svg) | lab-overview, whole-lab, central-hub-runtime (the VPS) |
+| `podman` | Podman | Simple Icons 16.37.0 | CC0-1.0 | [`icons/podman.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/podman.svg) | none yet |
 | `postgres` | PostgreSQL | Simple Icons 16.37.0 | CC0-1.0 | [`icons/postgresql.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/postgresql.svg) | central-hub-runtime (facts-db) |
 | `proxmox` | Proxmox VE | Simple Icons 16.37.0 | CC0-1.0 | [`icons/proxmox.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/proxmox.svg) | lab-overview, whole-lab, c1-parts, c1-data, keycloak-realms |
 | `tailscale` | Tailscale | Simple Icons 16.37.0 | CC0-1.0 | [`icons/tailscale.svg`](https://github.com/simple-icons/simple-icons/blob/16.37.0/icons/tailscale.svg) | lab-overview, whole-lab |
 
-`caddy`, `docker`, `obsidian` and `openai` are kept for figures still to come and are drawn in none yet. Caddy and Docker go on the VPS blocks when the VPS moves to Docker Compose behind Caddy (spec 0011); until then the VPS runs rootless Podman, and its blocks carry that mark.
+`caddy`, `obsidian`, `openai` and `podman` are kept for figures still to come and are drawn in none yet. The VPS blocks carry `docker` now that the VPS runs Docker Compose behind tailnet-only Caddy (D-0032); `podman` stays vendored for the rollback path, and `caddy` is ready when a figure draws the proxy block.
 
 Not drawn, because no CC0-1.0 or MIT copy of the path has been vendored and checked yet: Cloudflare and Prometheus. Neither has a block of its own in the drawings today.
 
