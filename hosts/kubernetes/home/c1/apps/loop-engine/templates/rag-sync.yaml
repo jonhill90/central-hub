@@ -1,0 +1,220 @@
+{{- /*
+Periodic RAG corpus sync (templates/rag-sync.yaml): on ragSync.schedule, fetches loop-engine at source.commit into /app,
+sparse-clones central-hub's docs anonymously and the notebook's knowledge folders with the read-only c1/hub-feed token
+(property notebook-token, passed to git only via GIT_CONFIG_COUNT/http.extraHeader), and runs stdlib-only
+`python -m loop_engine rag-sync` against this release's API using the existing api-token Secret. Restricted pod security;
+zero new container images; templates/app.yaml untouched. Only with confirmed and ragSync.enabled, both real booleans.
+*/ -}}
+{{- $_ := include "loopengine.checks" . }}
+{{- $v := .Values }}
+{{- $ns := .Release.Namespace }}
+{{- $rs := $v.ragSync }}
+{{- if and (kindIs "bool" $v.confirmed) $v.confirmed (kindIs "bool" $rs.enabled) $rs.enabled }}
+---
+# Only property notebook-token, the token the agent box writes every 30 minutes (ci-runner.sh hub-feed).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.name }}-feed-token
+  namespace: {{ $ns }}
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $rs.feedStore }}
+  target:
+    name: {{ $v.name }}-feed-token
+    creationPolicy: Owner
+  data:
+    - secretKey: notebook-token
+      remoteRef: {key: {{ $rs.feedKey }}, property: notebook-token}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $v.name }}-rag-sync
+  namespace: {{ $ns }}
+spec:
+  schedule: {{ $rs.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: {{ int $rs.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: {{ $v.name }}-rag-sync}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ $v.name }}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ $v.uid }}
+            runAsGroup: {{ $v.uid }}
+            fsGroup: {{ $v.uid }}
+            seccompProfile: {type: RuntimeDefault}
+          initContainers:
+            # Fetches central-hub-app at source.commit (services/loop-engine) into /app using the existing fetch.sh.
+            - name: fetch
+              image: {{ $v.gitImage }}
+              command: [/bin/sh, /fetch/fetch.sh]
+              env:
+                - {name: REPO_URL, value: {{ $v.source.repoURL | quote }}}
+                - {name: COMMIT, value: {{ $v.source.commit | quote }}}
+                - {name: SRC_PATH, value: {{ $v.source.path | quote }}}
+              resources:
+                requests: {cpu: 20m, memory: 64Mi}
+                limits: {memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: fetch-script, mountPath: /fetch, readOnly: true}
+                - {name: work, mountPath: /work}
+                - {name: app, mountPath: /app}
+                - {name: tmp, mountPath: /tmp}
+            # Sparse-clones docsRepo anonymously first, then notebookRepo with the read-only feed token in the environment
+            # (GIT_CONFIG_COUNT/http.extraHeader, never in argv or ps). Never mounts api-token.
+            - name: clone-corpus
+              image: {{ $v.gitImage }}
+              command: [/bin/sh, -c]
+              args:
+                - |
+                  set -eu
+                  export HOME=/tmp GIT_TERMINAL_PROMPT=0
+                  rm -rf /corpus/central-hub /corpus/agent-notebook
+                  git clone --quiet --depth 1 --filter=blob:none --sparse --branch main "$DOCS_REPO" /corpus/central-hub
+                  git -C /corpus/central-hub sparse-checkout set docs
+                  test -d /corpus/central-hub/docs
+                  tok=$(cat /var/run/loop-engine/feed-token/notebook-token)
+                  export GIT_CONFIG_COUNT=2
+                  export GIT_CONFIG_KEY_0="http.${NOTEBOOK_REPO}.extraHeader"
+                  GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$tok" | base64 | tr -d '\n')"
+                  export GIT_CONFIG_VALUE_0
+                  export GIT_CONFIG_KEY_1=http.followRedirects
+                  export GIT_CONFIG_VALUE_1=false
+                  git clone --quiet --depth 1 --filter=blob:none --sparse --branch main "$NOTEBOOK_REPO" /corpus/agent-notebook
+                  git -C /corpus/agent-notebook sparse-checkout set 01-notes/01a-atomic 01-notes/01h-handbook 02-projects 03-areas
+                  test -d /corpus/agent-notebook/01-notes/01a-atomic
+                  test -d /corpus/agent-notebook/01-notes/01h-handbook
+                  test -d /corpus/agent-notebook/02-projects
+                  test -d /corpus/agent-notebook/03-areas
+              env:
+                - {name: DOCS_REPO, value: {{ $rs.docsRepo | quote }}}
+                - {name: NOTEBOOK_REPO, value: {{ $rs.notebookRepo | quote }}}
+              resources:
+                requests: {cpu: 20m, memory: 64Mi}
+                limits: {memory: 512Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: corpus, mountPath: /corpus}
+                - {name: feed-token, mountPath: /var/run/loop-engine/feed-token, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          containers:
+            # Stdlib-only sync against loop-engine's API using the existing api-token Secret mounted read-only; never sees feed-token.
+            - name: sync
+              image: {{ $v.image }}
+              command:
+                - python
+                - -m
+                - loop_engine
+                - rag-sync
+                - --url
+                - {{ printf "http://%s.%s.svc:%d" $v.name $ns (int $v.port) | quote }}
+                - --token-file
+                - /run/secrets/loop-engine/api-token
+                - --root
+                - central-hub:docs=/corpus/central-hub/docs
+                - --root
+                - agent-notebook:01-notes/01a-atomic=/corpus/agent-notebook/01-notes/01a-atomic
+                - --root
+                - agent-notebook:01-notes/01h-handbook=/corpus/agent-notebook/01-notes/01h-handbook
+                - --root
+                - agent-notebook:02-projects=/corpus/agent-notebook/02-projects
+                - --root
+                - agent-notebook:03-areas=/corpus/agent-notebook/03-areas
+                - --json
+              workingDir: /tmp
+              env:
+                - {name: PYTHONPATH, value: /app/src}
+                - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+                - {name: PYTHONUNBUFFERED, value: "1"}
+                - {name: HOME, value: /tmp}
+              resources:
+                requests: {cpu: 20m, memory: 64Mi}
+                limits: {memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: app, mountPath: /app, readOnly: true}
+                - {name: corpus, mountPath: /corpus, readOnly: true}
+                - {name: api-token, mountPath: /run/secrets/loop-engine, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: fetch-script
+              configMap: {name: {{ $v.name }}-fetch}
+            - name: work
+              emptyDir: {sizeLimit: 256Mi}
+            - name: app
+              emptyDir: {sizeLimit: {{ $v.appSize }}}
+            - name: corpus
+              emptyDir: {sizeLimit: {{ $rs.corpusSize }}}
+            - name: tmp
+              emptyDir: {sizeLimit: 64Mi}
+            - name: feed-token
+              secret:
+                secretName: {{ $v.name }}-feed-token
+                defaultMode: 0400
+                items: [{key: notebook-token, path: notebook-token}]
+            - name: api-token
+              secret:
+                secretName: {{ $v.name }}-api-token
+                defaultMode: 0400
+                items: [{key: api-token, path: api-token}]
+---
+# Only the rag-sync CronJob's pods: egress to loop-engine's API on `port` in this namespace.
+# DNS and public HTTPS (for fetch and clone-corpus) already come from templates/app.yaml's namespace-wide NetworkPolicy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}-rag-sync
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: {{ $v.name }}-rag-sync}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ $v.name }}}
+      ports:
+        - {protocol: TCP, port: {{ $v.port }}}
+---
+# Lets loop-engine's server pods accept `port` from the rag-sync CronJob's pods in this namespace, without changing templates/app.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}-rag-sync-ingress
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: {{ $v.name }}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ $v.name }}-rag-sync}
+      ports:
+        - {protocol: TCP, port: {{ $v.port }}}
+{{- end }}

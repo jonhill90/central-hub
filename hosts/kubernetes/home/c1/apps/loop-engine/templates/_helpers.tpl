@@ -16,7 +16,9 @@ off or k8s, each on only with liveBoxes.enabled true; paperclip.enabled a real b
 vpsEgress.enabled a real boolean, and true only with a host that is a DNS name and not an IP, a proxy namespace and name that are
 Kubernetes names, a port from 1 to 65535 and a proxyURL of http://<name>.<namespace>.svc.cluster.local:<port>;
 starterSeed.enabled a real boolean; workerRoute.enabled a real boolean, and true only with workerToken.enabled true, a host that is one DNS label, plain names for
-the Gateway and its hostSuffix, and the zone from the root Application.
+the Gateway and its hostSuffix, and the zone from the root Application; ragSync.enabled a real boolean, and true only with a five-field
+numeric cron schedule, https clone URLs for docsRepo and notebookRepo, plain names for feedStore and feedKey, a positive corpusSize
+and an activeDeadlineSeconds from 1 to 86400.
 */ -}}
 {{- define "loopengine.checks" -}}
 {{- $v := .Values }}
@@ -138,7 +140,7 @@ the Gateway and its hostSuffix, and the zone from the root Application.
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" (toString $sv.secretName)) }}
 {{- fail "secretVault.backend k8s-secret needs secretVault.secretName, a Kubernetes name" }}
 {{- end }}
-{{- range $own := list "api-token" "facts-db" "facts-db-ca" "providers" }}
+{{- range $own := list "api-token" "facts-db" "facts-db-ca" "providers" "feed-token" }}
 {{- if eq (toString $sv.secretName) (printf "%s-%s" $v.name $own) }}
 {{- fail (printf "secretVault.secretName %s is the chart's own Secret; name one only the vault uses" $sv.secretName) }}
 {{- end }}
@@ -152,7 +154,7 @@ the Gateway and its hostSuffix, and the zone from the root Application.
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" (toString $wt.secretName)) }}
 {{- fail "workerToken.enabled true needs workerToken.secretName, a Kubernetes name" }}
 {{- end }}
-{{- $own := list (printf "%s-api-token" $v.name) (printf "%s-facts-db" $v.name) (printf "%s-facts-db-ca" $v.name) (printf "%s-providers" $v.name) }}
+{{- $own := list (printf "%s-api-token" $v.name) (printf "%s-facts-db" $v.name) (printf "%s-facts-db-ca" $v.name) (printf "%s-providers" $v.name) (printf "%s-feed-token" $v.name) }}
 {{- if or (has (toString $wt.secretName) $own) (eq (toString $wt.secretName) (toString $sv.secretName)) }}
 {{- fail (printf "workerToken.secretName %s is another Secret of the chart; the worker token is its own" $wt.secretName) }}
 {{- end }}
@@ -265,6 +267,44 @@ the Gateway and its hostSuffix, and the zone from the root Application.
 {{- end }}
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" (toString $v.zone)) }}
 {{- fail "workerRoute.enabled true needs zone, set by the root Application (needsZone)" }}
+{{- end }}
+{{- end }}
+{{- $rs := $v.ragSync }}
+{{- if not (kindIs "bool" $rs.enabled) }}
+{{- fail "ragSync.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if $rs.enabled }}
+{{- /* Each field numeric, in its range: *, n, n-m, each with an optional /step, comma-separated (same as facts-db refresh). */ -}}
+{{- $cron := list }}
+{{- range $n := list "[0-5]?[0-9]" "([01]?[0-9]|2[0-3])" "([1-9]|[12][0-9]|3[01])" "([1-9]|1[0-2])" "[0-7]" }}
+{{- $item := printf "(\\*|%s(-%s)?)(/[1-9][0-9]*)?" $n $n }}
+{{- $cron = append $cron (printf "%s(,%s)*" $item $item) }}
+{{- end }}
+{{- if not (regexMatch (printf "^%s$" (join " " $cron)) (toString $rs.schedule)) }}
+{{- fail "ragSync.enabled true needs ragSync.schedule, a five-field numeric cron schedule, each field in its range" }}
+{{- end }}
+{{- range $span := regexFindAll "[0-9]+-[0-9]+" (toString $rs.schedule) -1 }}
+{{- $ends := splitList "-" $span }}
+{{- if gt (atoi (first $ends)) (atoi (last $ends)) }}
+{{- fail (printf "ragSync.enabled true needs ragSync.schedule, a five-field numeric cron schedule: range %s runs backwards" $span) }}
+{{- end }}
+{{- end }}
+{{- range $key := list "docsRepo" "notebookRepo" }}
+{{- if not (regexMatch "^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?/[A-Za-z0-9._/-]+$" (toString (index $rs $key))) }}
+{{- fail (printf "ragSync.enabled true needs ragSync.%s, an https clone URL" $key) }}
+{{- end }}
+{{- end }}
+{{- range $key := list "feedStore" "feedKey" }}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_./-]*$" (toString (index $rs $key))) }}
+{{- fail (printf "ragSync.enabled true needs ragSync.%s, a plain name (letters, digits, _ . / -)" $key) }}
+{{- end }}
+{{- end }}
+{{- if not (regexMatch "^[1-9][0-9]*([KMGTPE]i?)?$" (toString $rs.corpusSize)) }}
+{{- fail "ragSync.enabled true needs ragSync.corpusSize, a positive Kubernetes size quantity" }}
+{{- end }}
+{{- $ad := $rs.activeDeadlineSeconds }}
+{{- if not (and (or (kindIs "float64" $ad) (kindIs "int64" $ad)) (eq (float64 (int $ad)) (float64 $ad)) (ge (int $ad) 1) (le (int $ad) 86400)) }}
+{{- fail "ragSync.enabled true needs ragSync.activeDeadlineSeconds, a whole number from 1 to 86400" }}
 {{- end }}
 {{- end }}
 {{- end }}

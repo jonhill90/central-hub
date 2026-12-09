@@ -16,7 +16,7 @@ confirmed: true
 # that holds `path`; the chart refuses confirmed without it.
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "1397b3ade9afd7e7ce7710b7a4b661099f0e8d10"
+  commit: "d090dfc28e7ca70433219ea8970b3eed8f82ab5f"
   path: services/loop-engine
 
 # Runs the server: the same stock Python image and digest as hub-mcp (no new image on the nodes). An init container installs
@@ -200,6 +200,22 @@ workerRoute:
     name: apps
     namespace: gateway
     hostSuffix: apps.c1.prod
+
+# Periodic RAG corpus sync (templates/rag-sync.yaml): on `schedule` (UTC, staggered 30 minutes after facts-db-refresh),
+# CronJob loop-engine-rag-sync fetches loop-engine at source.commit, sparse-clones central-hub's docs anonymously and the
+# notebook's knowledge folders with the read-only c1/hub-feed token (property notebook-token), and runs stdlib-only
+# `python -m loop_engine rag-sync` against this release's API using the existing api-token Secret. No new container image.
+# true (a real boolean, with confirmed) renders the feed ExternalSecret, CronJob and both NetworkPolicies; false renders
+# nothing (passed by root's switchOffParameters when hubFeed is false, e.g. dev).
+ragSync:
+  enabled: true
+  schedule: "45 */6 * * *"
+  feedStore: openbao
+  feedKey: c1/hub-feed
+  docsRepo: https://github.com/jonhill90/central-hub.git
+  notebookRepo: https://github.com/jonhill90/agent-notebook.git
+  corpusSize: 256Mi
+  activeDeadlineSeconds: 900
 
 # Who may reach `port`: each client's own pods in its own namespace, nothing else (and the Gateway, with workerRoute). No
 # LoadBalancer.

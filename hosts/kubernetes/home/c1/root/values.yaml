@@ -366,6 +366,9 @@ apps:
         name: workbench-secrets
         namespace: loop-engine
         jsonPointers: [/data]
+    # No RAG sync on a cluster the box's timer does not write c1/hub-feed for (dev, hubFeed false), as central-hub-app and hub-mcp.
+    switchOffParameters:
+      ragSync.enabled: hubFeed
     # The VPS's tailnet name for its vpsEgress (Paperclip calls through vps-egress), passed only when vpsEgressHost is set, and
     # the switch, passed only with the proxy on and that name set, so a cluster without it (dev) renders as before.
     rootParameters:
