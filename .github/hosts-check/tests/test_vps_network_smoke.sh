@@ -142,17 +142,19 @@ for port in 20128 18789 3100; do
 done
 
 # 4
-for c in valkey openclaw paperclip-db paperclip hermes; do
+for c in valkey openclaw paperclip-db hermes; do
   get "$c" "$outside:8080" && bad "$c reaches the outside host" || ok "$c reaches no outside host"
 done
 get omniroute "$outside:8080" && ok "omniroute reaches the outside host through vps-egress (the model providers)" || bad "omniroute cannot reach the outside host"
+get paperclip "$outside:8080" && ok "paperclip reaches the outside host through vps-egress (OAuth)" \
+  || bad "paperclip cannot reach the outside host"
 get hermes omniroute:20128 && ok "hermes reaches omniroute on llm-hermes" || bad "hermes cannot reach omniroute"
-get paperclip omniroute:20128 && ok "paperclip reaches omniroute on llm-paperclip" || bad "paperclip cannot reach omniroute"
+get paperclip omniroute-paperclip:20128 && ok "paperclip reaches omniroute by its alias on llm-paperclip" || bad "paperclip cannot reach omniroute-paperclip"
 get paperclip paperclip-db-internal:5432 && ok "paperclip reaches its database by its alias on paperclip-db" \
   || bad "paperclip cannot reach paperclip-db-internal"
 get caddy omniroute-edge:20128 && ok "caddy reaches omniroute by its alias on edge-omniroute" || bad "caddy cannot reach omniroute-edge"
 get caddy openclaw:18789 && ok "caddy reaches openclaw on edge-openclaw" || bad "caddy cannot reach openclaw"
-get caddy paperclip:3100 && ok "caddy reaches paperclip on edge-paperclip" || bad "caddy cannot reach paperclip"
+get caddy paperclip-edge:3100 && ok "caddy reaches paperclip by its alias on edge-paperclip" || bad "caddy cannot reach paperclip-edge"
 get omniroute valkey:6379 && ok "omniroute reaches valkey" || bad "omniroute cannot reach valkey"
 get paperclip valkey:6379 && bad "paperclip reaches valkey (D-0046 rule 15)" || ok "paperclip does not reach valkey (D-0046 rule 15)"
 get paperclip openclaw:18789 && bad "paperclip reaches openclaw (D-0046 rule 15)" || ok "paperclip does not reach openclaw (D-0046 rule 15)"

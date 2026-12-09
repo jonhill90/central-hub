@@ -57,7 +57,8 @@ def main(argv=None):
     check(all(a and a == b for a, b in caps.values()), "every service's memory cap equals its swap cap", caps)
 
     egress = sorted(n for n, v in s.items() if "egress" in (v.get("networks") or {}))
-    check(set(egress) <= {"caddy", "omniroute"} and "omniroute" in egress, "only Caddy and OmniRoute join egress", egress)
+    check(set(egress) <= {"caddy", "omniroute", "paperclip"} and {"omniroute", "paperclip"} <= set(egress),
+          "only Caddy, OmniRoute and Paperclip join egress", egress)
     risky = [n for n, v in s.items() if v.get("network_mode") == "host" or v.get("privileged") or v.get("extra_hosts")
              or any("docker.sock" in str(vol.get("source", "")) for vol in v.get("volumes") or [])]
     check(not risky, "no service uses the host's network, is privileged, adds a host entry or mounts the Docker socket", risky)

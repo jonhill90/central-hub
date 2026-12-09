@@ -81,7 +81,7 @@ class TraefikDraft(unittest.TestCase):
         self.fails("the zone from the environment")
 
     def test_backend_drift_fails(self):
-        self.edit(ctd.CADDY, "reverse_proxy paperclip:3100", "reverse_proxy paperclip:3200")
+        self.edit(ctd.CADDY, "reverse_proxy paperclip-edge:3100", "reverse_proxy paperclip-edge:3200")
         self.fails("router paperclip reaches")
 
     def test_route_missing_fails(self):

@@ -20,8 +20,8 @@ x-app: &app
     options: {max-size: 10m, max-file: "3"}
 
 networks:
-  # The only network with a way out: Caddy (ACME and Cloudflare's API) and OmniRoute (the model providers).
-  # No traffic between containers on it.
+  # The only network with a way out: Caddy (ACME and Cloudflare's API), OmniRoute (model providers) and Paperclip
+  # (Claude/Codex subscription OAuth, owner call 2026-12-08). No traffic between containers on it.
   egress:
     driver_opts:
       com.docker.network.bridge.name: vps-egress
@@ -33,9 +33,9 @@ networks:
       com.docker.network.bridge.name: vps-loop
       com.docker.network.bridge.enable_icc: "false"
   # Internal networks have no way out. Each joins exactly the two containers that talk.
-  # Two pairs also share a bridge above (Caddy and OmniRoute on egress, Paperclip and its database on loop), where a
-  # container name can resolve to the bridge address and the traffic is dropped. So each of those peers has an alias
-  # on its internal network only, and the other dials that alias: omniroute-edge and paperclip-db-internal.
+  # Pairs that also share a bridge above (Caddy/OmniRoute, Caddy/Paperclip and OmniRoute/Paperclip on egress) talk by
+  # an alias on their internal network only so container names never resolve to the bridge address where traffic drops:
+  # omniroute-edge, omniroute-paperclip, paperclip-edge (plus paperclip-db-internal for existing DATABASE_URL secrets).
   valkey: {internal: true}          # valkey, omniroute
   paperclip-db: {internal: true}    # paperclip-db, paperclip
   llm-openclaw: {internal: true}    # omniroute, openclaw
@@ -88,7 +88,8 @@ services:
       valkey: {}
       llm-openclaw: {}
       llm-hermes: {}
-      llm-paperclip: {}
+      # Paperclip's OmniRoute upstream: resolves on llm-paperclip only, never to OmniRoute's address on egress.
+      llm-paperclip: {aliases: [omniroute-paperclip]}
       # Caddy's upstream: resolves on edge-omniroute only, never to OmniRoute's address on egress.
       edge-omniroute: {aliases: [omniroute-edge]}
     # Loopback for vps-apply's proof, and the tailnet address for D-0046 rule 16's grant from c1.
@@ -182,9 +183,14 @@ services:
     mem_limit: 1536m
     memswap_limit: 1536m
     pids_limit: 512
-    # Its database and OmniRoute only: Valkey's 6379 and OpenClaw's 18789 stay out of reach (D-0046 rule 15). No
-    # network routes it to the internet, a worker or the lab: its workers fetch work from it (D-0046 rule 14).
-    networks: [paperclip-db, llm-paperclip, edge-paperclip, loop]
+    # Its database, OmniRoute, Caddy, and internet egress for Claude/Codex subscription OAuth (owner call 2026-12-08).
+    # Valkey's 6379, OpenClaw's 18789, Hermes Agent, and the home lab stay out of reach (D-0046 rules 3 and 15).
+    networks:
+      egress: {}
+      paperclip-db: {}
+      llm-paperclip: {}
+      # Caddy's upstream: resolves on edge-paperclip only, never to Paperclip's address on egress.
+      edge-paperclip: {aliases: [paperclip-edge]}
     # Loopback for vps-apply's proof, and the tailnet address for D-0046 rule 16's grant from c1 and the owner's
     # devices (spec 0023). The tailnet policy, not this file, decides who reaches it.
     ports: ["127.0.0.1:3100:3100", "${TAILNET_IPV4:?}:3100:3100"]
