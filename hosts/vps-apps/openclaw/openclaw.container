@@ -8,8 +8,8 @@ Description=OpenClaw gateway, rootless, loopback only
 ConditionPathExists=%h/.config/vps-apps/secrets.env
 
 [Container]
-# Version 2026.11.3, built 2026-11-10 (image config `created`, read from ghcr.io 2026-11-28). 2026.11.4 (2026-11-15) is under STD-0003's two weeks on 2026-11-28.
-Image=ghcr.io/openclaw/openclaw@sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b
+# Version 2026.12.7, built 2026-12-09 (image config `created`, read from ghcr.io 2026-12-10; explicit STD-0003 soak waiver for the Google AI Ultra 3rd-party harness pilot).
+Image=ghcr.io/openclaw/openclaw@sha256:130ce30aa55de9bd93d766fdfe6a11fc551515c5fd138a1cf2812f668e374cb0
 ContainerName=openclaw
 # D-0046 rule 1: 3 GiB.
 Memory=3g

@@ -7,8 +7,8 @@ Description=OmniRoute (model router), rootless, loopback only
 ConditionPathExists=%h/.config/vps-apps/secrets.env
 
 [Container]
-# Version 3.8.53, pushed 2026-11-06, checked on Docker Hub 2026-11-30. 3.8.54 (2026-11-17) is under STD-0003's two weeks then.
-Image=docker.io/diegosouzapw/omniroute@sha256:b52a17661a1aff42ffb78f349f423e986dfc55b57274f28559f8387622ef8ee4
+# Version 3.8.54, built 2026-11-17, checked on Docker Hub 2026-12-10 (passes STD-0003's two-week soak).
+Image=docker.io/diegosouzapw/omniroute@sha256:2c4c755a54f8ce5341bc1856580b71f47a0f16a9afab4a55f84d540810631f68
 ContainerName=omniroute
 # D-0046 rule 1: 2.5 GiB. Quadlet turns this into podman's --memory, which a hand-run container got no cap from.
 Memory=2560m
