@@ -181,7 +181,7 @@ check_ansible() {
   suite bash "$here/tests/test_vps_tailnet_draft.sh"
   suite bash "$here/tests/test_vps_hostname.sh"
   # A pipeline job's check run changes nothing (D-0041 rule 4): the playbooks the box's host jobs run.
-  suite python3 "$here/check-check-mode.py" . playbooks/proxmox-proxy.yml playbooks/proxmox-memory.yml playbooks/proxmox-connector.yml playbooks/proxmox-connector-route.yml playbooks/proxmox-ksm.yml playbooks/proxmox-ksm-off.yml playbooks/proxmox-restic-box.yml
+  suite python3 "$here/check-check-mode.py" . playbooks/proxmox-proxy.yml playbooks/proxmox-memory.yml playbooks/proxmox-gpu.yml playbooks/proxmox-connector.yml playbooks/proxmox-connector-route.yml playbooks/proxmox-ksm.yml playbooks/proxmox-ksm-off.yml playbooks/proxmox-restic-box.yml
   suite bash "$here/tests/test_check_check_mode.sh"
   suite python3 "$here/check-hook-allowlist.py" .
   suite bash "$here/tests/test_runner_hook.sh"
@@ -918,6 +918,7 @@ check_scripts() {
   bash "$here/tests/test_box_user_check_group.sh"
   bash "$here/tests/test_box_sudo_proof.sh"
   bash "$here/tests/test_proxmox_memory_report.sh"
+  bash "$here/tests/test_proxmox_gpu_report.sh"
   bash "$here/tests/test_proxmox_ksm_job.sh"
   bash "$here/tests/test_desktop_allow_ksm.sh"
   bash "$here/tests/test_narrow_agent_access.sh"

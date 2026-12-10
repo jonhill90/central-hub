@@ -368,6 +368,64 @@ if [ $rc16b = 0 ] && [[ $c16b == *playbooks/proxmox-memory.yml* ]] && grep -qx '
   ok "16b the memory job prints the allowlisted report lines and drops any other text"
 else bad "16b rc=$rc16b [$c16b] $(cat "$t/16b.out")"; fi
 
+# 16d the gpu job runs proxmox-gpu.yml and prints only the report lines that match its allowlist: any hostname, IP, path,
+#     serial, custom storage pool name, unknown driver or extra text is dropped, so nothing private can pass
+python3 - > "$t/out-check.json" <<'PY'
+import json
+msg = "\n".join([
+    "pci 0000:01:00.0 class 0300 id 10de:2504 driver vfio-pci iommu 13",
+    "pci 0000:01:00.1 class 0403 id 10de:228e driver snd_hda_intel iommu 13",
+    "pci 0000:02:00.0 class 0302 id 10de:2504 driver none iommu none",
+    "iommu group 13 members 2",
+    "cmdline intel_iommu on",
+    "cmdline amd_iommu off",
+    "cmdline iommu_pt on",
+    "module vfio loaded",
+    "module vfio_pci loaded",
+    "module vfio_iommu_type1 absent",
+    "storage local dir active total_gib 93 used_gib 13 avail_gib 75",
+    "storage local-lvm lvmthin active total_gib 819 used_gib 192 avail_gib 627",
+    "storage custom zfspool inactive total_gib 0 used_gib 0 avail_gib 0",
+    # Poisoned lines that MUST be rejected:
+    "pci 0000:01:00.0 class 0300 id 10de:2504 driver vfio-pci iommu 13 pve-secret.example",
+    "pci 0000:01:00.0 class 0300 id 10de:2504 driver evil_drv iommu 13",
+    "pci /sys/bus/pci/0000:01:00.0 class 0300 id 10de:2504 driver none iommu 13",
+    "iommu group 13 members 2 /dev/vfio/13",
+    "cmdline intel_iommu on root=/dev/pve/root",
+    "cmdline secret_flag on",
+    "module secret_mod loaded",
+    "storage secret-nvme lvmthin active total_gib 1000 used_gib 10 avail_gib 990",
+    "storage local nfs active total_gib 1000 used_gib 10 avail_gib 990",
+    "192.0.2.10 SN123456789",
+    "pve-secret.example",
+])
+t = lambda n, **r: {"task": {"name": n}, "hosts": {"proxmox_host": r}}
+print(json.dumps({"plays": [{"play": {"name": "p"}, "tasks": [
+    t("gpu | Read PCI display and audio controllers", changed=False, msg="pci 0000:01:00.0 class 0300 id 10de:2504 driver nvidia iommu 99"),
+    t("gpu | REPORT", changed=False, msg=msg)]}], "stats": {}}))
+PY
+: > "$t/calls"
+job check gpu > "$t/16d.out" 2>&1; rc16d=$?
+c16d=$(cat "$t/calls")
+if [ $rc16d = 0 ] && [[ $c16d == *playbooks/proxmox-gpu.yml* ]] \
+   && grep -qx 'proxmox-host: gpu: pci 0000:01:00.0 class 0300 id 10de:2504 driver vfio-pci iommu 13' "$t/16d.out" \
+   && grep -qx 'proxmox-host: gpu: pci 0000:01:00.1 class 0403 id 10de:228e driver snd_hda_intel iommu 13' "$t/16d.out" \
+   && grep -qx 'proxmox-host: gpu: pci 0000:02:00.0 class 0302 id 10de:2504 driver none iommu none' "$t/16d.out" \
+   && grep -qx 'proxmox-host: gpu: iommu group 13 members 2' "$t/16d.out" \
+   && grep -qx 'proxmox-host: gpu: cmdline intel_iommu on' "$t/16d.out" \
+   && grep -qx 'proxmox-host: gpu: cmdline amd_iommu off' "$t/16d.out" \
+   && grep -qx 'proxmox-host: gpu: cmdline iommu_pt on' "$t/16d.out" \
+   && grep -qx 'proxmox-host: gpu: module vfio loaded' "$t/16d.out" \
+   && grep -qx 'proxmox-host: gpu: module vfio_pci loaded' "$t/16d.out" \
+   && grep -qx 'proxmox-host: gpu: module vfio_iommu_type1 absent' "$t/16d.out" \
+   && grep -qx 'proxmox-host: gpu: storage local dir active total_gib 93 used_gib 13 avail_gib 75' "$t/16d.out" \
+   && grep -qx 'proxmox-host: gpu: storage local-lvm lvmthin active total_gib 819 used_gib 192 avail_gib 627' "$t/16d.out" \
+   && grep -qx 'proxmox-host: gpu: storage custom zfspool inactive total_gib 0 used_gib 0 avail_gib 0' "$t/16d.out" \
+   && grep -qx 'proxmox-host: gpu: 13 line(s)' "$t/16d.out" \
+   && ! grep -qE 'pve-secret|evil_drv|/sys/bus|/dev/vfio|root=|secret_flag|secret_mod|secret-nvme|nfs|192\.0\.2\.10|SN123456789|iommu 99' "$t/16d.out"; then
+  ok "16d the gpu job prints the allowlisted report lines and drops any other text"
+else bad "16d rc=$rc16d [$c16d] $(cat "$t/16d.out")"; fi
+
 # 17 restore-reader takes the dev worker's address from the handoff file, in a vars file and never on the command line;
 #    no file, or a file that is not exactly one dev node address, stops it before the playbook runs, and no output shows the value
 cat > "$t/bin/ansible-playbook" <<EOF
@@ -633,6 +691,9 @@ else bad "25 rc=$rc25xc calls=[$(cat "$t/calls")] $(cat "$t/25c.out")"; fi
 : > "$t/sudo-calls"
 job check memory > "$t/25d.out" 2>&1
 [ ! -s "$t/sudo-calls" ] && ok "25 the memory job never asks for the view" || bad "25 memory asked: $(cat "$t/sudo-calls")"
+: > "$t/sudo-calls"
+job check gpu > "$t/25e.out" 2>&1
+[ ! -s "$t/sudo-calls" ] && ok "25 the gpu job never asks for the view" || bad "25 gpu asked: $(cat "$t/sudo-calls")"
 
 # 26 one run that makes two vars files (the firewall job: the box address, fw, and the inventory view, iv) leaves neither behind
 printf '10.1.30.31\n' > "$t/handoff/box-backup-address"; : > "$t/calls"

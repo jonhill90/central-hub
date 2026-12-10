@@ -1,0 +1,140 @@
+---
+# Proxmox host GPU passthrough and local storage readiness, read from the box (the proxmox-host wrapper's job `gpu`).
+# Read-only: it reads PCI display and audio controllers, IOMMU group membership, kernel cmdline IOMMU flags, loaded
+# VFIO kernel modules, and local Proxmox storage capacity, and prints fixed words, hex IDs and integers only. The
+# wrapper prints only the lines of the REPORT task that match its allowlist (no host name, address, path, serial or
+# custom pool name), so nothing else this play reads can reach a session.
+#   sudo -n -u hostops /usr/local/libexec/agent-box/proxmox-host.sh check gpu
+# Lines:
+#   pci <bdf> class <0300|0302|0380|0403> id <vid>:<did> driver <driver> iommu <group|none>
+#   iommu group <group> members <count>
+#   cmdline <intel_iommu|amd_iommu|iommu_pt> <on|off>
+#   module <vfio|vfio_pci|vfio_iommu_type1> <loaded|absent>
+#   storage <local|local-lvm|local-zfs|custom> <lvmthin|lvm|dir|zfspool|btrfs> <active|inactive> total_gib <n> used_gib <n> avail_gib <n>
+- name: Check host GPU passthrough and local storage readiness
+  hosts: proxmox
+  become: false
+  gather_facts: false
+  tasks:
+    # `check_mode: false`: these commands only read, and a check run has to run them (check-check-mode.py allows a fixed command
+    # line with changed_when: false).
+    - name: gpu | Read PCI display and audio controllers
+      ansible.builtin.command: lspci -Dnnk
+      register: gpu_pci
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: gpu | Read IOMMU group membership
+      ansible.builtin.command: >-
+        sh -c 'for d in /sys/bus/pci/devices/*; do
+        [ -L "$d/iommu_group" ] || continue;
+        g=$(basename "$(readlink "$d/iommu_group")");
+        printf "%s %s\n" "$(basename "$d")" "$g";
+        done; true'
+      register: gpu_iommu
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: gpu | Read kernel command line
+      ansible.builtin.command: cat /proc/cmdline
+      register: gpu_cmdline
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: gpu | Read loaded kernel modules
+      ansible.builtin.command: cat /proc/modules
+      register: gpu_modules
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: gpu | Read Proxmox storage pools
+      ansible.builtin.command: pvesm status
+      register: gpu_storage
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: gpu | REPORT
+      ansible.builtin.debug:
+        msg: |-
+          {%- set lines = [] -%}
+          {%- set iommu_dev = {} -%}
+          {%- set iommu_cnt = {} -%}
+          {%- for l in (gpu_iommu.stdout_lines | default([])) -%}
+          {%- set parts = l.split() -%}
+          {%- if parts | length == 2
+                 and parts[0] is match('^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\\.[0-9a-fA-F]$')
+                 and parts[1] is match('^[0-9]+$') -%}
+          {%- set bdf_k = parts[0] | lower -%}
+          {%- set grp_k = parts[1] | int -%}
+          {%- set _ = iommu_dev.update({bdf_k: grp_k}) -%}
+          {%- set _ = iommu_cnt.update({grp_k: (iommu_cnt.get(grp_k, 0) + 1)}) -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {%- set allowed_classes = ['0300', '0302', '0380', '0403'] -%}
+          {%- set allowed_drivers = [
+                'nvidia', 'nouveau', 'vfio-pci', 'snd_hda_intel',
+                'i915', 'xe', 'amdgpu', 'radeon', 'ast', 'mgag200', 'virtio-pci'
+              ] -%}
+          {%- set devs = [] -%}
+          {%- set ns = namespace(cur=none) -%}
+          {%- for l in (gpu_pci.stdout_lines | default([])) -%}
+          {%- if l is match('^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\\.[0-9a-fA-F] ') -%}
+          {%- if ns.cur is not none -%}{%- set _ = devs.append(ns.cur) -%}{%- endif -%}
+          {%- set bdf = l.split()[0] | lower -%}
+          {%- set cm = l | regex_search('\\[([0-9a-fA-F]{4})\\]:', '\\1') -%}
+          {%- set idm = l | regex_search('\\[([0-9a-fA-F]{4}:[0-9a-fA-F]{4})\\]', '\\1') -%}
+          {%- if cm and idm and (cm[0] | lower) in allowed_classes -%}
+          {%- set ns.cur = {'bdf': bdf, 'cls': cm[0] | lower, 'id': idm[0] | lower, 'drv': 'none'} -%}
+          {%- else -%}
+          {%- set ns.cur = none -%}
+          {%- endif -%}
+          {%- elif ns.cur is not none and 'Kernel driver in use:' in l -%}
+          {%- set raw_drv = l.split('Kernel driver in use:', 1)[1] | trim -%}
+          {%- set _ = ns.cur.update({'drv': raw_drv if raw_drv in allowed_drivers else 'other'}) -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {%- if ns.cur is not none -%}{%- set _ = devs.append(ns.cur) -%}{%- endif -%}
+          {%- set gpu_groups = [] -%}
+          {%- for d in devs -%}
+          {%- set g = iommu_dev.get(d.bdf, 'none') -%}
+          {%- set _ = lines.append('pci ' ~ d.bdf ~ ' class ' ~ d.cls ~ ' id ' ~ d.id ~ ' driver ' ~ d.drv ~ ' iommu ' ~ g) -%}
+          {%- if d.cls in ['0300', '0302', '0380'] and g != 'none' and g not in gpu_groups -%}
+          {%- set _ = gpu_groups.append(g) -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {%- for g in gpu_groups | sort -%}
+          {%- set _ = lines.append('iommu group ' ~ g ~ ' members ' ~ iommu_cnt.get(g, 0)) -%}
+          {%- endfor -%}
+          {%- set cmd_toks = (gpu_cmdline.stdout | default('')).split() -%}
+          {%- set _ = lines.append('cmdline intel_iommu ' ~ ('on' if 'intel_iommu=on' in cmd_toks else 'off')) -%}
+          {%- set _ = lines.append('cmdline amd_iommu ' ~ ('on' if 'amd_iommu=on' in cmd_toks else 'off')) -%}
+          {%- set _ = lines.append('cmdline iommu_pt ' ~ ('on' if 'iommu=pt' in cmd_toks else 'off')) -%}
+          {%- set loaded_mods = [] -%}
+          {%- for l in (gpu_modules.stdout_lines | default([])) -%}
+          {%- set parts = l.split() -%}
+          {%- if parts | length > 0 -%}{%- set _ = loaded_mods.append(parts[0]) -%}{%- endif -%}
+          {%- endfor -%}
+          {%- for m in ['vfio', 'vfio_pci', 'vfio_iommu_type1'] -%}
+          {%- set _ = lines.append('module ' ~ m ~ ' ' ~ ('loaded' if m in loaded_mods else 'absent')) -%}
+          {%- endfor -%}
+          {%- set std_pools = ['local', 'local-lvm', 'local-zfs'] -%}
+          {%- set local_types = ['lvmthin', 'lvm', 'dir', 'zfspool', 'btrfs'] -%}
+          {%- for l in (gpu_storage.stdout_lines | default([])) -%}
+          {%- set c = l.split() -%}
+          {%- if c | length >= 6 and c[0] != 'Name' and c[1] in local_types -%}
+          {%- set pname = c[0] if c[0] in std_pools else 'custom' -%}
+          {%- set pst = 'active' if c[2] == 'active' else 'inactive' -%}
+          {%- set tot = ((c[3] | int) // 1048576) if c[3] is match('^[0-9]+$') else 0 -%}
+          {%- set usd = ((c[4] | int) // 1048576) if c[4] is match('^[0-9]+$') else 0 -%}
+          {%- set avl = ((c[5] | int) // 1048576) if c[5] is match('^[0-9]+$') else 0 -%}
+          {%- set _ = lines.append('storage ' ~ pname ~ ' ' ~ c[1] ~ ' ' ~ pst ~ ' total_gib ' ~ tot ~ ' used_gib ' ~ usd ~ ' avail_gib ' ~ avl) -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {%- for line in lines -%}
+          {{ line }}
+          {% endfor -%}
