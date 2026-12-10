@@ -14,6 +14,9 @@
 #   checks before and after, D-0063 rule 4; its private values come from this job's inventory, written by the controller),
 #   `memory` (playbooks/proxmox-memory.yml: read-only; `check memory` prints, per guest and per host counter, numbers and fixed words only,
 #     the lines its REPORT task writes that match this wrapper's allowlist, so a session can see who holds the host's memory)
+#   `gpu` (playbooks/proxmox-gpu.yml: read-only; `check gpu` prints PCI display/audio devices, GPU IOMMU group member counts, kernel
+#     cmdline IOMMU flags, loaded VFIO modules and local Proxmox storage capacity, fixed words, hex IDs and digits only, matching this
+#     wrapper's allowlist, so a session can check GPU passthrough and local storage readiness)
 #   `ksm` and `ksm-off` (playbooks/proxmox-ksm.yml, proxmox-ksm-off.yml: kernel same-page merging on the host, on with a pinned pace and off again;
 #     what it does: playbooks/tasks/proxmox-ksm.yml. A setting, so a session applies it only through `apply-recorded` with a reviewer pass and a go)
 #   `connector` (playbooks/proxmox-connector.yml: read-only; `check connector` prints which of nine facts about container 900 are true: running, online, advertises and has approved a lab range,
@@ -69,7 +72,7 @@ libexec=/usr/local/libexec/agent-box
 ansible_bin=$libexec/ansible-venv/bin
 collections=$libexec/collections
 repo_url=https://github.com/jonhill90/central-hub.git   # public; the reviewed code this job runs
-declare -A jobs=([proxy]=playbooks/proxmox-proxy.yml [agent-access]=playbooks/proxmox-agent-access.yml [sso]=playbooks/proxmox-sso.yml [opnsense-sso]=playbooks/opnsense-sso.yml [firewall]=playbooks/proxmox-firewall.yml [guests]=playbooks/proxmox-guests.yml [connector]=playbooks/proxmox-connector.yml [connector-route]=playbooks/proxmox-connector-route.yml [ct259-destroy]=playbooks/proxmox-ct259-destroy.yml [restore-reader]=playbooks/proxmox-restic-reader.yml [memory]=playbooks/proxmox-memory.yml [ksm]=playbooks/proxmox-ksm.yml [ksm-off]=playbooks/proxmox-ksm-off.yml [box-writer]=playbooks/proxmox-restic-box.yml)
+declare -A jobs=([proxy]=playbooks/proxmox-proxy.yml [agent-access]=playbooks/proxmox-agent-access.yml [sso]=playbooks/proxmox-sso.yml [opnsense-sso]=playbooks/opnsense-sso.yml [firewall]=playbooks/proxmox-firewall.yml [guests]=playbooks/proxmox-guests.yml [connector]=playbooks/proxmox-connector.yml [connector-route]=playbooks/proxmox-connector-route.yml [ct259-destroy]=playbooks/proxmox-ct259-destroy.yml [restore-reader]=playbooks/proxmox-restic-reader.yml [memory]=playbooks/proxmox-memory.yml [gpu]=playbooks/proxmox-gpu.yml [ksm]=playbooks/proxmox-ksm.yml [ksm-off]=playbooks/proxmox-ksm-off.yml [box-writer]=playbooks/proxmox-restic-box.yml)
 inventory=$dir/inventory/hosts.yml
 logs=$work/logs
 summary=$logs/summary.jsonl
@@ -78,7 +81,7 @@ result=$work/state/check.json
 ledger=$work/ledger
 usage() {
   echo "       proxmox-host guard arm|confirm|rollback|clear|status" >&2
-  echo "usage: proxmox-host check [proxy|agent-access|sso|opnsense-sso|firewall|guests|connector|ct259-destroy|restore-reader|memory|ksm|ksm-off|box-writer]|apply [proxy|agent-access|sso|opnsense-sso|firewall|guests|connector|ct259-destroy|restore-reader|memory|ksm|ksm-off|box-writer] <pass message ID, cmsg_...> <check hash, 12 hex digits>|log" >&2
+  echo "usage: proxmox-host check [proxy|agent-access|sso|opnsense-sso|firewall|guests|connector|ct259-destroy|restore-reader|memory|gpu|ksm|ksm-off|box-writer]|apply [proxy|agent-access|sso|opnsense-sso|firewall|guests|connector|ct259-destroy|restore-reader|memory|gpu|ksm|ksm-off|box-writer] <pass message ID, cmsg_...> <check hash, 12 hex digits>|log" >&2
   echo "       proxmox-host apply-recorded [job] <check hash>|pass [job] <commit> <check hash> <cmsg_...> <ISO time> reviewer|go [job] <commit> <cmsg_...> <ISO time> orchestrator|ledger [job]" >&2
   exit 2
 }
@@ -461,6 +464,32 @@ for play in json.load(open(sys.argv[1])).get("plays", []):
                     print("proxmox-host: memory: " + line)
                     n += 1
 print("proxmox-host: memory: %d line(s)" % n)
+PY
+    fi
+    if [[ $job == gpu ]]; then
+      # The read-only gpu job's answer: the lines of its REPORT task that match the allowlist, and nothing else (no host name,
+      # address, path, serial or custom pool name can pass: every line is fixed words, hex IDs and digits).
+      python3 -I - "$logs/check-$stamp.json" <<'PY'
+import json, re, sys
+ok = [re.compile(p) for p in (
+    r"pci [0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f] class (0300|0302|0380|0403) id [0-9a-f]{4}:[0-9a-f]{4} driver (nvidia|nouveau|vfio-pci|snd_hda_intel|i915|xe|amdgpu|radeon|ast|mgag200|virtio-pci|none|other) iommu ([0-9]{1,5}|none)",
+    r"iommu group [0-9]{1,5} members [0-9]{1,4}",
+    r"cmdline (intel_iommu|amd_iommu|iommu_pt) (on|off)",
+    r"module (vfio|vfio_pci|vfio_iommu_type1) (loaded|absent)",
+    r"storage (local|local-lvm|local-zfs|custom) (lvmthin|lvm|dir|zfspool|btrfs) (active|inactive) total_gib [0-9]{1,9} used_gib [0-9]{1,9} avail_gib [0-9]{1,9}")]
+n = 0
+for play in json.load(open(sys.argv[1])).get("plays", []):
+    for t in play.get("tasks", []):
+        if t["task"]["name"] != "gpu | REPORT":
+            continue
+        for r in t.get("hosts", {}).values():
+            msg = r.get("msg", "")
+            for line in (msg if isinstance(msg, list) else str(msg).split("\n")):
+                line = str(line).strip()
+                if any(p.fullmatch(line) for p in ok):
+                    print("proxmox-host: gpu: " + line)
+                    n += 1
+print("proxmox-host: gpu: %d line(s)" % n)
 PY
     fi
     if [[ $job == connector ]]; then
