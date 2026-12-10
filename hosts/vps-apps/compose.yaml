@@ -76,8 +76,8 @@ services:
 
   omniroute:
     <<: *app
-    # Version 3.8.53, pushed 2026-11-06 (D-0046).
-    image: docker.io/diegosouzapw/omniroute@sha256:b52a17661a1aff42ffb78f349f423e986dfc55b57274f28559f8387622ef8ee4
+    # Version 3.8.54, built 2026-11-17 (D-0046; passes STD-0003 14-day soak on 2026-12-10).
+    image: docker.io/diegosouzapw/omniroute@sha256:2c4c755a54f8ce5341bc1856580b71f47a0f16a9afab4a55f84d540810631f68
     container_name: omniroute
     user: "${OMNIROUTE_UID:?}:${OMNIROUTE_GID:?}"
     # D-0046 rule 1: 2.5 GiB.
@@ -104,8 +104,8 @@ services:
 
   openclaw:
     <<: *app
-    # Version 2026.11.3, built 2026-11-10 (D-0046).
-    image: ghcr.io/openclaw/openclaw@sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b
+    # Version 2026.12.7, built 2026-12-09 (D-0046; explicit STD-0003 soak waiver for the Google AI Ultra pilot).
+    image: ghcr.io/openclaw/openclaw@sha256:130ce30aa55de9bd93d766fdfe6a11fc551515c5fd138a1cf2812f668e374cb0
     container_name: openclaw
     user: "${OPENCLAW_UID:?}:${OPENCLAW_GID:?}"
     command: ["node", "openclaw.mjs", "gateway", "--port", "18789", "--bind", "lan"]
@@ -133,8 +133,9 @@ services:
 
   hermes:
     <<: *app
-    # Version v0.23.1, built 2026-11-10 (D-0046). Browser tools stay off (rule 1).
-    image: docker.io/nousresearch/hermes-agent@sha256:276d44685c65c0cb2a25f190b63c65c8906f9dc76486fb1c05ae71b5826bda08
+    # Version canary.20261210T022429Z-v1.0.0, built 2026-12-10 (D-0046; explicit STD-0003 soak waiver for
+    # Google AI Ultra 3rd-party harness support). Browser tools stay off (rule 1).
+    image: docker.io/nousresearch/hermes-agent@sha256:b735b4abb1ea87e88c343ea7dbcfab854cff09adee0dd1650eb3a39410eb2bae
     container_name: hermes
     # The image's s6-overlay init refuses `user:`. It starts as root, remaps its hermes user to HERMES_UID and
     # HERMES_GID, and runs the gateway as that user, so it keeps only the capabilities that step needs.
