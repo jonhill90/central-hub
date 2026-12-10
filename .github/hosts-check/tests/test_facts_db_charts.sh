@@ -49,6 +49,8 @@ helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=
   > "$out/app-c1-facts-db-load.yaml"
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true "${load[@]}" "${noloop[@]}" \
   --set refresh.script=tools/export.py > "$out/app-c1-facts-db-refresh.yaml"
+helm template facts-db "$c1/apps/facts-db" --namespace facts-db --set confirmed=true "${load[@]}" "${noloop[@]}" \
+  --set refresh.script=tools/export.py --set refresh.docsRepo= > "$out/app-c1-facts-db-refresh-nodocs.yaml"
 # The live values: the load Job, the refresh CronJob and the loop-schema Job on, at the notebook's export and exporter.
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db > "$out/app-c1-facts-db-live.yaml"
 helm template facts-db "$c1/apps/facts-db" --namespace facts-db "${noloop[@]}" > "$tmp/db-loop-off.yaml"
@@ -237,7 +239,7 @@ assert not kinds(ld, "CronJob")
 
 
 # On, with refresh.enabled: only the CronJob more, under the load Job's label, so its token and egress are the load Job's.
-def refresh(path, script, repo):
+def refresh(path, script, repo, docs_repo):
     rf = docs(path)
     cj = one(rf, "CronJob")
     assert cj["metadata"]["name"] == "facts-db-refresh", cj["metadata"]
@@ -260,11 +262,30 @@ def refresh(path, script, repo):
     assert clone["image"] == lv["gitImage"], clone["image"]
     assert export["image"] == hmv["image"] and "/python:3.12.12-slim-bookworm@sha256:" in export["image"], export["image"]
     assert load["image"] == hill90, load["image"]
-    assert {e["name"]: e["value"] for e in clone["env"]} == {"REPO_URL": repo, "EXPORT_SCRIPT": script}, clone["env"]
-    assert "git clone --quiet --depth 1 --branch main" in clone["args"][0]
-    assert "rev-parse HEAD > /notebook/head.sha" in clone["args"][0]
+    want_clone_env = {"REPO_URL": repo, "EXPORT_SCRIPT": script}
+    if docs_repo:
+        want_clone_env["DOCS_REPO"] = docs_repo
+    assert {e["name"]: e["value"] for e in clone["env"]} == want_clone_env, clone["env"]
+    clone_script = clone["args"][0]
+    assert 'git clone --quiet --depth 1 --branch main "$REPO_URL" /notebook/repo' in clone_script
+    assert "rev-parse HEAD > /notebook/head.sha" in clone_script
+    assert "export GIT_CONFIG_COUNT=2" in clone_script
+    assert 'export GIT_CONFIG_KEY_0="http.${REPO_URL}.extraHeader"' in clone_script
+    assert "export GIT_CONFIG_KEY_1=http.followRedirects" in clone_script
+    assert "export GIT_CONFIG_VALUE_1=false" in clone_script
+    if docs_repo:
+        assert "rm -rf /notebook/central-hub" in clone_script
+        assert ('git clone --quiet --depth 1 --filter=blob:none --sparse --branch main "$DOCS_REPO" /notebook/central-hub'
+                in clone_script)
+        assert "git -C /notebook/central-hub sparse-checkout set docs" in clone_script
+        assert "test -d /notebook/central-hub/docs" in clone_script
+        # docsRepo is cloned and checked out before reading notebook-token or exporting GIT_CONFIG_COUNT.
+        assert clone_script.index("sparse-checkout set docs") < clone_script.index("notebook-token")
+        assert clone_script.index("sparse-checkout set docs") < clone_script.index("GIT_CONFIG_COUNT=2")
+    else:
+        assert "DOCS_REPO" not in clone_script and "central-hub" not in clone_script and "sparse-checkout" not in clone_script
     # The token is read from its file and reaches git only through GIT_CONFIG_VALUE_0: no other line names it, nothing echoes.
-    script_lines = clone["args"][0].splitlines()
+    script_lines = clone_script.splitlines()
     assert [x for x in script_lines if "$tok" in x] == [
         "GIT_CONFIG_VALUE_0=\"AUTHORIZATION: basic $(printf 'x-access-token:%s' \"$tok\" | base64 | tr -d '\\n')\""], script_lines
     assert [x for x in script_lines if "tok=" in x] == [
@@ -278,8 +299,14 @@ def refresh(path, script, repo):
         assert ("feed-token" in mounts) == (c["name"] == "clone") and ("loader" in mounts) == (c["name"] == "load"), c["name"]
         assert ("notebook-token" in c["args"][0]) == (c["name"] == "clone"), c["name"]
     assert {e["name"]: e["value"] for e in export["env"]}["EXPORT_SCRIPT"] == script, export["env"]
-    assert ('python3 -I -B "/notebook/repo/$EXPORT_SCRIPT" dump --notebook-sha "$(cat /notebook/head.sha)"'
-            " > /notebook/facts-live.sql") in export["args"][0], export["args"]
+    if docs_repo:
+        want_export = ('python3 -I -B "/notebook/repo/$EXPORT_SCRIPT" dump --notebook-sha "$(cat /notebook/head.sha)"'
+                       " --docs-dir /notebook/central-hub/docs > /notebook/facts-live.sql")
+    else:
+        want_export = ('python3 -I -B "/notebook/repo/$EXPORT_SCRIPT" dump --notebook-sha "$(cat /notebook/head.sha)"'
+                       " > /notebook/facts-live.sql")
+        assert "--docs-dir" not in export["args"][0] and "central-hub" not in export["args"][0], export["args"]
+    assert want_export in export["args"][0], export["args"]
     assert "test -s /notebook/facts-live.sql" in export["args"][0]
     assert not [m for m in export["volumeMounts"] if m["name"] in ("feed-token", "loader")], export["volumeMounts"]
     assert ("exec psql -X --single-transaction -v ON_ERROR_STOP=1 -d \"$LOAD_DSN\" -f /notebook/facts-live.sql"
@@ -292,17 +319,21 @@ def refresh(path, script, repo):
 lv = yaml.safe_load((c1 / "apps/facts-db/values.yaml").read_text())["load"]
 rv = yaml.safe_load((c1 / "apps/facts-db/values.yaml").read_text())["refresh"]
 hmv = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
-rf = refresh(out / "app-c1-facts-db-refresh.yaml", "tools/export.py", "https://example.invalid/notebook.git")
+rf = refresh(out / "app-c1-facts-db-refresh.yaml", "tools/export.py", "https://example.invalid/notebook.git", rv["docsRepo"])
 assert sorted((d["kind"], d["metadata"]["name"]) for d in rf) == sorted(
     [(d["kind"], d["metadata"]["name"]) for d in ld] + [("CronJob", "facts-db-refresh")])
+rf_nodocs = refresh(out / "app-c1-facts-db-refresh-nodocs.yaml", "tools/export.py", "https://example.invalid/notebook.git", "")
+assert sorted((d["kind"], d["metadata"]["name"]) for d in rf_nodocs) == sorted(
+    (d["kind"], d["metadata"]["name"]) for d in rf)
 
 # The live values with loopSchema set false: the load render's objects and the refresh CronJob, cloning the notebook,
 # loading its export and refreshing it with its exporter.
 live = docs(tmp / "db-loop-off.yaml")
 assert sorted((d["kind"], d["metadata"]["name"]) for d in live) == sorted((d["kind"], d["metadata"]["name"]) for d in rf)
 assert rv == {"enabled": True, "schedule": "15 */6 * * *", "script": "99-meta/tools/vocabulary/facts_export.py",
+              "docsRepo": "https://github.com/jonhill90/central-hub.git",
               "pythonImage": hmv["image"]}, rv
-refresh(tmp / "db-loop-off.yaml", rv["script"], lv["notebookRepo"])
+refresh(tmp / "db-loop-off.yaml", rv["script"], lv["notebookRepo"], rv["docsRepo"])
 assert lv["enabled"] is True and lv["notebookRepo"] == "https://github.com/jonhill90/agent-notebook.git", lv
 assert lv["file"] == "04-resources/04a-assets/04ad-data/facts-graph.sql", lv
 ljob = one(live, "Job")["spec"]["template"]["spec"]
@@ -538,6 +569,8 @@ for c in "--set-string refresh.enabled=true|refresh.enabled must be a real boole
   "--set refresh.script=|needs refresh.script" "--set refresh.script=../x.py|needs refresh.script" \
   "--set refresh.script=a/../../x.py|needs refresh.script" "--set refresh.script=/etc/x.py|needs refresh.script" \
   "--set refresh.schedule=hourly|needs refresh.schedule" \
+  "--set refresh.docsRepo=http://github.com/jonhill90/central-hub.git|refresh.docsRepo, when set, must be an https clone URL" \
+  "--set refresh.docsRepo=https://|refresh.docsRepo, when set, must be an https clone URL" \
   "--set refresh.pythonImage=docker.io/library/python:3.12|needs refresh.pythonImage"; do
   b=${c%%|*} want=${c#*|}
   # shellcheck disable=SC2086 # $b is a list of words on purpose

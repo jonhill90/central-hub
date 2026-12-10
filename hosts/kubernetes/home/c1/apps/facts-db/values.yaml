@@ -61,15 +61,18 @@ load:
   gitImage: docker.io/library/node:22.21.1-bookworm@sha256:b84d52cd45bfe261096ccbf886955d431b8b9ed01b72eaef588e8886bda09e78
   notebookSize: 1Gi
 
-# The refresh CronJob (templates/refresh.yaml): on `schedule` (UTC), it clones the notebook as the load Job does, runs the
-# agents' exporter at `script` (`dump --notebook-sha <the clone's HEAD>`) to write a fresh plain-SQL export, and loads it the
-# same way, in one transaction, so the graph follows the notebook between syncs. Its pods carry the load Job's label, so they
-# share its token and its egress (load.yaml) and nothing new opens. true (a real boolean) needs confirmed and load.enabled
-# true. CI renders it on and off (tests/test_facts_db_charts.sh).
+# The refresh CronJob (templates/refresh.yaml): on `schedule` (UTC), it clones the notebook as the load Job does (and
+# anonymously sparse-clones `docsRepo`'s docs/ when set), runs the agents' exporter at `script`
+# (`dump --notebook-sha <the clone's HEAD>`, with `--docs-dir /notebook/central-hub/docs` when `docsRepo` is set) to write a
+# fresh plain-SQL export, and loads it the same way, in one transaction, so the graph follows the notebook between syncs. Its
+# pods carry the load Job's label, so they share its token and its egress (load.yaml) and nothing new opens. true (a real
+# boolean) needs confirmed and load.enabled true. CI renders it on and off (tests/test_facts_db_charts.sh).
 refresh:
   enabled: true
   schedule: "15 */6 * * *"
   script: "99-meta/tools/vocabulary/facts_export.py"
+  # Empty string disables; when set, anonymously sparse-cloned (docs/) before reading notebook-token.
+  docsRepo: "https://github.com/jonhill90/central-hub.git"
   # Runs the exporter: the image and digest hub-mcp already runs on c1 (apps/hub-mcp/values.yaml), so no new pull.
   pythonImage: docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
 
