@@ -1,10 +1,11 @@
 {{- /*
 The refresh CronJob (spec 0013-c1-facts-graph-postgres-and-delivery, decision log 2026-12-03): on refresh.schedule, an init
-container clones the notebook with the read-only c1/hub-feed token, a second runs the agents' exporter at refresh.script
-(`dump --notebook-sha <HEAD>`) into a fresh plain-SQL export, and the Job runs psql --single-transaction -v ON_ERROR_STOP=1 as
-facts_loader, over TLS (verify-full), on it. Its pods carry the load Job's label, so the load NetworkPolicy and the
-facts-db ingress rule cover them, and the token is the load Job's ExternalSecret. Only with confirmed, load.enabled and
-refresh.enabled, all real booleans.
+container anonymously sparse-clones refresh.docsRepo (docs/) when set and clones the notebook with the read-only c1/hub-feed
+token (URL-scoped GIT_CONFIG_COUNT/http.extraHeader with http.followRedirects=false), a second runs the agents' exporter at
+refresh.script (`dump --notebook-sha <HEAD>`, with `--docs-dir /notebook/central-hub/docs` when refresh.docsRepo is set) into
+a fresh plain-SQL export, and the Job runs psql --single-transaction -v ON_ERROR_STOP=1 as facts_loader, over TLS
+(verify-full), on it. Its pods carry the load Job's label, so the load NetworkPolicy and the facts-db ingress rule cover them,
+and the token is the load Job's ExternalSecret. Only with confirmed, load.enabled and refresh.enabled, all real booleans.
 */ -}}
 {{- $v := .Values }}
 {{- $ns := .Release.Namespace }}
@@ -41,6 +42,13 @@ refresh.enabled, all real booleans.
 {{- if not (contains "@sha256:" (toString $r.pythonImage)) }}
 {{- fail "refresh.enabled true needs refresh.pythonImage, pinned by digest" }}
 {{- end }}
+{{- $docsRepo := "" }}
+{{- if not (kindIs "invalid" $r.docsRepo) }}
+{{- $docsRepo = toString $r.docsRepo }}
+{{- end }}
+{{- if and $docsRepo (not (regexMatch "^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?/[A-Za-z0-9._/-]+$" $docsRepo)) }}
+{{- fail "refresh.docsRepo, when set, must be an https clone URL" }}
+{{- end }}
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -71,8 +79,9 @@ spec:
             fsGroup: {{ $v.uid }}
             seccompProfile: {type: RuntimeDefault}
           initContainers:
-            # The token goes to git in the environment, never in an argument or a log line. No token or no exporter: the Job
-            # fails.
+            # Sparse-clones docsRepo anonymously first (when set), then clones the notebook with the read-only feed token in
+            # the environment (URL-scoped GIT_CONFIG_COUNT/http.extraHeader with http.followRedirects=false, never in an
+            # argument or log line). No token or no exporter: the Job fails.
             - name: clone
               image: {{ $l.gitImage }}
               command: [/bin/sh, -c]
@@ -80,16 +89,28 @@ spec:
                 - |
                   set -eu
                   export HOME=/tmp GIT_TERMINAL_PROMPT=0
+{{- if $docsRepo }}
+                  rm -rf /notebook/central-hub
+                  git clone --quiet --depth 1 --filter=blob:none --sparse --branch main "$DOCS_REPO" /notebook/central-hub
+                  git -C /notebook/central-hub sparse-checkout set docs
+                  test -d /notebook/central-hub/docs
+{{- end }}
                   tok=$(cat /var/run/facts-db/feed-token/notebook-token)
-                  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader
+                  export GIT_CONFIG_COUNT=2
+                  export GIT_CONFIG_KEY_0="http.${REPO_URL}.extraHeader"
                   GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$tok" | base64 | tr -d '\n')"
                   export GIT_CONFIG_VALUE_0
+                  export GIT_CONFIG_KEY_1=http.followRedirects
+                  export GIT_CONFIG_VALUE_1=false
                   git clone --quiet --depth 1 --branch main "$REPO_URL" /notebook/repo
                   git -C /notebook/repo rev-parse HEAD > /notebook/head.sha
                   test -f "/notebook/repo/$EXPORT_SCRIPT"
               env:
                 - {name: REPO_URL, value: {{ $l.notebookRepo | quote }}}
                 - {name: EXPORT_SCRIPT, value: {{ $r.script | quote }}}
+{{- if $docsRepo }}
+                - {name: DOCS_REPO, value: {{ $docsRepo | quote }}}
+{{- end }}
               resources:
                 requests: {cpu: 20m, memory: 64Mi}
                 limits: {memory: 512Mi}
@@ -110,7 +131,11 @@ spec:
                 - |
                   set -eu
                   cd /notebook/repo
+{{- if $docsRepo }}
+                  python3 -I -B "/notebook/repo/$EXPORT_SCRIPT" dump --notebook-sha "$(cat /notebook/head.sha)" --docs-dir /notebook/central-hub/docs > /notebook/facts-live.sql
+{{- else }}
                   python3 -I -B "/notebook/repo/$EXPORT_SCRIPT" dump --notebook-sha "$(cat /notebook/head.sha)" > /notebook/facts-live.sql
+{{- end }}
                   test -s /notebook/facts-live.sql
               env:
                 - {name: HOME, value: /tmp}
