@@ -98,6 +98,10 @@ notebookRunner: false
 # Application with only its namespace and ServiceAccount, and its clients render as before. false: no Application, no namespace
 # in the project, and neither client is switched on.
 vpsEgressEnabled: true
+# Local GPU server for loop-engine's Hybrid Dense Embeddings (:8080/v1) and System-1 Pre-Triage (:8082).
+# true (a real boolean): with localLlmCidr also set (switchAllParameters below), the root passes localLlm.cidr and
+# localLlm.enabled: true to loop-engine. A cluster that leaves localLlmCidr empty (dev) renders loop-engine as before.
+localLlmEnabled: true
 # hub-mcp, the hub's MCP server (source services/mcp in jonhill90/central-hub-app) and its route mcp.<zone> in the gateway app. true
 # since the PR that names its source.commit and sets its auth.confirmed, after the clients apply put client hub-mcp in realm lab
 # (2026-12-02). false: no Application, no namespace in the project, no route.
@@ -117,6 +121,12 @@ loopEngineEnabled: true
 # vpsEgress.host; with vpsEgressEnabled true it also switches on their vpsEgress.enabled. Set on c1. Empty (dev): none of the
 # three gets it, neither client is switched on, and vps-egress renders its namespace and ServiceAccount only.
 vpsEgressHost: ""
+
+# The local GPU server's IPv4 /32 CIDR for loop-engine's localLlm egress NetworkPolicy. Private; set by Ansible
+# (k8s_gitops_source_local_llm_cidr). Passed to loop-engine as localLlm.cidr; with localLlmEnabled true it also switches on
+# loop-engine's localLlm.enabled. Empty (dev, or until seeded in OpenBao and private inventory): nothing passes, and
+# loop-engine renders as before.
+localLlmCidr: ""
 
 # The shared node the share pod forwards to, <address>:<port>. Private; set by Ansible
 # (k8s_gitops_source_share_target). Empty, as now: the share-pod app renders nothing.
@@ -353,7 +363,7 @@ apps:
     prune: true
   # loop-engine's read and control API (apps/loop-engine): a ClusterIP Service reached by hub-mcp and central-hub-app only,
   # checkpoints in facts-db.
-  # Made only with loopEngineEnabled true. The zone is for its workerRoute's hostname only.
+  # Made only with loopEngineEnabled true. The zone is for its workerRoute's hostname and localLlm's URLs.
   loop-engine:
     namespace: loop-engine
     local: true
@@ -371,10 +381,13 @@ apps:
       ragSync.enabled: hubFeed
     # The VPS's tailnet name for its vpsEgress (Paperclip calls through vps-egress), passed only when vpsEgressHost is set, and
     # the switch, passed only with the proxy on and that name set, so a cluster without it (dev) renders as before.
+    # The local GPU server's /32 CIDR for localLlm follows the same pattern, gated by localLlmEnabled and localLlmCidr.
     rootParameters:
       vpsEgress.host: vpsEgressHost
+      localLlm.cidr: localLlmCidr
     switchAllParameters:
       vpsEgress.enabled: [vpsEgressEnabled, vpsEgressHost]
+      localLlm.enabled: [localLlmEnabled, localLlmCidr]
     autoSync: true
     prune: true
   # The VPS egress proxy (D-0046 rule 16): a small pod with its own tailnet identity (tag:c1-vps-egress) whose HTTP proxy lets

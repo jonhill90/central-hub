@@ -59,6 +59,9 @@ k8s_gitops_source_gateway_https: "{{ k8s_gateway_https | default(true) }}"
 # the root chart as `vpsEgressHost` for the vps-egress proxy and its clients. Left unset, the root passes none, and
 # vps-egress renders only its Namespace and ServiceAccount even with vpsEgressEnabled on.
 # k8s_gitops_source_vps_egress_host: <tailnet FQDN>
+# Private, default "": the local GPU server's IPv4 /32 CIDR, passed to the root chart as `localLlmCidr` for loop-engine's
+# localLlm switch (Hybrid Dense Embeddings and System-1). Empty: the root passes none and loop-engine's localLlm stays off.
+k8s_gitops_source_local_llm_cidr: ""
 # Whether local-path names each volume's folder <namespace>/<claim>, passed to the root chart as
 # `localPathStableFolders` only when true. Dev turns it on, so its restore of prod's backup puts each
 # folder where the claim will look (TASK-0240, agent pick 205). c1 keeps false: its StorageClass's

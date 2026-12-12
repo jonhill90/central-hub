@@ -1,7 +1,7 @@
 # loop-engine's read and control API on c1 (source: services/loop-engine in jonhill90/central-hub-app, `serve`, spec 0021 and
 # 0023 of that repository). Every value here is public. The root makes this app only with loopEngineEnabled true.
 name: loop-engine
-# The lab DNS zone, private, passed only by the root Application (its needsZone); only workerRoute's hostname uses it.
+# The lab DNS zone, private, passed only by the root Application (its needsZone); workerRoute's hostname and localLlm's URLs use it.
 zone: ""
 
 # true (a real boolean) since c1/loop-engine holds api-token (the owner's go, 2026-12-03) and apps/facts-db/values.yaml lists
@@ -164,6 +164,28 @@ vpsEgress:
   namespace: vps-egress
   name: vps-egress
   port: 1056
+
+# Local GPU server for Hybrid Dense Embeddings (:8080/v1) and System-1 Pre-Triage (:8082). false here (a real boolean):
+# nothing renders for it, so standalone and dev renders stay clean without a host CIDR. On c1 the root passes true with
+# localLlmEnabled and localLlmCidr both set (its switchAllParameters) and passes localLlmCidr as localLlm.cidr.
+# true (with confirmed) gives the server container HUB_EMBEDDINGS_URL, HUB_EMBEDDINGS_API_KEY_FILE, HUB_SYSTEM1_URL,
+# HUB_SYSTEM1_API_KEY_FILE and HUB_SYSTEM1_POLICY_MODE, mounts ExternalSecret secretName (0400, single key secretKey,
+# non-optional, read-only) at mountPath in the server container only, and adds a dedicated egress NetworkPolicy
+# <name>-local-llm scoped to app.kubernetes.io/name: <name> for cidr on TCP embeddingsPort and system1Port.
+# Seed property `property` of `key` in OpenBao before turning it on (docs/runbooks/run-loop-engine-on-c1.md, Part 10).
+localLlm:
+  enabled: false
+  host: llm
+  cidr: ""
+  embeddingsPort: 8080
+  system1Port: 8082
+  system1PolicyMode: advisory
+  mountPath: /var/run/loop-engine/local-llm
+  secretName: loop-engine-local-llm
+  secretKey: api-key
+  store: openbao
+  key: c1/loop-engine
+  property: local-llm-api-key
 
 # The loop scheduler (app spec 0047, serve's --enable-scheduler), on since the owner's go of 2026-12-06. false (a real boolean):
 # serve gets no flag, so no scheduled trigger fires on its own (/workbench/schedules says so, and Run Now still starts a

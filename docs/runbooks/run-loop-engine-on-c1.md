@@ -35,6 +35,7 @@ The owner's go of 2026-12-06 turned on the four switches that need no secret and
 | `workerToken.enabled` (Part 4, step 2) | `true`; ExternalSecret `loop-engine-worker-token` reads `worker-token` of `c1/loop-engine` | nothing in the cluster |
 | `workerRoute.enabled` (Part 4, step 3) | `true`; HTTPRoute `loop-engine-worker` and CiliumNetworkPolicy `loop-engine-gateway-ingress` | the box's worker (step 4) |
 | `providerSecrets.enabled` (Part 1) | `false` | the store key, then a pull request |
+| `localLlm.enabled` (Part 10) | `false` in the file; switched on by the root with `localLlmEnabled` and `localLlmCidr` (`k8s_gitops_source_local_llm_cidr`) | `c1/loop-engine#local-llm-api-key` in OpenBao, then `k8s_gitops_source_local_llm_cidr` in private inventory and `gitops` apply |
 | `loopApp.enabled`, in `apps/facts-db` (Part 2) | `false` | the owner's `loop-app-password` in the store, then a pull request |
 | `factsDb.user` (Part 2) | `facts_loader` | `loopApp.enabled: true` first; then `loop_app` |
 
@@ -258,6 +259,20 @@ The way back: set it lower; a running run is not stopped.
 2. Know what a delete does. A starter agent, provider, model, template, source or trigger that an admin deletes comes back at the next pod start, as the seed finds it missing. Disable or edit a starter row rather than delete it. To delete one for good, set `starterSeed.enabled: false` first.
 
 The way back: `starterSeed.enabled: false`. The init container goes, and the rows it wrote stay until an admin changes them.
+
+## Part 10: local GPU server (embeddings and System-1)
+
+`localLlm` wires `loop-engine` (`serve` only; never `starter-seed`, `fetch`, or `rag-sync`) to the local GPU server's Hybrid Dense Embeddings (`:8080/v1`) and System-1 Pre-Triage (`:8082`) endpoints. `localLlm.enabled` stays `false` in `apps/loop-engine/values.yaml` so standalone and dev renders stay clean; the root chart turns it on via `switchAllParameters` only when both `localLlmEnabled: true` and `localLlmCidr` (set by Ansible from `k8s_gitops_source_local_llm_cidr`) are set.
+
+1. Seed OpenBao + SOPS first (owner-gated, rule 1). On the agent box, pipe the local GPU server's API key on stdin into OpenBao (never as an argument or printed to stdout): `secrets-store-prod put c1/loop-engine local-llm-api-key`, then verify with `secrets-store-prod compare`.
+   expect: `compare` reports `c1/loop-engine` equal in SOPS and OpenBao, and prints no value.
+   why: `ExternalSecret/loop-engine-local-llm` mounts the key non-optionally (`0400`, read-only) at `/var/run/loop-engine/local-llm/api-key`; if the property is missing when `localLlm` activates, the ExternalSecret stays not Ready and the new pod waits.
+
+2. Activate via private inventory and `gitops` apply. Add `k8s_gitops_source_local_llm_cidr: "<local-llm-ip>/32"` (an IPv4 `/32` CIDR) to the private prod inventory and run `c1-ansible apply gitops <clearance-id>`.
+   expect: Argo CD reconciles `Application/c1` -> `Application/loop-engine`, `c1-read get externalsecret,networkpolicy -n loop-engine` shows `ExternalSecret/loop-engine-local-llm` `SecretSynced` and `NetworkPolicy/loop-engine-local-llm`, and `Deployment/loop-engine` is `Running 1/1` with `HUB_EMBEDDINGS_URL`, `HUB_EMBEDDINGS_API_KEY_FILE`, `HUB_SYSTEM1_URL`, `HUB_SYSTEM1_API_KEY_FILE`, and `HUB_SYSTEM1_POLICY_MODE` (`advisory`).
+   why: `k8s_gitops` passes `localLlmCidr` to the root Application; the root passes `localLlm.cidr` and `localLlm.enabled: true` to `loop-engine`, keeping the private host IP out of git (`CLAUDE.md` rule 4). Dedicated `NetworkPolicy/loop-engine-local-llm` selects only `app.kubernetes.io/name: loop-engine` on TCP `8080` and `8082` to `localLlm.cidr`, leaving `NetworkPolicy/loop-engine` intact and keeping `rag-sync` pods isolated from the GPU host. ※ [values.yaml, localLlm](../../hosts/kubernetes/home/c1/apps/loop-engine/values.yaml)
+
+The way back: remove `k8s_gitops_source_local_llm_cidr` from the private inventory and run `c1-ansible apply gitops <clearance-id>` (or set `localLlmEnabled: false` in `root/values.yaml`). Argo CD prunes `ExternalSecret/loop-engine-local-llm` and `NetworkPolicy/loop-engine-local-llm`. Deleting `local-llm-api-key` from OpenBao is a delete in prod and needs the owner's typed go (rule 1).
 
 ## If it fails
 

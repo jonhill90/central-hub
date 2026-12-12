@@ -89,6 +89,12 @@ argument_specs:
         description: >-
           The VPS's tailnet DNS name, private: a name, never an address. Passed to the root chart as vpsEgressHost for
           the vps-egress proxy (apps/vps-egress) and its clients; empty, the root passes none.
+      k8s_gitops_source_local_llm_cidr:
+        type: str
+        default: ""
+        description: >-
+          The local GPU server's IPv4 /32 CIDR, private. Passed to the root chart as localLlmCidr for loop-engine's
+          localLlm switch (embeddings and System-1); empty, the root passes none.
       k8s_gitops_source_app_secrets_store:
         type: str
         default: ""
