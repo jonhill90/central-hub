@@ -5,7 +5,7 @@ name: central-hub-app
 # (Activation gate items 3 and 6: no token, no image automation; a new commit is a reviewed pull request).
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "b6b552fdb7a55c913e78b20cfb392d8be522290e"
+  commit: "f22934935f3329f5e3d8304e75d49e89822d1359"
   # The app's folder in that repository: services/web, as now, for the commits from the services/ layout on. "": the pinned
   # commit is built at the repository root, the layout before services/.
   path: services/web
