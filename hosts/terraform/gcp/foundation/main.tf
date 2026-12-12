@@ -96,7 +96,7 @@ resource "google_org_policy_policy" "vm_external_ip_access" {
   }
 }
 
-# ---- Budget and the billing-detach kill switch's topic -----------------------------------
+# ---- Budget and alert Pub/Sub topic (notifications only; does not stop spend alone) ------
 
 resource "google_pubsub_topic" "budget_alerts" {
   project = google_project.infra.project_id

@@ -88,9 +88,9 @@ variable "folder_name_ai_foundry" {
 }
 
 variable "budget_topic_name" {
-  description = "Pub/Sub topic the budget publishes to; the billing-detach kill switch subscribes to it."
+  description = "Pub/Sub topic the budget publishes notifications to (alerts only; stopping spend needs a separate billing-detach subscriber)."
   type        = string
-  default     = "budget-killswitch-alerts"
+  default     = "budget-alerts"
 }
 
 variable "infra_project_services" {

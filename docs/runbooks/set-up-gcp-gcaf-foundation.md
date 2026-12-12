@@ -21,7 +21,7 @@ flowchart TB
   org["Cloud Identity Free Organisation<br/>+ 2 FIDO2 emergency super-admins"] --> pol["4 baseline Org Policies<br/>no SA keys, US locations, uniform buckets, deny VM external IPs"]
   org --> f1["fldr-infra"] --> p1["&lt;prefix&gt;-infra<br/>Pub/Sub topic + WIF pool + agent-gcp"]
   org --> f2["fldr-ai-foundry"] --> p2["&lt;prefix&gt;-ai-foundry<br/>isolated AI quotas + artifact staging"]
-  bill["35 USD/mo Billing Budget<br/>50% / 80% / 95% / 100%"] --> topic["budget-killswitch-alerts"]
+  bill["35 USD/mo Billing Budget<br/>50% / 80% / 95% / 100%"] --> topic["budget-alerts (Pub/Sub)"]
 ```
 
 The folder names `fldr-infra` and `fldr-ai-foundry`, the `$35/mo` default cap, the service account ID `agent-gcp` and the local state file name `gcp-foundation.tfstate` are agent picks listed in [hosts/AGENT-PICKS.md](../../hosts/AGENT-PICKS.md).
@@ -133,7 +133,7 @@ Stop if you do not have an active Google Cloud billing account ID (`XXXXXX-XXXXX
 
 ## Afterwards
 
-- Subscribe the billing-detach kill-switch subscriber to `output.budget_topic_id` (`budget-killswitch-alerts`) before launching continuous compute workloads ([Cap (disable) billing to stop usage](https://cloud.google.com/billing/docs/how-to/notify#cap_disable_billing_to_stop_usage)).
+- **Important:** `google_billing_budget` only publishes notifications to `output.budget_topic_id` (`budget-alerts`) and does **not** cap or stop spend by itself. Deploy and subscribe a separate billing-detach handler before launching continuous compute workloads ([Cap (disable) billing to stop usage](https://cloud.google.com/billing/docs/how-to/notify#cap_disable_billing_to_stop_usage)).
 - Grant `output.agent_service_account_email` (`agent-gcp`) only project-level or bucket-level roles needed for a specific workload, never organisation-wide admin roles.
 - Sign your human super-admin session out of `gcloud` (`gcloud auth revoke`) once Workload Identity Federation credentials replace interactive bootstrap access.
 

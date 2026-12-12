@@ -4,7 +4,7 @@ Google Cloud Architecture Framework (GCAF) foundation run folder ([STD-0004](../
 
 - Two folders under the Google Cloud organisation (`fldr-infra` and `fldr-ai-foundry`) and two isolated projects (`<project_id_prefix>-infra` and `<project_id_prefix>-ai-foundry`) attached to the billing account.
 - Four baseline organisation policies: `iam.disableServiceAccountKeyCreation` (enforced), `gcp.resourceLocations` (default `in:us-locations`), `storage.uniformBucketLevelAccess` (enforced) and `compute.vmExternalIpAccess` (deny-all default).
-- Monthly billing budget (`$35/mo` default, alerts at 50%, 80%, 95% and 100% of current spend) publishing to Pub/Sub topic `budget-killswitch-alerts` for the billing-detach kill switch.
+- Monthly billing budget (`$35/mo` default, alerts at 50%, 80%, 95% and 100% of current spend) publishing alert messages to Pub/Sub topic `budget-alerts` (notifications only; stopping spend automatically requires deploying a separate billing-detach subscriber in a follow-up stack).
 - Keyless IAM Workload Identity Federation pool, OIDC provider and `agent-gcp` service account (`roles/iam.workloadIdentityUser` bound only to `var.oidc_allowed_subject`, zero service account JSON keys).
 
 ## Run

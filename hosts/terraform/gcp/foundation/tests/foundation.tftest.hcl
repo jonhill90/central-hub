@@ -15,7 +15,7 @@ mock_provider "google" {
   }
   mock_resource "google_pubsub_topic" {
     defaults = {
-      id = "projects/prj-example-infra/topics/budget-killswitch-alerts"
+      id = "projects/prj-example-infra/topics/budget-alerts"
     }
   }
   mock_resource "google_iam_workload_identity_pool" {
@@ -95,8 +95,8 @@ run "budget_of_35_dollars_with_four_alerts" {
     error_message = "The budget must alert at four thresholds (50, 80, 95 and 100 percent)."
   }
   assert {
-    condition     = output.budget_topic_id == "projects/prj-example-infra/topics/budget-killswitch-alerts"
-    error_message = "The budget topic output must point at budget-killswitch-alerts."
+    condition     = output.budget_topic_id == "projects/prj-example-infra/topics/budget-alerts"
+    error_message = "The budget topic output must point at budget-alerts."
   }
 }
 
