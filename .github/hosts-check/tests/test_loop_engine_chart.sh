@@ -1375,6 +1375,9 @@ for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be 
   "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.mountPath=relative/path|needs localLlm.mountPath, an absolute path with no .." \
   "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.mountPath=/var/run/../x|needs localLlm.mountPath, an absolute path with no .." \
   "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.mountPath=/tmp|conflicts with another mount" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.mountPath=/app/lib|conflicts with another mount" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.mountPath=/var/run/loop-engine/facts-db/child|conflicts with another mount" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.mountPath=/var/run/loop-engine|conflicts with another mount" \
   "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.mountPath=/var/run/loop-engine/providers|conflicts with another mount" \
   "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.secretName=|needs localLlm.secretName, a Kubernetes name" \
   "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.secretName=Bad_Name|needs localLlm.secretName, a Kubernetes name" \

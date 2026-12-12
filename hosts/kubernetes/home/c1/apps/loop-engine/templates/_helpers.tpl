@@ -265,9 +265,12 @@ and an activeDeadlineSeconds from 1 to 86400.
 {{- if not (regexMatch "^(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$" (toString $ll.mountPath)) }}
 {{- fail "localLlm.enabled true needs localLlm.mountPath, an absolute path with no .." }}
 {{- end }}
-{{- $takenMounts := list "/app" "/tmp" "/var/run/loop-engine/facts-db" "/var/run/loop-engine/facts-db-ca" "/var/run/loop-engine/openbao-ca" (toString $ps.mountPath) }}
-{{- if has (toString $ll.mountPath) $takenMounts }}
-{{- fail (printf "localLlm.mountPath %s conflicts with another mount of the server container" $ll.mountPath) }}
+{{- $mp := trimSuffix "/" (toString $ll.mountPath) }}
+{{- $takenMounts := list "/app" "/tmp" "/var/run/loop-engine/facts-db" "/var/run/loop-engine/facts-db-ca" "/var/run/loop-engine/openbao-ca" (trimSuffix "/" (toString $ps.mountPath)) }}
+{{- range $taken := $takenMounts }}
+{{- if or (eq $mp $taken) (hasPrefix (printf "%s/" $taken) $mp) (hasPrefix (printf "%s/" $mp) $taken) }}
+{{- fail (printf "localLlm.mountPath %s conflicts with another mount of the server container (%s)" $ll.mountPath $taken) }}
+{{- end }}
 {{- end }}
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" (toString $ll.secretName)) }}
 {{- fail "localLlm.enabled true needs localLlm.secretName, a Kubernetes name" }}
