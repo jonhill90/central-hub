@@ -121,6 +121,24 @@ helm template loop-engine "$chart" "${base[@]}" --set vpsEgress.enabled=true --s
 helm template root "$c1/root" "${root[@]}" --set vpsEgressHost=vps.example.ts.net > "$tmp/root-vps-egress-host.yaml"
 helm template root "$c1/root" "${root[@]}" --set vpsEgressHost=vps.example.ts.net --set vpsEgressEnabled=false \
   > "$tmp/root-vps-egress-host-off.yaml"
+# Local GPU server (Hybrid Dense Embeddings + System-1) over the baseline, and with starterSeed + ragSync to confirm isolation.
+helm template loop-engine "$chart" "${base[@]}" --set localLlm.enabled=true --set zone=example.test \
+  --set localLlm.cidr=198.51.100.30/32 > "$out/app-c1-loop-engine-local-llm.yaml"
+helm template loop-engine "$chart" "${base[@]}" --set localLlm.enabled=true --set zone=example.test \
+  --set localLlm.cidr=198.51.100.30/32 --set starterSeed.enabled=true --set ragSync.enabled=true \
+  > "$tmp/le-local-llm-with-seed-rag.yaml"
+helm template root "$c1/root" "${root[@]}" --set localLlmCidr=198.51.100.30/32 > "$tmp/root-local-llm-cidr.yaml"
+helm template root "$c1/root" "${root[@]}" --set localLlmCidr=198.51.100.30/32 --set localLlmEnabled=false \
+  > "$tmp/root-local-llm-cidr-off.yaml"
+# Render k8s_gitops source-argocd.yaml.j2 with default ("") and with k8s_gitops_source_local_llm_cidr set.
+ANSIBLE_CONFIG="$top/hosts/ansible/ansible.cfg" ANSIBLE_LOCALHOST_WARNING=false ANSIBLE_INVENTORY_UNPARSED_WARNING=false \
+  ansible-playbook -i localhost, "$top/.github/hosts-check/manifests/render.yml" \
+  -e role=k8s_gitops -e template=source-argocd.yaml.j2 -e "dest=$tmp/gitops-source-default.yaml" \
+  -e '{"k8s_gitops_engine":"argocd"}' > /dev/null
+ANSIBLE_CONFIG="$top/hosts/ansible/ansible.cfg" ANSIBLE_LOCALHOST_WARNING=false ANSIBLE_INVENTORY_UNPARSED_WARNING=false \
+  ansible-playbook -i localhost, "$top/.github/hosts-check/manifests/render.yml" \
+  -e role=k8s_gitops -e template=source-argocd.yaml.j2 -e "dest=$out/gitops-source-argocd-local-llm.yaml" \
+  -e '{"k8s_gitops_engine":"argocd","k8s_gitops_source_local_llm_cidr":"198.51.100.30/32"}' > /dev/null
 helm template loop-engine "$chart" "${base[@]}" --set scheduler.enabled=true > "$out/app-c1-loop-engine-scheduler.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set starterSeed.enabled=true > "$out/app-c1-loop-engine-starter-seed.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set scheduler.enabled=true --set scheduler.tickSeconds=3600 \
@@ -645,11 +663,16 @@ assert ve_values["allowedClients"] == [{"namespace": "central-hub-app", "name": 
 # The root passes vpsEgressHost as vpsEgress.host only when it is set, and vpsEgress.enabled true only with vpsEgressEnabled
 # (on, a real boolean, with vps-egress's own authKey.confirmed) and that host both set, so the default root above (no host,
 # as dev) is unchanged and a standalone render of either client never needs a host.
-assert root_values["apps"]["loop-engine"]["rootParameters"] == {"vpsEgress.host": "vpsEgressHost"}
+assert root_values["apps"]["loop-engine"]["rootParameters"] == {
+    "vpsEgress.host": "vpsEgressHost", "localLlm.cidr": "localLlmCidr"}
 assert root_values["apps"]["central-hub-app"]["rootParameters"] == {"vpsEgress.host": "vpsEgressHost"}
-for client in ("loop-engine", "central-hub-app"):
-    assert root_values["apps"][client]["switchAllParameters"] == {"vpsEgress.enabled": ["vpsEgressEnabled", "vpsEgressHost"]}
+assert root_values["apps"]["loop-engine"]["switchAllParameters"] == {
+    "vpsEgress.enabled": ["vpsEgressEnabled", "vpsEgressHost"],
+    "localLlm.enabled": ["localLlmEnabled", "localLlmCidr"]}
+assert root_values["apps"]["central-hub-app"]["switchAllParameters"] == {
+    "vpsEgress.enabled": ["vpsEgressEnabled", "vpsEgressHost"]}
 assert root_values["vpsEgressHost"] == "" and root_values["vpsEgressEnabled"] is True
+assert root_values["localLlmCidr"] == "" and root_values["localLlmEnabled"] is True
 assert ve_values["authKey"]["confirmed"] is True and ve_values["vpsTailnetHost"] == ""
 for client in ("loop-engine", "central-hub-app"):
     assert yaml.safe_load((c1 / f"apps/{client}/values.yaml").read_text())["vpsEgress"]["enabled"] is False, client
@@ -673,6 +696,92 @@ assert params(tmp / "root-vps-egress-host-off.yaml", "loop-engine") == [ve_host,
 assert params(tmp / "root-vps-egress-host-off.yaml", "central-hub-app") == [ve_host]
 assert params(tmp / "root-vps-egress-host-off.yaml", "vps-egress") is None
 assert not [x for x in docs(tmp / "root-vps-egress-host-off.yaml") if x["metadata"]["name"] == "vps-egress"]
+
+# Local GPU server (Hybrid Dense Embeddings + System-1). Off in the chart's own values, so standalone and dev renders stay
+# clean without a CIDR; the root switches it on for c1 once localLlmCidr is set by Ansible (k8s_gitops_source_local_llm_cidr).
+assert le_live["localLlm"] == {
+    "enabled": False, "host": "llm", "cidr": "", "embeddingsPort": 8080, "system1Port": 8082,
+    "system1PolicyMode": "advisory", "mountPath": "/var/run/loop-engine/local-llm",
+    "secretName": "loop-engine-local-llm", "secretKey": "api-key",
+    "store": "openbao", "key": "c1/loop-engine", "property": "local-llm-api-key"}, le_live["localLlm"]
+for path in (out / "app-c1-loop-engine-on.yaml", out / "app-c1-loop-engine-live.yaml"):
+    for word in ("HUB_EMBEDDINGS_", "HUB_SYSTEM1_", "loop-engine-local-llm", "local-llm-api-key"):
+        assert word not in path.read_text(), (path.name, word)
+lld = docs(out / "app-c1-loop-engine-local-llm.yaml")
+ll_added = ["ExternalSecret/loop-engine-local-llm", "NetworkPolicy/loop-engine-local-llm"]
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in lld) == sorted(kinds + ll_added)
+llpod = one(lld, "Deployment")["spec"]["template"]["spec"]
+(llsrv,) = llpod["containers"]
+ll_env = [
+    {"name": "HUB_EMBEDDINGS_URL", "value": "http://llm.example.test:8080/v1"},
+    {"name": "HUB_EMBEDDINGS_API_KEY_FILE", "value": "/var/run/loop-engine/local-llm/api-key"},
+    {"name": "HUB_SYSTEM1_URL", "value": "http://llm.example.test:8082"},
+    {"name": "HUB_SYSTEM1_API_KEY_FILE", "value": "/var/run/loop-engine/local-llm/api-key"},
+    {"name": "HUB_SYSTEM1_POLICY_MODE", "value": "advisory"},
+]
+assert llsrv["env"] == srv["env"] + ll_env, llsrv["env"]
+assert [m for m in llsrv["volumeMounts"] if m["name"] == "local-llm"] == [
+    {"name": "local-llm", "mountPath": "/var/run/loop-engine/local-llm", "readOnly": True}], llsrv["volumeMounts"]
+assert [v for v in llpod["volumes"] if v["name"] == "local-llm"] == [{
+    "name": "local-llm", "secret": {
+        "secretName": "loop-engine-local-llm", "defaultMode": 0o400,
+        "items": [{"key": "api-key", "path": "api-key"}]}}], llpod["volumes"]
+assert "optional" not in next(v for v in llpod["volumes"] if v["name"] == "local-llm")["secret"]
+for c in llpod["initContainers"]:
+    assert not any(m["name"] == "local-llm" for m in c.get("volumeMounts", [])), c["name"]
+    assert not any(e["name"].startswith(("HUB_EMBEDDINGS_", "HUB_SYSTEM1_")) for e in c.get("env", [])), c["name"]
+assert {**llpod,
+        "containers": [{**llsrv, "env": [e for e in llsrv["env"] if e not in ll_env],
+                        "volumeMounts": [m for m in llsrv["volumeMounts"] if m["name"] != "local-llm"]}],
+        "volumes": [v for v in llpod["volumes"] if v["name"] != "local-llm"]} == pod
+lles = one(lld, "ExternalSecret", "loop-engine-local-llm")
+assert lles["metadata"] == {"name": "loop-engine-local-llm", "namespace": "loop-engine"}, lles["metadata"]
+assert lles["spec"] == {
+    "refreshInterval": "1h",
+    "secretStoreRef": {"kind": "ClusterSecretStore", "name": "openbao"},
+    "target": {"name": "loop-engine-local-llm", "creationPolicy": "Owner"},
+    "data": [{"secretKey": "api-key",
+              "remoteRef": {"key": "c1/loop-engine", "property": "local-llm-api-key"}}]}, lles["spec"]
+llnp = one(lld, "NetworkPolicy", "loop-engine-local-llm")
+assert llnp["metadata"] == {"name": "loop-engine-local-llm", "namespace": "loop-engine"}, llnp["metadata"]
+assert llnp["spec"] == {
+    "podSelector": {"matchLabels": {"app.kubernetes.io/name": "loop-engine"}},
+    "policyTypes": ["Egress"],
+    "egress": [{"to": [{"ipBlock": {"cidr": "198.51.100.30/32"}}],
+                "ports": [{"protocol": "TCP", "port": 8080}, {"protocol": "TCP", "port": 8082}]}]}, llnp["spec"]
+# Existing NetworkPolicy/loop-engine stays untouched, and all other objects match baseline.
+assert one(lld, "NetworkPolicy", "loop-engine") == one(d, "NetworkPolicy", "loop-engine")
+assert [x for x in lld if x["kind"] != "Deployment" and f'{x["kind"]}/{x["metadata"]["name"]}' not in ll_added] == [
+    x for x in d if x["kind"] != "Deployment"]
+# With starterSeed and ragSync enabled too, neither starter-seed nor rag-sync ever receives localLlm env vars or Secret volume.
+llsr = docs(tmp / "le-local-llm-with-seed-rag.yaml")
+for c in one(llsr, "Deployment")["spec"]["template"]["spec"]["initContainers"]:
+    assert not any(m["name"] == "local-llm" for m in c.get("volumeMounts", [])), c["name"]
+    assert not any(e["name"].startswith(("HUB_EMBEDDINGS_", "HUB_SYSTEM1_")) for e in c.get("env", [])), c["name"]
+rs_ll_pod = one(llsr, "CronJob", "loop-engine-rag-sync")["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+assert not any(v["name"] == "local-llm" for v in rs_ll_pod["volumes"])
+for c in rs_ll_pod["initContainers"] + rs_ll_pod["containers"]:
+    assert not any(m["name"] == "local-llm" for m in c.get("volumeMounts", [])), c["name"]
+    assert not any(e["name"].startswith(("HUB_EMBEDDINGS_", "HUB_SYSTEM1_")) for e in c.get("env", [])), c["name"]
+# Root wiring for localLlmCidr + localLlmEnabled.
+ll_on = {"name": "localLlm.enabled", "value": "true"}
+ll_cidr = {"name": "localLlm.cidr", "value": "198.51.100.30/32"}
+assert params(tmp / "root-local-llm-cidr.yaml", "loop-engine") == [ll_on, ll_cidr, zone_p], \
+    params(tmp / "root-local-llm-cidr.yaml", "loop-engine")
+assert params(tmp / "root-local-llm-cidr.yaml", "central-hub-app") is None
+assert params(tmp / "root-local-llm-cidr-off.yaml", "loop-engine") == [ll_cidr, zone_p], \
+    params(tmp / "root-local-llm-cidr-off.yaml", "loop-engine")
+# k8s_gitops role wiring: default "", declared in argument_specs, and source-argocd.yaml.j2 passes localLlmCidr only when set.
+gitops_role = c1.parents[2] / "ansible/roles/k8s_gitops"
+gitops_defaults = yaml.safe_load((gitops_role / "defaults/main.yml").read_text())
+assert gitops_defaults["k8s_gitops_source_local_llm_cidr"] == "", gitops_defaults["k8s_gitops_source_local_llm_cidr"]
+gitops_specs = yaml.safe_load((gitops_role / "meta/argument_specs.yml").read_text())["argument_specs"]["main"]["options"]
+assert gitops_specs["k8s_gitops_source_local_llm_cidr"]["type"] == "str"
+assert gitops_specs["k8s_gitops_source_local_llm_cidr"]["default"] == ""
+app_off = one(docs(tmp / "gitops-source-default.yaml"), "Application")
+assert not any(p["name"] == "localLlmCidr" for p in app_off["spec"]["source"]["helm"]["parameters"])
+app_on = one(docs(out / "gitops-source-argocd-local-llm.yaml"), "Application")
+assert {"name": "localLlmCidr", "value": "198.51.100.30/32"} in app_on["spec"]["source"]["helm"]["parameters"]
 
 # The loop scheduler (app spec 0047). On in the live values. Off (the baseline): nothing of it in the on render above.
 assert le_live["scheduler"] == {"enabled": True, "tickSeconds": 30}, le_live["scheduler"]
@@ -1241,7 +1350,48 @@ for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be 
   "--set workerRoute.enabled=true --set workerToken.enabled=true --set zone=example.com --set workerRoute.gateway.namespace=a/b|needs workerRoute.gateway.namespace" \
   "--set workerRoute.enabled=true --set workerToken.enabled=true --set zone=example.com --set workerRoute.gateway.hostSuffix=|needs workerRoute.gateway.hostSuffix" \
   "--set secretVault.backend=k8s-secret --set secretVault.secretName=loop-engine-feed-token|is the chart's own Secret" \
+  "--set secretVault.backend=k8s-secret --set secretVault.secretName=loop-engine-local-llm|is the chart's own Secret" \
   "--set workerToken.enabled=true --set workerToken.secretName=loop-engine-feed-token|is another Secret of the chart" \
+  "--set workerToken.enabled=true --set workerToken.secretName=loop-engine-local-llm|is another Secret of the chart" \
+  "--set-string localLlm.enabled=true|localLlm.enabled must be a real boolean" \
+  "--set-string localLlm.enabled=false|localLlm.enabled must be a real boolean" \
+  "--set localLlm.enabled=null|localLlm.enabled must be a real boolean" \
+  "--set workerRoute.enabled=false --set localLlm.enabled=true --set zone= --set localLlm.cidr=198.51.100.30/32|localLlm.enabled true needs zone" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.host=|needs localLlm.host, one DNS label" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.host=a.b|needs localLlm.host, one DNS label" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.host=LLM_Host|needs localLlm.host, one DNS label" \
+  "--set localLlm.enabled=true|needs localLlm.cidr, an IPv4 /32" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30|needs localLlm.cidr, an IPv4 /32" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.0/24|needs localLlm.cidr, an IPv4 /32" \
+  "--set localLlm.enabled=true --set localLlm.cidr=256.51.100.30/32|needs localLlm.cidr, an IPv4 /32" \
+  "--set localLlm.enabled=true --set localLlm.cidr=0.0.0.0/32|needs localLlm.cidr, an IPv4 /32" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.embeddingsPort=0|needs localLlm.embeddingsPort, a whole number from 1 to 65535" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.embeddingsPort=65536|needs localLlm.embeddingsPort, a whole number from 1 to 65535" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set-string localLlm.embeddingsPort=8080|needs localLlm.embeddingsPort, a whole number from 1 to 65535" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.system1Port=0|needs localLlm.system1Port, a whole number from 1 to 65535" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.system1Port=8082.5|needs localLlm.system1Port, a whole number from 1 to 65535" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.system1PolicyMode=strict|needs localLlm.system1PolicyMode" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.system1PolicyMode=|needs localLlm.system1PolicyMode" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.mountPath=relative/path|needs localLlm.mountPath, an absolute path with no .." \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.mountPath=/var/run/../x|needs localLlm.mountPath, an absolute path with no .." \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.mountPath=/tmp|conflicts with another mount" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.mountPath=/app/lib|conflicts with another mount" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.mountPath=/var/run/loop-engine/facts-db/child|conflicts with another mount" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.mountPath=/var/run/loop-engine|conflicts with another mount" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.mountPath=/var/run/loop-engine/providers|conflicts with another mount" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.secretName=|needs localLlm.secretName, a Kubernetes name" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.secretName=Bad_Name|needs localLlm.secretName, a Kubernetes name" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.secretName=loop-engine-api-token|is another Secret of the chart" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.secretName=loop-engine-worker-token|is another Secret of the chart" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.secretName=workbench-secrets|is another Secret of the chart" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.secretKey=a/b|needs localLlm.secretKey" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.secretKey=..data|needs localLlm.secretKey" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.store=|needs localLlm.store, a plain name" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.key=a;b|needs localLlm.key, a plain name" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.property=|needs localLlm.property, a plain name" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.property=api-token|is another secret of the chart" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.property=worker-token|is another secret of the chart" \
+  "--set localLlm.enabled=true --set localLlm.cidr=198.51.100.30/32 --set localLlm.key=c1/facts-db --set localLlm.property=loader-password|is another secret of the chart" \
   "--set-string ragSync.enabled=true|ragSync.enabled must be a real boolean" \
   "--set-string ragSync.enabled=false|ragSync.enabled must be a real boolean" \
   "--set ragSync.enabled=null|ragSync.enabled must be a real boolean" \

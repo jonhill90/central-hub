@@ -15,6 +15,10 @@ the release's own, default or a kube- one, and an image pinned by digest; liveBo
 off or k8s, each on only with liveBoxes.enabled true; paperclip.enabled a real boolean; scheduler.enabled a real boolean, and true only with a tickSeconds from 1 to 3600;
 vpsEgress.enabled a real boolean, and true only with a host that is a DNS name and not an IP, a proxy namespace and name that are
 Kubernetes names, a port from 1 to 65535 and a proxyURL of http://<name>.<namespace>.svc.cluster.local:<port>;
+localLlm.enabled a real boolean, and true only with the zone from the root Application, a host that is one DNS label, an IPv4 /32
+cidr, embeddingsPort and system1Port from 1 to 65535, system1PolicyMode off, advisory or fail_closed, an absolute non-conflicting
+mountPath, a Kubernetes secretName distinct from every other Secret of the chart, a plain secretKey with no /, plain store, key and
+property, and a key#property distinct from the API token, worker token and database password;
 starterSeed.enabled a real boolean; workerRoute.enabled a real boolean, and true only with workerToken.enabled true, a host that is one DNS label, plain names for
 the Gateway and its hostSuffix, and the zone from the root Application; ragSync.enabled a real boolean, and true only with a five-field
 numeric cron schedule, https clone URLs for docsRepo and notebookRepo, plain names for feedStore and feedKey, a positive corpusSize
@@ -140,7 +144,7 @@ and an activeDeadlineSeconds from 1 to 86400.
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" (toString $sv.secretName)) }}
 {{- fail "secretVault.backend k8s-secret needs secretVault.secretName, a Kubernetes name" }}
 {{- end }}
-{{- range $own := list "api-token" "facts-db" "facts-db-ca" "providers" "feed-token" }}
+{{- range $own := list "api-token" "facts-db" "facts-db-ca" "providers" "feed-token" "local-llm" }}
 {{- if eq (toString $sv.secretName) (printf "%s-%s" $v.name $own) }}
 {{- fail (printf "secretVault.secretName %s is the chart's own Secret; name one only the vault uses" $sv.secretName) }}
 {{- end }}
@@ -154,7 +158,7 @@ and an activeDeadlineSeconds from 1 to 86400.
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" (toString $wt.secretName)) }}
 {{- fail "workerToken.enabled true needs workerToken.secretName, a Kubernetes name" }}
 {{- end }}
-{{- $own := list (printf "%s-api-token" $v.name) (printf "%s-facts-db" $v.name) (printf "%s-facts-db-ca" $v.name) (printf "%s-providers" $v.name) (printf "%s-feed-token" $v.name) }}
+{{- $own := list (printf "%s-api-token" $v.name) (printf "%s-facts-db" $v.name) (printf "%s-facts-db-ca" $v.name) (printf "%s-providers" $v.name) (printf "%s-feed-token" $v.name) (printf "%s-local-llm" $v.name) }}
 {{- if or (has (toString $wt.secretName) $own) (eq (toString $wt.secretName) (toString $sv.secretName)) }}
 {{- fail (printf "workerToken.secretName %s is another Secret of the chart; the worker token is its own" $wt.secretName) }}
 {{- end }}
@@ -233,6 +237,59 @@ and an activeDeadlineSeconds from 1 to 86400.
 {{- end }}
 {{- if ne (toString $ve.proxyURL) (printf "http://%s.%s.svc.cluster.local:%d" (toString $ve.name) (toString $ve.namespace) (int $p)) }}
 {{- fail "vpsEgress.proxyURL must name the proxy the NetworkPolicy lets the pod reach: http://<name>.<namespace>.svc.cluster.local:<port>" }}
+{{- end }}
+{{- end }}
+{{- $ll := $v.localLlm }}
+{{- if not (kindIs "bool" $ll.enabled) }}
+{{- fail "localLlm.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if $ll.enabled }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" (toString $v.zone)) }}
+{{- fail "localLlm.enabled true needs zone, set by the root Application (needsZone)" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString $ll.host)) }}
+{{- fail "localLlm.enabled true needs localLlm.host, one DNS label" }}
+{{- end }}
+{{- $cidr := toString $ll.cidr }}
+{{- if or (not (regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/32$" $cidr)) (eq $cidr "0.0.0.0/32") }}
+{{- fail "localLlm.enabled true needs localLlm.cidr, an IPv4 /32 address (set by the root Application from localLlmCidr)" }}
+{{- end }}
+{{- range $key, $port := dict "embeddingsPort" $ll.embeddingsPort "system1Port" $ll.system1Port }}
+{{- if not (and (or (kindIs "float64" $port) (kindIs "int64" $port)) (eq (float64 (int $port)) (float64 $port)) (gt (int $port) 0) (lt (int $port) 65536)) }}
+{{- fail (printf "localLlm.enabled true needs localLlm.%s, a whole number from 1 to 65535" $key) }}
+{{- end }}
+{{- end }}
+{{- if not (and (kindIs "string" $ll.system1PolicyMode) (has $ll.system1PolicyMode (list "off" "advisory" "fail_closed"))) }}
+{{- fail "localLlm.enabled true needs localLlm.system1PolicyMode, one of off, advisory or fail_closed" }}
+{{- end }}
+{{- if not (regexMatch "^(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$" (toString $ll.mountPath)) }}
+{{- fail "localLlm.enabled true needs localLlm.mountPath, an absolute path with no .." }}
+{{- end }}
+{{- $mp := trimSuffix "/" (toString $ll.mountPath) }}
+{{- $takenMounts := list "/app" "/tmp" "/var/run/loop-engine/facts-db" "/var/run/loop-engine/facts-db-ca" "/var/run/loop-engine/openbao-ca" (trimSuffix "/" (toString $ps.mountPath)) }}
+{{- range $taken := $takenMounts }}
+{{- if or (eq $mp $taken) (hasPrefix (printf "%s/" $taken) $mp) (hasPrefix (printf "%s/" $mp) $taken) }}
+{{- fail (printf "localLlm.mountPath %s conflicts with another mount of the server container (%s)" $ll.mountPath $taken) }}
+{{- end }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" (toString $ll.secretName)) }}
+{{- fail "localLlm.enabled true needs localLlm.secretName, a Kubernetes name" }}
+{{- end }}
+{{- $llOwn := list (printf "%s-api-token" $v.name) (printf "%s-facts-db" $v.name) (printf "%s-facts-db-ca" $v.name) (printf "%s-providers" $v.name) (printf "%s-feed-token" $v.name) (toString $sv.secretName) (toString $wt.secretName) }}
+{{- if has (toString $ll.secretName) $llOwn }}
+{{- fail (printf "localLlm.secretName %s is another Secret of the chart; localLlm is its own" $ll.secretName) }}
+{{- end }}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]*$" (toString $ll.secretKey)) }}
+{{- fail "localLlm.enabled true needs localLlm.secretKey, a Secret key with no / (letters, digits, _ . -)" }}
+{{- end }}
+{{- range $key := list "store" "key" "property" }}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_./-]*$" (toString (index $ll $key))) }}
+{{- fail (printf "localLlm.enabled true needs localLlm.%s, a plain name (letters, digits, _ . / -)" $key) }}
+{{- end }}
+{{- end }}
+{{- $llTaken := list (printf "%s#%s" (toString $v.token.key) (toString $v.token.property)) (printf "%s#%s" (toString $wt.key) (toString $wt.property)) (printf "%s#%s" (toString $v.factsDb.key) (toString $v.factsDb.property)) }}
+{{- if has (printf "%s#%s" (toString $ll.key) (toString $ll.property)) $llTaken }}
+{{- fail (printf "localLlm.property %s of %s is another secret of the chart; localLlm is its own property" $ll.property $ll.key) }}
 {{- end }}
 {{- end }}
 {{- $sch := $v.scheduler }}

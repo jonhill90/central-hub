@@ -22,7 +22,10 @@ ServiceAccount token and egress to the API server; false adds nothing. With it, 
 adds LOOP_ENGINE_BOX_TOKENS and create and delete on Secrets to that Role, and liveBoxes.tty k8s adds LOOP_ENGINE_BOX_TTY
 k8s; off adds nothing. paperclip.enabled true (app spec 0059) adds LOOP_ENGINE_PAPERCLIP_ENABLED and nothing else; false
 adds nothing. vpsEgress.enabled true adds LOOP_ENGINE_VPS_EGRESS_PROXY and LOOP_ENGINE_VPS_EGRESS_HOSTS and one egress rule to
-the vps-egress proxy's pods on its port; false adds nothing. scheduler.enabled true (app spec 0047) adds
+the vps-egress proxy's pods on its port; false adds nothing. localLlm.enabled true adds HUB_EMBEDDINGS_URL,
+HUB_EMBEDDINGS_API_KEY_FILE, HUB_SYSTEM1_URL, HUB_SYSTEM1_API_KEY_FILE and HUB_SYSTEM1_POLICY_MODE and a 0400 read-only Secret
+mount in the server container only, ExternalSecret localLlm.secretName and dedicated egress NetworkPolicy <name>-local-llm scoped
+to the server pods on TCP embeddingsPort and system1Port; false adds nothing. scheduler.enabled true (app spec 0047) adds
 --enable-scheduler and --scheduler-tick-seconds to serve and nothing else; false adds nothing. starterSeed.enabled true (app
 spec 0053) adds init container starter-seed, `seed-starter` as serve's own role, after facts-pgpass and nothing else; false
 adds nothing. workerRoute.enabled true (with
@@ -53,6 +56,8 @@ and ingress on `port` from the Gateway; false adds nothing.
 {{- $route := and (kindIs "bool" $wr.enabled) $wr.enabled }}
 {{- $ve := $v.vpsEgress }}
 {{- $vpsEgress := and (kindIs "bool" $ve.enabled) $ve.enabled }}
+{{- $ll := $v.localLlm }}
+{{- $llm := and (kindIs "bool" $ll.enabled) $ll.enabled }}
 {{- /* The pod's own ServiceAccount token and egress to the API server: for the vault, the boxes, or both. */ -}}
 {{- $kubeApi := or $vault $boxes }}
 apiVersion: v1
@@ -266,6 +271,14 @@ spec:
             - {name: LOOP_ENGINE_VPS_EGRESS_PROXY, value: {{ $ve.proxyURL | quote }}}
             - {name: LOOP_ENGINE_VPS_EGRESS_HOSTS, value: {{ $ve.host | quote }}}
             {{- end }}
+            {{- if $llm }}
+            # Local GPU server (Hybrid Dense Embeddings and System-1 Pre-Triage); key comes from the mounted Secret file below.
+            - {name: HUB_EMBEDDINGS_URL, value: {{ printf "http://%s.%s:%d/v1" (toString $ll.host) (toString $v.zone) (int $ll.embeddingsPort) | quote }}}
+            - {name: HUB_EMBEDDINGS_API_KEY_FILE, value: {{ printf "%s/%s" (toString $ll.mountPath) (toString $ll.secretKey) | quote }}}
+            - {name: HUB_SYSTEM1_URL, value: {{ printf "http://%s.%s:%d" (toString $ll.host) (toString $v.zone) (int $ll.system1Port) | quote }}}
+            - {name: HUB_SYSTEM1_API_KEY_FILE, value: {{ printf "%s/%s" (toString $ll.mountPath) (toString $ll.secretKey) | quote }}}
+            - {name: HUB_SYSTEM1_POLICY_MODE, value: {{ $ll.system1PolicyMode | quote }}}
+            {{- end }}
           ports:
             - {name: http, containerPort: {{ $v.port }}}
           startupProbe:
@@ -296,6 +309,9 @@ spec:
             {{- end }}
             {{- if $bao }}
             - {name: openbao-ca, mountPath: /var/run/loop-engine/openbao-ca, readOnly: true}
+            {{- end }}
+            {{- if $llm }}
+            - {name: local-llm, mountPath: {{ $ll.mountPath | quote }}, readOnly: true}
             {{- end }}
       volumes:
         - name: fetch-script
@@ -330,6 +346,14 @@ spec:
           configMap:
             name: {{ $ob.caConfigMap }}
             items: [{key: ca.crt, path: ca.crt}]
+        {{- end }}
+        {{- if $llm }}
+        # Not optional: the pod waits for the local LLM API key, as it does for provider keys.
+        - name: local-llm
+          secret:
+            secretName: {{ $ll.secretName }}
+            defaultMode: 0400
+            items: [{key: {{ $ll.secretKey }}, path: {{ $ll.secretKey }}}]
         {{- end }}
 ---
 # Inside the cluster only: no LoadBalancer, no NodePort. The Gateway reaches it only through workerRoute, below.
@@ -530,6 +554,46 @@ spec:
   data:
     - secretKey: {{ $wt.secretKey }}
       remoteRef: {key: {{ $wt.key }}, property: {{ $wt.property }}}
+{{- end }}
+{{- if $llm }}
+---
+# The local GPU server API key (embeddings and System-1): property {{ $ll.property }} of {{ $ll.key }} only.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $ll.secretName }}
+  namespace: {{ $ns }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $ll.store }}
+  target:
+    name: {{ $ll.secretName }}
+    creationPolicy: Owner
+  data:
+    - secretKey: {{ $ll.secretKey }}
+      remoteRef: {key: {{ $ll.key }}, property: {{ $ll.property }}}
+---
+# Dedicated egress to the local GPU server for loop-engine's server pods only (never rag-sync): TCP embeddingsPort and system1Port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}-local-llm
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: {{ $v.name }}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: {{ $ll.cidr }}
+      ports:
+        - {protocol: TCP, port: {{ int $ll.embeddingsPort }}}
+        {{- if ne (int $ll.system1Port) (int $ll.embeddingsPort) }}
+        - {protocol: TCP, port: {{ int $ll.system1Port }}}
+        {{- end }}
 {{- end }}
 {{- if $vault }}
 ---
