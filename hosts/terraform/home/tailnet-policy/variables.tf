@@ -88,3 +88,82 @@ variable "vps_egress_enabled" {
   type        = bool
   default     = false
 }
+
+variable "vps_lab_llm_targets" {
+  description = <<-EOT
+    Opt-in /32 IPv4 addresses in the home lab (for example the local GPU inference host) that tag:vps
+    may reach on tcp 8080 (OpenAI-compatible llama-server) and tcp 8082 (system1-server) only, for
+    Bearer-authenticated local model calls (D-0046 rule 3). No SSH, management or wider subnet port is
+    opened, and the Proxmox host and VLAN .1 firewall gateways are refused at plan time. Private: single
+    host addresses stay in the git-ignored home.tfvars (CLAUDE.md rule 4, STD-0004 rule 1). Default: [],
+    which renders zero VPS-to-lab inference grants.
+  EOT
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for cidr in var.vps_lab_llm_targets :
+      can(regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}/32$", cidr)) && can(cidrhost(cidr, 0)) && cidr != "0.0.0.0/32" && cidr != "255.255.255.255/32"
+    ])
+    error_message = "Each vps_lab_llm_targets entry must be a single valid IPv4 host address with /32 (for example 198.51.100.20/32), never a wider subnet, tag or wildcard."
+  }
+
+  validation {
+    condition     = length(distinct(var.vps_lab_llm_targets)) == length(var.vps_lab_llm_targets)
+    error_message = "vps_lab_llm_targets entries must be distinct."
+  }
+}
+
+variable "vps_lab_gateway_targets" {
+  description = <<-EOT
+    Opt-in /32 IPv4 addresses in the home lab (for example c1's Cilium Gateway address) that tag:vps may
+    reach on tcp 443 only, so VPS agents can call OIDC/Bearer-gated HTTPS endpoints (hub-mcp and Central
+    Hub) with zero SSH, Proxmox, OPNsense WebGUI, OpenBao or Kubernetes API access (D-0046 rule 3). The
+    Proxmox host and VLAN .1 firewall gateways are refused at plan time. Private: single host addresses
+    stay in the git-ignored home.tfvars (CLAUDE.md rule 4, STD-0004 rule 1). Default: [], which renders
+    zero VPS-to-lab Gateway grants.
+  EOT
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for cidr in var.vps_lab_gateway_targets :
+      can(regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}/32$", cidr)) && can(cidrhost(cidr, 0)) && cidr != "0.0.0.0/32" && cidr != "255.255.255.255/32"
+    ])
+    error_message = "Each vps_lab_gateway_targets entry must be a single valid IPv4 host address with /32 (for example 198.51.100.25/32), never a wider subnet, tag or wildcard."
+  }
+
+  validation {
+    condition     = length(distinct(var.vps_lab_gateway_targets)) == length(var.vps_lab_gateway_targets)
+    error_message = "vps_lab_gateway_targets entries must be distinct."
+  }
+}
+
+variable "vps_lab_dns_targets" {
+  description = <<-EOT
+    Opt-in /32 IPv4 addresses of the private lab DNS resolver (OPNsense Unbound on the mgmt VLAN .1
+    gateway, which home/tailnet's tailscale_dns_split_nameservers.lab points private lab app names at)
+    that tag:vps may query on udp 53 and tcp 53 only through the subnet router (tag:connector, CT 900)
+    when Tailscale Split DNS resolution from the VPS is required (D-0046 rule 3). SSH (22) and web
+    management ports (443, 8443, 8006) on those addresses remain explicitly denied, and the Proxmox host
+    is refused at plan time. Private: single host addresses stay in the git-ignored home.tfvars
+    (CLAUDE.md rule 4, STD-0004 rule 1). Default: [], which renders zero VPS-to-lab DNS grants.
+  EOT
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for cidr in var.vps_lab_dns_targets :
+      can(regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}/32$", cidr)) && can(cidrhost(cidr, 0)) && cidr != "0.0.0.0/32" && cidr != "255.255.255.255/32"
+    ])
+    error_message = "Each vps_lab_dns_targets entry must be a single valid IPv4 host address with /32 (for example 198.51.100.53/32), never a wider subnet, tag or wildcard."
+  }
+
+  validation {
+    condition     = length(distinct(var.vps_lab_dns_targets)) == length(var.vps_lab_dns_targets)
+    error_message = "vps_lab_dns_targets entries must be distinct."
+  }
+}

@@ -18,8 +18,31 @@ resource "tailscale_acl" "policy" {
     # The c1 VPS egress proxy's tag, owner, one grant to three VPS ports (Paperclip 3100,
     # OmniRoute 20128, OpenClaw 18789) and its tests, only with its own switch.
     vps_egress = var.vps_egress_enabled
+    # Opt-in zero-trust narrow-port VPS-to-lab grants (D-0046 rule 3): /32-pinned local inference
+    # (tcp 8080, 8082), c1 Gateway (tcp 443) and optional Split DNS resolver (udp/tcp 53) only.
+    vps_lab_llm_targets     = var.vps_lab_llm_targets
+    vps_lab_gateway_targets = var.vps_lab_gateway_targets
+    vps_lab_dns_targets     = var.vps_lab_dns_targets
   })
 
   overwrite_existing_content = false
   reset_acl_on_destroy       = false
+
+  lifecycle {
+    precondition {
+      condition = !contains(
+        concat(var.vps_lab_llm_targets, var.vps_lab_gateway_targets, var.vps_lab_dns_targets),
+        "${var.proxmox_host_address}/32",
+      )
+      error_message = "Proxmox (${var.proxmox_host_address}/32) must never be listed in vps_lab_llm_targets, vps_lab_gateway_targets or vps_lab_dns_targets (D-0046 rule 3)."
+    }
+
+    precondition {
+      condition = alltrue([
+        for v in yamldecode(file(var.vlans_file)).lab_vlans :
+        !contains(concat(var.vps_lab_llm_targets, var.vps_lab_gateway_targets), "${cidrhost(v.cidr, 1)}/32")
+      ])
+      error_message = "A lab VLAN .1 address is an OPNsense firewall gateway (whose port 443 serves the OPNsense WebGUI) and must never appear in vps_lab_llm_targets or vps_lab_gateway_targets (D-0046 rule 3)."
+    }
+  }
 }

@@ -401,3 +401,157 @@ run "vps_egress_reaches_three_vps_ports_one_way" {
     error_message = "Turning on the egress proxy must not change the agent box's rules or bring in the share pod."
   }
 }
+
+# Opt-in zero-trust narrow-port VPS-to-lab grants (D-0046 rule 3). All values below are made-up
+# RFC 5737 TEST-NET-2 /32 addresses, as in home.tfvars.example.
+
+run "vps_to_lab_default_off_renders_zero_vps_grants" {
+  command = plan
+
+  assert {
+    condition     = !strcontains(tailscale_acl.policy.acl, "\"src\": [\"tag:vps\"]") && length(regexall("\"src\": \\[[^]]*tag:vps", tailscale_acl.policy.acl)) == 0
+    error_message = "By default (opt-in lists empty), tag:vps must have zero grants or SSH rules."
+  }
+
+  assert {
+    condition     = !strcontains(tailscale_acl.policy.acl, "tcp:8080") && !strcontains(tailscale_acl.policy.acl, "tcp:8082") && !strcontains(tailscale_acl.policy.acl, "udp:53") && !strcontains(tailscale_acl.policy.acl, "tcp:53")
+    error_message = "With VPS-to-lab targets off by default, no 8080, 8082 or 53 grant may render."
+  }
+}
+
+run "vps_to_lab_enabled_grants_only_pinned_llm_and_gateway_ports" {
+  command = plan
+
+  variables {
+    vps_lab_llm_targets     = ["198.51.100.20/32"]
+    vps_lab_gateway_targets = ["198.51.100.25/32"]
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": [\"tag:vps\"], \"dst\": [\"198.51.100.20/32\"], \"ip\": [\"tcp:8080\", \"tcp:8082\"]}")
+    error_message = "tag:vps must be granted only tcp:8080 and tcp:8082 on vps_lab_llm_targets."
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": [\"tag:vps\"], \"dst\": [\"198.51.100.25/32\"], \"ip\": [\"tcp:443\"]}")
+    error_message = "tag:vps must be granted only tcp:443 on vps_lab_gateway_targets."
+  }
+
+  assert {
+    condition     = length(regexall("\"src\": \\[\"tag:vps\"\\]", tailscale_acl.policy.acl)) == 2
+    error_message = "With LLM and Gateway targets enabled (and DNS omitted), tag:vps must have exactly those two grants and zero SSH rules."
+  }
+
+  assert {
+    condition     = !strcontains(tailscale_acl.policy.acl, "tcp:8006") && !strcontains(tailscale_acl.policy.acl, "tcp:8443") && !strcontains(tailscale_acl.policy.acl, "tcp:8200") && !strcontains(tailscale_acl.policy.acl, "tcp:6443") && !strcontains(tailscale_acl.policy.acl, "udp:53") && !strcontains(tailscale_acl.policy.acl, "tcp:53")
+    error_message = "No grant may open Proxmox (8006), OPNsense admin (8443), OpenBao (8200), Kubernetes API (6443), or DNS (53) when vps_lab_dns_targets is unset."
+  }
+
+  assert {
+    condition     = length(regexall("\\{\"src\": \\[\"tag:vps\"\\][^}]*tcp:22", tailscale_acl.policy.acl)) == 0
+    error_message = "No grant from tag:vps may ever include SSH (tcp:22)."
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "\"accept\": [\"198.51.100.20:8080\", \"198.51.100.20:8082\"]") && strcontains(tailscale_acl.policy.acl, "\"198.51.100.20:22\", \"198.51.100.20:8006\", \"198.51.100.20:6443\", \"198.51.100.20:8200\", \"198.51.100.20:8443\", \"198.51.100.20:443\",")
+    error_message = "Policy tests must accept tag:vps on the LLM target's TCP 8080 and 8082 and deny SSH (22), Proxmox (8006), Kubernetes API (6443), OpenBao (8200), OPNsense (8443) and HTTPS (443)."
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "\"accept\": [\"198.51.100.25:443\"]") && strcontains(tailscale_acl.policy.acl, "\"198.51.100.25:22\", \"198.51.100.25:80\", \"198.51.100.25:8006\", \"198.51.100.25:6443\", \"198.51.100.25:8200\", \"198.51.100.25:8443\", \"198.51.100.25:8080\", \"198.51.100.25:8082\",")
+    error_message = "Policy tests must accept tag:vps on the Gateway target's TCP 443 and deny SSH (22), HTTP (80), Proxmox (8006), Kubernetes API (6443), OpenBao (8200), OPNsense (8443) and LLM ports."
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "\"192.0.2.10:22\", \"192.0.2.10:8006\", \"192.0.2.10:443\",") && alltrue([for v in yamldecode(file(var.vlans_file)).lab_vlans : strcontains(tailscale_acl.policy.acl, "\"${cidrhost(v.cidr, 1)}:22\", \"${cidrhost(v.cidr, 1)}:443\",") if lookup(v, "tailnet", true)])
+    error_message = "Even with VPS-to-lab targets enabled, Proxmox (22, 8006, 443) and every lab VLAN .1 gateway (22, 443) must remain explicitly denied."
+  }
+}
+
+run "vps_to_lab_split_dns_grants_only_port_53_and_keeps_admin_ports_denied" {
+  command = plan
+
+  variables {
+    vps_lab_llm_targets     = ["198.51.100.20/32"]
+    vps_lab_gateway_targets = ["198.51.100.25/32"]
+    vps_lab_dns_targets     = ["198.51.100.53/32"]
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": [\"tag:vps\"], \"dst\": [\"198.51.100.53/32\"], \"ip\": [\"udp:53\", \"tcp:53\"]}")
+    error_message = "When vps_lab_dns_targets is set, tag:vps must be granted udp:53 and tcp:53 on that /32 target only."
+  }
+
+  assert {
+    condition     = length(regexall("\"src\": \\[\"tag:vps\"\\]", tailscale_acl.policy.acl)) == 3
+    error_message = "With LLM, Gateway and Split DNS targets enabled, tag:vps must have exactly three grants and zero SSH rules."
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "\"proto\":  \"udp\",\n\t\t\t\"accept\": [\"198.51.100.53:53\"]") && strcontains(tailscale_acl.policy.acl, "\"proto\":  \"tcp\",\n\t\t\t\"accept\": [\"198.51.100.53:53\"]") && strcontains(tailscale_acl.policy.acl, "\"198.51.100.53:22\", \"198.51.100.53:8006\", \"198.51.100.53:6443\", \"198.51.100.53:8200\", \"198.51.100.53:8443\", \"198.51.100.53:443\",")
+    error_message = "Policy tests for vps_lab_dns_targets must accept UDP/TCP 53 and deny SSH (22) and web/admin ports (443, 8006, 6443, 8200, 8443)."
+  }
+}
+
+run "rejects_a_vps_lab_llm_subnet_wider_than_slash_32" {
+  command = plan
+
+  variables {
+    vps_lab_llm_targets = ["198.51.100.0/24"]
+  }
+
+  expect_failures = [var.vps_lab_llm_targets]
+}
+
+run "rejects_a_vps_lab_gateway_target_without_slash_32" {
+  command = plan
+
+  variables {
+    vps_lab_gateway_targets = ["198.51.100.25"]
+  }
+
+  expect_failures = [var.vps_lab_gateway_targets]
+}
+
+run "rejects_a_vps_lab_dns_wildcard_or_tag" {
+  command = plan
+
+  variables {
+    vps_lab_dns_targets = ["tag:connector"]
+  }
+
+  expect_failures = [var.vps_lab_dns_targets]
+}
+
+run "rejects_proxmox_host_in_vps_lab_gateway_targets" {
+  command = plan
+
+  variables {
+    vps_lab_gateway_targets = ["192.0.2.10/32"]
+  }
+
+  expect_failures = [tailscale_acl.policy]
+}
+
+run "rejects_vlan_firewall_gateway_in_vps_lab_gateway_targets" {
+  command = plan
+
+  variables {
+    vps_lab_gateway_targets = ["${cidrhost(yamldecode(file("../../../ansible/inventories/home/group_vars/all/vlans.yml")).lab_vlans[0].cidr, 1)}/32"]
+  }
+
+  expect_failures = [tailscale_acl.policy]
+}
+
+run "allows_mgmt_vlan_unbound_in_vps_lab_dns_targets_while_denying_ssh_and_https" {
+  command = plan
+
+  variables {
+    vps_lab_dns_targets = ["${cidrhost(one([for v in yamldecode(file("../../../ansible/inventories/home/group_vars/all/vlans.yml")).lab_vlans : v.cidr if v.name == "mgmt"]), 1)}/32"]
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "\"ip\": [\"udp:53\", \"tcp:53\"]") && !strcontains(tailscale_acl.policy.acl, "tcp:8080")
+    error_message = "The mgmt .1 Unbound resolver may be granted udp:53 and tcp:53 in vps_lab_dns_targets while SSH and HTTPS stay denied."
+  }
+}

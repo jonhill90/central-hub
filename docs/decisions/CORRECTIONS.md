@@ -6,6 +6,12 @@ It has four parts: decision changes, which the owner accepts by name; ID changes
 
 ## Decision changes
 
+### Accepted with the PR that replaces blanket VPS lab-blindness with opt-in zero-trust narrow-port VPS-to-lab grants
+
+The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). On 2026-12-12 the owner revised the VPS-to-lab isolation boundary so VPS agents may reach only the specific home-lab APIs they need over opt-in, `/32` host-pinned and port-pinned Tailscale ACL grants, while keeping zero lab admin credentials on the VPS, zero SSH into the lab, zero Proxmox, OPNsense WebGUI, OpenBao or Kubernetes API access, and zero broad LAN or VLAN subnet access.
+
+- 2026-12-12 · D-0046 title, revisit-when, Context, Decision Drivers, Decision Outcome, rules 2, 3, 4 (S6), 14, 15 and 16, the proposed rebuild extension, Consequences, Confirmation and Exit path; the decisions index; `hosts/terraform/home/tailnet-policy/`, `hosts/terraform/README.md`, `docs/reference/dns-and-tailscale.md` and `docs/reference/secrets-and-vps.md` · rule 3 replaces blanket lab-blindness with zero-trust narrow-port VPS-to-lab access, off by default (`[]`): when opted in through the private `tailnet-policy` tfvars, `tag:vps` gets only `/32`-pinned `tcp:8080,8082` (`vps_lab_llm_targets`, local inference), `tcp:443` (`vps_lab_gateway_targets`, c1's Gateway for OIDC/Bearer-gated `hub-mcp` and Central Hub) and optional `udp:53,tcp:53` (`vps_lab_dns_targets`, private OPNsense Unbound for Tailscale Split DNS through the connector), with plan preconditions refusing Proxmox and VLAN `.1` gateways for LLM/Gateway targets and policy `tests` keeping SSH (22) and management ports (8006, 6443, 8200, 8443 and VLAN `.1` 443) denied · the owner's revision of 2026-12-12
+
 ### Accepted with the PR that makes the VPS cutover take its own backup and names the VPS palapapps01
 
 The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). On 2026-12-07 the owner ordered that `vps-apply host` take and verify the full backup itself before it installs Docker, so the cutover waits on no manual SSH step, and that the VPS take the STD-0001 name `palapapps01`. Spec [0023](../specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md) makes both.

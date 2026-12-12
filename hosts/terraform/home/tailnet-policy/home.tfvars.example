@@ -21,3 +21,10 @@ proxmox_host_address = "192.0.2.10" # home/tailnet's connector_extra_routes addr
 # Optional. c1's VPS egress proxy (apps/vps-egress): its tag, owner, one grant to tag:vps on tcp 3100,
 # 20128 and 18789, and its tests. Turning it on is its own tailnet apply. Default false.
 # vps_egress_enabled = true
+
+# Optional. Zero-trust narrow-port VPS-to-lab grants from tag:vps (D-0046 rule 3). Each entry is a
+# single /32 IPv4 host address; wider subnets, Proxmox and (for LLM and Gateway targets) lab VLAN .1
+# firewall gateways are refused. Leave unset for zero grants from tag:vps (the default).
+# vps_lab_llm_targets     = ["198.51.100.20/32"] # TCP 8080 (llama-server) and TCP 8082 (system1-server) only
+# vps_lab_gateway_targets = ["198.51.100.25/32"] # TCP 443 (c1 Gateway: OIDC-gated hub-mcp and Central Hub) only
+# vps_lab_dns_targets     = ["198.51.100.53/32"] # UDP/TCP 53 (OPNsense Unbound on mgmt .1 for Tailscale Split DNS) only

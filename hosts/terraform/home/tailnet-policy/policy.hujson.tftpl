@@ -87,8 +87,26 @@
 
 		// c1's egress proxy reaches the VPS on Paperclip (3100), OmniRoute (20128) and OpenClaw (18789) only, one way
 		// (D-0046 rule 16), for central-hub-app's pods.
-		// No grant names tag:c1-vps-egress as a destination, so the VPS gets no path back into c1 or the lab (D-0046 rule 3).
+		// No grant names tag:c1-vps-egress as a destination, so the VPS gets no path back through the proxy (D-0046 rule 3).
 		{"src": ["tag:c1-vps-egress"], "dst": ["tag:vps"], "ip": ["tcp:3100", "tcp:20128", "tcp:18789"]},
+%{ endif ~}
+%{ if length(vps_lab_llm_targets) > 0 ~}
+
+		// Opt-in least-privilege VPS-to-lab local inference grant (D-0046 rule 3): TCP 8080 (llama-server) and
+		// TCP 8082 (system1-server) on the named /32 inference targets only. No SSH, management or subnet reach.
+		{"src": ["tag:vps"], "dst": ${jsonencode(vps_lab_llm_targets)}, "ip": ["tcp:8080", "tcp:8082"]},
+%{ endif ~}
+%{ if length(vps_lab_gateway_targets) > 0 ~}
+
+		// Opt-in least-privilege VPS-to-lab Gateway grant (D-0046 rule 3): TCP 443 on the named /32 Gateway
+		// targets only, for OIDC/Bearer-gated hub-mcp and Central Hub HTTPS APIs. No SSH or cluster management port.
+		{"src": ["tag:vps"], "dst": ${jsonencode(vps_lab_gateway_targets)}, "ip": ["tcp:443"]},
+%{ endif ~}
+%{ if length(vps_lab_dns_targets) > 0 ~}
+
+		// Opt-in least-privilege VPS-to-lab Split DNS grant (D-0046 rule 3): UDP and TCP 53 on the named /32
+		// private Unbound DNS targets only, so tailscaled Split DNS resolves private lab app names via the connector.
+		{"src": ["tag:vps"], "dst": ${jsonencode(vps_lab_dns_targets)}, "ip": ["udp:53", "tcp:53"]},
 %{ endif ~}
 	],
 
@@ -123,7 +141,7 @@
 			"deny":   ["${proxmox_host_address}:22", "${proxmox_host_address}:8006", "${proxmox_host_address}:443"],
 		},
 		{
-			// The VPS starts nothing toward the lab: the Proxmox host and the first address of every lab VLAN
+			// The VPS is always denied the Proxmox host and the OPNsense gateway (.1) of every lab VLAN on SSH and HTTPS
 			// (D-0046 rule 3).
 			"src":  "tag:vps",
 			"deny": [
@@ -133,6 +151,73 @@
 %{ endfor ~}
 			],
 		},
+%{ if length(vps_lab_llm_targets) > 0 ~}
+		{
+			// Opt-in local inference targets (D-0046 rule 3): TCP 8080 and 8082 only; SSH and management ports stay denied.
+			"src":    "tag:vps",
+			"proto":  "tcp",
+			"accept": [%{ for i, t in vps_lab_llm_targets ~}%{ if i > 0 }, %{ endif }"${cidrhost(t, 0)}:8080", "${cidrhost(t, 0)}:8082"%{ endfor ~}],
+			"deny": [
+%{ for t in vps_lab_llm_targets ~}
+				"${cidrhost(t, 0)}:22", "${cidrhost(t, 0)}:8006", "${cidrhost(t, 0)}:6443", "${cidrhost(t, 0)}:8200", "${cidrhost(t, 0)}:8443",%{ if !contains(vps_lab_gateway_targets, t) } "${cidrhost(t, 0)}:443",%{ endif }
+%{ endfor ~}
+			],
+		},
+		{
+			"src":   "tag:vps",
+			"proto": "udp",
+			"deny": [
+%{ for t in vps_lab_llm_targets ~}
+				"${cidrhost(t, 0)}:8080", "${cidrhost(t, 0)}:8082",%{ if !contains(vps_lab_dns_targets, t) } "${cidrhost(t, 0)}:53",%{ endif }
+%{ endfor ~}
+			],
+		},
+%{ endif ~}
+%{ if length(vps_lab_gateway_targets) > 0 ~}
+		{
+			// Opt-in Gateway targets (D-0046 rule 3): TCP 443 only; SSH, HTTP and management ports stay denied.
+			"src":    "tag:vps",
+			"proto":  "tcp",
+			"accept": [%{ for i, t in vps_lab_gateway_targets ~}%{ if i > 0 }, %{ endif }"${cidrhost(t, 0)}:443"%{ endfor ~}],
+			"deny": [
+%{ for t in vps_lab_gateway_targets ~}
+				"${cidrhost(t, 0)}:22", "${cidrhost(t, 0)}:80", "${cidrhost(t, 0)}:8006", "${cidrhost(t, 0)}:6443", "${cidrhost(t, 0)}:8200", "${cidrhost(t, 0)}:8443",%{ if !contains(vps_lab_llm_targets, t) } "${cidrhost(t, 0)}:8080", "${cidrhost(t, 0)}:8082",%{ endif }
+%{ endfor ~}
+			],
+		},
+		{
+			"src":   "tag:vps",
+			"proto": "udp",
+			"deny": [
+%{ for t in vps_lab_gateway_targets ~}
+				"${cidrhost(t, 0)}:443",%{ if !contains(vps_lab_dns_targets, t) } "${cidrhost(t, 0)}:53",%{ endif }
+%{ endfor ~}
+			],
+		},
+%{ endif ~}
+%{ if length(vps_lab_dns_targets) > 0 ~}
+		{
+			// Opt-in Split DNS targets (D-0046 rule 3): UDP and TCP 53 only; SSH and web admin ports stay denied.
+			"src":    "tag:vps",
+			"proto":  "udp",
+			"accept": [%{ for i, t in vps_lab_dns_targets ~}%{ if i > 0 }, %{ endif }"${cidrhost(t, 0)}:53"%{ endfor ~}],
+			"deny": [
+%{ for t in vps_lab_dns_targets ~}
+				"${cidrhost(t, 0)}:443", "${cidrhost(t, 0)}:8006", "${cidrhost(t, 0)}:8443",
+%{ endfor ~}
+			],
+		},
+		{
+			"src":    "tag:vps",
+			"proto":  "tcp",
+			"accept": [%{ for i, t in vps_lab_dns_targets ~}%{ if i > 0 }, %{ endif }"${cidrhost(t, 0)}:53"%{ endfor ~}],
+			"deny": [
+%{ for t in vps_lab_dns_targets ~}
+				"${cidrhost(t, 0)}:22", "${cidrhost(t, 0)}:8006", "${cidrhost(t, 0)}:6443", "${cidrhost(t, 0)}:8200", "${cidrhost(t, 0)}:8443",%{ if !contains(vps_lab_gateway_targets, t) } "${cidrhost(t, 0)}:443",%{ endif }
+%{ endfor ~}
+			],
+		},
+%{ endif ~}
 %{ if share_pod ~}
 		{
 			"src":    "tag:agent-box",
