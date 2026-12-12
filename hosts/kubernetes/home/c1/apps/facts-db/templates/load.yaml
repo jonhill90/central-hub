@@ -1,12 +1,17 @@
 {{- /*
-The load Job (spec 0013-c1-facts-graph-postgres-and-delivery, Stage 2 "Loading"), off by default: on each Argo CD sync, an
-init container clones the notebook with the read-only c1/hub-feed token, and the Job runs psql --single-transaction
--v ON_ERROR_STOP=1 as facts_loader, over TLS (verify-full), on the plain-SQL export in the checkout. One transaction, so readers
-see the old graph or the new one. Only with confirmed and load.enabled, both real booleans.
+The load Job (spec 0013-c1-facts-graph-postgres-and-delivery, Stage 2 "Loading"), off by default: on each Argo CD sync,
+when refresh.enabled is true it runs the exact same live-export pod spec as templates/refresh.yaml (sparse-cloning
+refresh.docsRepo when set, exporting with refresh.script into /notebook/facts-live.sql, and loading in one transaction),
+so Argo CD syncs never overwrite docs/ facts with a stale static export file. When refresh.enabled is false, an init
+container clones the notebook with the read-only c1/hub-feed token and the Job runs psql --single-transaction
+-v ON_ERROR_STOP=1 as facts_loader, over TLS (verify-full), on the plain-SQL export in the checkout. One transaction, so
+readers see the old graph or the new one. Only with confirmed and load.enabled, both real booleans.
 */ -}}
 {{- $v := .Values }}
 {{- $ns := .Release.Namespace }}
 {{- $l := $v.load }}
+{{- $r := $v.refresh }}
+{{- $useRefresh := and (kindIs "map" $r) (kindIs "bool" $r.enabled) $r.enabled }}
 {{- if not (kindIs "bool" $l.enabled) }}
 {{- fail "load.enabled must be a real boolean (true or false), not a quoted string" }}
 {{- end }}
@@ -56,6 +61,9 @@ spec:
     metadata:
       labels: {app.kubernetes.io/name: {{ $v.name }}-load}
     spec:
+{{- if $useRefresh }}
+{{- include "facts-db.refreshPodSpec" . | nindent 6 }}
+{{- else }}
       restartPolicy: Never
       serviceAccountName: {{ $v.name }}
       automountServiceAccountToken: false
@@ -138,6 +146,7 @@ spec:
           secret:
             secretName: {{ $v.name }}-tls
             items: [{key: ca.crt, path: ca.crt}]
+{{- end }}
 ---
 # Only the load Job's pods, and only with load.enabled: public HTTPS for the clone (no lab range) and this namespace's database
 # on 5432. The database pod's egress stays DNS only (templates/app.yaml).
