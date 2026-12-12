@@ -212,15 +212,20 @@ assert rule["from"] == [
 assert {p["port"] for p in dns["ports"]} == {53}, dns
 assert not kinds(db, "Job") and not kinds(db, "CronJob") and "c1/hub-feed" not in (out / "app-c1-facts-db-on.yaml").read_text()
 
-# On, with load.enabled: the Job, its token and its egress, and nothing else changes.
+# On, with load.enabled and refresh.enabled false: the Job (static LOAD_FILE), its token and its egress, and nothing else changes.
 ld = docs(out / "app-c1-facts-db-load.yaml")
 assert sorted(d["kind"] for d in ld) == sorted([d["kind"] for d in db] + ["ExternalSecret", "Job", "NetworkPolicy"])
 job = one(ld, "Job")
 assert job["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "Sync", job["metadata"]
 jpod = job["spec"]["template"]["spec"]
 assert job["spec"]["template"]["metadata"]["labels"] == {"app.kubernetes.io/name": "facts-db-load"}
+assert [c["name"] for c in jpod["initContainers"]] == ["clone"]
+(lclone,) = jpod["initContainers"]
+assert {e["name"]: e["value"] for e in lclone["env"]} == {
+    "REPO_URL": "https://example.invalid/notebook.git", "LOAD_FILE": "graph/facts.sql"}, lclone["env"]
+assert "DOCS_REPO" not in lclone["args"][0] and "facts-live.sql" not in lclone["args"][0]
 (loader,) = jpod["containers"]
-assert loader["image"] == hill90 and "exec psql -X --single-transaction -v ON_ERROR_STOP=1 " in loader["args"][0], loader
+assert loader["image"] == hill90 and 'exec psql -X --single-transaction -v ON_ERROR_STOP=1 -d "$LOAD_DSN" -f "/notebook/repo/$LOAD_FILE"' in loader["args"][0], loader
 lenv = {e["name"]: e["value"] for e in loader["env"]}
 assert lenv["LOAD_DSN"] == ("host=facts-db.facts-db.svc port=5432 dbname=facts user=facts_loader sslmode=verify-full"
                             " sslrootcert=/var/run/facts-db/tls/ca.crt"), lenv
@@ -238,7 +243,8 @@ assert "ingress" not in lpol
 assert not kinds(ld, "CronJob")
 
 
-# On, with refresh.enabled: only the CronJob more, under the load Job's label, so its token and egress are the load Job's.
+# On, with refresh.enabled: the CronJob plus Job/facts-db-load sharing the exact same live-export pod spec (under the load
+# Job's label, so its token and egress are the load Job's), so Argo CD syncs never wipe docs/ facts with static LOAD_FILE.
 def refresh(path, script, repo, docs_repo):
     rf = docs(path)
     cj = one(rf, "CronJob")
@@ -249,6 +255,11 @@ def refresh(path, script, repo, docs_repo):
     tpl = spec["jobTemplate"]["spec"]["template"]
     assert tpl["metadata"]["labels"] == {"app.kubernetes.io/name": "facts-db-load"}, tpl["metadata"]
     pod = tpl["spec"]
+    (ljob,) = [d for d in kinds(rf, "Job") if d["metadata"]["name"] == "facts-db-load"]
+    assert ljob["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "Sync", ljob["metadata"]
+    assert ljob["spec"]["template"]["metadata"]["labels"] == {"app.kubernetes.io/name": "facts-db-load"}
+    assert ljob["spec"]["template"]["spec"] == pod
+    assert "LOAD_FILE" not in yaml.safe_dump(ljob) and "facts-graph.sql" not in yaml.safe_dump(ljob)
     assert pod["automountServiceAccountToken"] is False and pod["restartPolicy"] == "Never"
     assert pod["securityContext"] == {"runAsNonRoot": True, "runAsUser": 999, "runAsGroup": 999, "fsGroup": 999,
                                       "seccompProfile": {"type": "RuntimeDefault"}}, pod["securityContext"]
@@ -326,8 +337,8 @@ rf_nodocs = refresh(out / "app-c1-facts-db-refresh-nodocs.yaml", "tools/export.p
 assert sorted((d["kind"], d["metadata"]["name"]) for d in rf_nodocs) == sorted(
     (d["kind"], d["metadata"]["name"]) for d in rf)
 
-# The live values with loopSchema set false: the load render's objects and the refresh CronJob, cloning the notebook,
-# loading its export and refreshing it with its exporter.
+# The live values with loopSchema set false: the load Job and the refresh CronJob both run the live exporter (with docsRepo),
+# so Argo CD syncs and scheduled refreshes load the exact same /notebook/facts-live.sql.
 live = docs(tmp / "db-loop-off.yaml")
 assert sorted((d["kind"], d["metadata"]["name"]) for d in live) == sorted((d["kind"], d["metadata"]["name"]) for d in rf)
 assert rv == {"enabled": True, "schedule": "15 */6 * * *", "script": "99-meta/tools/vocabulary/facts_export.py",
@@ -337,10 +348,13 @@ refresh(tmp / "db-loop-off.yaml", rv["script"], lv["notebookRepo"], rv["docsRepo
 assert lv["enabled"] is True and lv["notebookRepo"] == "https://github.com/jonhill90/agent-notebook.git", lv
 assert lv["file"] == "04-resources/04a-assets/04ad-data/facts-graph.sql", lv
 ljob = one(live, "Job")["spec"]["template"]["spec"]
-(clone,) = ljob["initContainers"]
-cenv = {e["name"]: e["value"] for e in clone["env"]}
-assert cenv == {"REPO_URL": lv["notebookRepo"], "LOAD_FILE": lv["file"]}, cenv
-assert {e["name"]: e["value"] for e in ljob["containers"][0]["env"]}["LOAD_FILE"] == lv["file"]
+assert [c["name"] for c in ljob["initContainers"]] == ["clone", "export"]
+clone, export = ljob["initContainers"]
+assert {e["name"]: e["value"] for e in clone["env"]} == {
+    "REPO_URL": lv["notebookRepo"], "EXPORT_SCRIPT": rv["script"], "DOCS_REPO": rv["docsRepo"]}, clone["env"]
+assert "--docs-dir /notebook/central-hub/docs > /notebook/facts-live.sql" in export["args"][0]
+assert {e["name"]: e["value"] for e in ljob["containers"][0]["env"]} == {"LOAD_DSN": lenv["LOAD_DSN"]}
+assert "-f /notebook/facts-live.sql" in ljob["containers"][0]["args"][0]
 
 # loopSchema off: no loop-schema object, owner hba line or checksum.
 offtext = (tmp / "db-loop-off.yaml").read_text()

@@ -44,13 +44,16 @@ resources:
   requests: {cpu: 50m, memory: 128Mi}
   limits: {memory: 512Mi}
 
-# The load Job (the spec's "Loading"): on each Argo CD sync, a Job clones the notebook at notebookRepo with the one-hour read-only
-# token at c1/hub-feed (property notebook-token, the one hub-mcp and central-hub-app read) and runs
-# psql --single-transaction -v ON_ERROR_STOP=1 as facts_loader on `file`, the plain-SQL export (TRUNCATE then INSERT) the agents'
-# loader writes into the notebook, so readers see the old graph or the new one. true (a real boolean, with confirmed) since the
-# notebook holds that export at `file` (agent-notebook pull request 1295); only the Job's own pods get egress to public HTTPS (the
-# clone) and to this database on 5432. false: no Job, no token, and the namespace's egress stays DNS only; set it false too
-# before confirmed goes false, and refresh.enabled false before it. CI renders both cases (tests/test_facts_db_charts.sh).
+# The load Job (the spec's "Loading"): on each Argo CD sync, when refresh.enabled is true it runs the same live-export
+# pipeline as the refresh CronJob (sparse-cloning refresh.docsRepo when set, exporting with refresh.script into
+# /notebook/facts-live.sql, and loading in one transaction) so syncs never overwrite docs/ facts with a stale static file.
+# When refresh.enabled is false, it clones the notebook at notebookRepo with the one-hour read-only token at c1/hub-feed
+# (property notebook-token, the one hub-mcp and central-hub-app read) and runs psql --single-transaction -v ON_ERROR_STOP=1
+# as facts_loader on `file`, the plain-SQL export (TRUNCATE then INSERT) the agents' loader writes into the notebook, so
+# readers see the old graph or the new one. true (a real boolean, with confirmed) since the notebook holds that export at
+# `file` (agent-notebook pull request 1295); only the Job's own pods get egress to public HTTPS (the clone) and to this
+# database on 5432. false: no Job, no token, and the namespace's egress stays DNS only; set it false too before confirmed
+# goes false, and refresh.enabled false before it. CI renders both cases (tests/test_facts_db_charts.sh).
 load:
   enabled: true
   notebookRepo: "https://github.com/jonhill90/agent-notebook.git"
