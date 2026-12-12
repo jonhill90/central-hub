@@ -1,0 +1,13 @@
+# Made-up example. Real values go only in gcp.tfvars or terraform.tfvars (both git-ignored).
+# Copy to gcp.tfvars and pass -var-file=gcp.tfvars (STD-0004 rule 5), or copy to terraform.tfvars.
+org_id               = "000000000000"
+billing_account_id   = "000000-000000-000000"
+bootstrap_project_id = "prj-example-bootstrap"
+project_id_prefix    = "prj-example"
+
+primary_region     = "us-central1"
+allowed_regions    = ["in:us-locations"]
+monthly_budget_usd = 35
+
+oidc_issuer_uri      = "https://oidc.example.com"
+oidc_allowed_subject = "agent-example"

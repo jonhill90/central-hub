@@ -1,0 +1,145 @@
+# Variables with no default are private values or place values. Private ones are filled at apply
+# time and never written in this repository; set them in the git-ignored gcp.tfvars.
+
+variable "org_id" {
+  description = "Numeric ID of the Google Cloud organisation (gcloud organizations list). Private. No default."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]{6,20}$", var.org_id))
+    error_message = "org_id must be the numeric organisation ID, digits only."
+  }
+}
+
+variable "billing_account_id" {
+  description = "Billing account ID (gcloud billing accounts list), in the form XXXXXX-XXXXXX-XXXXXX. Private. No default."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}$", var.billing_account_id))
+    error_message = "billing_account_id must look like 012345-6789AB-CDEF01 (capital hex digits)."
+  }
+}
+
+variable "bootstrap_project_id" {
+  description = "ID of a project made by hand before the first plan, with the APIs in the runbook enabled. The provider sends its API calls' quota and billing there (user_project_override). Private. No default."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.bootstrap_project_id))
+    error_message = "bootstrap_project_id must be 6 to 30 characters: lowercase letters, digits and hyphens, starting with a letter."
+  }
+}
+
+variable "project_id_prefix" {
+  description = "Prefix of the two project IDs (<prefix>-infra and <prefix>-ai-foundry). Project IDs are unique across all of Google Cloud, so the prefix is private. No default."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{1,17}[a-z0-9]$", var.project_id_prefix))
+    error_message = "project_id_prefix must be 3 to 19 characters: lowercase letters, digits and hyphens, starting with a letter, so the longest suffix still fits the 30-character limit."
+  }
+}
+
+variable "primary_region" {
+  description = "Region for the provider's default and for the budget topic's message storage."
+  type        = string
+  default     = "us-central1"
+}
+
+variable "allowed_regions" {
+  description = "Values the org policy gcp.resourceLocations allows: value groups (in:us-locations) or single locations (us-central1)."
+  type        = list(string)
+  default     = ["in:us-locations"]
+
+  validation {
+    condition     = length(var.allowed_regions) > 0
+    error_message = "allowed_regions needs at least one value, or the organisation policy would allow no location at all."
+  }
+}
+
+variable "monthly_budget_usd" {
+  description = "Monthly budget in whole US dollars for both projects together. The alerts fire at the percentages in budget_thresholds."
+  type        = number
+  default     = 35
+
+  validation {
+    condition     = var.monthly_budget_usd > 0 && floor(var.monthly_budget_usd) == var.monthly_budget_usd
+    error_message = "monthly_budget_usd must be a positive whole number."
+  }
+}
+
+variable "budget_thresholds" {
+  description = "Fractions of the budget that send a message to the alert topic."
+  type        = list(number)
+  default     = [0.5, 0.8, 0.95, 1.0]
+}
+
+variable "folder_name_infra" {
+  description = "Display name of the folder that holds the infrastructure project."
+  type        = string
+  default     = "fldr-infra"
+}
+
+variable "folder_name_ai_foundry" {
+  description = "Display name of the folder that holds the AI foundry project."
+  type        = string
+  default     = "fldr-ai-foundry"
+}
+
+variable "budget_topic_name" {
+  description = "Pub/Sub topic the budget publishes notifications to (alerts only; stopping spend needs a separate billing-detach subscriber)."
+  type        = string
+  default     = "budget-alerts"
+}
+
+variable "infra_project_services" {
+  description = "APIs enabled on the infrastructure project, which holds the topic and the Workload Identity Federation pool."
+  type        = set(string)
+  default = [
+    "cloudresourcemanager.googleapis.com",
+    "iam.googleapis.com",
+    "iamcredentials.googleapis.com",
+    "pubsub.googleapis.com",
+    "serviceusage.googleapis.com",
+    "sts.googleapis.com",
+  ]
+}
+
+variable "workload_identity_pool_id" {
+  description = "ID of the Workload Identity Federation pool: 4 to 32 lowercase letters, digits and hyphens."
+  type        = string
+  default     = "agent-pool"
+}
+
+variable "workload_identity_provider_id" {
+  description = "ID of the OIDC provider inside the pool."
+  type        = string
+  default     = "agent-oidc"
+}
+
+variable "agent_service_account_id" {
+  description = "Account ID of the service account the OIDC identity impersonates. It gets no roles here and no key is ever made for it."
+  type        = string
+  default     = "agent-gcp"
+}
+
+variable "oidc_issuer_uri" {
+  description = "Issuer URL of the OIDC identity provider that signs the agent's tokens (an https URL). Private. No default."
+  type        = string
+
+  validation {
+    condition     = startswith(var.oidc_issuer_uri, "https://")
+    error_message = "oidc_issuer_uri must start with https://."
+  }
+}
+
+variable "oidc_allowed_subject" {
+  description = "The one token subject (the sub claim) allowed through the pool. Private. No default, so no identity is let in by accident."
+  type        = string
+
+  validation {
+    condition     = length(var.oidc_allowed_subject) > 0
+    error_message = "oidc_allowed_subject must not be empty."
+  }
+}
