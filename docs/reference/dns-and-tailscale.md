@@ -53,23 +53,24 @@ The lab's one tailnet route is the remote-access container on the Proxmox host (
 
 **Way off.** Headscale (BSD-3-Clause) on a lab VM, with the same Tailscale clients pointed at it by `--login-server` and the policy file replayed. NetBird is not an exit, because it holds features back from its self-hosted edition (D-0043, Exit path).
 
-## The VPS on the tailnet: one way only
+## The VPS on the tailnet: zero-trust narrow-port boundary
 
-The VPS outside the home is a tailnet device tagged `tag:vps`, and it gets no reach into the lab (D-0046 rule 3). The tailnet policy's tests deny `tag:vps` the Proxmox host and an address in every lab VLAN, so the tailnet refuses any later policy that would give it lab reach.
-
-The one exception runs the other way, from c1 toward the VPS (D-0046 rule 16):
+The VPS outside the home is a tailnet device tagged `tag:vps`. It holds zero lab admin credentials, zero lab secrets, zero SSH (`tcp:22`) into any lab host, zero broad LAN or VLAN subnet reach, and zero access to lab management planes (Proxmox, OPNsense WebGUI, OpenBao, Kubernetes API) (D-0046 rule 3). By default, `hosts/terraform/home/tailnet-policy/` renders zero grants from `tag:vps`. When explicitly opted in through the private `tailnet-policy` tfvars, `tag:vps` gets only `/32` host-pinned, port-pinned grants:
 
 ```mermaid
 flowchart LR
   C1[c1 apps] --> EG[vps-egress pod on c1<br/>own tailnet tag, no lab secret]
   EG -->|named app ports only| VPS[VPS apps<br/>tag:vps]
-  VPS -.->|denied by policy tests| LAB[Lab VLANs and<br/>Proxmox host]
+  VPS -->|opt-in /32 tcp:8080,8082| LLM[Local inference host<br/>Bearer-gated]
+  VPS -->|opt-in /32 tcp:443| GW[c1 Gateway<br/>OIDC/Bearer-gated APIs]
+  VPS -->|opt-in /32 udp/tcp:53| DNS[OPNsense Unbound<br/>Split DNS only]
+  VPS -.->|denied by policy tests| LAB[SSH 22, Proxmox 8006,<br/>OPNsense WebGUI, OpenBao, k8s API]
 ```
 
-- A dedicated egress proxy pod on c1, `apps/vps-egress`, with its own tailnet identity and tag, no lab secret and no Kubernetes credential, is the only device granted a path to `tag:vps`.
-- Its grant names only the VPS apps' own ports; the policy tests accept those and deny port 22 and every other port.
-- On the VPS, those apps listen on the tailnet address for those ports only, never on the public address.
-- `tag:agent` reaches `tag:vps` on SSH only.
+- From c1 toward the VPS (D-0046 rule 16): a dedicated egress proxy pod on c1, `apps/vps-egress`, with its own tailnet identity and tag, no lab secret and no Kubernetes credential, reaches only the VPS apps' own granted ports (`tcp:3100`, `tcp:20128`, `tcp:18789`), and `tag:vps` is denied every port back on `tag:c1-vps-egress`.
+- From the VPS toward the lab (D-0046 rule 3, off by default): `vps_lab_llm_targets` opens only `tcp:8080` and `tcp:8082` on `/32` local inference targets; `vps_lab_gateway_targets` opens only `tcp:443` on `/32` c1 Gateway targets for OIDC-protected `hub-mcp` and Central Hub APIs; and `vps_lab_dns_targets` optionally opens only `udp:53` and `tcp:53` on the `/32` private Unbound resolver so Tailscale Split DNS queries traverse the subnet router (`tag:connector`). Plan preconditions and policy `tests` keep SSH (`22`), Proxmox (`8006`, `443`), OPNsense WebGUI (VLAN `.1` `443`, `8443`), OpenBao (`8200`) and the Kubernetes API (`6443`) denied.
+- On the VPS, the granted apps listen on the tailnet address for those ports only, never on the public address.
+- `tag:agent` and `tag:agent-box` reach `tag:vps` on SSH only, as `deploy`.
 
 How the apps on the VPS are laid out is on [Secrets and the VPS](secrets-and-vps.md).
 
