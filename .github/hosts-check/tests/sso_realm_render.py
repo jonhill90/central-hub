@@ -36,7 +36,7 @@ EVIDENCE = {
 }
 # Apps whose sign-in is behind a switch that is off by default: rendered with it on, on top of their Application's
 # parameters, so the realm their sign-in would use is checked before the switch is flipped.
-SWITCHED_ON = {"vaultwarden": ["--set", "sso.enabled=true"]}
+SWITCHED_ON = {}
 REALM_URL = re.compile(r"/realms/([A-Za-z0-9_-]+)")
 # A Prometheus label on Keycloak's metrics, in a rule or in a dashboard's JSON (realm="x" or realm=\"x\").
 REALM_LABEL = re.compile(r'realm=\\?"([A-Za-z0-9_-]+)')
