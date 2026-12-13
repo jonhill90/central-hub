@@ -15,6 +15,9 @@ data:
 {{ tpl (.Files.Get "policies/snapshot.hcl") . | indent 4 }}
   bootstrap.hcl: |
 {{ .Files.Get "policies/bootstrap.hcl" | indent 4 }}
+  # Not read by self-init or by `openbao-prod refresh`: the text the owner writes for loop-engine's vault (the file's header).
+  loop-engine-vault.hcl: |
+{{ .Files.Get "policies/loop-engine-vault.hcl" | indent 4 }}
 ---
 # The account the box mints one short token for, once, to hand the admin login over (policy
 # bootstrap). No pod runs as it, and it mounts no token.

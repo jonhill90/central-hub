@@ -1,0 +1,49 @@
+# Nothing reaches Vaultwarden but the Gateway, and it reaches nothing but DNS: no lab address, no other pod, no internet
+# (icon downloads are off, values settings.disableIconDownload). Two policies, which add up:
+# - the Kubernetes NetworkPolicy selects the pod for both directions, so all else is denied; it lets in namespace gateway
+#   on the pod's port and lets out DNS to kube-dns only;
+# - Cilium's Gateway API traffic reaches the pod as the reserved "ingress" identity, which a Kubernetes NetworkPolicy
+#   namespace rule can't select (apps/headlamp, policy.yaml), so the CiliumNetworkPolicy lets that identity in on the
+#   pod's port only.
+{{- $v := .Values }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: vaultwarden}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $v.gateway.namespace }}
+      ports:
+        - {protocol: TCP, port: {{ $v.port }}}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $v.name }}-from-gateway
+  namespace: {{ .Release.Namespace }}
+spec:
+  endpointSelector:
+    matchLabels: {app.kubernetes.io/name: vaultwarden}
+  ingress:
+    - fromEntities: [ingress]
+      toPorts:
+        - ports:
+            - {port: {{ $v.port | quote }}, protocol: TCP}

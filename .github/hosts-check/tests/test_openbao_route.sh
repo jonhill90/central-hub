@@ -4,8 +4,8 @@
 #    off it passes no `route`; the chart with route false renders the same objects as its default and no HTTPRoute,
 #    BackendTLSPolicy or CiliumNetworkPolicy. The root refuses openbaoRoute true without openbaoInCluster.
 # 2. On: the root passes route "true" and the zone to openbao-store; the chart renders exactly two HTTPRoutes, one
-#    BackendTLSPolicy and one CiliumNetworkPolicy, nothing else new: HTTPS on https-short for openbao.<zone> and
-#    vault.<zone> to Service openbao on 8200 only, plain HTTP on http-short only as a 301 to https, TLS to OpenBao checked
+#    BackendTLSPolicy and one CiliumNetworkPolicy, nothing else new: HTTPS on https-short for openbao.<zone> only (vault.<zone>
+#    is Vaultwarden's) to Service openbao on 8200 only, plain HTTP on http-short only as a 301 to https, TLS to OpenBao checked
 #    against ConfigMap openbao-ca-bundle for openbao.openbao.svc, and Cilium's ingress identity let in to 8200 of OpenBao's
 #    server pods only (not 8201, Raft).
 # 3. OIDC: realm.yaml.j2's client openbao (k8s_identity_openbao_hosts, default openbao.<zone>) is confidential with the
@@ -63,7 +63,7 @@ kinds = sorted((d["kind"], d["metadata"]["name"]) for d in new)
 assert kinds == [("BackendTLSPolicy", "openbao-ui"), ("CiliumNetworkPolicy", "openbao-ui-ingress"),
                  ("HTTPRoute", "openbao-ui"), ("HTTPRoute", "openbao-ui-redirect")], kinds
 by = {(d["kind"], d["metadata"]["name"]): d for d in new}
-names = ["openbao.example.com", "vault.example.com"]
+names = ["openbao.example.com"]
 https = by[("HTTPRoute", "openbao-ui")]["spec"]
 assert https["parentRefs"] == [{"name": "apps", "namespace": "gateway", "sectionName": "https-short"}], https["parentRefs"]
 assert https["hostnames"] == names, https["hostnames"]

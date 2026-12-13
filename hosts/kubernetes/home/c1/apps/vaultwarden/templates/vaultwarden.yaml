@@ -1,0 +1,108 @@
+# Vaultwarden on c1: one pod, SQLite on a volume (Vaultwarden's default). Recreate, because a ReadWriteOnce volume on one
+# node can't be held by two pods while a rolling update runs. Same shape as apps/mealie, with no sign-in through Keycloak:
+# every Bitwarden client signs in with the user's own master password, which never leaves the client.
+{{- $v := .Values }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Release.Namespace }}
+  annotations:
+    # Deleting the namespace would delete the claim in it.
+    argocd.argoproj.io/sync-options: Delete=false
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $v.name }}-data
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    # Never delete the data, even if the Application or this chart goes away.
+    argocd.argoproj.io/sync-options: Delete=false
+    helm.sh/resource-policy: keep
+spec:
+  {{- with $v.storage.className }}
+  storageClassName: {{ . }}
+  {{- end }}
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ $v.storage.dataSize }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {app.kubernetes.io/name: vaultwarden}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: vaultwarden}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: vaultwarden}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $v.uid }}
+        runAsGroup: {{ $v.uid }}
+        fsGroup: {{ $v.uid }}
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: vaultwarden
+          image: {{ $v.image }}
+          env:
+            - {name: ROCKET_PORT, value: {{ $v.port | quote }}}
+            - {name: DOMAIN, value: "https://{{ include "vaultwarden.publicHost" . }}"}
+            - {name: SIGNUPS_ALLOWED, value: "false"}
+            - {name: INVITATIONS_ALLOWED, value: {{ $v.settings.invitationsAllowed | toString | quote }}}
+            - {name: SHOW_PASSWORD_HINT, value: {{ $v.settings.showPasswordHint | toString | quote }}}
+            - {name: EXTENDED_LOGGING, value: {{ $v.settings.extendedLogging | toString | quote }}}
+            - {name: LOG_LEVEL, value: {{ $v.settings.logLevel | quote }}}
+            - {name: DISABLE_ICON_DOWNLOAD, value: {{ $v.settings.disableIconDownload | toString | quote }}}
+            # Behind the Gateway: the client's address is in X-Forwarded-For (Vaultwarden's default is X-Real-IP), so its
+            # failed-login lines name the caller, not the Gateway.
+            - {name: IP_HEADER, value: X-Forwarded-For}
+            {{- if $v.admin.enabled }}
+            - name: ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef: {name: {{ $v.name }}-admin, key: token}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: {{ $v.port }}}
+          startupProbe:
+            httpGet: {path: {{ $v.healthPath }}, port: http}
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: {{ $v.healthPath }}, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: {{ $v.healthPath }}, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 10
+          resources:
+            requests: {cpu: {{ $v.resources.requests.cpu }}, memory: {{ $v.resources.requests.memory }}}
+            limits: {memory: {{ $v.resources.limits.memory }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: {{ $v.name }}-data}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector: {app.kubernetes.io/name: vaultwarden}
+  ports:
+    - {name: http, port: {{ $v.port }}, targetPort: http}

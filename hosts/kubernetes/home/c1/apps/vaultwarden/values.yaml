@@ -1,0 +1,51 @@
+# Vaultwarden on c1 (https://github.com/dani-garcia/vaultwarden), a Bitwarden-compatible server. Every value here is public;
+# the zone comes only from the root Application's `zone` parameter (CLAUDE.md rule 4).
+zone: ""
+
+name: vaultwarden
+# The DNS label it answers on: vault.<zone> and vault.apps.c1.prod.<zone>. vault is in the short-name DNS lists already
+# (opnsense_lab_short_app_names, app_split_dns_names); openbao-store gave it up in the same PR (routeNames).
+hostName: vault
+
+# Vaultwarden 1.37.5, built 2026-11-01 (image config `created`, 22:12 UTC; the release is from the same day and is the newest
+# on 2026-12-12, so STD-0003's two weeks are met). Pinned by the multi-arch OCI index digest (amd64, arm64, arm/v7, arm/v6).
+image: docker.io/vaultwarden/server:1.37.5-alpine@sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191
+# The image runs as root on port 80 by default; as uid 1000 it needs a port above 1024 (ROCKET_PORT) and /data writable
+# (fsGroup).
+uid: 1000
+port: 8080
+healthPath: /alive
+
+storage:
+  className: ""      # empty: the cluster's default StorageClass (local-path)
+  dataSize: 2Gi      # /data: the SQLite database, attachments, sends and the RSA key
+
+# CPU requests are what the scheduler counts, not what the pod uses (as apps/mealie).
+resources:
+  requests: {cpu: 25m, memory: 128Mi}
+  limits: {memory: 512Mi}
+
+# The shared Gateway and the names under it: <name>.apps.c1.prod.<zone>, and <name>.<zone> with shortNames.
+gateway:
+  name: apps
+  namespace: gateway
+  hostSuffix: apps.c1.prod
+  shortNames: true
+  https: true
+
+# Nobody may sign up on their own (SIGNUPS_ALLOWED false). The first account comes from an invitation sent from the admin
+# page (/admin), whose token is Secret <name>-admin key token, made once inside the cluster by External Secrets (generator
+# Password, refreshPolicy CreatedOnce) and never in git or OpenBao: it opens only the admin page, and the vault data is
+# encrypted with each user's own master password. false: no token, so the admin page is off (Vaultwarden's own default).
+# docs/runbooks/use-vaultwarden-password-manager.md, "The first account".
+admin:
+  enabled: true
+
+# Vaultwarden's own settings (https://github.com/dani-garcia/vaultwarden/blob/1.37.5/.env.template).
+settings:
+  invitationsAllowed: true
+  showPasswordHint: false
+  extendedLogging: true
+  logLevel: warn
+  # The pod has no egress but DNS (templates/policy.yaml), so it fetches no website icons; the clients show none.
+  disableIconDownload: true

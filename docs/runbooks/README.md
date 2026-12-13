@@ -68,6 +68,7 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 | [Turn on sign-in to the Central Hub app through the lab's Keycloak](sign-in-to-the-central-hub-app-with-keycloak.md) | automated | draft |
 | [Run hill90-app on c1](run-hill90-app-on-c1.md) | manual | draft |
 | [Deploy Mealie and sign in to it through the lab's Keycloak](use-mealie-recipe-manager.md) | automated | draft |
+| [Run Vaultwarden on c1 and make its first account](use-vaultwarden-password-manager.md) | automated | draft |
 | [View c1 in the browser with Headlamp, signed in through the lab's Keycloak](use-headlamp-to-view-c1.md) | automated | draft |
 | [Know when c1 itself is down, from a heartbeat outside the lab](know-when-c1-is-down.md) | manual | draft |
 | [Turn on sign-in to Argo CD through the lab's Keycloak](sign-in-to-argo-cd-with-keycloak.md) | automated | draft |
