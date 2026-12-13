@@ -63,6 +63,50 @@
   loop_control: {loop_var: __result, label: "{{ __result.__user }}"}
   no_log: true
 
+- name: users | Sync verified emails for named existing users in realm {{ k8s_identity_realm }}
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - -n
+      - "{{ k8s_identity_namespace }}"
+      - exec
+      - "{{ k8s_identity_name }}-0"
+      - --
+      - bash
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'ensure-user-email.sh') }}"
+      - ensure-user-email
+      - "{{ k8s_identity_realm }}"
+      - "{{ __pair.key }}"
+      - "{{ __pair.value }}"
+  register: k8s_identity_user_email_synced
+  changed_when: "'updated' in k8s_identity_user_email_synced.stdout"
+  failed_when: false
+  when:
+    - not ansible_check_mode
+    - __pair.value | length > 0
+  loop: >-
+    {{ (({k8s_identity_owner_username: k8s_identity_owner_email} if k8s_identity_owner_email | length > 0 else {})
+        | combine(k8s_identity_user_emails)) | dict2items }}
+  loop_control: {loop_var: __pair, label: "user-email-{{ ansible_loop.index }}", extended: true}
+  no_log: true
+
+- name: users | Each user email sync succeeded
+  ansible.builtin.assert:
+    that: >-
+      (k8s_identity_user_email_synced.results | default([]))
+      | rejectattr('skipped', 'defined')
+      | map(attribute='rc', default=0)
+      | reject('equalto', 0) | list | length == 0
+    fail_msg: >-
+      user email sync failed:
+      {% for r in k8s_identity_user_email_synced.results | default([]) if not (r.skipped | default(false)) and (r.rc | default(0)) != 0 %}
+      {{ (r.stdout_lines | default([]) | select('match', '^ensure-user-email: ') | list | first)
+         | default('kubectl exec exited ' ~ (r.rc | default('none'))) }};
+      {% endfor %}
+    quiet: true
+  when: not ansible_check_mode
+
 - name: users | Remove the controller's temporary folder
   ansible.builtin.file: {path: "{{ k8s_identity_users_dir.path }}", state: absent}
   delegate_to: localhost

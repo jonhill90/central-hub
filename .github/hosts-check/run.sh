@@ -169,6 +169,7 @@ check_ansible() {
   suite bash "$here/tests/test_jellyfin_login_button.sh"
   suite bash "$here/tests/test_client_json_check.sh"
   suite bash "$here/tests/test_ensure_client_reason.sh"
+  suite bash "$here/tests/test_ensure_user_email.sh"
   suite bash "$here/tests/test_identity_admin_recover.sh"
   suite bash "$here/tests/test_sudoers_session_args.sh"
   suite bash "$here/tests/test_vps_apply.sh"

@@ -189,5 +189,6 @@ assert client["rootUrl"] == "https://vault.example.com", client["rootUrl"]
 assert sorted(client["redirectUris"]) == sorted(f"https://{n}/identity/connect/oidc-signin" for n in names), client["redirectUris"]
 assert sorted(client["webOrigins"]) == sorted(f"https://{n}" for n in names), client["webOrigins"]
 assert client["attributes"]["pkce.code.challenge.method"] == "S256", client["attributes"]
+assert client["attributes"]["access.token.lifespan"] == "900", client["attributes"]
 PY
 echo "vaultwarden: the root's Application, the digest pin, non-root, signups off, the admin token, both network policies, the routes, SSO off and on, the Keycloak client"

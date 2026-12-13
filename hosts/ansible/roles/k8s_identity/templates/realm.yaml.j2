@@ -291,6 +291,9 @@ spec:
         webOrigins: {{ k8s_identity_vaultwarden_hosts | map('regex_replace', '^(.*)$', 'https://\\1') | list | to_json }}
         attributes:
           pkce.code.challenge.method: S256
+          # Bitwarden clients (including the browser extension) treat <= 5min access tokens (Keycloak default 300s) as
+          # expired and fire parallel refresh calls; Vaultwarden logs "Raise access_token lifetime to more than 5min."
+          access.token.lifespan: "900"
 {{ mappers }}
       # Argo CD's web UI (Argo CD docs, "Keycloak"): confidential, code flow. PKCE is allowed, not
       # required, so it works whether or not argocd-cm sets enablePKCEAuthentication. Argo CD's
