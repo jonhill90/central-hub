@@ -52,6 +52,46 @@ spec:
         runAsGroup: {{ $v.uid }}
         fsGroup: {{ $v.uid }}
         seccompProfile: {type: RuntimeDefault}
+      {{- with $v.storage.resetDbEpoch }}
+      {{- if not (regexMatch "^[A-Za-z0-9-]+$" .) }}{{ fail "storage.resetDbEpoch must match ^[A-Za-z0-9-]+$" }}{{- end }}
+      initContainers:
+        - name: reset-db-once
+          image: {{ $v.image }}
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              epoch={{ . | quote }}
+              sentinel="/data/.reset-${epoch}"
+              archive="/data/db-archive-${epoch}"
+              if [ ! -f "$sentinel" ]; then
+                if [ -L "$archive" ]; then
+                  echo "refusing symlink archive path: $archive" >&2
+                  exit 1
+                fi
+                mkdir -p "$archive"
+                for name in db.sqlite3 db.sqlite3-shm db.sqlite3-wal; do
+                  src="/data/${name}"
+                  dst="${archive}/${name}"
+                  if [ -e "$src" ] || [ -L "$src" ]; then
+                    if [ -e "$dst" ] || [ -L "$dst" ]; then
+                      echo "refusing to overwrite existing archive file: $dst" >&2
+                      exit 1
+                    fi
+                    mv "$src" "$dst"
+                  fi
+                done
+                touch "$sentinel"
+              fi
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      {{- end }}
       containers:
         - name: vaultwarden
           image: {{ $v.image }}

@@ -172,6 +172,23 @@ assert on[("CiliumNetworkPolicy", "vaultwarden-from-gateway")] == off[("CiliumNe
 PY
 if helm template vaultwarden "$chart" "${sso[@]}" >/dev/null 2>"$work/err"; then fail "sso.enabled rendered with no sso.gatewayAddress"; fi
 grep -q 'sso.gatewayAddress' "$work/err" || fail "the refusal does not name sso.gatewayAddress: $(cat "$work/err")"
+# 7b: one-shot DB archive-reset initContainer (guarded by sentinel, restricted securityContext, validated epoch)
+helm template vaultwarden "$chart" "${sso[@]}" --set sso.gatewayAddress=192.0.2.10 --set storage.resetDbEpoch= > "$work/noreset.yaml"
+python3 - "$out/app-vaultwarden.yaml" "$work/noreset.yaml" <<'PY' || fail "storage.resetDbEpoch"
+import sys, yaml
+pod = lambda p: next(d for d in yaml.safe_load_all(open(p)) if d and d["kind"] == "Deployment")["spec"]["template"]["spec"]
+with_reset, without_reset = pod(sys.argv[1]), pod(sys.argv[2])
+assert "initContainers" not in without_reset, without_reset.get("initContainers")
+[ic] = with_reset["initContainers"]
+assert ic["name"] == "reset-db-once"
+assert ic["securityContext"] == {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}, ic["securityContext"]
+assert ic["volumeMounts"] == [{"name": "data", "mountPath": "/data"}], ic["volumeMounts"]
+assert "/data/.reset-${epoch}" in ic["command"][2] and "db-archive-${epoch}" in ic["command"][2]
+PY
+if helm template vaultwarden "$chart" "${sso[@]}" --set sso.gatewayAddress=192.0.2.10 --set "storage.resetDbEpoch=../bad" >/dev/null 2>"$work/err"; then
+  fail "rendered with invalid storage.resetDbEpoch"
+fi
+grep -q 'storage.resetDbEpoch' "$work/err" || fail "refusal does not name storage.resetDbEpoch: $(cat "$work/err")"
 # 8
 (cd "$top/hosts/ansible" && ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i localhost, "$here/../manifests/render.yml" \
   -e role=k8s_identity -e template=realm.yaml.j2 -e dest="$work/realm.yaml" -e k8s_identity_zone=example.com >/dev/null)
