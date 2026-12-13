@@ -54,9 +54,9 @@ assert params(r) == {**base, "sso.realm": "home"}, params(r)
 assert "automated" in a["spec"]["syncPolicy"], a["spec"]["syncPolicy"]
 PY
 
-helm template vaultwarden "$chart" --namespace vaultwarden --set zone=example.com > "$out/app-vaultwarden.yaml"
-helm template vaultwarden "$chart" --namespace vaultwarden --set zone=example.com --set admin.enabled=false > "$work/noadmin.yaml"
-python3 - "$out/app-vaultwarden.yaml" "$work/noadmin.yaml" "$digest" <<'PY' || fail "the render"
+helm template vaultwarden "$chart" --namespace vaultwarden --set zone=example.com --set sso.enabled=false > "$work/off.yaml"
+helm template vaultwarden "$chart" --namespace vaultwarden --set zone=example.com --set sso.enabled=false --set admin.enabled=false > "$work/noadmin.yaml"
+python3 - "$work/off.yaml" "$work/noadmin.yaml" "$digest" <<'PY' || fail "the render"
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 noadmin = [d for d in yaml.safe_load_all(open(sys.argv[2])) if d]
@@ -141,11 +141,11 @@ if grep -q -- '- vault.example.com$' "$work/store.yaml"; then fail "openbao-stor
 if helm template vaultwarden "$chart" --namespace vaultwarden >/dev/null 2>&1; then fail "rendered with no zone"; fi
 
 # 7
-sso=(--namespace vaultwarden --set zone=example.com --set sso.enabled=true)
-helm template vaultwarden "$chart" "${sso[@]}" --set sso.gatewayAddress=192.0.2.10 > "$work/sso.yaml"
+sso=(--namespace vaultwarden --set zone=example.com)
+helm template vaultwarden "$chart" "${sso[@]}" --set sso.gatewayAddress=192.0.2.10 > "$out/app-vaultwarden.yaml"
 helm template vaultwarden "$chart" "${sso[@]}" --set sso.gatewayAddress=192.0.2.10 --set sso.shortNames=false \
   --set sso.realm=home > "$work/sso-long.yaml"
-python3 - "$out/app-vaultwarden.yaml" "$work/sso.yaml" "$work/sso-long.yaml" <<'PY' || fail "sso.enabled"
+python3 - "$work/off.yaml" "$out/app-vaultwarden.yaml" "$work/sso-long.yaml" <<'PY' || fail "sso.enabled"
 import sys, yaml
 load = lambda p: {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(open(p)) if d}
 off, on, long = load(sys.argv[1]), load(sys.argv[2]), load(sys.argv[3])

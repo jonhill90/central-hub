@@ -56,7 +56,7 @@ settings:
 # <secretName> key client-secret, copied there by k8s_identity (`c1-ansible apply clients`). false: no SSO_* settings and
 # DNS-only egress, as before; turn it on only once that Secret exists, or the pod can't start.
 sso:
-  enabled: false
+  enabled: true
   # false keeps the email and master password sign-in next to SSO, the way in when Keycloak is down (break-glass).
   only: false
   signupsAllowed: true
