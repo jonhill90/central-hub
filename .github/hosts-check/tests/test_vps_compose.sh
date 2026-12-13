@@ -59,9 +59,9 @@ want_users = {n: f"${{{k}_UID:?}}:${{{k}_GID:?}}" for n, k in
 check(users == want_users and "user" not in s["hermes"] and
       s["hermes"]["environment"].get("HERMES_UID") == "${HERMES_UID:?}" and
       s["hermes"]["environment"].get("HERMES_GID") == "${HERMES_GID:?}" and
-      s["hermes"]["environment"].get("HERMES_DASHBOARD") == "1" and
-      s["hermes"]["environment"].get("HERMES_DASHBOARD_PORT") == "9119",
-      "each container runs as its own user's uid and gid; Hermes Agent remaps its user to HERMES_UID and HERMES_GID",
+      "HERMES_DASHBOARD" not in s["hermes"]["environment"] and
+      s["hermes"]["environment"].get("HERMES_DASHBOARD_BASIC_AUTH_USERNAME") == "admin",
+      "each container runs as its own user's uid and gid; Hermes Agent remaps its user and serves gateway Webapp without legacy HERMES_DASHBOARD=1",
       users)
 
 published, bad_ports = set(), []

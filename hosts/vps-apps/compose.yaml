@@ -157,10 +157,8 @@ services:
     environment:
       HERMES_UID: "${HERMES_UID:?}"
       HERMES_GID: "${HERMES_GID:?}"
-      # Built-in authenticated web dashboard behind tailnet-only Caddy (password generated on-host by vps-apply secrets).
-      HERMES_DASHBOARD: "1"
-      HERMES_DASHBOARD_HOST: "0.0.0.0"
-      HERMES_DASHBOARD_PORT: "9119"
+      # Single-process gateway Webapp on :9119 (configured in ~hermes/data/config.yaml; legacy HERMES_DASHBOARD=1 retired).
+      # Password login stays behind tailnet-only Caddy (password generated on-host by vps-apply secrets).
       HERMES_DASHBOARD_BASIC_AUTH_USERNAME: "admin"
 
   paperclip-db:
