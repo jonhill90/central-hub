@@ -25,6 +25,10 @@ argument_specs:
         description: "The OpenBao key that holds each brokered provider's client secret, property <alias>-client-secret."
       k8s_identity_owner_username: {type: str, required: true, description: "The owner's user name in the realm. Private."}
       k8s_identity_owner_email: {type: str, default: "", description: "The owner's email in the realm. Private, optional."}
+      k8s_identity_user_emails:
+        type: dict
+        default: {}
+        description: "Private map of existing realm usernames to verified emails updated in place by the users tag."
       k8s_identity_extra_users:
         type: list
         elements: dict
