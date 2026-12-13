@@ -69,8 +69,8 @@ spec:
                 for name in db.sqlite3 db.sqlite3-shm db.sqlite3-wal; do
                   src="/data/${name}"
                   dst="${archive}/${name}"
-                  if [ -e "$src" ]; then
-                    if [ -e "$dst" ]; then
+                  if [ -e "$src" ] || [ -L "$src" ]; then
+                    if [ -e "$dst" ] || [ -L "$dst" ]; then
                       echo "refusing to overwrite existing archive file: $dst" >&2
                       exit 1
                     fi
