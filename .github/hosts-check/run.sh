@@ -248,6 +248,7 @@ check_manifests() {
     chartextra=()
     [ "$(basename "$chart")" != hub-mcp ] || chartextra=(--set auth.issuer=https://sso.example.com/realms/lab
       --set auth.publicURL=https://mcp.example.com)
+    [ "$(basename "$chart")" != vaultwarden ] || chartextra=(--set sso.gatewayAddress=192.0.2.10)
     helm lint --quiet "$chart" --set zone=example.com --set address=192.0.2.10 "${chartextra[@]}"
     helm template "$(basename "$chart")" "$chart" --namespace "$(basename "$chart")" --set zone=example.com --set address=192.0.2.10 \
       "${chartextra[@]}" > "$work/rendered/app-$(basename "$(dirname "$(dirname "$chart")")")-$(basename "$chart").yaml"
