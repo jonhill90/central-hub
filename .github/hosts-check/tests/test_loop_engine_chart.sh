@@ -258,7 +258,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "059ec56a5532f261e717f2ada85d35cd0656739d", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "ec97e429fbc559ebdf1c15f0ba92453d92d691cc", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -684,16 +684,16 @@ def params(path, name):
     return apps[0]["spec"]["source"].get("helm", {}).get("parameters") if apps else None
 # No host (the default root, as dev): the proxy's Application with no host, and neither client switched on.
 assert params(tmp / "root-default.yaml", "loop-engine") == [zone_p], params(tmp / "root-default.yaml", "loop-engine")
-assert params(tmp / "root-default.yaml", "central-hub-app") is None
+assert params(tmp / "root-default.yaml", "central-hub-app") == [zone_p]
 assert params(tmp / "root-default.yaml", "vps-egress") is None
 # Host and switch (c1): both clients switched on with the host, and the proxy given the host.
 host_le = params(tmp / "root-vps-egress-host.yaml", "loop-engine")
 assert host_le == [ve_on, ve_host, zone_p], host_le
-assert params(tmp / "root-vps-egress-host.yaml", "central-hub-app") == [ve_on, ve_host]
+assert params(tmp / "root-vps-egress-host.yaml", "central-hub-app") == [ve_on, ve_host, zone_p]
 assert params(tmp / "root-vps-egress-host.yaml", "vps-egress") == [{"name": "vpsTailnetHost", "value": "vps.example.ts.net"}]
 # Host with the switch off: the host only, no switch, and no proxy Application.
 assert params(tmp / "root-vps-egress-host-off.yaml", "loop-engine") == [ve_host, zone_p]
-assert params(tmp / "root-vps-egress-host-off.yaml", "central-hub-app") == [ve_host]
+assert params(tmp / "root-vps-egress-host-off.yaml", "central-hub-app") == [ve_host, zone_p]
 assert params(tmp / "root-vps-egress-host-off.yaml", "vps-egress") is None
 assert not [x for x in docs(tmp / "root-vps-egress-host-off.yaml") if x["metadata"]["name"] == "vps-egress"]
 
@@ -768,7 +768,7 @@ ll_on = {"name": "localLlm.enabled", "value": "true"}
 ll_cidr = {"name": "localLlm.cidr", "value": "198.51.100.30/32"}
 assert params(tmp / "root-local-llm-cidr.yaml", "loop-engine") == [ll_on, ll_cidr, zone_p], \
     params(tmp / "root-local-llm-cidr.yaml", "loop-engine")
-assert params(tmp / "root-local-llm-cidr.yaml", "central-hub-app") is None
+assert params(tmp / "root-local-llm-cidr.yaml", "central-hub-app") == [zone_p]
 assert params(tmp / "root-local-llm-cidr-off.yaml", "loop-engine") == [ll_cidr, zone_p], \
     params(tmp / "root-local-llm-cidr-off.yaml", "loop-engine")
 # k8s_gitops role wiring: default "", declared in argument_specs, and source-argocd.yaml.j2 passes localLlmCidr only when set.
@@ -994,7 +994,7 @@ assert rs_inits["fetch"]["image"] == node and rs_inits["clone-corpus"]["image"] 
 assert rs_inits["fetch"]["command"] == ["/bin/sh", "/fetch/fetch.sh"]
 assert {e["name"]: e["value"] for e in rs_inits["fetch"]["env"]} == {
     "REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-    "COMMIT": "059ec56a5532f261e717f2ada85d35cd0656739d",
+    "COMMIT": "ec97e429fbc559ebdf1c15f0ba92453d92d691cc",
     "SRC_PATH": "services/loop-engine"}
 assert not any(m["name"] in ("feed-token", "api-token") for m in rs_inits["fetch"]["volumeMounts"])
 clone_script = rs_inits["clone-corpus"]["args"][0]
@@ -1064,7 +1064,7 @@ def hm_parts(path):
     return ds, pod, srv, env, egress
 
 
-pin = "059ec56a5532f261e717f2ada85d35cd0656739d"
+pin = "ec97e429fbc559ebdf1c15f0ba92453d92d691cc"
 le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
