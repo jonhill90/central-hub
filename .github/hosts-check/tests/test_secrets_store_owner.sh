@@ -54,6 +54,10 @@ reply='{}'
 case $url in
   */auth/approle/login) code=${STUB_LOGIN_CODE:-200}; reply='{"auth":{"client_token":"TOKEN0123456789"}}' ;;
   */sys/auth) reply='{"data":{"token/":{},"oidc/":{}}}'; [[ -z ${STUB_NO_OIDC:-} ]] || reply='{"data":{"token/":{}}}' ;;
+  */auth/oidc/config)
+    if [[ -n ${STUB_OIDC_TLS_FALLBACK:-} && $(cat "$STUB_LOG/body.auth_oidc_config") == *"oidc_discovery_ca_pem"* ]]; then
+      code=400; reply='{"errors":["tls: failed to verify certificate: x509: unknown authority"]}'
+    fi ;;
 esac
 [[ -z $out ]] || echo "$reply" > "$out"
 ((want_code)) && printf '%s' "$code"
@@ -83,12 +87,23 @@ ok = (r["bound_claims"]=={"preferred_username":["owner.name"]} and r["allowed_re
 sys.exit(0 if ok else 1)' "$t/log/body.auth_oidc_role_owner" "$t/log/body.auth_oidc_config"; then
   ok "1b. owner: login config (issuer, client, CA) and role owner (user, redirect, 15 minutes)"
 else bad "1b. role/config bodies differ"; fi
-if ! grep -q 'sys/auth/oidc' "$t/log/urls"; then ok "1c. the login is not enabled again when it exists"; else bad "1c. enabled a second time"; fi
+if ! grep -q 'sys/auth/oidc$' "$t/log/urls"; then ok "1c. the login is not enabled again when it exists"; else bad "1c. enabled a second time"; fi
+if grep -q 'sys/auth/oidc/tune$' "$t/log/urls" && [[ $(cat "$t/log/body.sys_auth_oidc_tune") == *'"listing_visibility":"unauth"'* ]]; then
+  ok "1c2. sys/auth/oidc/tune makes OIDC visible on the login page"
+else bad "1c2. missing unauth tune"; fi
 
 STUB_NO_OIDC=1 run owner
-if [[ $rc -eq 0 ]] && grep -q 'sys/auth/oidc' "$t/log/urls" && [[ $(cat "$t/log/body.sys_auth_oidc") == *'"type":"oidc"'* ]]; then
+if [[ $rc -eq 0 ]] && grep -q 'sys/auth/oidc$' "$t/log/urls" && [[ $(cat "$t/log/body.sys_auth_oidc") == *'"type":"oidc"'* ]]; then
   ok "1d. the login oidc is enabled when it is missing"
 else bad "1d. rc=$rc"; fi
+
+STUB_OIDC_TLS_FALLBACK=1 run owner
+if [[ $rc -eq 0 ]] && python3 -I -c '
+import json, sys
+c = json.load(open(sys.argv[1]))
+sys.exit(0 if "oidc_discovery_ca_pem" not in c and c["oidc_client_id"] == "openbao" and c["default_role"] == "owner" else 1)' "$t/log/body.auth_oidc_config"; then
+  ok "1e. TLS error on custom CA automatically retries auth/oidc/config with system root CAs (Let'\''s Encrypt)"
+else bad "1e. rc=$rc $out"; fi
 
 run test
 if [[ $rc -eq 0 ]] && python3 -I -c '
