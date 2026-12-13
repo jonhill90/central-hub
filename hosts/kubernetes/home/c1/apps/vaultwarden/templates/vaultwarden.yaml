@@ -64,11 +64,17 @@ spec:
               epoch={{ . | quote }}
               sentinel="/data/.reset-${epoch}"
               archive="/data/db-archive-${epoch}"
-              if [ ! -f "$sentinel" ] && [ ! -e "$archive" ]; then
-                mkdir "$archive"
-                for f in /data/db.sqlite3 /data/db.sqlite3-shm /data/db.sqlite3-wal; do
-                  if [ -e "$f" ]; then
-                    mv -n "$f" "$archive/"
+              if [ ! -f "$sentinel" ]; then
+                mkdir -p "$archive"
+                for name in db.sqlite3 db.sqlite3-shm db.sqlite3-wal; do
+                  src="/data/${name}"
+                  dst="${archive}/${name}"
+                  if [ -e "$src" ]; then
+                    if [ -e "$dst" ]; then
+                      echo "refusing to overwrite existing archive file: $dst" >&2
+                      exit 1
+                    fi
+                    mv "$src" "$dst"
                   fi
                 done
                 touch "$sentinel"
