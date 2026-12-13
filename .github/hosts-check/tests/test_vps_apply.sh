@@ -31,7 +31,7 @@ python3 -I - hosts/ansible/roles/vps_app_host/files/vps-apply.py "$t" <<'P'
 import contextlib, http.server, importlib.machinery, importlib.util, io, json, os, re, socket, socketserver, ssl, stat, subprocess, sys, threading, types
 from pathlib import Path
 
-src, t = sys.argv[1], Path(sys.argv[2])
+src, t = sys.argv[1], Path(os.path.realpath(sys.argv[2]))
 loader = importlib.machinery.SourceFileLoader("vps_apply", src)
 spec = importlib.util.spec_from_loader("vps_apply", loader)
 m = importlib.util.module_from_spec(spec)
@@ -50,9 +50,50 @@ for h in homes.values():
     h.mkdir()
 m.WORK, m.LOGS, m.SUMMARY = t, t / "logs", t / "logs/summary.jsonl"
 m.VALKEY_SECRET = t / "valkey/vps-secret.conf"
+m.VALKEY_SECRET.parent.mkdir(parents=True)
 m.OMNIROUTE_WAIT = m.PAPERCLIP_WAIT = 0
 m.pwd = types.SimpleNamespace(getpwnam=lambda name: types.SimpleNamespace(pw_uid=os.getuid(), pw_dir=str(homes.get(name, home))))
 m.grp = types.SimpleNamespace(getgrnam=lambda name: types.SimpleNamespace(gr_gid=os.getgid()))
+
+# Root must not follow an app-created temp symlink or a symlinked parent when replacing secret files.
+write_dir = t / "write-secret-dir"
+write_dir.mkdir()
+victim = t / "write-secret-victim"
+victim.write_text("unchanged")
+(write_dir / "secret.env.new").symlink_to(victim)
+hard_victim = t / "write-secret-hard-victim"
+hard_victim.write_text("unchanged")
+os.link(hard_victim, write_dir / "secret-hard.env.new")
+try:
+    m.write_secret_file(write_dir / "secret.env", "API_SERVER_KEY=dummy-value" + chr(10), "hermes", "hermes", 0o600)
+    safe_temp = victim.read_text() == "unchanged" and (write_dir / "secret.env").read_text() == "API_SERVER_KEY=dummy-value" + chr(10)
+    m.write_secret_file(write_dir / "secret-hard.env", "API_SERVER_KEY=dummy-value" + chr(10), "hermes", "hermes", 0o600)
+    safe_temp = safe_temp and hard_victim.read_text() == "unchanged" and (write_dir / "secret-hard.env").read_text() == "API_SERVER_KEY=dummy-value" + chr(10)
+except OSError:
+    safe_temp = False
+linked_parent_target = t / "linked-parent-target"
+linked_parent_target.mkdir()
+linked_parent = t / "linked-parent"
+linked_parent.symlink_to(linked_parent_target, target_is_directory=True)
+try:
+    m.write_secret_file(linked_parent / "secrets.env", "API_SERVER_KEY=dummy-value" + chr(10), "hermes", "hermes", 0o600)
+    safe_parent = False
+except OSError:
+    safe_parent = not (linked_parent_target / "secrets.env").exists()
+try:
+    m.ensure_owned_directory(linked_parent / "created", "hermes", "hermes")
+    safe_dirs = False
+except OSError:
+    safe_dirs = not (linked_parent_target / "created").exists()
+try:
+    m.read_env(write_dir / "secret.env.new")
+    safe_read = False
+except OSError:
+    safe_read = True
+if safe_temp and safe_parent and safe_dirs and safe_read:
+    ok("secret reads, directory creation and atomic writes reject app-controlled symlinks")
+else: bad("root secret operations followed an app-controlled symlink")
+
 calls, state = [], {"omniroute": "inactive"}
 def run(argv, **kw):
     calls.append(argv)
@@ -489,7 +530,14 @@ def drun(argv, **kw):
         value = {"{{.State.Running}}": running.get(argv[-1]), "{{.State.Health.Status}}": health.get(argv[-1]),
                  "{{.State.StartedAt}}": started if argv[-1] in running else None,
                  "{{.RestartCount}}": "3" if argv[-1] in running else None}.get(argv[3])
-        return subprocess.CompletedProcess(argv, 0 if value is not None else 1, f"{value or ''}\n", "")
+        return subprocess.CompletedProcess(argv, 0 if value is not None else 1, f"{value or ''}" + chr(10), "")
+    if "--force-recreate" in argv and "hermes" in argv:
+        if state.get("fail_hermes_restart_once"):
+            state["fail_hermes_restart_once"] = False
+            running.pop("hermes", None)
+            return subprocess.CompletedProcess(argv, 1, "", "simulated restart failure")
+        running["hermes"] = "true"
+        return subprocess.CompletedProcess(argv, 0, "", "")
     return subprocess.CompletedProcess(argv, 0, "", "")
 m.subprocess.run = drun
 recreate = lambda app: [*m.COMPOSE, "up", "-d", "--no-deps", "--force-recreate", app]
@@ -507,6 +555,13 @@ app_conf["hermes"].unlink()
 calls.clear()
 out, pw, env = secrets(False)
 a, pc = apps(), m.read_env(pc_file)
+mobile_key = a["hermes"].get("API_SERVER_KEY", "")
+if len(mobile_key) >= 43 and mobile_key not in (a["hermes"]["OPENAI_API_KEY"],
+                                                a["hermes"]["HERMES_DASHBOARD_BASIC_AUTH_PASSWORD"]) and \
+        "API_SERVER_KEY" not in a["openclaw"] and mobile_key not in out and \
+        app_env["hermes"].stat().st_mode & 0o777 == 0o600:
+    ok("Docker adds a dedicated Hermes API key to the mode-0600 env file and prints only its name")
+else: bad("Docker Hermes API key generation or file protection")
 recreated = [c[-1] for c in calls if c[:len(m.COMPOSE)] == m.COMPOSE and "--force-recreate" in c]
 if env["REDIS_URL"] == f"redis://:{pw}@valkey:6379" and pc["DATABASE_URL"].endswith(f"@paperclip-db-internal:{m.PAPERCLIP_DB_PORT}/paperclip") and \
         a["openclaw"]["OPENAI_BASE_URL"] == a["hermes"]["OPENAI_BASE_URL"] == "http://omniroute-llm:20128/v1" and \
@@ -520,9 +575,143 @@ if sorted(recreated) == ["hermes", "omniroute", "openclaw", "paperclip"] and rec
 else: bad(f"docker recreate: {recreated} {calls}")
 calls.clear()
 out, pw, env = secrets(False)
-if not any("--force-recreate" in c for c in calls) and "made none" in out:
+if not any("--force-recreate" in c for c in calls) and "made none" in out and \
+        apps()["hermes"].get("API_SERVER_KEY") == mobile_key and no_values(out, pw, env):
     ok("a second run under Docker changes nothing and recreates no container")
 else: bad(f"docker second run: {calls} {out!r}")
+
+# The existing sudo-approved `secrets` action accepts a client-generated key only from stdin; no new sudo verb or argv secret.
+client_mobile_key = "b" * 64
+before_mobile = apps()["hermes"].copy()
+calls.clear()
+prior_stdin = sys.stdin
+key_read_fd, key_write_fd = os.pipe()
+try:
+    sys.stdin = os.fdopen(key_read_fd, "rb")
+    os.write(key_write_fd, (client_mobile_key + chr(10)).encode())
+    os.close(key_write_fd)
+    out, pw, env = secrets(False)
+finally:
+    if not sys.stdin.closed:
+        sys.stdin.close()
+    sys.stdin = prior_stdin
+after_mobile = apps()["hermes"]
+if (after_mobile.get("API_SERVER_KEY") == client_mobile_key and
+        {k: v for k, v in after_mobile.items() if k != "API_SERVER_KEY"} ==
+        {k: v for k, v in before_mobile.items() if k != "API_SERVER_KEY"} and
+        client_mobile_key not in out and app_env["hermes"].stat().st_mode & 0o777 == 0o600 and
+        recreate("hermes") in calls and len([c for c in calls if "--force-recreate" in c]) == 1):
+    ok("secrets accepts the client key on stdin, preserves other values, writes 0600 and runs Compose up once")
+else: bad("secrets did not safely apply the client mobile API key")
+wrapper = Path("hosts/ansible/roles/agent_box/files/vps-host.sh").read_text()
+if "as_deploy() { ssh -n " in wrapper and "ssh_opts=(-n " not in wrapper and 'ANSIBLE_SSH_ARGS="${ssh_opts[*]}"' in wrapper:
+    ok("normal VPS deploy actions close runner stdin without changing Ansible bootstrap SSH")
+else: bad("VPS stdin isolation is missing or applied globally to Ansible SSH")
+before_invalid = app_env["hermes"].read_text()
+prior_stdin, captured_out, captured_err = sys.stdin, io.StringIO(), io.StringIO()
+invalid_exit = 0
+key_read_fd, key_write_fd = os.pipe()
+try:
+    sys.stdin = os.fdopen(key_read_fd, "rb")
+    os.write(key_write_fd, ("not-a-key" + chr(10)).encode())
+    os.close(key_write_fd)
+    try:
+        with contextlib.redirect_stdout(captured_out), contextlib.redirect_stderr(captured_err):
+            m.make_secrets(rotate=False)
+    except SystemExit as e:
+        invalid_exit = e.code
+finally:
+    if not sys.stdin.closed:
+        sys.stdin.close()
+    sys.stdin = prior_stdin
+if (invalid_exit == 1 and app_env["hermes"].read_text() == before_invalid and
+        "not-a-key" not in captured_out.getvalue() + captured_err.getvalue()):
+    ok("secrets rejects malformed stdin before changing files and never echoes it")
+else: bad("secrets accepted or echoed malformed mobile API key input")
+before_oversized = app_env["hermes"].read_text()
+prior_stdin, captured_out, captured_err = sys.stdin, io.StringIO(), io.StringIO()
+oversized_exit = 0
+read_fd, write_fd = os.pipe()
+try:
+    sys.stdin = os.fdopen(read_fd, "rb")
+    os.write(write_fd, b"a" * 66)
+    os.close(write_fd)
+    try:
+        with contextlib.redirect_stdout(captured_out), contextlib.redirect_stderr(captured_err):
+            m.make_secrets(rotate=False)
+    except SystemExit as e:
+        oversized_exit = e.code
+finally:
+    if not sys.stdin.closed:
+        sys.stdin.close()
+    sys.stdin = prior_stdin
+if (oversized_exit == 1 and app_env["hermes"].read_text() == before_oversized and
+        "a" * 66 not in captured_out.getvalue() + captured_err.getvalue()):
+    ok("secrets rejects oversized stdin without unbounded reads, changes or echo")
+else: bad("secrets accepted or echoed oversized mobile API key input")
+before_timeout = app_env["hermes"].read_text()
+prior_stdin, captured_out, captured_err = sys.stdin, io.StringIO(), io.StringIO()
+timeout_exit = 0
+read_fd, write_fd = os.pipe()
+old_timeout = m.MOBILE_KEY_STDIN_TIMEOUT
+m.MOBILE_KEY_STDIN_TIMEOUT = 0.02
+try:
+    sys.stdin = os.fdopen(read_fd, "rb")
+    try:
+        with contextlib.redirect_stdout(captured_out), contextlib.redirect_stderr(captured_err):
+            m.make_secrets(rotate=False)
+    except SystemExit as e:
+        timeout_exit = e.code
+finally:
+    if not sys.stdin.closed:
+        sys.stdin.close()
+    os.close(write_fd)
+    sys.stdin = prior_stdin
+    m.MOBILE_KEY_STDIN_TIMEOUT = old_timeout
+if (timeout_exit == 1 and app_env["hermes"].read_text() == before_timeout and
+        "timed out" in captured_out.getvalue() + captured_err.getvalue()):
+    ok("secrets bounds incomplete stdin waits and changes nothing on timeout")
+else: bad("secrets did not bound or safely reject incomplete stdin")
+calls.clear()
+retry_mobile_key = "c" * 64
+state["fail_hermes_restart_once"] = True
+read_fd, write_fd = os.pipe()
+prior_stdin = sys.stdin
+sys.stdin = os.fdopen(read_fd, "rb")
+os.write(write_fd, retry_mobile_key.encode())
+os.close(write_fd)
+first_restart_failed = False
+try:
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        m.make_secrets(rotate=False)
+except SystemExit as e:
+    first_restart_failed = e.code == 1
+finally:
+    if not sys.stdin.closed:
+        sys.stdin.close()
+    sys.stdin = prior_stdin
+first_written = apps()["hermes"].get("API_SERVER_KEY") == retry_mobile_key
+calls.clear()
+read_fd, write_fd = os.pipe()
+prior_stdin = sys.stdin
+sys.stdin = os.fdopen(read_fd, "rb")
+os.write(write_fd, retry_mobile_key.encode())
+os.close(write_fd)
+try:
+    m.make_secrets(rotate=False)
+finally:
+    if not sys.stdin.closed:
+        sys.stdin.close()
+    sys.stdin = prior_stdin
+if first_restart_failed and first_written and recreate("hermes") in calls and running.get("hermes") == "true":
+    ok("resending the same mobile key starts Hermes after a failed recreation leaves the container missing")
+else: bad("a failed Hermes recreation can be retried with the same mobile key")
+running["hermes"] = "true"
+calls.clear()
+out, pw, env = secrets(True)
+if apps()["hermes"].get("API_SERVER_KEY") == retry_mobile_key and retry_mobile_key not in out and no_values(out, pw, env):
+    ok("secrets rotation retains the independently managed mobile API key")
+else: bad("secrets rotation replaced or printed the mobile API key")
 
 state_file = homes["hermes"] / m.HERMES_STATE
 for doc, want, label in (({"gateway_state": "running", "updated_at": "2026-12-01T08:00:05+00:00", "pid": "not-printed"}, "pass", "a running gateway whose state was written since its container started"),

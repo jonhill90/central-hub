@@ -35,6 +35,16 @@
 		# OpenClaw's alias on edge-openclaw: its container name could resolve to its egress address.
 		reverse_proxy openclaw-edge:18789
 	}
+	# The iPhone client appends its API paths to this base URL. Keep the Webapp's /api routes on :9119.
+	@hermes_mobile {
+		host hermes.{$VPS_DOMAIN}
+		remote_ip 100.64.0.0/10
+		path_regexp ^/gateway/(health(/detailed)?|v1/(capabilities|models|skills|toolsets|runs(/[A-Za-z0-9_-]+(/(events|stop|steer|approval|clarify))?)?)|api/(model/options|sessions(/[A-Za-z0-9_:.-]+(/(messages(/[A-Za-z0-9_:.-]+)?|fork|model|chat(/stream)?))?)?|jobs(/[A-Za-z0-9_.-]+(/(pause|resume|run))?)?))$
+	}
+	handle @hermes_mobile {
+		uri strip_prefix /gateway
+		reverse_proxy hermes-edge:8642
+	}
 	@hermes {
 		host hermes.{$VPS_DOMAIN}
 		remote_ip 100.64.0.0/10

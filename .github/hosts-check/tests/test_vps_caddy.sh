@@ -84,6 +84,27 @@ routes = {h.split()[1]: b for h, b in body if h.startswith("handle @") and h != 
 check(routes and set(routes) == set(matchers) and all("remote_ip 100.64.0.0/10" in matchers[r] for r in routes),
       "every route's matcher repeats the tailnet range", {r: matchers.get(r) for r in routes})
 upstream = {r: b[0] for r, b in routes.items()}
+mobile = routes.pop("@hermes_mobile", [])
+upstream.pop("@hermes_mobile", None)
+mobile_match = matchers.get("@hermes_mobile", [])
+pattern = next((line.split(" ", 1)[1] for line in mobile_match if line.startswith("path_regexp ")), r"(?!)")
+check("host hermes.{$VPS_DOMAIN}" in mobile_match and
+      handles.index("handle @hermes_mobile") < handles.index("handle @hermes") and
+      mobile == ["uri strip_prefix /gateway", "reverse_proxy hermes-edge:8642", "}"],
+      "the mobile API route is scoped to the Hermes host and precedes the Webapp fallback")
+allowed = ("/health", "/health/detailed", "/v1/capabilities", "/v1/models", "/v1/skills", "/v1/toolsets",
+           "/v1/runs", "/v1/runs/run_1", "/v1/runs/run_1/events", "/v1/runs/run_1/stop",
+           "/v1/runs/run_1/steer", "/v1/runs/run_1/approval", "/v1/runs/run_1/clarify",
+           "/api/model/options", "/api/sessions", "/api/sessions/session-1",
+           "/api/sessions/session-1/messages", "/api/sessions/agent:main:local:dm:abc/messages",
+           "/api/sessions/agent:main:local:dm:abc/messages/msg-1", "/api/sessions/session-1/chat",
+           "/api/sessions/session-1/chat/stream", "/api/jobs", "/api/jobs/job-1", "/api/jobs/job-1/run")
+denied = ("/api/sessions", "/v1/runs", "/gateway", "/gateway/api/config", "/gateway/api/env",
+          "/gateway/api/status", "/gateway/v1/responses", "/gateway/v1/runs/run_1/extra",
+          "/gateway/api/sessions/id/extra", "/gateway/api/platforms/webhook/events")
+check(all(re.fullmatch(pattern, "/gateway" + p) for p in allowed) and
+      not any(re.search(pattern, p) for p in denied),
+      "the mobile path allowlist admits client endpoints and excludes Webapp and unrelated API paths")
 check(upstream == {"@omniroute": "reverse_proxy omniroute-edge:20128", "@openclaw": "reverse_proxy openclaw-edge:18789",
                    "@hermes": "reverse_proxy hermes-edge:9119", "@paperclip": "reverse_proxy paperclip-edge:3100"} and
       all(f"host {r[1:]}.{{$VPS_DOMAIN}}" in matchers[r] for r in routes),

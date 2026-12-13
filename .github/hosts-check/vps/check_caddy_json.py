@@ -71,16 +71,24 @@ def main(argv=None):
           leaf(first) == [{"close": True, "handler": "static_response", "status_code": 403}],
           "the site's first answering route is 403 with the connection closed for any address outside 100.64.0.0/10",
           first)
-    apps = {}
+    apps = []
     for r in answering[1:]:
         for m in r.get("match", []):
             if "host" in m:
-                apps[m["host"][0]] = (m.get("remote_ip", {}).get("ranges"), [u["dial"] for h in leaf(r)
-                                      if h.get("handler") == "reverse_proxy" for u in h.get("upstreams", [])])
+                handlers = leaf(r)
+                dials = [u["dial"] for h in handlers if h.get("handler") == "reverse_proxy"
+                         for u in h.get("upstreams", [])]
+                apps.append((m["host"][0], m.get("remote_ip", {}).get("ranges"), dials))
+                if dials == ["hermes-edge:8642"]:
+                    pattern = m.get("path_regexp", {}).get("pattern", "")
+                    check(pattern.startswith("^/gateway/") and pattern.endswith("$") and
+                          [h.get("strip_path_prefix") for h in handlers if h["handler"] == "rewrite"] ==
+                          ["/gateway"], "the mobile API matcher and prefix strip survive Caddy adaptation")
     # OmniRoute by its alias on edge-omniroute: Caddy shares egress with it too, where its name could resolve.
     upstreams = (("omniroute", "omniroute-edge:20128"), ("openclaw", "openclaw-edge:18789"),
-                 ("hermes", "hermes-edge:9119"), ("paperclip", "paperclip-edge:3100"))
-    want = {f"{a}.{args.domain}": (RANGE, [u]) for a, u in upstreams}
+                 ("hermes", "hermes-edge:8642"), ("hermes", "hermes-edge:9119"),
+                 ("paperclip", "paperclip-edge:3100"))
+    want = [(f"{a}.{args.domain}", RANGE, [u]) for a, u in upstreams]
     check(apps == want, "each app route matches its own name and the tailnet range again, and proxies to its container "
           "on its edge network", apps)
     last = sub[-1] if sub else {}

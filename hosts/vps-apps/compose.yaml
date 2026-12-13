@@ -160,6 +160,10 @@ services:
       # Single-process gateway Webapp on :9119 (configured in ~hermes/data/config.yaml; legacy HERMES_DASHBOARD=1 retired).
       # Password login stays behind tailnet-only Caddy (password generated on-host by vps-apply secrets).
       HERMES_DASHBOARD_BASIC_AUTH_USERNAME: "admin"
+      # Listen inside the container only. Caddy reaches this port on edge-hermes; there is no host mapping.
+      API_SERVER_ENABLED: "true"
+      API_SERVER_HOST: "0.0.0.0"
+      API_SERVER_PORT: "8642"
 
   paperclip-db:
     <<: *app
@@ -235,7 +239,8 @@ services:
     # Host network so xcaddy can reach proxy.golang.org when DOCKER-USER ends in DROP.
     build: {context: ./caddy, network: host}
     # localhost/: a local name, never pulled from a registry.
-    image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4-r4
+    # The Caddyfiles are baked into the image. Bump the revision when either changes.
+    image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4-r5
     container_name: caddy
     # Started only once the private values exist (/etc/vps-apps/caddy.env): the role names this profile then.
     profiles: [edge]

@@ -31,8 +31,10 @@ import os
 import pwd
 import re
 import secrets
+import select
 import socket
 import ssl
+import stat
 import subprocess
 import sys
 import time
@@ -48,6 +50,7 @@ SUMMARY = LOGS / "summary.jsonl"
 REPO_URL = "https://github.com/jonhill90/central-hub.git"
 PLAYBOOK = "playbooks/vps-app-host.yml"
 DEPLOY_USER = "deploy"
+MOBILE_KEY_STDIN_TIMEOUT = 5.0
 VALKEY_SECRET = Path("/etc/valkey/vps-secret.conf")
 VALKEY_PORT = 6379
 OMNIROUTE_USER = "omniroute"
@@ -260,30 +263,143 @@ def host(commit):
     sys.exit(0 if rc == 0 else 1)
 
 
+def open_directory_chain(path):
+    """Open an absolute directory path without following a symlink in any component."""
+    if not path.is_absolute():
+        raise ValueError("directory path must be absolute")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open("/", flags)
+    try:
+        for component in path.parts[1:]:
+            next_fd = os.open(component, flags, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def ensure_owned_directory(path, owner, group, mode=0o700):
+    """Create or secure one app-owned directory without following a symlink."""
+    parent_fd = open_directory_chain(path.parent)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        try:
+            os.mkdir(path.name, mode, dir_fd=parent_fd)
+        except FileExistsError:
+            pass
+        fd = os.open(path.name, flags, dir_fd=parent_fd)
+        try:
+            os.fchown(fd, pwd.getpwnam(owner).pw_uid, grp.getgrnam(group).gr_gid)
+            os.fchmod(fd, mode)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent_fd)
+
+
 def write_secret_file(path, text, owner, group, mode):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".new")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(text)
-    os.chown(tmp, pwd.getpwnam(owner).pw_uid, grp.getgrnam(group).gr_gid)
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+    """Atomically replace a secret without following app-controlled directory or temp-file symlinks."""
+    parent_fd = open_directory_chain(path.parent)
+    temp_name = None
+    fd = None
+    try:
+        for _ in range(8):
+            candidate = f".{path.name}.{secrets.token_hex(16)}.new"
+            try:
+                fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o600, dir_fd=parent_fd)
+                temp_name = candidate
+                break
+            except FileExistsError:
+                continue
+        if fd is None or temp_name is None:
+            raise FileExistsError("could not allocate a private secret temp file")
+        try:
+            with os.fdopen(fd, "w") as f:
+                os.fchown(f.fileno(), pwd.getpwnam(owner).pw_uid, grp.getgrnam(group).gr_gid)
+                os.fchmod(f.fileno(), mode)
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temp_name, path.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+            os.fsync(parent_fd)
+        except Exception:
+            try:
+                os.unlink(temp_name, dir_fd=parent_fd)
+            except FileNotFoundError:
+                pass
+            raise
+    finally:
+        os.close(parent_fd)
 
 
 def read_env(path):
     out = {}
-    if path.is_file():
-        for line in path.read_text().splitlines():
-            if "=" in line and not line.startswith("#"):
-                k, v = line.split("=", 1)
-                out[k] = v
+    try:
+        parent_fd = open_directory_chain(path.parent)
+    except FileNotFoundError:
+        return out
+    try:
+        try:
+            fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+        except FileNotFoundError:
+            return out
+        with os.fdopen(fd, "r") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise OSError("secret env path is not a regular file")
+            for line in f.read().splitlines():
+                if "=" in line and not line.startswith("#"):
+                    k, v = line.split("=", 1)
+                    out[k] = v
+    finally:
+        os.close(parent_fd)
     return out
 
 
+def read_mobile_api_key_stdin():
+    """Read at most one 64-hex key and optional LF; wait for EOF no longer than five seconds."""
+    if sys.stdin.isatty():
+        return None
+    try:
+        fd = sys.stdin.fileno()
+    except (AttributeError, OSError, ValueError):
+        die("secrets cannot safely read mobile API key stdin")
+    data = bytearray()
+    deadline = time.monotonic() + MOBILE_KEY_STDIN_TIMEOUT
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            die("mobile API key stdin timed out; nothing changed")
+        try:
+            ready, _, _ = select.select([fd], [], [], remaining)
+        except (OSError, ValueError):
+            die("secrets cannot safely read mobile API key stdin")
+        if not ready:
+            die("mobile API key stdin timed out; nothing changed")
+        chunk = os.read(fd, 66 - len(data))
+        if not chunk:
+            break
+        data.extend(chunk)
+        if len(data) > 65:
+            die("secrets accepts one 64-character lowercase hex mobile API key and optional LF on stdin")
+    raw = bytes(data)
+    if not raw:
+        return None
+    if not re.fullmatch(rb"[0-9a-f]{64}\n?", raw):
+        die("secrets accepts one 64-character lowercase hex mobile API key and optional LF on stdin")
+    return raw[:64].decode("ascii")
+
+
 def make_secrets(rotate):
+    """Reconcile VPS secrets; an optional mobile API key arrives only through stdin and never enters logs."""
     if os.environ.get("SUDO_USER") != DEPLOY_USER:
         die(f"secrets runs only through sudo by {DEPLOY_USER}, after the narrowing (D-0046 S5); nothing made")
+    mobile_api_key = read_mobile_api_key_stdin()
+    if mobile_api_key is not None and runtime() != "docker":
+        die("a mobile API key on stdin requires the Docker runtime; nothing changed")
     made, kept = [], []
     # Valkey's password, in the file valkey.conf includes; readable by Valkey's group only.
     valkey_pw = None
@@ -320,10 +436,8 @@ def make_secrets(rotate):
             made.append(name)
     # Only these names are written: an older file's VPS_* names are dropped.
     if want != old:
-        (home / ".config").mkdir(mode=0o700, exist_ok=True)
-        os.chown(home / ".config", pwd.getpwnam(OMNIROUTE_USER).pw_uid, grp.getgrnam(OMNIROUTE_USER).gr_gid)
-        path.parent.mkdir(mode=0o700, exist_ok=True)
-        os.chown(path.parent, pwd.getpwnam(OMNIROUTE_USER).pw_uid, grp.getgrnam(OMNIROUTE_USER).gr_gid)
+        ensure_owned_directory(home / ".config", OMNIROUTE_USER, OMNIROUTE_USER)
+        ensure_owned_directory(path.parent, OMNIROUTE_USER, OMNIROUTE_USER)
         write_secret_file(path, "".join(f"{k}={v}\n" for k, v in want.items()), OMNIROUTE_USER, OMNIROUTE_USER, 0o600)
     if "valkey password" in made and runtime() == "docker":
         subprocess.run([*COMPOSE, "restart", "valkey"], check=True, capture_output=True)
@@ -342,7 +456,7 @@ def make_secrets(rotate):
             die("omniroute restart failed")
         print(f"vps-apply: {OMNIROUTE_USER}: restarted")
         restarted = True
-    failed = make_app_secrets(rotate, restarted) + make_paperclip_secrets(rotate)
+    failed = make_app_secrets(rotate, restarted, mobile_api_key) + make_paperclip_secrets(rotate)
     # Only the fixed labels are recorded or printed, whatever the list holds.
     labels = ", ".join(label for label in APP_FAIL_LABELS if label in failed)
     if failed:
@@ -355,14 +469,11 @@ def app_home(app):
     return Path(pwd.getpwnam(app).pw_dir)
 
 
-def chown_app(path, app):
-    os.chown(path, pwd.getpwnam(app).pw_uid, grp.getgrnam(app).gr_gid)
-
-
-def make_app_secrets(rotate, omniroute_restarted):
-    """OpenClaw's and Hermes Agent's secrets files and first-start config. Each gets its own OmniRoute API key,
-    minted over OmniRoute's loopback API on this host. Returns the fixed labels of what failed; prints no value."""
+def make_app_secrets(rotate, omniroute_restarted, mobile_api_key=None):
+    """OpenClaw's and Hermes Agent's secrets files and first-start config. The Hermes mobile API key may be supplied
+    through stdin and is never printed. Each app gets its own OmniRoute API key; returns fixed failure labels only."""
     plans, need_mint = {}, []
+    docker = runtime() == "docker"
     for app, names in APP_NAMES.items():
         path = app_home(app) / ".config/vps-apps/secrets.env"
         old = read_env(path)
@@ -389,6 +500,8 @@ def make_app_secrets(rotate, omniroute_restarted):
                 for app in need_mint:
                     if app not in minted:
                         del plans[app]
+    if mobile_api_key is not None and "hermes" not in plans and "hermes key" not in failed:
+        failed.append("hermes key")
     for app, (path, old, have) in plans.items():
         names = APP_NAMES[app]
         api = minted.get(app) or have[names[0]]
@@ -400,27 +513,33 @@ def make_app_secrets(rotate, omniroute_restarted):
             want["HERMES_DASHBOARD_BASIC_AUTH_PASSWORD"] = (
                 have.get("HERMES_DASHBOARD_BASIC_AUTH_PASSWORD") or secrets.token_urlsafe(24)
             )
+            if docker:
+                want["API_SERVER_KEY"] = mobile_api_key or old.get("API_SERVER_KEY") or secrets.token_urlsafe(32)
+                names += ("API_SERVER_KEY",)
+            elif old.get("API_SERVER_KEY"):
+                # Keep the Docker key across a Podman rollback without generating one there.
+                want["API_SERVER_KEY"] = old["API_SERVER_KEY"]
         want = {k: want[k] for k in sorted(want)}
         # Names from the fixed list only, never read out of a dict that holds values.
         made = [k for k in sorted(names) if old.get(k) != want[k]]
         home = app_home(app)
+        # A supplied key always runs Compose up: this also recovers missing/inactive Hermes after failed recreation.
+        force_hermes_up = app == "hermes" and mobile_api_key is not None
         if want != old:
-            for d in (home / ".config", path.parent):
-                d.mkdir(mode=0o700, exist_ok=True)
-                chown_app(d, app)
+            ensure_owned_directory(home / ".config", app, app)
+            ensure_owned_directory(path.parent, app, app)
             write_secret_file(path, "".join(f"{k}={v}\n" for k, v in want.items()), app, app, 0o600)
         # First-start config only: an existing file is the owner's or the app's own, never overwritten.
         conf_name, conf_text = APP_CONFIGS[app]
         conf = home / "data" / conf_name
         seeded = not conf.exists()
         if seeded:
-            conf.parent.mkdir(mode=0o700, exist_ok=True)
-            chown_app(conf.parent, app)
+            ensure_owned_directory(conf.parent, app, app)
             write_secret_file(conf, conf_text.replace(APP_OMNIROUTE_V1, app_omniroute_v1()), app, app, 0o600)
         print(f"vps-apply: {app} secrets: made {', '.join(made) or 'none'}; "
               f"{conf_name}: {'written' if seeded else 'kept'}")
         # Like OmniRoute: a running app reads its secrets file at start only.
-        if want != old and app_state(app) == "active":
+        if force_hermes_up or (want != old and app_state(app) == "active"):
             r = restart_app(app)
             if r is None or r.returncode != 0:
                 print(f"vps-apply: {app}: restart FAIL", file=sys.stderr)
@@ -453,9 +572,8 @@ def make_paperclip_secrets(rotate):
     made = [k for k in PAPERCLIP_NAMES if old.get(k) != want[k]]
     kept = [k for k in PAPERCLIP_NAMES if k not in made]
     if want != old:
-        for d in (home / ".config", path.parent):
-            d.mkdir(mode=0o700, exist_ok=True)
-            chown_app(d, PAPERCLIP_USER)
+        ensure_owned_directory(home / ".config", PAPERCLIP_USER, PAPERCLIP_USER)
+        ensure_owned_directory(path.parent, PAPERCLIP_USER, PAPERCLIP_USER)
         write_secret_file(path, "".join(f"{k}={v}\n" for k, v in want.items()), PAPERCLIP_USER, PAPERCLIP_USER, 0o600)
     print(f"vps-apply: paperclip secrets: made {', '.join(made) or 'none'}; kept {', '.join(kept) or 'none'}")
     failed = []
