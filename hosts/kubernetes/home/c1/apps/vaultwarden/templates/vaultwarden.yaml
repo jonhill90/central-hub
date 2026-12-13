@@ -65,6 +65,10 @@ spec:
               sentinel="/data/.reset-${epoch}"
               archive="/data/db-archive-${epoch}"
               if [ ! -f "$sentinel" ]; then
+                if [ -L "$archive" ]; then
+                  echo "refusing symlink archive path: $archive" >&2
+                  exit 1
+                fi
                 mkdir -p "$archive"
                 for name in db.sqlite3 db.sqlite3-shm db.sqlite3-wal; do
                   src="/data/${name}"
