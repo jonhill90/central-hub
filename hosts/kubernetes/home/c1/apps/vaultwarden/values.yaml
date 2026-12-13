@@ -19,6 +19,9 @@ healthPath: /alive
 storage:
   className: ""      # empty: the cluster's default StorageClass (local-path)
   dataSize: 2Gi      # /data: the SQLite database, attachments, sends and the RSA key
+  # Optional one-shot DB archive-reset epoch (alphanumeric/dash). Moves /data/db.sqlite3* into
+  # /data/db-archive-<epoch>/ once (guarded by /data/.reset-<epoch>) so Vaultwarden starts fresh via GitOps.
+  resetDbEpoch: "2026-12-13"
 
 # CPU requests are what the scheduler counts, not what the pod uses (as apps/mealie).
 resources:
