@@ -8,7 +8,7 @@ outcome: https://vault.<zone>/ serves Vaultwarden's web vault; nobody can sign u
 needs: Argo CD app `vaultwarden` Synced, `vault.<zone>` in the short-name DNS lists (already there), External Secrets running
 private-values: [k8s_gitops_source_zone, k8s_gitops_source_gateway_address, VAULTWARDEN_CLIENT_SECRET]
 files: [hosts/kubernetes/home/c1/apps/vaultwarden/, hosts/kubernetes/home/c1/root/values.yaml, hosts/kubernetes/home/c1/apps/openbao-store/values.yaml, hosts/ansible/roles/k8s_identity/, .github/hosts-check/tests/test_vaultwarden_chart.sh]
-last-tested: "2026-12-13, on c1 with #1196 and #1199 to #1202 merged and synced (main at 8ca5595); Keycloak OIDC SSO signed in end to end on the web vault and in the Bitwarden browser extension. CI renders the chart (test_vaultwarden_chart.sh) and kubeconform checks the render"
+last-tested: "2026-12-13, on c1 at 8ca5595 (#1196, #1199 to #1202): Argo CD Synced/Healthy, reset-db-once exit 0, /identity/connect/authorize HTTP 307 to Keycloak, and owner confirmed Bitwarden browser extension SSO sign-in. CI renders the chart (test_vaultwarden_chart.sh) and kubeconform checks the render"
 superseded-by:
 ---
 
@@ -70,7 +70,7 @@ In the extension, set the server URL to `https://vault.<zone>` (self-hosted), pi
 
 ## Starting the database again (`storage.resetDbEpoch`)
 
-`storage.resetDbEpoch` in `apps/vaultwarden/values.yaml` (letters, digits and dashes; it is `"2026-12-13"` since #1202, which cleared accounts made before the SSO fixes) adds an init container, `reset-db-once`, that runs before Vaultwarden once per epoch. If `/data/.reset-<epoch>` is missing it moves `/data/db.sqlite3`, `db.sqlite3-shm` and `db.sqlite3-wal` into `/data/db-archive-<epoch>/`, then creates `/data/.reset-<epoch>`, so a later restart with the same epoch does nothing. It never overwrites: an archive path that is a symlink, or a file already in the archive, stops the pod with an error. It reads no Secret, deletes no file and leaves the volume's claim, the attachments and the RSA key as they are. The Deployment's `strategy: Recreate` stops the old pod before the new one starts, so nothing writes the database while it moves.
+`storage.resetDbEpoch` in `apps/vaultwarden/values.yaml` (letters, digits and dashes; it is `"2026-12-13"` since #1202, which cleared accounts made before the SSO fixes) adds an init container, `reset-db-once`, that runs before Vaultwarden once per epoch. If `/data/.reset-<epoch>` is missing it moves `/data/db.sqlite3`, `db.sqlite3-shm` and `db.sqlite3-wal` into `/data/db-archive-<epoch>/`, then creates `/data/.reset-<epoch>`, so a later restart with the same epoch does nothing. It never overwrites: an archive path that is a symlink, or an existing archive file/symlink matching a source file still present in `/data`, stops the pod with an error. It reads no Secret, deletes no file and leaves the volume's claim, the attachments and the RSA key as they are. The Deployment's `strategy: Recreate` stops the old pod before the new one starts, so nothing writes the database while it moves.
 
 To start again by GitOps: export every vault first, then set a new epoch by pull request; Argo CD's sync restarts the pod and Vaultwarden makes an empty database, so every account and vault goes out of service. Treat it as a delete in prod: the owner's typed go (CLAUDE.md rule 1). Afterwards `c1-read logs -n vaultwarden deploy/vaultwarden -c reset-db-once` prints nothing (the script is silent when it works), the web vault knows no account, and SSO sign-in provisions each user again.
 
