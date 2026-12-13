@@ -213,7 +213,7 @@ The owner, 2026-11-20 07:31 UTC: OpenBao is to answer at `openbao` and `vault` n
 
 | Object | What it does |
 |---|---|
-| HTTPRoute `openbao-ui` | `openbao.<zone>` and `vault.<zone>` on Gateway `apps`, listener `https-short` (the wildcard certificate), to Service `openbao` port 8200 |
+| HTTPRoute `openbao-ui` | `openbao.<zone>` on Gateway `apps` (`vault.<zone>` is Vaultwarden's, [its runbook](use-vaultwarden-password-manager.md)), listener `https-short` (the wildcard certificate), to Service `openbao` port 8200 |
 | HTTPRoute `openbao-ui-redirect` | plain http for the same names gets a 301 to https |
 | BackendTLSPolicy `openbao-ui` | the Gateway calls OpenBao over TLS and checks it against the namespace's CA in ConfigMap `openbao-ca-bundle`, by `openbao.openbao.svc` (Cilium 1.20.4 reads only a ConfigMap there) |
 | CiliumNetworkPolicy `openbao-ui-ingress` | lets Cilium's `ingress` identity (Gateway traffic) reach port 8200 of OpenBao's server pod; the chart's own NetworkPolicy can't select it |

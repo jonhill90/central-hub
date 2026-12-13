@@ -1,6 +1,7 @@
 {{- if eq (toString .Values.route) "true" }}
 {{- /*
-The store's web UI and API by name (Jon, 2026-11-20 07:31 UTC: openbao and vault names), the same way the other
+The store's web UI and API by name (Jon, 2026-11-20 07:31 UTC: openbao and vault names; PR 1196 gave vault to
+Vaultwarden, so routeNames is openbao alone), the same way the other
 apps get theirs: an HTTPRoute on Gateway apps's https-short listener (*.<zone>, the wildcard certificate) and a
 redirect for plain http, for every name in routeNames. D-0058 rule 4: "reached by name on 443 like every c1 app".
 TLS starts again to OpenBao (path a of the dev measurement, apps/openbao-measure), checked by a BackendTLSPolicy

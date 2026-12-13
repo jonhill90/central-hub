@@ -54,10 +54,11 @@ snapshot:
 # the Gateway (the wildcard certificate) and starts again to OpenBao, checked against the namespace's CA
 # in ConfigMap `caConfigMap` (Cilium 1.20.4 reads only a ConfigMap there; `openbao-prod ca` makes it).
 # Only lab and tailnet clients reach Gateway apps: its address is on the lab network and no public
-# route to it exists. Names are in DNS only once the private short-name list has them.
+# route to it exists. Names are in DNS only once the private short-name list has them. vault.<zone> was the second name
+# until PR 1196 gave it to Vaultwarden (apps/vaultwarden); two routes on one name would split its traffic.
 route: false
 zone: ""
-routeNames: [openbao, vault]
+routeNames: [openbao]
 caConfigMap: openbao-ca-bundle
 # Apps that call the store themselves on 8200 (not through External Secrets), each {namespace, name}: its own pods only
 # (label app.kubernetes.io/name <name> in namespace <namespace>). [] (the default): nothing renders, and OpenBao's own

@@ -12,7 +12,7 @@
 # 4. Refused: no token, a token from a JWT for another ServiceAccount, and the scoped token outside <prefix>/ (another
 #    path in the same mount, the dev mount secret/, the policy list); the app's class refuses an http address.
 # 5. The route (spec 0019): apps/openbao-store's templates/route.yaml with route true renders exactly one HTTPS
-#    HTTPRoute, on Gateway apps's https-short listener, for openbao.<zone> and vault.<zone>, to Service openbao on 8200,
+#    HTTPRoute, on Gateway apps's https-short listener, for openbao.<zone> only, to Service openbao on 8200,
 #    the port this store listens on.
 # 6. The UI and its OIDC sign-in (spec 0019): GET / sends a browser to /ui/, which answers OpenBao's own UI page and its
 #    script. The oidc method is set up as secrets-store-owner.sh sets c1's store up (client openbao, role owner, the UI's
@@ -56,6 +56,9 @@ p_meta="path \"$kv/metadata/$prefix/*\" { capabilities = [\"list\", \"read\", \"
 runbook=$top/docs/runbooks/run-loop-engine-on-c1.md
 grep -qF "\`$p_data\`" "$runbook" || fail "the runbook's loop-engine-vault policy differs from $p_data"
 grep -qF "\`$p_meta\`" "$runbook" || fail "the runbook's loop-engine-vault policy differs from $p_meta"
+# And the policy file openbao-store ships for the owner's write holds exactly those two rules.
+pfile=$top/hosts/kubernetes/home/c1/apps/openbao-store/policies/loop-engine-vault.hcl
+[ "$(grep -v '^#' "$pfile")" = "$p_data"$'\n'"$p_meta" ] || fail "$pfile differs from the runbook's loop-engine-vault policy"
 
 # The app's vault code at the pinned commit: standard library only, so one file is the whole backend.
 mkdir -p "$work/app"
@@ -210,7 +213,6 @@ spec:
       sectionName: https-short
   hostnames:
     - openbao.example.com
-    - vault.example.com
   rules:
     - matches:
         - path:

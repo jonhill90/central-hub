@@ -113,7 +113,7 @@ k8s_gitops_source_notebook_runner: false
 # load-balancer pool (not its first or last), passed as `openbaoAdminAddress`. The box's admin login goes
 # there, so OpenBao sees the box's own address (D-0062). Set it only after role k8s_control_plane's general
 # L2 policy leaves out Services labelled central-hub/l2-policy. Unset: no admin path.
-# k8s_gitops_source_openbao_route: names openbao.<zone> and vault.<zone> for the store's web UI and API on Gateway apps
+# k8s_gitops_source_openbao_route: name openbao.<zone> (vault.<zone> is Vaultwarden's) for the store's web UI and API on Gateway apps
 # (apps/openbao-store, templates/route.yaml); needs the in-cluster store. Default false.
 k8s_gitops_source_openbao_route: false
 # k8s_gitops_source_openbao_admin_address: <address>

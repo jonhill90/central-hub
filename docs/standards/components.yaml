@@ -407,6 +407,16 @@ components:
     verdict: pass
     sources: [image:ghcr.io/mealie-recipes/mealie]
     checked: 2026-11-23
+  - name: Vaultwarden
+    kind: software
+    used-for: Bitwarden-compatible password manager on c1 (vault.<zone>); exit path is a Bitwarden-format export from any client
+    licence: AGPL-3.0-only
+    licence-source: https://raw.githubusercontent.com/dani-garcia/vaultwarden/main/LICENSE.txt
+    paid-edition: none found; the README offers no paid tier and calls it an unofficial alternative to Bitwarden's own server (a separate project)
+    paid-edition-source: https://raw.githubusercontent.com/dani-garcia/vaultwarden/main/README.md
+    verdict: pass
+    sources: [image:docker.io/vaultwarden/server]
+    checked: 2026-12-12
   - name: Headlamp
     kind: software
     used-for: read-only view of c1 in the browser

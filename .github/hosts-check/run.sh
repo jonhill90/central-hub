@@ -513,6 +513,8 @@ EOF
   bash "$here/tests/test_loop_engine_openbao_vault.sh" "$work/rendered"
   # The store's web UI sign-in (openbaoRoute): nothing new off, the exact routes and policies on, the Keycloak client's callback.
   bash "$here/tests/test_openbao_route.sh" "$work/rendered"
+  # Vaultwarden (apps/vaultwarden): the digest pin, non-root, signups off, the two network policies and the routes.
+  bash "$here/tests/test_vaultwarden_chart.sh" "$work/rendered"
   # One Keycloak realm name (ssoRealm): no realm lab written out under hosts/ beyond the allowlist, and every sign-in URL
   # rendered for realm lab and for realm home names only that realm (its renders are not all Kubernetes objects: a temp folder).
   python3 -I "$here/check-sso-realm.py" .
@@ -633,7 +635,7 @@ EOF
     return 1
   fi
   # The store's names on Gateway apps (openbaoRoute; apps/openbao-store, route.yaml): set, two HTTPRoutes on
-  # https-short and http-short for openbao.<zone> and vault.<zone>, a BackendTLSPolicy against the CA ConfigMap
+  # https-short and http-short for openbao.<zone> (vault.<zone> is Vaultwarden's), a BackendTLSPolicy against the CA ConfigMap
   # and a CiliumNetworkPolicy for Cilium's ingress identity on 8200; unset, none of it renders. The root passes
   # the route switch and the zone to openbao-store only with openbaoRoute true.
   helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
@@ -645,10 +647,10 @@ EOF
   local route=$work/rendered/app-c1-openbao-store-route.yaml route_kinds
   route_kinds=$(grep -E '^kind: (HTTPRoute|BackendTLSPolicy|CiliumNetworkPolicy)$' "$route" | sort | tr '\n' ' ')
   if [ "$route_kinds" != "kind: BackendTLSPolicy kind: CiliumNetworkPolicy kind: HTTPRoute kind: HTTPRoute " ] ||
-    ! grep -q -- '- openbao.example.com$' "$route" || ! grep -q -- '- vault.example.com$' "$route" ||
+    ! grep -q -- '- openbao.example.com$' "$route" || grep -q -- '- vault.example.com$' "$route" ||
     ! grep -q 'sectionName: https-short' "$route" || ! grep -q 'sectionName: http-short' "$route" ||
     ! grep -q 'name: openbao-ca-bundle' "$route" || ! grep -q 'fromEntities: \[ingress\]' "$route"; then
-    echo "manifests: with route on, expected two routes, a backend TLS policy and an ingress policy for openbao.example.com and vault.example.com; got [$route_kinds]" >&2
+    echo "manifests: with route on, expected two routes, a backend TLS policy and an ingress policy for openbao.example.com only; got [$route_kinds]" >&2
     return 1
   fi
   if grep -qE '^kind: (HTTPRoute|BackendTLSPolicy)$' "$work/rendered/app-c1-openbao-store-seal.yaml" ||
