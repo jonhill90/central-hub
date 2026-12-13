@@ -321,6 +321,94 @@
   changed_when: true
   when: vps_app_host_hermes_foreign.stdout | default('') | length > 0
 
+- name: Configure Hermes gateway single-process Webapp on :9119 and narrow trusted_proxies for Caddy
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - -c
+      - |
+        import json, os, pathlib, re, subprocess, sys
+        p = pathlib.Path(sys.argv[1])
+        dom = sys.argv[2].strip()
+        if not p.is_file():
+            sys.exit(0)
+        want_proxies = []
+        if dom:
+            raw_inspect = subprocess.check_output(["docker", "inspect", "caddy"], text=True)
+            nets = (json.loads(raw_inspect)[0].get("NetworkSettings") or {}).get("Networks") or {}
+            net = next((v for k, v in nets.items() if k == "vps-apps_edge-hermes" or k.endswith("_edge-hermes")), {})
+            cip = (net.get("IPAddress") or "").strip()
+            if not cip:
+                raise SystemExit("edge-hermes IP missing from docker inspect caddy")
+            want_proxies.append(f"{cip}/32")
+            cip6 = (net.get("GlobalIPv6Address") or "").strip()
+            if cip6:
+                want_proxies.append(f"{cip6}/128")
+        raw = p.read_text(encoding="utf-8")
+        lines = raw.splitlines()
+        out = []
+        i = 0
+        saw_dashboard = False
+        while i < len(lines):
+            if re.match(r"^webapp\s*:", lines[i]):
+                i += 1
+                while i < len(lines) and (lines[i].startswith((" ", "\t")) or not lines[i].strip()):
+                    i += 1
+                continue
+            if want_proxies and re.match(r"^dashboard\s*:", lines[i]):
+                saw_dashboard = True
+                out.append(lines[i])
+                i += 1
+                while i < len(lines) and (lines[i].startswith((" ", "\t")) or not lines[i].strip()):
+                    if re.match(r"^\s+trusted_proxies\s*:", lines[i]):
+                        i += 1
+                        while i < len(lines) and re.match(r"^\s+-\s+", lines[i]):
+                            i += 1
+                        continue
+                    out.append(lines[i])
+                    i += 1
+                out.append(f"  trusted_proxies: {json.dumps(want_proxies)}")
+                continue
+            out.append(lines[i])
+            i += 1
+        while out and not out[-1].strip():
+            out.pop()
+        if want_proxies and not saw_dashboard:
+            out.extend(["dashboard:", f"  trusted_proxies: {json.dumps(want_proxies)}"])
+        block = ["webapp:", "  enabled: true", "  host: 0.0.0.0", "  port: 9119"]
+        if dom:
+            block.append(f"  public_url: https://hermes.{dom}")
+        new = "\n".join(out + block) + "\n"
+        if new != raw:
+            st = p.stat()
+            tmp = p.with_name(p.name + ".tmp")
+            tmp.write_text(new, encoding="utf-8")
+            os.chown(tmp, st.st_uid, st.st_gid)
+            os.chmod(tmp, st.st_mode & 0o777)
+            os.replace(tmp, p)
+            print("changed")
+      - "{{ ansible_facts.getent_passwd['hermes'][4] }}/data/config.yaml"
+      - "{{ vps_app_host_vps_domain_cmd.stdout | default('') | trim }}"
+  register: vps_app_host_hermes_webapp
+  changed_when: "'changed' in (vps_app_host_hermes_webapp.stdout | default(''))"
+
+- name: Restart Hermes after enabling gateway Webapp
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - --project-directory
+      - "{{ vps_app_host_compose_dir }}"
+      - up
+      - -d
+      - --wait
+      - --force-recreate
+      - --no-deps
+      - hermes
+  changed_when: true
+  when: "'changed' in (vps_app_host_hermes_webapp.stdout | default(''))"
+
 - name: Remove the build cache after Caddy's build
   ansible.builtin.command: docker builder prune -af
   changed_when: false

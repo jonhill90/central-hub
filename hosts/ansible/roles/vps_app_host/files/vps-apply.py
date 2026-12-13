@@ -90,6 +90,10 @@ model:
 agent:
   # Off until their own sandbox proof (D-0046 rules 1 and 9).
   disabled_toolsets: [browser, terminal, code_execution, computer_use]
+webapp:
+  enabled: true
+  host: 0.0.0.0
+  port: 9119
 """
 APP_CONFIGS = {"openclaw": ("openclaw.json", json.dumps(OPENCLAW_CONFIG, indent=2) + "\n"),
                "hermes": ("config.yaml", HERMES_CONFIG)}
