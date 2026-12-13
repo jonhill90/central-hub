@@ -523,8 +523,8 @@ def make_app_secrets(rotate, omniroute_restarted, mobile_api_key=None):
         # Names from the fixed list only, never read out of a dict that holds values.
         made = [k for k in sorted(names) if old.get(k) != want[k]]
         home = app_home(app)
-        # Replaying the client key also retries a previously failed Compose recreation.
-        force_restart = app == "hermes" and mobile_api_key is not None
+        # A supplied key always runs Compose up: this also recovers missing/inactive Hermes after failed recreation.
+        force_hermes_up = app == "hermes" and mobile_api_key is not None
         if want != old:
             ensure_owned_directory(home / ".config", app, app)
             ensure_owned_directory(path.parent, app, app)
@@ -539,7 +539,7 @@ def make_app_secrets(rotate, omniroute_restarted, mobile_api_key=None):
         print(f"vps-apply: {app} secrets: made {', '.join(made) or 'none'}; "
               f"{conf_name}: {'written' if seeded else 'kept'}")
         # Like OmniRoute: a running app reads its secrets file at start only.
-        if (want != old or force_restart) and app_state(app) == "active":
+        if force_hermes_up or (want != old and app_state(app) == "active"):
             r = restart_app(app)
             if r is None or r.returncode != 0:
                 print(f"vps-apply: {app}: restart FAIL", file=sys.stderr)

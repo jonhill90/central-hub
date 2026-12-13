@@ -531,9 +531,13 @@ def drun(argv, **kw):
                  "{{.State.StartedAt}}": started if argv[-1] in running else None,
                  "{{.RestartCount}}": "3" if argv[-1] in running else None}.get(argv[3])
         return subprocess.CompletedProcess(argv, 0 if value is not None else 1, f"{value or ''}" + chr(10), "")
-    if "--force-recreate" in argv and "hermes" in argv and state.get("fail_hermes_restart_once"):
-        state["fail_hermes_restart_once"] = False
-        return subprocess.CompletedProcess(argv, 1, "", "simulated restart failure")
+    if "--force-recreate" in argv and "hermes" in argv:
+        if state.get("fail_hermes_restart_once"):
+            state["fail_hermes_restart_once"] = False
+            running.pop("hermes", None)
+            return subprocess.CompletedProcess(argv, 1, "", "simulated restart failure")
+        running["hermes"] = "true"
+        return subprocess.CompletedProcess(argv, 0, "", "")
     return subprocess.CompletedProcess(argv, 0, "", "")
 m.subprocess.run = drun
 recreate = lambda app: [*m.COMPOSE, "up", "-d", "--no-deps", "--force-recreate", app]
@@ -597,10 +601,10 @@ if (after_mobile.get("API_SERVER_KEY") == client_mobile_key and
         {k: v for k, v in before_mobile.items() if k != "API_SERVER_KEY"} and
         client_mobile_key not in out and app_env["hermes"].stat().st_mode & 0o777 == 0o600 and
         recreate("hermes") in calls and len([c for c in calls if "--force-recreate" in c]) == 1):
-    ok("secrets accepts the client key on stdin, preserves other values, writes 0600 and recreates Hermes once")
+    ok("secrets accepts the client key on stdin, preserves other values, writes 0600 and runs Compose up once")
 else: bad("secrets did not safely apply the client mobile API key")
 wrapper = Path("hosts/ansible/roles/agent_box/files/vps-host.sh").read_text()
-if "as_deploy() { ssh -n " in wrapper and "ssh_opts=(-n " not in wrapper:
+if "as_deploy() { ssh -n " in wrapper and "ssh_opts=(-n " not in wrapper and 'ANSIBLE_SSH_ARGS="${ssh_opts[*]}"' in wrapper:
     ok("normal VPS deploy actions close runner stdin without changing Ansible bootstrap SSH")
 else: bad("VPS stdin isolation is missing or applied globally to Ansible SSH")
 before_invalid = app_env["hermes"].read_text()
@@ -699,9 +703,10 @@ finally:
     if not sys.stdin.closed:
         sys.stdin.close()
     sys.stdin = prior_stdin
-if first_restart_failed and first_written and recreate("hermes") in calls:
-    ok("resending the same mobile key retries Hermes recreation after a failed first restart")
+if first_restart_failed and first_written and recreate("hermes") in calls and running.get("hermes") == "true":
+    ok("resending the same mobile key starts Hermes after a failed recreation leaves the container missing")
 else: bad("a failed Hermes recreation can be retried with the same mobile key")
+running["hermes"] = "true"
 calls.clear()
 out, pw, env = secrets(True)
 if apps()["hermes"].get("API_SERVER_KEY") == retry_mobile_key and retry_mobile_key not in out and no_values(out, pw, env):
