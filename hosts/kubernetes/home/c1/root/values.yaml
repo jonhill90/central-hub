@@ -322,6 +322,7 @@ apps:
   central-hub-app:
     namespace: central-hub-app
     local: true
+    needsZone: true
     realmParameters:
       auth.realm: "{ssoRealm}"
     # No feed on a cluster the box's timer does not write for (dev, hubFeed false): its ExternalSecrets would never be Ready.
