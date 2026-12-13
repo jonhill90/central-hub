@@ -210,6 +210,11 @@ spec:
             - {name: LOOP_ENGINE_VPS_EGRESS_PROXY, value: {{ $v.vpsEgress.proxyURL | quote }}}
             - {name: LOOP_ENGINE_VPS_EGRESS_HOSTS, value: {{ $v.vpsEgress.host | quote }}}
 {{- end }}
+{{- if $v.zone }}
+            # Companion vault UIs on Gateway apps (app spec 0084): read at request time by /connect/guardrails?view=vault.
+            - {name: NEXT_PUBLIC_OPENBAO_URL, value: {{ printf "https://%s.%s" $v.vaultLinks.openbaoHost $v.zone | quote }}}
+            - {name: NEXT_PUBLIC_VAULTWARDEN_URL, value: {{ printf "https://%s.%s" $v.vaultLinks.vaultwardenHost $v.zone | quote }}}
+{{- end }}
           ports:
             - {name: http, containerPort: {{ $v.port }}}
           startupProbe:
