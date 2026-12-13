@@ -282,8 +282,20 @@ def read_env(path):
 
 
 def make_secrets(rotate):
+    """Reconcile VPS secrets; an optional mobile API key arrives only through stdin and never enters logs."""
     if os.environ.get("SUDO_USER") != DEPLOY_USER:
         die(f"secrets runs only through sudo by {DEPLOY_USER}, after the narrowing (D-0046 S5); nothing made")
+    mobile_api_key = None
+    if not sys.stdin.isatty():
+        raw_mobile_key = sys.stdin.read()
+        if raw_mobile_key:
+            if (len(raw_mobile_key) not in (64, 65) or
+                    (len(raw_mobile_key) == 65 and raw_mobile_key[-1] != chr(10)) or
+                    not re.fullmatch(r"[0-9a-f]{64}", raw_mobile_key[:64])):
+                die("secrets accepts an optional 64-character lowercase hex mobile API key on stdin")
+            if runtime() != "docker":
+                die("a mobile API key on stdin requires the Docker runtime")
+            mobile_api_key = raw_mobile_key[:64]
     made, kept = [], []
     # Valkey's password, in the file valkey.conf includes; readable by Valkey's group only.
     valkey_pw = None
@@ -342,7 +354,7 @@ def make_secrets(rotate):
             die("omniroute restart failed")
         print(f"vps-apply: {OMNIROUTE_USER}: restarted")
         restarted = True
-    failed = make_app_secrets(rotate, restarted) + make_paperclip_secrets(rotate)
+    failed = make_app_secrets(rotate, restarted, mobile_api_key) + make_paperclip_secrets(rotate)
     # Only the fixed labels are recorded or printed, whatever the list holds.
     labels = ", ".join(label for label in APP_FAIL_LABELS if label in failed)
     if failed:
@@ -359,9 +371,9 @@ def chown_app(path, app):
     os.chown(path, pwd.getpwnam(app).pw_uid, grp.getgrnam(app).gr_gid)
 
 
-def make_app_secrets(rotate, omniroute_restarted):
-    """OpenClaw's and Hermes Agent's secrets files and first-start config. Each gets its own OmniRoute API key,
-    minted over OmniRoute's loopback API on this host. Returns the fixed labels of what failed; prints no value."""
+def make_app_secrets(rotate, omniroute_restarted, mobile_api_key=None):
+    """OpenClaw's and Hermes Agent's secrets files and first-start config. The Hermes mobile API key may be supplied
+    through stdin and is never printed. Each app gets its own OmniRoute API key; returns fixed failure labels only."""
     plans, need_mint = {}, []
     docker = runtime() == "docker"
     for app, names in APP_NAMES.items():
@@ -390,6 +402,8 @@ def make_app_secrets(rotate, omniroute_restarted):
                 for app in need_mint:
                     if app not in minted:
                         del plans[app]
+    if mobile_api_key is not None and "hermes" not in plans and "hermes key" not in failed:
+        failed.append("hermes key")
     for app, (path, old, have) in plans.items():
         names = APP_NAMES[app]
         api = minted.get(app) or have[names[0]]
@@ -402,7 +416,7 @@ def make_app_secrets(rotate, omniroute_restarted):
                 have.get("HERMES_DASHBOARD_BASIC_AUTH_PASSWORD") or secrets.token_urlsafe(24)
             )
             if docker:
-                want["API_SERVER_KEY"] = have.get("API_SERVER_KEY") or secrets.token_urlsafe(32)
+                want["API_SERVER_KEY"] = mobile_api_key or old.get("API_SERVER_KEY") or secrets.token_urlsafe(32)
                 names += ("API_SERVER_KEY",)
             elif old.get("API_SERVER_KEY"):
                 # Keep the Docker key across a Podman rollback without generating one there.

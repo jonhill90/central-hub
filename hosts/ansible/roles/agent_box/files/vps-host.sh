@@ -59,7 +59,8 @@ a = sys.argv
 print(json.dumps({"time": a[1], "action": a[2], "commit": a[3], "result": a[4]}))' \
     "$stamp" "$action" "$commit" "$1" >> "$summary"
 }
-ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$work/.ssh/known_hosts_vps")
+# The runner's input is never forwarded: secrets reads a client pairing key only from a direct SSH stdin pipe.
+ssh_opts=(-n -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$work/.ssh/known_hosts_vps")
 as_deploy() { ssh "${ssh_opts[@]}" "deploy@$name" sudo -n /usr/local/sbin/vps-apply "$@"; }
 
 case $action in

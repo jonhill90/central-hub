@@ -532,6 +532,50 @@ if not any("--force-recreate" in c for c in calls) and "made none" in out and \
     ok("a second run under Docker changes nothing and recreates no container")
 else: bad(f"docker second run: {calls} {out!r}")
 
+# The existing sudo-approved `secrets` action accepts a client-generated key only from stdin; no new sudo verb or argv secret.
+client_mobile_key = "b" * 64
+before_mobile = apps()["hermes"].copy()
+calls.clear()
+prior_stdin = sys.stdin
+try:
+    sys.stdin = io.StringIO(client_mobile_key + chr(10))
+    out, pw, env = secrets(False)
+finally:
+    sys.stdin = prior_stdin
+after_mobile = apps()["hermes"]
+if (after_mobile.get("API_SERVER_KEY") == client_mobile_key and
+        {k: v for k, v in after_mobile.items() if k != "API_SERVER_KEY"} ==
+        {k: v for k, v in before_mobile.items() if k != "API_SERVER_KEY"} and
+        client_mobile_key not in out and app_env["hermes"].stat().st_mode & 0o777 == 0o600 and
+        recreate("hermes") in calls and len([c for c in calls if "--force-recreate" in c]) == 1):
+    ok("secrets accepts the client key on stdin, preserves other values, writes 0600 and recreates Hermes once")
+else: bad("secrets did not safely apply the client mobile API key")
+wrapper = Path("hosts/ansible/roles/agent_box/files/vps-host.sh").read_text()
+if "ssh_opts=(-n " in wrapper:
+    ok("the normal VPS workflow closes runner stdin so it cannot be mistaken for a client API key")
+else: bad("the VPS workflow forwards runner stdin to the secrets action")
+before_invalid = app_env["hermes"].read_text()
+prior_stdin, captured_out, captured_err = sys.stdin, io.StringIO(), io.StringIO()
+invalid_exit = 0
+try:
+    sys.stdin = io.StringIO("not-a-key" + chr(10))
+    try:
+        with contextlib.redirect_stdout(captured_out), contextlib.redirect_stderr(captured_err):
+            m.make_secrets(rotate=False)
+    except SystemExit as e:
+        invalid_exit = e.code
+finally:
+    sys.stdin = prior_stdin
+if (invalid_exit == 1 and app_env["hermes"].read_text() == before_invalid and
+        "not-a-key" not in captured_out.getvalue() + captured_err.getvalue()):
+    ok("secrets rejects malformed stdin before changing files and never echoes it")
+else: bad("secrets accepted or echoed malformed mobile API key input")
+calls.clear()
+out, pw, env = secrets(True)
+if apps()["hermes"].get("API_SERVER_KEY") == client_mobile_key and client_mobile_key not in out and no_values(out, pw, env):
+    ok("secrets rotation retains the independently managed mobile API key")
+else: bad("secrets rotation replaced or printed the mobile API key")
+
 state_file = homes["hermes"] / m.HERMES_STATE
 for doc, want, label in (({"gateway_state": "running", "updated_at": "2026-12-01T08:00:05+00:00", "pid": "not-printed"}, "pass", "a running gateway whose state was written since its container started"),
                          ({"gateway_state": "running", "updated_at": "2026-12-01T07:59:59Z"}, "FAIL", "a state written before its container started"),
