@@ -363,6 +363,7 @@ def make_app_secrets(rotate, omniroute_restarted):
     """OpenClaw's and Hermes Agent's secrets files and first-start config. Each gets its own OmniRoute API key,
     minted over OmniRoute's loopback API on this host. Returns the fixed labels of what failed; prints no value."""
     plans, need_mint = {}, []
+    docker = runtime() == "docker"
     for app, names in APP_NAMES.items():
         path = app_home(app) / ".config/vps-apps/secrets.env"
         old = read_env(path)
@@ -400,6 +401,12 @@ def make_app_secrets(rotate, omniroute_restarted):
             want["HERMES_DASHBOARD_BASIC_AUTH_PASSWORD"] = (
                 have.get("HERMES_DASHBOARD_BASIC_AUTH_PASSWORD") or secrets.token_urlsafe(24)
             )
+            if docker:
+                want["API_SERVER_KEY"] = have.get("API_SERVER_KEY") or secrets.token_urlsafe(32)
+                names += ("API_SERVER_KEY",)
+            elif old.get("API_SERVER_KEY"):
+                # Keep the Docker key across a Podman rollback without generating one there.
+                want["API_SERVER_KEY"] = old["API_SERVER_KEY"]
         want = {k: want[k] for k in sorted(want)}
         # Names from the fixed list only, never read out of a dict that holds values.
         made = [k for k in sorted(names) if old.get(k) != want[k]]

@@ -48,12 +48,20 @@ superseded-by:
    expect: `GET /` returns `302` redirecting to `/login`; `GET /api/config`, `GET /api/sessions`, and `GET /api/env` return `401`; `GET /api/status` returns `200`.
 6. **Check what it keeps.** Hermes stores skills, memory, and `config.yaml` in `~hermes/data`. `vps-backup backup` archives `~hermes/data` and `secrets.env` into a root-only folder on the VPS; include off-site backup coverage before relying on state long term.
 
+## Connect the Hermes iPhone app
+
+The VPS Docker gateway listens on port 8642 inside the Hermes container. Caddy reaches it through `edge-hermes` and serves the mobile API under `https://hermes.<zone>/hermes-api` over the existing tailnet HTTPS listener. The route allows the app's health, capabilities, models, skills, toolsets, sessions, runs and tasks paths. The Webapp keeps its original URL, paths and password sign-in. [Hermes iPhone client API contract](https://github.com/vburojevic/hermes/blob/main/docs/connecting-and-voice.md)
+
+1. After applying the Docker configuration, run the existing `lab-vps-host` action `secrets`. It generates a dedicated `API_SERVER_KEY` with 32 random bytes in the Hermes service's existing mode-0600 env file and recreates the running container when the file changes. Ordinary reruns retain the key. `secrets-rotate` replaces it and requires updating the app.
+2. On the iPhone connected to the tailnet, enter `https://hermes.<zone>/hermes-api` as the gateway URL and supply the VPS `API_SERVER_KEY` through the app's API key field. Keep the key out of URLs and logs.
+3. Verify that `GET /hermes-api/health` succeeds, and that `GET /hermes-api/v1/capabilities` returns 401 with a missing or incorrect key. With the correct key, verify that the app lists sessions and streams a reply. Repeat the Webapp checks above, including authenticated sign-in and the unauthenticated 401 on `/api/sessions`.
+
 ## Proofs
 
 - **Live Compose stack status (verified 2026-12-09 at `5206ec2d`):** `vps-apply status` reports `runtime: docker` and `active` with `proof: pass` for all seven services (`valkey`, `omniroute`, `openclaw`, `hermes`, `paperclip-db`, `paperclip`, `caddy`). For Hermes, `vps-apply status` prints `hermes secrets: HERMES_DASHBOARD_BASIC_AUTH_PASSWORD, OPENAI_API_KEY, OPENAI_BASE_URL` and `hermes proof: pass (gateway running, state written since the container started)`.
 - **Live authenticated dashboard gate (verified 2026-12-09 at `5206ec2d`):** Over tailnet HTTPS to `https://hermes.<zone>` via Caddy (`edge-hermes` -> `hermes-edge:9119`), unauthenticated requests return `302` -> `/login` on `/`, `401` on `/api/config`, `/api/sessions`, and `/api/env`, and `200` on `/api/status`.
 - **Network and exposure checks:** Every apply checks that no port other than 22 listens publicly and that Docker's `DOCKER-USER` chain ends in its drop. `hermes` publishes no host port; Caddy listens only on `<vps-tailnet-ip>:443`, accepts only `100.64.0.0/10`, and closes other connections with `403`.
-- **Automated CI checks:** `.github/hosts-check/tests/test_vps_compose.sh`, `test_vps_caddy.sh`, `test_vps_apply.sh`, and `test_vps_network_smoke.sh` check the `edge-hermes` network, `hermes-edge:9119` upstream alias, `HERMES_DASHBOARD=1` settings, `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD` generation, and tailnet-only Caddy routing.
+- **Automated CI checks:** `.github/hosts-check/tests/test_vps_compose.sh`, `test_vps_caddy.sh`, `test_vps_apply.sh`, and `test_vps_network_smoke.sh` check the `edge-hermes` network, tailnet-only Caddy routing, the Webapp and mobile API upstreams, and on-host credential generation.
 - **Tool execution boundary:** The first-start config disables `browser`, `terminal`, `code_execution`, and `computer_use`. Enabling any execution backend requires its own sandbox proof (D-0046 rule 9).
 
 ## Way back

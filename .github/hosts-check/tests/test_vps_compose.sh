@@ -27,6 +27,11 @@ def check(cond, msg, detail=""):
     ok(msg) if cond else bad(f"{msg}: {detail}")
 
 names = {"valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "caddy"}
+hermes = s["hermes"]
+check({k: v for k, v in hermes["environment"].items() if k.startswith("API_SERVER_")} ==
+      {"API_SERVER_ENABLED": "true", "API_SERVER_HOST": "0.0.0.0", "API_SERVER_PORT": "8642"} and
+      "ports" not in hermes and "network_mode" not in hermes,
+      "Hermes API uses the container network and gets its key only from env_file")
 check(doc.get("name") == "vps-apps" and set(s) == names, "project vps-apps has exactly the seven services", sorted(s))
 
 pulled = {n: v["image"] for n, v in s.items() if "build" not in v}

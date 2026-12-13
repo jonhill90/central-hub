@@ -507,6 +507,13 @@ app_conf["hermes"].unlink()
 calls.clear()
 out, pw, env = secrets(False)
 a, pc = apps(), m.read_env(pc_file)
+mobile_key = a["hermes"].get("API_SERVER_KEY", "")
+if len(mobile_key) >= 43 and mobile_key not in (a["hermes"]["OPENAI_API_KEY"],
+                                                a["hermes"]["HERMES_DASHBOARD_BASIC_AUTH_PASSWORD"]) and \
+        "API_SERVER_KEY" not in a["openclaw"] and mobile_key not in out and \
+        app_env["hermes"].stat().st_mode & 0o777 == 0o600:
+    ok("Docker adds a dedicated Hermes API key to the mode-0600 env file and prints only its name")
+else: bad("Docker Hermes API key generation or file protection")
 recreated = [c[-1] for c in calls if c[:len(m.COMPOSE)] == m.COMPOSE and "--force-recreate" in c]
 if env["REDIS_URL"] == f"redis://:{pw}@valkey:6379" and pc["DATABASE_URL"].endswith(f"@paperclip-db-internal:{m.PAPERCLIP_DB_PORT}/paperclip") and \
         a["openclaw"]["OPENAI_BASE_URL"] == a["hermes"]["OPENAI_BASE_URL"] == "http://omniroute-llm:20128/v1" and \
@@ -520,7 +527,8 @@ if sorted(recreated) == ["hermes", "omniroute", "openclaw", "paperclip"] and rec
 else: bad(f"docker recreate: {recreated} {calls}")
 calls.clear()
 out, pw, env = secrets(False)
-if not any("--force-recreate" in c for c in calls) and "made none" in out:
+if not any("--force-recreate" in c for c in calls) and "made none" in out and \
+        apps()["hermes"].get("API_SERVER_KEY") == mobile_key and no_values(out, pw, env):
     ok("a second run under Docker changes nothing and recreates no container")
 else: bad(f"docker second run: {calls} {out!r}")
 
