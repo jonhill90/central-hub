@@ -49,3 +49,26 @@ settings:
   logLevel: warn
   # The pod has no egress but DNS (templates/policy.yaml), so it fetches no website icons; the clients show none.
   disableIconDownload: true
+
+# Sign-in through Keycloak's client `vaultwarden` in realm lab (role k8s_identity; Vaultwarden's SSO,
+# https://github.com/dani-garcia/vaultwarden/blob/1.37.5/.env.template, "SSO settings"). SSO only proves who the user is:
+# the vault still opens with the user's own master password, which never leaves the client. The client secret is Secret
+# <secretName> key client-secret, copied there by k8s_identity (`c1-ansible apply clients`). false: no SSO_* settings and
+# DNS-only egress, as before; turn it on only once that Secret exists, or the pod can't start.
+sso:
+  enabled: false
+  # false keeps the email and master password sign-in next to SSO, the way in when Keycloak is down (break-glass).
+  only: false
+  signupsAllowed: true
+  # An SSO sign-in whose email matches an existing (invited) account is linked to it.
+  signupsMatchEmail: true
+  pkce: true
+  scopes: "email profile offline_access"
+  clientId: vaultwarden
+  secretName: vaultwarden-sso
+  issuerHost: sso
+  realm: lab
+  shortNames: true     # must match k8s_identity_short_names (sso.<zone> or sso.apps.c1.prod.<zone>)
+  # The Gateway's address, from the root's gatewayAddress (zoneParameters): sso.<zone> resolves to it, and the pod may
+  # reach it on 443 only. Private (CLAUDE.md rule 4), so never set here; required with enabled.
+  gatewayAddress: ""

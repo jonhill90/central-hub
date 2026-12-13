@@ -212,7 +212,8 @@ spec:
 {{- end }}
 {{- if $v.zone }}
             # Companion vault UIs on Gateway apps (app spec 0084): read at request time by /connect/guardrails?view=vault.
-            - {name: NEXT_PUBLIC_OPENBAO_URL, value: {{ printf "https://%s.%s" $v.vaultLinks.openbaoHost $v.zone | quote }}}
+            # OpenBao's opens its sign-in page with the OIDC method already chosen (?with=oidc).
+            - {name: NEXT_PUBLIC_OPENBAO_URL, value: {{ printf "https://%s.%s/ui/vault/auth?with=oidc" $v.vaultLinks.openbaoHost $v.zone | quote }}}
             - {name: NEXT_PUBLIC_VAULTWARDEN_URL, value: {{ printf "https://%s.%s" $v.vaultLinks.vaultwardenHost $v.zone | quote }}}
 {{- end }}
           ports:

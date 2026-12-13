@@ -1,7 +1,8 @@
-# Nothing reaches Vaultwarden but the Gateway, and it reaches nothing but DNS: no lab address, no other pod, no internet
-# (icon downloads are off, values settings.disableIconDownload). Two policies, which add up:
+# Nothing reaches Vaultwarden but the Gateway, and it reaches nothing but DNS (and, with sso.enabled, the Gateway's one
+# address on 443, for Keycloak): no other lab address, no other pod, no internet (icon downloads are off, values
+# settings.disableIconDownload). Two policies, which add up:
 # - the Kubernetes NetworkPolicy selects the pod for both directions, so all else is denied; it lets in namespace gateway
-#   on the pod's port and lets out DNS to kube-dns only;
+#   on the pod's port and lets out DNS to kube-dns only, plus the Gateway on 443 with SSO;
 # - Cilium's Gateway API traffic reaches the pod as the reserved "ingress" identity, which a Kubernetes NetworkPolicy
 #   namespace rule can't select (apps/headlamp, policy.yaml), so the CiliumNetworkPolicy lets that identity in on the
 #   pod's port only.
@@ -33,6 +34,21 @@ spec:
       ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
+{{- if $v.sso.enabled }}
+    # With SSO: Keycloak's public name (values sso), which resolves to the Gateway (443), plus Keycloak's own pod
+    # port (identity:8080) for Cilium Gateway API hairpin enforcement (cilium/cilium#47617).
+    - to:
+        - ipBlock:
+            cidr: {{ printf "%s/32" (required "sso.gatewayAddress: set by the root Application (gatewayAddress)" $v.sso.gatewayAddress) | quote }}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+      ports:
+        - {protocol: TCP, port: 8080}
+{{- end }}
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy

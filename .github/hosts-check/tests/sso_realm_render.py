@@ -32,7 +32,11 @@ EVIDENCE = {
     "home-assistant": r"/realms/{realm}/\.well-known/openid-configuration",
     "login-probe": r"name: REALM, value: \"{realm}\"",
     "monitoring-extras": r'realm=\\"{realm}\\"',
+    "vaultwarden": r"SSO_AUTHORITY, value: \"https://[^\"]+/realms/{realm}\"",
 }
+# Apps whose sign-in is behind a switch that is off by default: rendered with it on, on top of their Application's
+# parameters, so the realm their sign-in would use is checked before the switch is flipped.
+SWITCHED_ON = {"vaultwarden": ["--set", "sso.enabled=true"]}
 REALM_URL = re.compile(r"/realms/([A-Za-z0-9_-]+)")
 # A Prometheus label on Keycloak's metrics, in a rule or in a dashboard's JSON (realm="x" or realm=\"x\").
 REALM_LABEL = re.compile(r'realm=\\?"([A-Za-z0-9_-]+)')
@@ -94,6 +98,7 @@ def main():
             sets = []
             for p in params:
                 sets += ["--set", f"{p['name']}={p['value']}"]
+            sets += SWITCHED_ON.get(name, [])
             release = source.get("helm", {}).get("releaseName", name)
             text = helm(release, str(root / source["path"]), "--namespace", spec["destination"]["namespace"], *sets)
             (out / f"{realm}-{name}.yaml").write_text(text)

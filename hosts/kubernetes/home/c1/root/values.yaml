@@ -280,13 +280,17 @@ apps:
     prune: false
   # Vaultwarden, a Bitwarden-compatible password manager (apps/vaultwarden): one pod with SQLite on a volume at vault.<zone>,
   # signups off, the first account by invitation from its admin page (docs/runbooks/use-vaultwarden-password-manager.md).
-  # It needs no lab CA and no Keycloak client, so it renders the same on every cluster.
+  # It needs no lab CA (Keycloak's public name has a public certificate). Its sign-in through Keycloak's client `vaultwarden`
+  # is off until the chart's sso.enabled; the Gateway's address is passed either way, for the policy's one egress rule.
   vaultwarden:
     namespace: vaultwarden
     local: true
     needsZone: true
     zoneParameters:
       gateway.https: "{gatewayHttps}"
+      sso.gatewayAddress: "{gatewayAddress}"
+    realmParameters:
+      sso.realm: "{ssoRealm}"
     autoSync: true
     prune: false
   # Headlamp, a read-only view of c1 (research RB-0235, route 1): oauth2-proxy signs people in through Keycloak's client

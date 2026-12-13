@@ -32,7 +32,7 @@ openbao:
   # charts: alerts, central-hub-app, facts-db, hub-mcp, loop-engine, mealie, media (jellyfin), monitoring
   # (monitoring-extras), notebook-runner, share-pod, vps-egress (once authKey.confirmed). The roles, with
   # the store on: k8s_identity (identity, monitoring, argocd, media, central-hub-app, hill90-app, mealie,
-  # headlamp) and k8s_certs (cert-manager). Never a sandbox or an agent's namespace. A new reader adds
+  # headlamp, vaultwarden) and k8s_certs (cert-manager). Never a sandbox or an agent's namespace. A new reader adds
   # its namespace here in the same PR; CI's test_secret_store_conditions.sh fails until it does.
   namespaces:
     - alerts
@@ -51,4 +51,5 @@ openbao:
     - monitoring
     - notebook-runner
     - share-pod
+    - vaultwarden
     - vps-egress

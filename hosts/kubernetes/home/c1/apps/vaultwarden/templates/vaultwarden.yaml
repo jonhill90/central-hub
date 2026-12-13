@@ -1,6 +1,6 @@
 # Vaultwarden on c1: one pod, SQLite on a volume (Vaultwarden's default). Recreate, because a ReadWriteOnce volume on one
-# node can't be held by two pods while a rolling update runs. Same shape as apps/mealie, with no sign-in through Keycloak:
-# every Bitwarden client signs in with the user's own master password, which never leaves the client.
+# node can't be held by two pods while a rolling update runs. Same shape as apps/mealie. With sso.enabled it also signs in
+# through Keycloak; either way the vault opens with the user's own master password, which never leaves the client.
 {{- $v := .Values }}
 apiVersion: v1
 kind: Namespace
@@ -71,6 +71,21 @@ spec:
             - name: ADMIN_TOKEN
               valueFrom:
                 secretKeyRef: {name: {{ $v.name }}-admin, key: token}
+            {{- end }}
+            {{- if $v.sso.enabled }}
+            {{- $_ := required "sso.gatewayAddress: set by the root Application (gatewayAddress); the pod's only way to Keycloak" $v.sso.gatewayAddress }}
+            # Keycloak's client (values sso); the issuer is Keycloak's public name, which resolves to the Gateway.
+            - {name: SSO_ENABLED, value: "true"}
+            - {name: SSO_ONLY, value: {{ $v.sso.only | toString | quote }}}
+            - {name: SSO_SIGNUPS_ALLOWED, value: {{ $v.sso.signupsAllowed | toString | quote }}}
+            - {name: SSO_SIGNUPS_MATCH_EMAIL, value: {{ $v.sso.signupsMatchEmail | toString | quote }}}
+            - {name: SSO_PKCE, value: {{ $v.sso.pkce | toString | quote }}}
+            - {name: SSO_SCOPES, value: {{ $v.sso.scopes | quote }}}
+            - {name: SSO_AUTHORITY, value: "https://{{ include "vaultwarden.ssoHost" . }}/realms/{{ $v.sso.realm }}"}
+            - {name: SSO_CLIENT_ID, value: {{ $v.sso.clientId | quote }}}
+            - name: SSO_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ $v.sso.secretName }}, key: client-secret}
             {{- end }}
           ports:
             - {name: http, containerPort: {{ $v.port }}}
