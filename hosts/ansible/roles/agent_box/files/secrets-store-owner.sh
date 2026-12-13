@@ -125,17 +125,30 @@ setup() {
   # The client secret never leaves this process except in the body file (private folder in memory).
   python3 -I -c '
 import json, sys
-env, issuer, ca = sys.argv[1:4]
+env, issuer, ca, out_ca, out_sys = sys.argv[1:6]
 secret = ""
 for l in open(env):
     k, _, v = l.rstrip("\n").partition("=")
     if k == "OPENBAO_CLIENT_SECRET": secret = v.strip().strip("\"'"'"'")
 if not secret: sys.exit("OPENBAO_CLIENT_SECRET is not in identity.env")
-print(json.dumps({"oidc_discovery_url": issuer, "oidc_client_id": "openbao", "oidc_client_secret": secret,
-                  "oidc_discovery_ca_pem": open(ca).read(), "default_role": "owner"}))' \
-    "$keys/identity.env" "$issuer" "$cacert" > "$tmp/config.json" || die "could not build the login config"
-  put_json auth/oidc/config "$tmp/config.json"
-  echo "PASS: auth/oidc/config points at $(printf '%s' "$issuer" | sed 's#//[^/]*#//<keycloak>#') with client openbao"
+base = {"oidc_discovery_url": issuer, "oidc_client_id": "openbao", "oidc_client_secret": secret, "default_role": "owner"}
+open(out_ca, "w").write(json.dumps({"oidc_discovery_url": issuer, "oidc_client_id": "openbao", "oidc_client_secret": secret,
+                  "oidc_discovery_ca_pem": open(ca).read(), "default_role": "owner"}))
+open(out_sys, "w").write(json.dumps(base))' \
+    "$keys/identity.env" "$issuer" "$cacert" "$tmp/config.json" "$tmp/config-system-ca.json" || die "could not build the login config"
+  code=$(call POST auth/oidc/config --data-binary "@$tmp/config.json" -o "$tmp/reply.json" -w '%{http_code}') || true
+  if [[ $code != 200 && $code != 204 ]]; then
+    err=$(python3 -I -c 'import json,sys; print("; ".join(json.load(open(sys.argv[1])).get("errors",[]))[:200])' "$tmp/reply.json" 2>/dev/null || true)
+    # Prod sso.<zone> serves a public Let's Encrypt cert, not the store's private CA; retry with system root CAs.
+    if [[ $code == 400 && ( $err == *"tls:"* || $err == *"x509:"* ) ]]; then
+      put_json auth/oidc/config "$tmp/config-system-ca.json"
+    else
+      die "writing auth/oidc/config answered HTTP ${code:-nothing}: $err"
+    fi
+  fi
+  echo '{"listing_visibility":"unauth"}' > "$tmp/tune.json"
+  put_json sys/auth/oidc/tune "$tmp/tune.json"
+  echo "PASS: auth/oidc/config points at $(printf '%s' "$issuer" | sed 's#//[^/]*#//<keycloak>#') with client openbao (UI tab visible)"
   python3 -I -c '
 import json, sys
 name, user, redirect = sys.argv[1:4]
