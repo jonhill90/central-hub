@@ -35,6 +35,7 @@ flowchart LR
 | `argocd` | confidential | `https://argocd.apps.c1.prod.<zone>/auth/callback` | `argocd/argocd-sso`, key `clientSecret` |
 | `central-hub-app` | confidential, PKCE S256 | `https://hub.apps.c1.prod.<zone>/auth/callback` and the short name's | `central-hub-app/central-hub-app-sso`, key `client-secret`; the issuer and origins in `central-hub-app/central-hub-app-oidc` ([runbook](sign-in-to-the-central-hub-app-with-keycloak.md)) |
 | `mealie` | confidential | `https://mealie.apps.c1.prod.<zone>/login` and the short name's | `mealie/mealie-sso`, key `client-secret` ([runbook](use-mealie-recipe-manager.md)) |
+| `vaultwarden` | confidential, PKCE S256 | `https://vault.apps.c1.prod.<zone>/identity/connect/oidc-signin` and the short name's | `vaultwarden/vaultwarden-sso`, key `client-secret` ([runbook](use-vaultwarden-password-manager.md)) |
 | `argocd-cli` | public, PKCE S256 | `http://localhost:8085/auth/callback` | none (public) |
 | `jellyfin` | confidential | `https://jellyfin.apps.c1.prod.<zone>/sso/OID/redirect/keycloak` and `/sso/OID/r/keycloak` | `media/jellyfin-sso`, key `client-secret` |
 | `proxmox` (only with `k8s_identity_proxmox_hosts`) | confidential | `https://<web UI name>` for each name | the controller's `identity.env`, read by role `proxmox_sso` ([runbook](sign-in-to-proxmox-through-keycloak.md)) |

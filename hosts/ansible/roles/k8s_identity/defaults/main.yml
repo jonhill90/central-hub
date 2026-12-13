@@ -138,6 +138,14 @@ k8s_identity_headlamp_name: headlamp
 k8s_identity_headlamp_host_label: headlamp
 k8s_identity_headlamp_namespace: headlamp
 
+# Vaultwarden's client (apps/vaultwarden): Vaultwarden's own SSO (1.35+), confidential, code flow with PKCE S256, calling back
+# on /identity/connect/oidc-signin. The secret is copied to Secret <ns>/vaultwarden-sso, key client-secret, and Vaultwarden's
+# Deployment is restarted when it changes (it reads it as an environment variable). Served on vault.<zone> and
+# vault.apps.c1.prod.<zone> (the chart's route).
+k8s_identity_vaultwarden_name: vaultwarden
+k8s_identity_vaultwarden_host_label: vault
+k8s_identity_vaultwarden_namespace: vaultwarden
+
 # Argo CD's clients (k8s_gitops): argocd for the web UI, argocd-cli (public, PKCE) for
 # `argocd login --sso`. The secret is copied to Secret <argocd ns>/argocd-sso, key clientSecret,
 # labelled part-of argocd so argocd-cm can name it as $argocd-sso:clientSecret.

@@ -78,6 +78,15 @@ argument_specs:
         default: headlamp
         description: "First label of Headlamp's hostnames (headlamp.<zone>, headlamp.apps.c1.prod.<zone>)."
       k8s_identity_headlamp_namespace: {type: str, default: headlamp, description: "Headlamp's namespace; gets Secret headlamp-sso."}
+      k8s_identity_vaultwarden_name: {type: str, default: vaultwarden, description: "Vaultwarden's client id."}
+      k8s_identity_vaultwarden_host_label:
+        type: str
+        default: vault
+        description: "First label of Vaultwarden's hostnames (vault.<zone>, vault.apps.c1.prod.<zone>)."
+      k8s_identity_vaultwarden_namespace:
+        type: str
+        default: vaultwarden
+        description: "Vaultwarden's namespace; gets Secret vaultwarden-sso."
       k8s_identity_homeassistant_name:
         type: str
         default: homeassistant

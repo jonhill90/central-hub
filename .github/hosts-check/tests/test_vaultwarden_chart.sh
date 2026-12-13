@@ -1,21 +1,30 @@
 #!/usr/bin/env bash
 # Vaultwarden on c1 (apps/vaultwarden), its live values as the root passes them.
-# 1. The root makes Application vaultwarden (namespace vaultwarden, the local chart, autoSync, the zone; gateway.https
-#    only when the Gateway has no HTTPS listeners).
+# 1. The root makes Application vaultwarden (namespace vaultwarden, the local chart, autoSync, the zone and the Gateway's
+#    address as sso.gatewayAddress; gateway.https only when the Gateway has no HTTPS listeners; sso.realm only for a realm
+#    other than lab).
 # 2. The image is the pinned 1.37.5-alpine multi-arch index digest; the pod runs non-root (uid and gid 1000, fsGroup 1000,
 #    RuntimeDefault seccomp), no privilege escalation, every capability dropped, no ServiceAccount token, in a namespace
 #    under restricted Pod Security; probes on /alive at 8080; a 2Gi data claim at /data that Argo CD never deletes.
 # 3. Signups are off (SIGNUPS_ALLOWED "false"), invitations on, no password hints, DOMAIN https://vault.<zone>; the admin
 #    token comes from Secret vaultwarden-admin (made in the cluster, CreatedOnce), and admin.enabled false drops both.
+#    SSO is off by default: no SSO_* variable.
 # 4. The NetworkPolicy selects the pod for ingress and egress: in only from namespace gateway on 8080, out only to
 #    kube-dns on 53; the CiliumNetworkPolicy lets only the Gateway's "ingress" identity in, on 8080, and nothing out.
 # 5. The routes: HTTPS on https and https-short for vault.apps.c1.prod.<zone> and vault.<zone> to Service vaultwarden on
 #    8080, and plain HTTP on http and http-short only as a 301 to https.
 # 6. Refused: no zone.
+# 7. sso.enabled true: the SSO_* variables (issuer https://sso.<zone>/realms/<realm>, the long name without shortNames, the
+#    client secret from Secret vaultwarden-sso key client-secret, SSO_ONLY false so the master password sign-in stays), one
+#    more egress rule to the Gateway's address only (/32) on TCP 443, nothing else changed; refused with no
+#    sso.gatewayAddress.
+# 8. Keycloak's client `vaultwarden` (role k8s_identity, realm.yaml.j2): confidential, its secret a placeholder, code flow
+#    only with PKCE S256, rootUrl the short name, one callback /identity/connect/oidc-signin per name the route serves.
 # Usage: test_vaultwarden_chart.sh [dir]   writes the render into dir (run.sh passes its rendered folder, so kubeconform
 # checks it too); a temp folder otherwise.
 set -euo pipefail
-top=$(cd "$(dirname "$0")/../../.." && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
+top=$(cd "$here/../../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 out=${1:-$work}
@@ -27,18 +36,21 @@ digest=sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191
 # 1
 helm template root "$c1/root" --set zone=example.com --set gatewayAddress=192.0.2.10 > "$work/root.yaml"
 helm template root "$c1/root" --set zone=example.com --set gatewayAddress=192.0.2.10 --set gatewayHttps=false > "$work/root-http.yaml"
-python3 - "$work/root.yaml" "$work/root-http.yaml" <<'PY' || fail "the root's vaultwarden Application"
+helm template root "$c1/root" --set zone=example.com --set gatewayAddress=192.0.2.10 --set ssoRealm=home > "$work/root-home.yaml"
+python3 - "$work/root.yaml" "$work/root-http.yaml" "$work/root-home.yaml" <<'PY' || fail "the root's vaultwarden Application"
 import sys, yaml
 def app(p):
     return next(d for d in yaml.safe_load_all(open(p)) if d and d["kind"] == "Application" and d["metadata"]["name"] == "vaultwarden")
-a, h = app(sys.argv[1]), app(sys.argv[2])
+a, h, r = app(sys.argv[1]), app(sys.argv[2]), app(sys.argv[3])
 src = a["spec"]["source"]
 assert src["path"].endswith("/apps/vaultwarden"), src["path"]
 assert a["spec"]["destination"]["namespace"] == "vaultwarden"
 params = lambda x: {p["name"]: p["value"] for p in x["spec"]["source"]["helm"]["parameters"]}
-# The Gateway's HTTPS listeners on (c1): only the zone; off: gateway.https "false" too.
-assert params(a) == {"zone": "example.com"}, params(a)
-assert params(h) == {"zone": "example.com", "gateway.https": "false"}, params(h)
+# The Gateway's HTTPS listeners on (c1): the zone and the address; off: gateway.https "false" too; realm home: sso.realm.
+base = {"zone": "example.com", "sso.gatewayAddress": "192.0.2.10"}
+assert params(a) == base, params(a)
+assert params(h) == {**base, "gateway.https": "false"}, params(h)
+assert params(r) == {**base, "sso.realm": "home"}, params(r)
 assert "automated" in a["spec"]["syncPolicy"], a["spec"]["syncPolicy"]
 PY
 
@@ -90,6 +102,7 @@ nb = {(d["kind"], d["metadata"]["name"]) for d in noadmin}
 assert nb == set(by) - {("ExternalSecret", "vaultwarden-admin"), ("Password", "vaultwarden-admin")}, nb
 nc = next(d for d in noadmin if d["kind"] == "Deployment")["spec"]["template"]["spec"]["containers"][0]
 assert "ADMIN_TOKEN" not in {e["name"] for e in nc["env"]}
+assert not [k for k in env if k.startswith("SSO_")], sorted(env)
 
 # 4
 np = by[("NetworkPolicy", "vaultwarden")]["spec"]
@@ -126,4 +139,55 @@ if grep -q -- '- vault.example.com$' "$work/store.yaml"; then fail "openbao-stor
 
 # 6
 if helm template vaultwarden "$chart" --namespace vaultwarden >/dev/null 2>&1; then fail "rendered with no zone"; fi
-echo "vaultwarden: the root's Application, the digest pin, non-root, signups off, the admin token, both network policies, the routes"
+
+# 7
+sso=(--namespace vaultwarden --set zone=example.com --set sso.enabled=true)
+helm template vaultwarden "$chart" "${sso[@]}" --set sso.gatewayAddress=192.0.2.10 > "$work/sso.yaml"
+helm template vaultwarden "$chart" "${sso[@]}" --set sso.gatewayAddress=192.0.2.10 --set sso.shortNames=false \
+  --set sso.realm=home > "$work/sso-long.yaml"
+python3 - "$out/app-vaultwarden.yaml" "$work/sso.yaml" "$work/sso-long.yaml" <<'PY' || fail "sso.enabled"
+import sys, yaml
+load = lambda p: {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(open(p)) if d}
+off, on, long = load(sys.argv[1]), load(sys.argv[2]), load(sys.argv[3])
+assert sorted(on) == sorted(off), sorted(on)
+envs = lambda by: {e["name"]: e for e in by[("Deployment", "vaultwarden")]["spec"]["template"]["spec"]["containers"][0]["env"]}
+e, e0 = envs(on), envs(off)
+val = {k: x.get("value") for k, x in e.items()}
+sso = {k: v for k, v in val.items() if k.startswith("SSO_")}
+assert sso == {"SSO_ENABLED": "true", "SSO_ONLY": "false", "SSO_SIGNUPS_ALLOWED": "true", "SSO_SIGNUPS_MATCH_EMAIL": "true",
+               "SSO_PKCE": "true", "SSO_SCOPES": "email profile offline_access",
+               "SSO_AUTHORITY": "https://sso.example.com/realms/lab", "SSO_CLIENT_ID": "vaultwarden",
+               "SSO_CLIENT_SECRET": None}, sso
+assert e["SSO_CLIENT_SECRET"]["valueFrom"] == {"secretKeyRef": {"name": "vaultwarden-sso", "key": "client-secret"}}
+# Every other variable is as with SSO off (signups stay off for the master password sign-in).
+assert {k: x for k, x in e.items() if not k.startswith("SSO_")} == e0, e
+assert envs(long)["SSO_AUTHORITY"]["value"] == "https://sso.apps.c1.prod.example.com/realms/home"
+np, np0 = on[("NetworkPolicy", "vaultwarden")]["spec"], off[("NetworkPolicy", "vaultwarden")]["spec"]
+assert np["egress"] == np0["egress"] + [
+    {"to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}], "ports": [{"protocol": "TCP", "port": 443}]},
+    {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "identity"}}}], "ports": [{"protocol": "TCP", "port": 8080}]},
+], np["egress"]
+assert {k: v for k, v in np.items() if k != "egress"} == {k: v for k, v in np0.items() if k != "egress"}
+assert on[("CiliumNetworkPolicy", "vaultwarden-from-gateway")] == off[("CiliumNetworkPolicy", "vaultwarden-from-gateway")]
+PY
+if helm template vaultwarden "$chart" "${sso[@]}" >/dev/null 2>"$work/err"; then fail "sso.enabled rendered with no sso.gatewayAddress"; fi
+grep -q 'sso.gatewayAddress' "$work/err" || fail "the refusal does not name sso.gatewayAddress: $(cat "$work/err")"
+# 8
+(cd "$top/hosts/ansible" && ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i localhost, "$here/../manifests/render.yml" \
+  -e role=k8s_identity -e template=realm.yaml.j2 -e dest="$work/realm.yaml" -e k8s_identity_zone=example.com >/dev/null)
+python3 - "$work/realm.yaml" "$out/app-vaultwarden.yaml" <<'PY' || fail "the vaultwarden client"
+import sys, yaml
+realm = yaml.safe_load(open(sys.argv[1]))["spec"]["realm"]
+[client] = [c for c in realm["clients"] if c["clientId"] == "vaultwarden"]
+route = next(d for d in yaml.safe_load_all(open(sys.argv[2])) if d and d["kind"] == "HTTPRoute" and d["metadata"]["name"] == "vaultwarden")
+names = route["spec"]["hostnames"]
+assert client["publicClient"] is False and client["clientAuthenticatorType"] == "client-secret"
+assert client["secret"] == "${VAULTWARDEN_CLIENT_SECRET}", "the vaultwarden client's secret is not a placeholder"
+assert client["standardFlowEnabled"] is True and client["implicitFlowEnabled"] is False
+assert client["directAccessGrantsEnabled"] is False and client["serviceAccountsEnabled"] is False
+assert client["rootUrl"] == "https://vault.example.com", client["rootUrl"]
+assert sorted(client["redirectUris"]) == sorted(f"https://{n}/identity/connect/oidc-signin" for n in names), client["redirectUris"]
+assert sorted(client["webOrigins"]) == sorted(f"https://{n}" for n in names), client["webOrigins"]
+assert client["attributes"]["pkce.code.challenge.method"] == "S256", client["attributes"]
+PY
+echo "vaultwarden: the root's Application, the digest pin, non-root, signups off, the admin token, both network policies, the routes, SSO off and on, the Keycloak client"

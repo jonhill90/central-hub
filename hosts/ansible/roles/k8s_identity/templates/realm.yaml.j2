@@ -272,6 +272,26 @@ spec:
           pkce.code.challenge.method: S256
           post.logout.redirect.uris: "{{ k8s_identity_headlamp_hosts | map('regex_replace', '^(.*)$', 'https://\\1/') | join('##') }}"
 {{ mappers }}
+      # Vaultwarden, the password manager (its own SSO, github.com/dani-garcia/vaultwarden/wiki/Enabling-SSO-support-using-OpenId-Connect):
+      # confidential, code flow with PKCE S256. It calls back on /identity/connect/oidc-signin. Signing in this way only
+      # proves who the user is: the vault still opens with the user's own master password.
+      - clientId: {{ k8s_identity_vaultwarden_name }}
+        name: Vaultwarden
+        protocol: openid-connect
+        publicClient: false
+        clientAuthenticatorType: client-secret
+        secret: "${VAULTWARDEN_CLIENT_SECRET}"
+        standardFlowEnabled: true
+        directAccessGrantsEnabled: false
+        implicitFlowEnabled: false
+        serviceAccountsEnabled: false
+        rootUrl: https://{{ k8s_identity_vaultwarden_hosts | first }}
+        baseUrl: /
+        redirectUris: {{ k8s_identity_vaultwarden_hosts | map('regex_replace', '^(.*)$', 'https://\\1/identity/connect/oidc-signin') | list | to_json }}
+        webOrigins: {{ k8s_identity_vaultwarden_hosts | map('regex_replace', '^(.*)$', 'https://\\1') | list | to_json }}
+        attributes:
+          pkce.code.challenge.method: S256
+{{ mappers }}
       # Argo CD's web UI (Argo CD docs, "Keycloak"): confidential, code flow. PKCE is allowed, not
       # required, so it works whether or not argocd-cm sets enablePKCEAuthentication. Argo CD's
       # callback is /auth/callback on its own name.
