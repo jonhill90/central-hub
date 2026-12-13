@@ -70,6 +70,7 @@
       - -n
       - "{{ k8s_identity_namespace }}"
       - exec
+      - -i
       - "{{ k8s_identity_name }}-0"
       - --
       - bash
@@ -78,7 +79,7 @@
       - ensure-user-email
       - "{{ k8s_identity_realm }}"
       - "{{ __pair.key }}"
-      - "{{ __pair.value }}"
+    stdin: "{{ __pair.value }}"
   register: k8s_identity_user_email_synced
   changed_when: "'updated' in k8s_identity_user_email_synced.stdout"
   failed_when: false

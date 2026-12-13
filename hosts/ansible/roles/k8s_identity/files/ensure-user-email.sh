@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # Update one existing user's email and mark it verified in a live realm, without touching passwords, TOTP, groups or
-# sessions. Run inside the Keycloak container: bash -c <this file> ensure-user-email <realm> <username> <email>
+# sessions. Run inside the Keycloak container: bash -c <this file> ensure-user-email <realm> <username> <<< "<email>"
+# Email is read from stdin so private addresses never appear in process arguments.
 # Prints "updated", "unchanged", or "absent" (when the username does not exist in the realm). Never prints raw kcadm
 # error text or credentials.
 set -euo pipefail
+if [[ $# -ne 2 ]]; then
+  echo "ensure-user-email: invalid arguments" >&2
+  exit 2
+fi
 realm=$1
 username=$2
-email=$3
+IFS= read -r email || email=""
+email=${email%$'\r'}
 if [[ -z $realm || -z $username || -z $email ]] || [[ $email != *@* || $email == *[[:space:]]* ]]; then
   echo "ensure-user-email: invalid arguments" >&2
   exit 2
