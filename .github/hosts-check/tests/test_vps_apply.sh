@@ -201,10 +201,10 @@ else: bad(f"second secrets changed something: {out!r} {calls}")
 a = apps()
 oc, he = a["openclaw"], a["hermes"]
 if sorted(omni["minted"]) == ["hermes-vps", "openclaw-vps"] and \
-        set(oc) == {"OPENCLAW_GATEWAY_TOKEN", "OMNIROUTE_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"} and set(he) == {"HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", "OPENAI_API_KEY", "OPENAI_BASE_URL"} and \
+        set(oc) == {"OPENCLAW_GATEWAY_TOKEN", "OMNIROUTE_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"} and set(he) == {"HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", "HERMES_DASHBOARD_BASIC_AUTH_SECRET", "OPENAI_API_KEY", "OPENAI_BASE_URL"} and \
         oc["OMNIROUTE_API_KEY"] == oc["OPENAI_API_KEY"] and oc["OMNIROUTE_API_KEY"].startswith("sk-openclaw-vps") and \
         he["OPENAI_API_KEY"].startswith("sk-hermes-vps") and oc["OPENAI_BASE_URL"] == he["OPENAI_BASE_URL"] == "http://127.0.0.1:20128/v1" and \
-        len(oc["OPENCLAW_GATEWAY_TOKEN"]) >= 40 and len(he["HERMES_DASHBOARD_BASIC_AUTH_PASSWORD"]) >= 24:
+        len(oc["OPENCLAW_GATEWAY_TOKEN"]) >= 40 and len(he["HERMES_DASHBOARD_BASIC_AUTH_PASSWORD"]) >= 24 and len(he["HERMES_DASHBOARD_BASIC_AUTH_SECRET"]) >= 40:
     ok("with OmniRoute running, OpenClaw and Hermes each get their own minted OmniRoute key and OmniRoute's /v1 URL")
 else: bad(f"minted app secrets: minted {omni['minted']}, names {sorted(oc)} {sorted(he)}")
 modes = {p: stat.S_IMODE(p.stat().st_mode) for p in [*app_env.values(), *app_conf.values()] if p.exists()}
@@ -429,7 +429,7 @@ with contextlib.redirect_stdout(out):
 lines = out.getvalue()
 if all(f"vps-apply: {a}: " in lines for a in m.APPS) and "vps-apply: omniroute: active" in lines and "omniroute proof: pass" in lines and \
         "vps-apply: openclaw secrets: OMNIROUTE_API_KEY, OPENAI_API_KEY, OPENAI_BASE_URL, OPENCLAW_GATEWAY_TOKEN" in lines and \
-        "vps-apply: hermes secrets: HERMES_DASHBOARD_BASIC_AUTH_PASSWORD, OPENAI_API_KEY, OPENAI_BASE_URL" in lines and "openclaw proof: pass (healthz 200)" in lines and \
+        "vps-apply: hermes secrets: HERMES_DASHBOARD_BASIC_AUTH_PASSWORD, HERMES_DASHBOARD_BASIC_AUTH_SECRET, OPENAI_API_KEY, OPENAI_BASE_URL" in lines and "openclaw proof: pass (healthz 200)" in lines and \
         "vps-apply: paperclip secrets: BETTER_AUTH_SECRET, DATABASE_URL, PAPERCLIP_AGENT_JWT_SECRET, POSTGRES_PASSWORD" in lines and \
         "vps-apply: paperclip-db: active" in lines and "paperclip-db proof: pass" in lines and \
         "vps-apply: paperclip: active" in lines and "paperclip proof: pass (health 200, authenticated mode)" in lines and \
