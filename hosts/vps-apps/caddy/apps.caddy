@@ -39,10 +39,10 @@
 	@hermes_mobile {
 		host hermes.{$VPS_DOMAIN}
 		remote_ip 100.64.0.0/10
-		path_regexp ^/hermes-api/(health(/detailed)?|v1/(capabilities|models|skills|toolsets|runs(/[A-Za-z0-9_-]+(/(events|stop|steer|approval|clarify))?)?)|api/(model/options|sessions(/[A-Za-z0-9_:.-]+(/(messages(/[A-Za-z0-9_:.-]+)?|fork|model|chat(/stream)?))?)?|jobs(/[A-Za-z0-9_.-]+(/(pause|resume|run))?)?))$
+		path_regexp ^/gateway/(health(/detailed)?|v1/(capabilities|models|skills|toolsets|runs(/[A-Za-z0-9_-]+(/(events|stop|steer|approval|clarify))?)?)|api/(model/options|sessions(/[A-Za-z0-9_:.-]+(/(messages(/[A-Za-z0-9_:.-]+)?|fork|model|chat(/stream)?))?)?|jobs(/[A-Za-z0-9_.-]+(/(pause|resume|run))?)?))$
 	}
 	handle @hermes_mobile {
-		uri strip_prefix /hermes-api
+		uri strip_prefix /gateway
 		reverse_proxy hermes-edge:8642
 	}
 	@hermes {

@@ -81,9 +81,9 @@ def main(argv=None):
                 apps.append((m["host"][0], m.get("remote_ip", {}).get("ranges"), dials))
                 if dials == ["hermes-edge:8642"]:
                     pattern = m.get("path_regexp", {}).get("pattern", "")
-                    check(pattern.startswith("^/hermes-api/") and pattern.endswith("$") and
+                    check(pattern.startswith("^/gateway/") and pattern.endswith("$") and
                           [h.get("strip_path_prefix") for h in handlers if h["handler"] == "rewrite"] ==
-                          ["/hermes-api"], "the mobile API matcher and prefix strip survive Caddy adaptation")
+                          ["/gateway"], "the mobile API matcher and prefix strip survive Caddy adaptation")
     # OmniRoute by its alias on edge-omniroute: Caddy shares egress with it too, where its name could resolve.
     upstreams = (("omniroute", "omniroute-edge:20128"), ("openclaw", "openclaw-edge:18789"),
                  ("hermes", "hermes-edge:8642"), ("hermes", "hermes-edge:9119"),
