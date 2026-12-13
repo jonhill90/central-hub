@@ -8,13 +8,13 @@ outcome: the VPS has one Linux user per app, its apps in the Docker Compose proj
 needs: D-0046; for the Docker runtime, docs/specs/0011-vps-docker-compose-caddy.md and docs/specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md; the agent box with the vps-host wrapper installed (a box limit); the tailnet steps S1 and S4 of D-0046 rule 4; the private inventory value below
 private-values: [vps-name, vps-hostname]
 files: [hosts/ansible/roles/vps_app_host/, hosts/vps-apps/, hosts/ansible/playbooks/vps-app-host.yml, hosts/ansible/playbooks/vps-app-host-rehearsal.yml, hosts/terraform/home/vps-rehearsal/, hosts/ansible/roles/agent_box/files/vps-host.sh, .github/workflows/lab-vps-host.yml]
-last-tested: not yet run
+last-tested: "2026-12-13, VPS routes to hub-mcp only. The full setup was not tested in this check."
 superseded-by:
 ---
 
 # Set up the VPS apps host
 
-**Status:** draft, not run. Written on 2026-11-14 from the code in this PR, the AlmaLinux 10 package lists measured on the VPS, and the docs named in D-0046's evidence. The record is [D-0046](../decisions/README.md), merged with status proposed. Updated on 2026-12-01 for the Docker runtime ([its spec](../specs/0011-vps-docker-compose-caddy.md)). The VPS runs the rootless Podman units today; the Docker runtime is code on `main` behind `vps_app_host_runtime`, checked by the unit tests named under Proofs, by the spec's local smoke runs in Docker Desktop and, since 2026-12-06, by CI's rehearsals ([spec 0016](../specs/0016-vps-ci-rehearsals-and-starter-hub-checks.md)), and never run on the VPS or a rehearsal VM. Updated on 2026-12-07 for [spec 0023](../specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md), after the owner's go `GO-VPS`: the role's default runtime is `docker`, so the first `apply` after that change merges is the cutover. Updated again the same day: the cutover's first step takes and checks a full backup itself and stops before any change if it fails, so no owner-run backup is needed first, and the role's default hostname is the VPS's STD-0001 name `palapapps01`, set by that same apply ([Rename the host](#rename-the-host-std-0001)). Paperclip's 3100 is published on the tailnet address. Until that apply runs, the VPS still runs the Podman units.
+**Status:** draft. The route check below was tested separately from the full setup. Written on 2026-11-14 from the code in this PR, the AlmaLinux 10 package lists measured on the VPS, and the docs named in D-0046's evidence. The record is [D-0046](../decisions/README.md), merged with status proposed. Updated on 2026-12-01 for the Docker runtime ([its spec](../specs/0011-vps-docker-compose-caddy.md)). The VPS runs the rootless Podman units today; the Docker runtime is code on `main` behind `vps_app_host_runtime`, checked by the unit tests named under Proofs, by the spec's local smoke runs in Docker Desktop and, since 2026-12-06, by CI's rehearsals ([spec 0016](../specs/0016-vps-ci-rehearsals-and-starter-hub-checks.md)), and never run on the VPS or a rehearsal VM. Updated on 2026-12-07 for [spec 0023](../specs/0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md), after the owner's go `GO-VPS`: the role's default runtime is `docker`, so the first `apply` after that change merges is the cutover. Updated again the same day: the cutover's first step takes and checks a full backup itself and stops before any change if it fails, so no owner-run backup is needed first, and the role's default hostname is the VPS's STD-0001 name `palapapps01`, set by that same apply ([Rename the host](#rename-the-host-std-0001)). Paperclip's 3100 is published on the tailnet address. Until that apply runs, the VPS still runs the Podman units.
 
 ## What it builds
 
@@ -85,6 +85,30 @@ With `vps_app_host_runtime: docker`, the role's default since [spec 0023](../spe
 3. **Measure (D-0046 rule 17).** Each container's memory every 10 seconds for 30 minutes, idle and after one company and one agent in Paperclip. A cap changes only as rule 17 says.
 
 **The rollback.** A PR that sets `vps_app_host_runtime` back to `podman`, after the owner's go, then `apply`. The role puts the Quadlet files back unstarted, and `vps-backup switch podman` stops the writers' containers, takes the final backup from the Docker side, stops the project and Docker, puts the addresses back, restores Valkey's RDB (sha256 checked) before the host's Valkey starts, PostgreSQL into an emptied `paperclip-db` volume and Paperclip's data into `paperclip-data`, and only then starts the writers and runs every proof. A failed sha256 or row-count check stops it before any writer starts; the proofs run after the writers started, so a failed proof leaves them running and fails the apply. The Podman images, volumes and data stay until a later cleanup.
+
+## Check access from the VPS to hub-mcp
+
+A healthy app can still time out when it calls the lab. Check this path after a rebuild or when all three apps lose access together. Use the private zone and addresses from inventory. Keep those values out of the repository.
+
+1. Check the live [tailnet policy](run-the-tailnet-policy-as-a-pipeline-job.md) against D-0046 rule 3. Confirm that the VPS tag can reach the private DNS resolver on UDP and TCP 53 and the lab gateway on TCP 443. Check the resolver for the MCP name with `tailscale dns status`. Stop if the grants or advertised routes are missing.
+2. On the VPS, check `tailscale debug prefs` for `RouteAll`. Run `ip route get <address>` for both the resolver and the gateway. Both should use `tailscale0`. If they use the public interface and route acceptance is off, review all advertised subnets with the owner. The setting affects the whole VPS.
+3. With the owner's go for this change under A1, run `tailscale set --accept-routes=true` on the VPS. Repeat both route checks. Leave the access rules and DNS settings alone.
+4. Set `MCP_URL` to the HTTPS origin of hub-mcp without a trailing slash. Run these checks on the VPS without credentials. Check the remote address against the lab gateway. Do not follow redirects.
+
+   ```bash
+   for app in hermes openclaw paperclip; do
+     for endpoint in healthz mcp .well-known/oauth-protected-resource/mcp; do
+       docker exec "$app" curl -sS --max-time 7 -o /dev/null \
+         -w "$app $endpoint %{remote_ip} %{http_code}\n" "$MCP_URL/$endpoint"
+     done
+   done
+   ```
+
+5. Expect 200 for health, 401 for the protected endpoint and 200 for discovery in each container. Read the discovery response and check the resource URL and authorization server. These checks leave signed-in tool calls and phone pairing untested.
+
+**Way back.** If either route or any container check fails after enabling acceptance, restore the previous off setting with `tailscale set --accept-routes=false`. Confirm `RouteAll` is false and compare both routes with the original results. Never turn it off as rollback if it was already on.
+
+Source: [Tailscale subnet routers](https://tailscale.com/docs/features/subnet-routers) and [the policy template](../../hosts/terraform/home/tailnet-policy/policy.hujson.tftpl).
 
 ## Rename the host (STD-0001)
 
