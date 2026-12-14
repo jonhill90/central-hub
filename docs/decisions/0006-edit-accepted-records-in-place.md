@@ -129,7 +129,7 @@ This process applies from PR #42 on. Each earlier correction is one line in `COR
 
 ### 4. Living document
 - Good: least work.
-- Bad: a changed decision could slip in as an edit, which undermines "only the owner accepts".
+- Bad: a changed decision could slip in as an edit, which undermines the rule that only the owner accepts decisions.
 
 ## More Information
 

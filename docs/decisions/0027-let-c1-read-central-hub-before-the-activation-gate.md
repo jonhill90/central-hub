@@ -24,9 +24,9 @@ revisit-when: c1 holds data that can't be rebuilt or that someone other than the
 
 ## Context and Problem Statement
 
-The Activation gate (AGENTS.md) says no cluster reads this repository until all 7 checks pass. Item 1, per-agent GitHub identities with the owner's approval required by GitHub, is the longest of them. D-0023 installed Argo CD on c1 with no source, and it left open "whether c1 may read central-hub before the Activation gate passes". On 2026-10-28 at 04:29 UTC the owner decided to keep the gate.
+The Activation gate (AGENTS.md) says no cluster reads this repository until all 7 checks pass. Item 1, per-agent GitHub identities with the owner's approval required by GitHub, is the longest of them. D-0023 installed Argo CD on c1 with no source, and it left open whether c1 may read central-hub before the Activation gate passes. On 2026-10-28 at 04:29 UTC the owner decided to keep the gate.
 
-On 2026-11-08 at 07:06 UTC the owner asked to switch all of c1's Kubernetes work to GitOps as soon as possible. Measured that morning: everything on c1 was applied by Ansible (seven Helm releases and several sets of manifests), and Argo CD managed nothing. Asked on a card whether c1 may read central-hub before the gate passes, the owner chose "Yes, for c1 only" at 07:16 UTC. That option read: a new decision record; lab cluster c1 may pull central-hub `main` read-only now; the 7 checks still apply before the VPS or cloud join.
+On 2026-11-08 at 07:06 UTC the owner asked to switch all of c1's Kubernetes work to GitOps as soon as possible. Measured that morning: everything on c1 was applied by Ansible (seven Helm releases and several sets of manifests), and Argo CD managed nothing. Asked on a card whether c1 may read central-hub before the gate passes, the owner approved read access for c1 only at 07:16 UTC. That option read: a new decision record; lab cluster c1 may pull central-hub `main` read-only now; the 7 checks still apply before the VPS or cloud join.
 
 ## Decision Drivers
 
