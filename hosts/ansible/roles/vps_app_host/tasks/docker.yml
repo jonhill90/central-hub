@@ -188,7 +188,7 @@
       {% set _self = (vps_app_host_tailnet_status.stdout | default('{}', true) | from_json).get('Self') or {} %}
       {% set _fqdn = (_self.get('DNSName') or '') | lower | regex_replace('[.]$', '') %}
       {% set _fqdn = _fqdn if _fqdn is match('^[a-z0-9-]+([.][a-z0-9-]+)+$') else '' %}
-      PAPERCLIP_ALLOWED_HOSTNAMES={{ [('paperclip.' ~ _dom) if _dom else '', _fqdn, _ip] | select | join(',') }}
+      PAPERCLIP_ALLOWED_HOSTNAMES={{ [('paperclip.' ~ _dom) if _dom else '', _fqdn, _ip, 'paperclip-api'] | select | join(',') }}
       VALKEY_UID={{ vps_app_host_pw['valkey'][1] }}
       VALKEY_GID={{ vps_app_host_pw['valkey'][2] }}
       CADDY_UID={{ vps_app_host_pw[vps_app_host_caddy_user][1] }}
