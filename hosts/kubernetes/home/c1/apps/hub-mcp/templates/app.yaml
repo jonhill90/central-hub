@@ -277,6 +277,7 @@ spec:
 {{- if $loop }}
             # The loop control tools: the server reads the token from the file each call, never from the environment.
             - {name: HUB_MCP_LOOP_API_URL, value: {{ $v.loopControl.url | quote }}}
+            - {name: HUB_MCP_SYNERGY_ENABLED, value: "1"}
             - {name: HUB_MCP_LOOP_API_TOKEN_FILE, value: /run/secrets/loop-engine/api-token}
             - {name: HUB_MCP_ADMIN_GROUPS, value: {{ $v.loopControl.adminGroups | quote }}}
 {{- end }}
