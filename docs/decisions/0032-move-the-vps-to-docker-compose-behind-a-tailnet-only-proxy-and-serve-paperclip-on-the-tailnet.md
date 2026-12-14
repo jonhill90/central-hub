@@ -17,7 +17,7 @@ accepted-evidence:
   approval-names: "names D-0032 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
   check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
   merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
-revisit-when: the cutover runs or is dropped; the owner picks Traefik over Caddy or the reverse; Traefik's or Caddy's licence or paid edition changes; Paperclip gets a pull adapter or stops being used; OpenBao is wanted on the VPS; or the VPS is replaced
+revisit-when: the cutover runs or is dropped; Caddy's licence or paid edition changes; Paperclip gets a pull adapter or stops being used; OpenBao is wanted on the VPS; or the VPS is replaced
 ---
 
 # Move the VPS to Docker Compose behind a tailnet-only proxy that the owner picks, and serve Paperclip on the tailnet, after recording that it still runs rootless Podman and bringing it up to main
@@ -41,7 +41,7 @@ So the VPS matches D-0046's interim option 1 at a six-day-old commit, not its ch
 
 The owner has also asked whether Paperclip can be used. Today it cannot be opened except by an SSH tunnel: its UI answers only for `PAPERCLIP_PUBLIC_URL=http://127.0.0.1:3100`, spec 0011 keeps it off Caddy, and no worker takes work from it (D-0046 rule 14).
 
-This record changes nothing on the VPS. It proposes the order of the steps and leaves the two choices below to the owner.
+This record changes nothing on the VPS. It sets the order of the steps, aligns the tailnet-only proxy with Caddy (D-0046), and adds Paperclip to the proxy on the tailnet.
 
 ### VPS now and after the cutover
 
@@ -59,7 +59,7 @@ flowchart LR
   ST["owner's SSH tunnel<br/>over the tailnet"] --> N4
   subgraph TGT["Target: Docker Engine and Compose, project vps-apps"]
     direction TB
-    C["Caddy, tailnet address :443<br/>or Traefik, the owner's pick"]
+    C["Caddy, tailnet address :443<br/>(D-0046)"]
     O["omniroute<br/>tailnet address and 127.0.0.1 :20128"]
     W["openclaw<br/>tailnet address and 127.0.0.1 :18789"]
     P["paperclip, 127.0.0.1:3100<br/>tailnet address with the draft override"]
@@ -81,7 +81,7 @@ flowchart LR
   X -.->|"3100, once the override is live"| P
 ```
 
-*In words:* now (D-0032's read-only check of 2026-12-06), each app runs in rootless Podman under its own Linux user: OmniRoute, OpenClaw, Hermes Agent (no port) and Paperclip with its PostgreSQL, every port on the host's 127.0.0.1 only, Paperclip on 127.0.0.1:3100. Valkey runs as a host service, not a container, and there is no proxy at all, so the owner opens Paperclip only by an SSH tunnel over the tailnet, and c1 has no way in. After the cutover (spec 0011, `hosts/vps-apps/compose.yaml`), the same apps run as one Docker Compose project, Valkey becomes a container, and each pair that talks shares one internal network of its own. A proxy listens on the VPS's tailnet address only, on 443: Caddy as built (`hosts/vps-apps/caddy/`), or Traefik if the owner picks it (D-0032, [the draft comparison](../reference/vps-proxy-caddy-vs-traefik-draft.md)). OmniRoute's 20128 and OpenClaw's 18789 are published on the tailnet address beside 127.0.0.1. Paperclip's 3100 stays on 127.0.0.1 until the draft override `hosts/vps-apps/compose.tailnet.draft.yaml` also publishes it on the tailnet address. c1's vps-egress proxy (D-0046 rule 16, off: `vpsEgressEnabled: false`) is the only lab device the tailnet policy lets reach those ports, one way.
+*In words:* now (D-0032's read-only check of 2026-12-06), each app runs in rootless Podman under its own Linux user: OmniRoute, OpenClaw, Hermes Agent (no port) and Paperclip with its PostgreSQL, every port on the host's 127.0.0.1 only, Paperclip on 127.0.0.1:3100. Valkey runs as a host service, not a container, and there is no proxy at all, so the owner opens Paperclip only by an SSH tunnel over the tailnet, and c1 has no way in. After the cutover (spec 0011, `hosts/vps-apps/compose.yaml`), the same apps run as one Docker Compose project, Valkey becomes a container, and each pair that talks shares one internal network of its own. Caddy listens on the VPS's tailnet address only, on 443, as built (`hosts/vps-apps/caddy/`, D-0046). OmniRoute's 20128 and OpenClaw's 18789 are published on the tailnet address beside 127.0.0.1. Paperclip's 3100 stays on 127.0.0.1 until the draft override `hosts/vps-apps/compose.tailnet.draft.yaml` also publishes it on the tailnet address. c1's vps-egress proxy (D-0046 rule 16, off: `vpsEgressEnabled: false`) is the only lab device the tailnet policy lets reach those ports, one way.
 
 ## Decision Drivers
 
@@ -107,7 +107,7 @@ For Paperclip:
 
 ## Decision Outcome
 
-Proposed: **option 1 with A**, unless the owner picks Traefik (option 2). The order is fixed either way.
+Accepted: **option 1 (Caddy, matching D-0046) with A (Paperclip on the tailnet)**. The order of steps is fixed.
 
 ```mermaid
 flowchart LR
@@ -125,7 +125,7 @@ flowchart LR
 1. **Catch up first.** `vps-host apply` at current `main`, runtime still `podman`, before anything else. That is an ordinary pipeline step and changes no runtime.
 2. **Rehearse, then back up.** The cutover and the rollback each pass twice on a throwaway AlmaLinux 10 VM (D-0046 rule 12). The cutover's apply then runs `vps-backup backup` on the VPS as its first step, before any change, and stops unless it passes: the dump checked with `pg_restore --list`, Valkey's RDB after a finished BGSAVE, the data and secrets tar files, and a sha256 manifest. The switch still refuses without a backup from the last six hours, and still restores its final backup only after every sha256 and row count matches.
 3. **The cutover waits for the owner's typed go.** It changes the VPS's firewall (the `DOCKER-USER` chain), which the approval rule keeps for the owner (`AGENTS.md` rule 1).
-4. **The proxy is Caddy unless the owner picks Traefik.** Either way it listens on the VPS's tailnet address only, admits `100.64.0.0/10` only, and serves one wildcard certificate from Cloudflare's DNS-01 challenge. Picking Traefik needs a STD-0006 row that passes, and changes D-0046 and spec 0011 in place.
+4. **The proxy is Caddy (D-0046).** It listens on the VPS's tailnet address only, admits `100.64.0.0/10` only, and serves one wildcard certificate from Cloudflare's DNS-01 challenge. Traefik was rejected under STD-0006 rule 2 in D-0046.
 5. **Paperclip on the tailnet.** After the cutover, Paperclip gets a route on the proxy and `PAPERCLIP_PUBLIC_URL` names its HTTPS name. This lifts spec 0011's non-goal for Paperclip. No worker takes work from Paperclip until a pull adapter exists (D-0046 rule 14).
 6. **OpenBao stays off the VPS** (D-0038, D-0046 rule 3).
 7. **D-0046 is tidied in place on acceptance** (D-0006): its filename follows its title (part C32), and rule 16 says what is live. Rule 14 is not tidied here: it was changed on 2026-12-07 so that the `acpx` builders take their work from loop-engine's harness queue (D-0009).
@@ -146,7 +146,7 @@ flowchart LR
 
 ### Exit path
 
-`vps_app_host_runtime: podman` and an apply is the rollback, restoring the last backup (spec 0011). The proxy is one container and one config; Caddy and Traefik can replace each other without touching the apps.
+`vps_app_host_runtime: podman` and an apply is the rollback, restoring the last backup (spec 0011). The proxy is one container and one config; Caddy can be replaced without touching the apps.
 
 ## Pros and Cons of the Options
 
