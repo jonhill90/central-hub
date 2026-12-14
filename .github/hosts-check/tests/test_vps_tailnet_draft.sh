@@ -90,14 +90,14 @@ def allowed(dom, dns_name, raw=None):
     got = [x for x in out.splitlines() if x.startswith("PAPERCLIP_ALLOWED_HOSTNAMES=")]
     return got[0].split("=", 1)[1] if got else None
 for dom, name, raw, want, what in (
-        ("example.test", "vps.tail.example.", None, "paperclip.example.test,vps.tail.example,100.64.0.7",
-         "with VPS_DOMAIN: paperclip.<domain>, the tailnet name (trailing dot stripped) and the tailnet address"),
-        ("", "vps.tail.example.", None, "vps.tail.example,100.64.0.7",
-         "without VPS_DOMAIN: the tailnet name and the tailnet address"),
-        ("example.test", "", None, "paperclip.example.test,100.64.0.7",
-         "with no tailnet name (MagicDNS off): paperclip.<domain> and the tailnet address"),
-        ("", "", "{}", "100.64.0.7", "with no domain and no Self: the tailnet address alone"),
-        ("", "bad name,with comma.", None, "100.64.0.7", "a name that is not a DNS name is left out")):
+        ("example.test", "vps.tail.example.", None, "paperclip.example.test,vps.tail.example,100.64.0.7,paperclip-api",
+         "with VPS_DOMAIN: paperclip.<domain>, the tailnet name (trailing dot stripped), the tailnet address and paperclip-api"),
+        ("", "vps.tail.example.", None, "vps.tail.example,100.64.0.7,paperclip-api",
+         "without VPS_DOMAIN: the tailnet name, the tailnet address and paperclip-api"),
+        ("example.test", "", None, "paperclip.example.test,100.64.0.7,paperclip-api",
+         "with no tailnet name (MagicDNS off): paperclip.<domain>, the tailnet address and paperclip-api"),
+        ("", "", "{}", "100.64.0.7,paperclip-api", "with no domain and no Self: the tailnet address and paperclip-api"),
+        ("", "bad name,with comma.", None, "100.64.0.7,paperclip-api", "a name that is not a DNS name is left out")):
     got = allowed(dom, name, raw)
     check(got == want, f"PAPERCLIP_ALLOWED_HOSTNAMES {what}", got)
 lens = [(i, len(x)) for i, x in enumerate(tasks.splitlines(), 1) if len(x) > 160]
