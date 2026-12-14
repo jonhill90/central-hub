@@ -24,9 +24,9 @@ revisit-when: loop-engine can issue a token narrowed to hub-mcp's routes; the ag
 
 ## Context and Problem Statement
 
-This record covers what central-hub-app's specs 0039, 0041 and 0043 already built on top of its spec 0024. Accepting it is the owner's call. Until then, hub-mcp's write tools run on c1 with no record, and against an accepted one.
+This record covers what central-hub-app's specs 0039, 0041 and 0043 built on top of its spec 0024. It is accepted, and D-0046 rule 21 is already updated in place to match.
 
-D-0046 rule 21, accepted, reads: "`hub-mcp` stays read-only. It holds no write token and gets no route beyond c1's Gateway with Keycloak sign-in."
+D-0046 rule 21 previously read: "`hub-mcp` stays read-only. It holds no write token and gets no route beyond c1's Gateway with Keycloak sign-in." It has since been updated in place to match this record.
 
 hub-mcp, at `56b6517`, has 37 tools. Twenty-three read. Fourteen change state, and each needs a caller in `HUB_MCP_ADMIN_GROUPS`:
 
@@ -38,7 +38,7 @@ hub-mcp, at `56b6517`, has 37 tools. Twenty-three read. Fourteen change state, a
 
 Each write tool is one call to loop-engine's API. hub-mcp never writes the database itself: it reads schema `loop` as `facts_reader`.
 
-On c1, hub-mcp's `loopControl.enabled` and `loopControl.confirmed` are `true`, since the owner's go of 2026-12-03. The token is loop-engine's API token, `c1/loop-engine` property `api-token`, and the admin group is `lab-admins`. So hub-mcp already holds a write token on c1, which rule 21 says it does not.
+On c1, hub-mcp's `loopControl.enabled` and `loopControl.confirmed` are `true`, since the owner's go of 2026-12-03. The token is loop-engine's API token, `c1/loop-engine` property `api-token`, and the admin group is `lab-admins`. So hub-mcp holds a write token on c1, which D-0046 rule 21 now reflects.
 
 hub-mcp's code calls only the routes its tools name. The token itself is not narrowed: it is the admin token, unlike the worker token (D-0009), which reaches only the worker's routes.
 
@@ -57,7 +57,7 @@ hub-mcp's code calls only the routes its tools name. The token itself is not nar
 
 ## Decision Outcome
 
-Proposed option: **1**, with option 3 as the next change.
+Accepted option: **1** (D-0046 rule 21 is already aligned in place), with option 3 as the next change.
 
 ```mermaid
 flowchart LR
@@ -74,7 +74,7 @@ flowchart LR
 1. **hub-mcp writes only through loop-engine.** It never holds a database role that can write.
 2. **Write tools are admin-only and off by default.** Without `HUB_MCP_LOOP_API_URL` they call nothing. A caller in no admin group is refused before any call. Arguments are checked before any call, and answers are redacted of the token and the URL.
 3. **No route beyond c1's Gateway with Keycloak sign-in.** This half of rule 21 is unchanged.
-4. **D-0046 rule 21 is changed in place on acceptance** (D-0006). The new text: "`hub-mcp` writes only through loop-engine. It holds loop-engine's API token for that, offers its write tools only to callers in its admin groups, never writes a database itself, and gets no route beyond c1's Gateway with Keycloak sign-in (D-0073)." Until then, rule 21 and c1 disagree, and this record says so.
+4. **D-0046 rule 21 is aligned in place** (D-0006). D-0046 rule 21 already carries the updated text: "`hub-mcp` writes only through loop-engine. It holds loop-engine's API token for that, offers its write tools only to callers in its admin groups, never writes a database itself, and gets no route beyond c1's Gateway with Keycloak sign-in (D-0073)." There is no remaining conflict between D-0046 and D-0073.
 5. **A narrower token comes next.** When loop-engine can issue a token that reaches only the routes hub-mcp's tools call, hub-mcp moves to it.
 
 ### Consequences
