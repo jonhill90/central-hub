@@ -1,14 +1,14 @@
 ---
 title: Set up OpenClaw on the VPS
-status: draft
+status: tested
 kind: automated
-trigger: once, after the VPS apps host is built and D-0046 is accepted; again after a change to OpenClaw's unit file
+trigger: once, after the VPS apps host is built and D-0046 is accepted; again after a change to OpenClaw's service definition in compose.yaml or Caddy's apps.caddy
 runner: the pipeline job .github/workflows/lab-vps-host.yml on the agent box's runner, through the box's `vps-host` wrapper
-outcome: OpenClaw's gateway runs as a rootless Quadlet unit of Linux user `openclaw`, listens on the VPS's loopback only, sends no update check or telemetry, and reaches only OmniRoute, with its own OmniRoute API key
-needs: the VPS apps host runbook done through its step 5, with OmniRoute active; D-0046 accepted; the private inventory value of that runbook
-private-values: [vps-name]
-files: [hosts/vps-apps/openclaw/openclaw.container, hosts/ansible/roles/vps_app_host/, hosts/ansible/roles/vps_app_host/files/vps-apply.py, docs/decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md]
-last-tested: not yet run
+outcome: OpenClaw's gateway runs in Docker Compose project `vps-apps` under Linux user `openclaw` behind tailnet-only Caddy (`edge-openclaw`), reaches OmniRoute (`llm-openclaw`) and Paperclip (`paperclip-openclaw`), sends no update check or telemetry, and serves its configured agents (`main`, `builder`, `reviewer`)
+needs: the VPS apps host runbook active on Docker Compose with OmniRoute and Caddy passing; D-0046 accepted; the private inventory value of that runbook
+private-values: [vps-name, vps-domain]
+files: [hosts/vps-apps/compose.yaml, hosts/vps-apps/caddy/apps.caddy, hosts/vps-apps/openclaw/openclaw.container, hosts/ansible/roles/vps_app_host/, hosts/ansible/roles/vps_app_host/files/vps-apply.py, docs/decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md]
+last-tested: 2026-12-13, vps-apply host and status on the VPS at central-hub ebedf353ded7 (openclaw active, healthz 200, agents main/builder/reviewer ready, paperclip-api:3100/api/health HTTP 200)
 superseded-by:
 ---
 
