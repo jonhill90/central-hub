@@ -40,8 +40,11 @@ check(pc["environment"].get("PAPERCLIP_PUBLIC_URL") == "http://${TAILNET_IPV4:?}
 check(pc["environment"].get("PAPERCLIP_DEPLOYMENT_MODE") == "authenticated" and
       pc["environment"].get("PAPERCLIP_DEPLOYMENT_EXPOSURE") == "private",
       "Paperclip stays in authenticated mode with private exposure (D-0046 rule 20)")
-check(pc["networks"] == {"egress": {}, "paperclip-db": {}, "llm-paperclip": {}, "edge-paperclip": {"aliases": ["paperclip-edge"]}},
-      "Paperclip joins its database, OmniRoute, Caddy (by alias paperclip-edge) and egress for OAuth subscriptions",
+check(pc["networks"] == {"egress": {}, "paperclip-db": {}, "llm-paperclip": {},
+                         "edge-paperclip": {"aliases": ["paperclip-edge"]},
+                         "paperclip-hermes": {"aliases": ["paperclip-api"]},
+                         "paperclip-openclaw": {"aliases": ["paperclip-api"]}},
+      "Paperclip joins its database, OmniRoute, Caddy, egress, and worker networks (paperclip-api)",
       pc["networks"])
 forbidden = {"network_mode", "extra_hosts", "dns", "dns_search", "cap_add", "privileged", "devices", "pid", "ipc",
              "userns_mode"}
