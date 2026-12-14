@@ -59,7 +59,7 @@ For the names: the names in rules 9 and 10 with the PRD under `docs/`; the same 
 
 ## Decision Outcome
 
-Chosen option: **2**. The owner said yes to the proposed option on 2026-10-19 at 02:38 UTC, on a decision card that asked: "Use a one-page PRD plus frozen per-change specs in docs/specs/ as version 1?" That answer chose the option, and the owner accepted this record under D-0001 on 2026-10-19 at 02:53 UTC.
+Chosen option: **2**. The owner approved the proposed option on 2026-10-19 at 02:38 UTC via a decision card for using a one-page PRD plus frozen per-change specs in docs/specs/ as version 1. That answer chose the option, and the owner accepted this record under D-0001 on 2026-10-19 at 02:53 UTC.
 
 ```mermaid
 flowchart TB

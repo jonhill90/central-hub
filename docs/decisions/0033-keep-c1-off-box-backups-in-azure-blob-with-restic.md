@@ -41,7 +41,7 @@ The agents then built it on 2026-11-08 and 2026-11-09 as agent picks 144 to 152 
 
 **Proposed: option 1, as built.** The target is the owner's choice of 2026-10-16. The tool, the account settings and the credential are agent picks.
 
-Option 2 gives the same protection, but the owner already chose Azure and its identity is the one the "no raw keys" path leads to (TASK-0200). Option 3 does not survive losing the house. Option 4 was ruled out in pick 144, because Velero's file-system backup does not support hostPath volumes and c1's Local Path Provisioner makes hostPath volumes.
+Option 2 gives the same protection, but the owner already chose Azure and its identity is the one the keyless authentication path leads to (TASK-0200). Option 3 does not survive losing the house. Option 4 was ruled out in pick 144, because Velero's file-system backup does not support hostPath volumes and c1's Local Path Provisioner makes hostPath volumes.
 
 ### Rules
 

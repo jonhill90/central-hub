@@ -20,7 +20,7 @@ The owner, their Mac and the agents reach the lab from outside through Tailscale
 
 Tailscale's client is open source, but its coordination server is closed, and its paid plans hold features back (evidence finding 3). Between 04:43:45 and 04:44:57 UTC on 2026-11-14 the owner ruled that nothing in the lab may come from an owner who holds a feature back behind a paid tier (cmsg_01X43rfNYp4H1dL1V2dkfkwNR46AufLXRC146Xo4CSXG6t, cmsg_01X43rfNYp4H1dL1V2dkfkwNQV7TsveqXKdLbddnuYc8v7, and most plainly cmsg_01X43rfNYp4H1dL1V2dkfkwN5A1ezB3rCi7zkVswXeZkB4), as D-0040 records, and STD-0006 test 2 now says the same. **Tailscale fails that ruling and that test.**
 
-The owner kept it after that ruling. On 2026-11-10 a decision card (cmsg_01X43rfNYp4H1dL1V2dkfkwN94SWGX6ssfCizqji4VUhLp, the question) asked whether Tailscale was acceptable for now under their rule of FOSS and no lock-in, and offered three answers: keep it for now and keep it swappable, plan the move off it now, or drop the rule. They tapped the first at 19:09 UTC. At 06:30:41 UTC on 2026-11-14, after the ruling, they accepted STD-0006 with Tailscale kept as that card said (cmsg_01X43rfNYp4H1dL1V2dkfkwNBs2MstPeufRMzK1m6UU6FK, STD-0006's approval reference). `docs/standards/foss-exceptions.yaml` line 16 records the keep: state `kept`, "as long as it stays swappable and nothing new depends on it in a way that can't be swapped", "asked again before the lab is built for real". So Tailscale fails the test, and the owner's latest words keep it anyway, as a swappable stopgap.
+The owner kept it after that ruling. On 2026-11-10 a decision card (cmsg_01X43rfNYp4H1dL1V2dkfkwN94SWGX6ssfCizqji4VUhLp, the question) asked whether Tailscale was acceptable for now under their rule of FOSS and no lock-in, and offered three answers: keep it for now and keep it swappable, plan the move off it now, or drop the rule. They tapped the first at 19:09 UTC. At 06:30:41 UTC on 2026-11-14, after the ruling, they accepted STD-0006 with Tailscale kept as that card said (cmsg_01X43rfNYp4H1dL1V2dkfkwNBs2MstPeufRMzK1m6UU6FK, STD-0006's approval reference). `docs/standards/foss-exceptions.yaml` line 16 records the keep: state `kept`, provided it stays swappable with no new hard dependencies, and subject to review before the lab is built for real. So Tailscale fails the test, and the owner's latest words keep it anyway, as a swappable stopgap.
 
 This record writes down the stopgap, what keeps it swappable, and the way off, which the agents keep ready so that the question at the build-for-real stage can be answered with a tested exit.
 
@@ -43,7 +43,7 @@ Proposed: **option 1, as a stopgap, with option 2 kept ready as the exit**, as t
 
 ### Keeping the exit ready
 
-The 2026-11-10 card also offered "plan the move off it now", and the owner picked keeping it for now, and kept that pick after the ruling. So the move is not planned now. The exit is kept ready instead.
+The 2026-11-10 card also offered planning the move off it immediately, and the owner picked keeping it for now, and kept that pick after the ruling. So the move is not planned now. The exit is kept ready instead.
 
 | | Keep Tailscale, exit ready (this record) | Move off it now (not picked) |
 |---|---|---|
