@@ -428,8 +428,8 @@ run "vps_to_lab_enabled_grants_only_pinned_llm_and_gateway_ports" {
   }
 
   assert {
-    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": [\"tag:vps\"], \"dst\": [\"198.51.100.20/32\"], \"ip\": [\"tcp:8080\", \"tcp:8082\"]}")
-    error_message = "tag:vps must be granted only tcp:8080 and tcp:8082 on vps_lab_llm_targets."
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": [\"tag:vps\"], \"dst\": [\"198.51.100.20/32\"], \"ip\": [\"tcp:443\"]}")
+    error_message = "tag:vps must be granted only tcp:443 on vps_lab_llm_targets."
   }
 
   assert {
@@ -453,8 +453,8 @@ run "vps_to_lab_enabled_grants_only_pinned_llm_and_gateway_ports" {
   }
 
   assert {
-    condition     = strcontains(tailscale_acl.policy.acl, "\"accept\": [\"198.51.100.20:8080\", \"198.51.100.20:8082\"]") && strcontains(tailscale_acl.policy.acl, "\"198.51.100.20:22\", \"198.51.100.20:8006\", \"198.51.100.20:6443\", \"198.51.100.20:8200\", \"198.51.100.20:8443\", \"198.51.100.20:443\",")
-    error_message = "Policy tests must accept tag:vps on the LLM target's TCP 8080 and 8082 and deny SSH (22), Proxmox (8006), Kubernetes API (6443), OpenBao (8200), OPNsense (8443) and HTTPS (443)."
+    condition     = strcontains(tailscale_acl.policy.acl, "\"accept\": [\"198.51.100.20:443\"]") && strcontains(tailscale_acl.policy.acl, "\"198.51.100.20:22\", \"198.51.100.20:80\", \"198.51.100.20:8080\", \"198.51.100.20:8082\", \"198.51.100.20:8006\", \"198.51.100.20:6443\", \"198.51.100.20:8200\", \"198.51.100.20:8443\",")
+    error_message = "Policy tests must accept tag:vps on the LLM target's TCP 443 and deny SSH (22), plaintext HTTP (80, 8080, 8082), Proxmox (8006), Kubernetes API (6443), OpenBao (8200) and OPNsense (8443)."
   }
 
   assert {

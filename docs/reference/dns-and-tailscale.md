@@ -61,14 +61,14 @@ The VPS outside the home is a tailnet device tagged `tag:vps`. It holds zero lab
 flowchart LR
   C1[c1 apps] --> EG[vps-egress pod on c1<br/>own tailnet tag, no lab secret]
   EG -->|named app ports only| VPS[VPS apps<br/>tag:vps]
-  VPS -->|opt-in /32 tcp:8080,8082| LLM[Local inference host<br/>Bearer-gated]
+  VPS -->|opt-in /32 tcp:443| LLM[Local inference host<br/>Caddy HTTPS + Bearer-gated]
   VPS -->|opt-in /32 tcp:443| GW[c1 Gateway<br/>OIDC/Bearer-gated APIs]
   VPS -->|opt-in /32 udp/tcp:53| DNS[OPNsense Unbound<br/>Split DNS only]
   VPS -.->|denied by policy tests| LAB[SSH 22, Proxmox 8006,<br/>OPNsense WebGUI, OpenBao, k8s API]
 ```
 
 - From c1 toward the VPS (D-0046 rule 16): a dedicated egress proxy pod on c1, `apps/vps-egress`, with its own tailnet identity and tag, no lab secret and no Kubernetes credential, reaches only the VPS apps' own granted ports (`tcp:3100`, `tcp:20128`, `tcp:18789`), and `tag:vps` is denied every port back on `tag:c1-vps-egress`.
-- From the VPS toward the lab (D-0046 rule 3, off by default): `vps_lab_llm_targets` opens only `tcp:8080` and `tcp:8082` on `/32` local inference targets; `vps_lab_gateway_targets` opens only `tcp:443` on `/32` c1 Gateway targets for OIDC-protected `hub-mcp` and Central Hub APIs; and `vps_lab_dns_targets` optionally opens only `udp:53` and `tcp:53` on the `/32` private Unbound resolver so Tailscale Split DNS queries traverse the subnet router (`tag:connector`). Plan preconditions and policy `tests` keep SSH (`22`), Proxmox (`8006`, `443`), OPNsense WebGUI (VLAN `.1` `443`, `8443`), OpenBao (`8200`) and the Kubernetes API (`6443`) denied.
+- From the VPS toward the lab (D-0046 rule 3, off by default): `vps_lab_llm_targets` opens only `tcp:443` on `/32` local inference targets (Caddy HTTPS fronting loopback-only `llama-server` and `system1-server`, keeping plaintext `80`, `8080` and `8082` denied); `vps_lab_gateway_targets` opens only `tcp:443` on `/32` c1 Gateway targets for OIDC-protected `hub-mcp` and Central Hub APIs; and `vps_lab_dns_targets` optionally opens only `udp:53` and `tcp:53` on the `/32` private Unbound resolver so Tailscale Split DNS queries traverse the subnet router (`tag:connector`). Plan preconditions and policy `tests` keep SSH (`22`), Proxmox (`8006`, `443`), OPNsense WebGUI (VLAN `.1` `443`, `8443`), OpenBao (`8200`) and the Kubernetes API (`6443`) denied.
 - On the VPS, the granted apps listen on the tailnet address for those ports only, never on the public address.
 - `tag:agent` and `tag:agent-box` reach `tag:vps` on SSH only, as `deploy`.
 

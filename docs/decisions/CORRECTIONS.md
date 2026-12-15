@@ -6,6 +6,12 @@ It has four parts: decision changes, which the owner accepts by name; ID changes
 
 ## Decision changes
 
+### Accepted with the PR that switches opt-in VPS-to-lab local inference grants to HTTPS 443
+
+The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). On 2026-12-15 the owner directed that local inference traffic from the VPS terminate over HTTPS on port 443 behind Caddy rather than raw plaintext ports 8080 and 8082.
+
+- 2026-12-15 · D-0046 Context, Decision Outcome, rule 3, Consequences and Exit path; `hosts/terraform/home/tailnet-policy/`, `hosts/terraform/README.md` and `docs/reference/dns-and-tailscale.md` · `vps_lab_llm_targets` now grants `tag:vps` only `tcp:443` (Caddy HTTPS reverse proxy fronting loopback-only `llama-server` and `system1-server`), and policy `tests` explicitly deny plaintext `80`, `8080` and `8082` in addition to SSH and management ports · the owner's direction of 2026-12-15
+
 ### Accepted with the PR that replaces blanket VPS lab-blindness with opt-in zero-trust narrow-port VPS-to-lab grants
 
 The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). On 2026-12-12 the owner revised the VPS-to-lab isolation boundary so VPS agents may reach only the specific home-lab APIs they need over opt-in, `/32` host-pinned and port-pinned Tailscale ACL grants, while keeping zero lab admin credentials on the VPS, zero SSH into the lab, zero Proxmox, OPNsense WebGUI, OpenBao or Kubernetes API access, and zero broad LAN or VLAN subnet access.

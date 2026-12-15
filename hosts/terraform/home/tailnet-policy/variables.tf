@@ -92,11 +92,12 @@ variable "vps_egress_enabled" {
 variable "vps_lab_llm_targets" {
   description = <<-EOT
     Opt-in /32 IPv4 addresses in the home lab (for example the local GPU inference host) that tag:vps
-    may reach on tcp 8080 (OpenAI-compatible llama-server) and tcp 8082 (system1-server) only, for
-    Bearer-authenticated local model calls (D-0046 rule 3). No SSH, management or wider subnet port is
-    opened, and the Proxmox host and VLAN .1 firewall gateways are refused at plan time. Private: single
-    host addresses stay in the git-ignored home.tfvars (CLAUDE.md rule 4, STD-0004 rule 1). Default: [],
-    which renders zero VPS-to-lab inference grants.
+    may reach on tcp 443 only (Caddy HTTPS reverse proxy fronting loopback-only llama-server and
+    system1-server), for Bearer-authenticated local model calls (D-0046 rule 3). No plaintext
+    8080/8082, SSH, management or wider subnet port is opened, and the Proxmox host and VLAN .1
+    firewall gateways are refused at plan time. Private: single host addresses stay in the
+    git-ignored home.tfvars (CLAUDE.md rule 4, STD-0004 rule 1). Default: [], which renders zero
+    VPS-to-lab inference grants.
   EOT
   type        = list(string)
   default     = []

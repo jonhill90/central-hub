@@ -158,7 +158,7 @@ The provider compares the policy as formatted HuJSON text, comments and key orde
 
 By default, `tag:vps` has zero grants toward the lab (`vps_lab_llm_targets`, `vps_lab_gateway_targets` and `vps_lab_dns_targets` all default to `[]`). When opted in through the git-ignored `home.tfvars` (or `/etc/agent-keys-guard/tailnet-policy.tfvars` on the agent box) under D-0046 rule 3, each list takes `/32` IPv4 host targets only:
 
-- `vps_lab_llm_targets`: grants `tag:vps` only `tcp:8080` (`llama-server`) and `tcp:8082` (`system1-server`) on the listed `/32` local inference host(s).
+- `vps_lab_llm_targets`: grants `tag:vps` only `tcp:443` (Caddy HTTPS reverse proxy fronting loopback-only `llama-server` and `system1-server`) on the listed `/32` local inference host(s), keeping plaintext `80`, `8080` and `8082` denied.
 - `vps_lab_gateway_targets`: grants `tag:vps` only `tcp:443` on the listed `/32` c1 Gateway address(es), for OIDC/Bearer-gated `hub-mcp` and Central Hub HTTPS APIs.
 - `vps_lab_dns_targets`: grants `tag:vps` only `udp:53` and `tcp:53` on the listed `/32` private Unbound resolver (the `mgmt` VLAN `.1` address that `home/tailnet` configures in `tailscale_dns_split_nameservers.lab`), because Tailscale enforces subnet-router policy grants at `tag:connector` (CT 900) on Split DNS queries forwarded by `tailscaled`.
 
