@@ -92,7 +92,7 @@ import json, sys
 rows = [json.loads(x) for x in sys.stdin.read().splitlines() if x.strip()]
 rows = rows[0] if len(rows) == 1 and isinstance(rows[0], list) else rows
 print(" ".join(sorted("%s:%s:%s" % (r["Service"], p["URL"], p["PublishedPort"]) for r in rows for p in r.get("Publishers") or [] if p.get("PublishedPort"))))')
-want="caddy:$tailnet:443 omniroute:$tailnet:20128 omniroute:127.0.0.1:20128 openclaw:$tailnet:18789 openclaw:127.0.0.1:18789 paperclip-db:127.0.0.1:5432 paperclip:$tailnet:3100 paperclip:127.0.0.1:3100 unaddressed:127.0.0.1:9999 valkey:127.0.0.1:6379"
+want="caddy:$tailnet:443 matrix:127.0.0.1:6167 omniroute:$tailnet:20128 omniroute:127.0.0.1:20128 openclaw:$tailnet:18789 openclaw:127.0.0.1:18789 paperclip-db:127.0.0.1:5432 paperclip:$tailnet:3100 paperclip:127.0.0.1:3100 unaddressed:127.0.0.1:9999 valkey:127.0.0.1:6379"
 [ "$(tr ' ' '\n' <<<"$pubs" | sort | tr '\n' ' ' | sed 's/ $//')" = "$(tr ' ' '\n' <<<"$want" | sort | tr '\n' ' ' | sed 's/ $//')" ] \
   && ok "Compose publishes exactly the project's ports, each on 127.0.0.1 or the tailnet address" || bad "published: $pubs"
 [ -z "$(exposed)" ] && ok "every DNAT rule names 127.0.0.1 or the tailnet address: nothing on every address" || bad "exposed: $(exposed)"
