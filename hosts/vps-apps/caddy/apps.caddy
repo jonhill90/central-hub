@@ -61,6 +61,14 @@
 		# Paperclip's alias on edge-paperclip: its container name could resolve to its egress address.
 		reverse_proxy paperclip-edge:3100
 	}
+	@matrix {
+		host matrix.{$VPS_DOMAIN}
+		remote_ip 100.64.0.0/10
+	}
+	handle @matrix {
+		# Tuwunel's alias on edge-matrix: private non-federated Matrix homeserver.
+		reverse_proxy matrix-edge:6167
+	}
 	handle {
 		respond 404
 	}

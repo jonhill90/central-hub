@@ -759,6 +759,17 @@ components:
     sources:
       - image:docker.io/nousresearch/hermes-agent
     checked: 2026-11-18
+  - name: Tuwunel
+    kind: software
+    used-for: private non-federated Rust Matrix homeserver on the VPS apps host behind tailnet-only Caddy for multi-agent chat rooms (D-0046)
+    licence: Apache-2.0
+    licence-source: https://github.com/matrix-construct/tuwunel/blob/main/LICENSE
+    paid-edition: none found; Apache-2.0 Rust Matrix homeserver with no paid edition or commercial licence gate
+    paid-edition-source: https://github.com/matrix-construct/tuwunel
+    verdict: pass
+    sources:
+      - image:ghcr.io/matrix-construct/tuwunel
+    checked: 2026-12-15
   - name: Simple Icons
     kind: software
     used-for: brand marks in the reference drawings, path data copied into docs/reference/images/brand_marks.json (docs/reference/brand-icons-provenance.md)

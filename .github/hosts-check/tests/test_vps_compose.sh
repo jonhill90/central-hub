@@ -26,13 +26,13 @@ def bad(msg):
 def check(cond, msg, detail=""):
     ok(msg) if cond else bad(f"{msg}: {detail}")
 
-names = {"valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "caddy"}
+names = {"valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "matrix", "caddy"}
 hermes = s["hermes"]
 check({k: v for k, v in hermes["environment"].items() if k.startswith("API_SERVER_")} ==
       {"API_SERVER_ENABLED": "true", "API_SERVER_HOST": "0.0.0.0", "API_SERVER_PORT": "8642"} and
       "ports" not in hermes and "network_mode" not in hermes,
       "Hermes API uses the container network and gets its key only from env_file")
-check(doc.get("name") == "vps-apps" and set(s) == names, "project vps-apps has exactly the seven services", sorted(s))
+check(doc.get("name") == "vps-apps" and set(s) == names, "project vps-apps has exactly the eight services", sorted(s))
 
 pulled = {n: v["image"] for n, v in s.items() if "build" not in v}
 check(set(pulled) == names - {"caddy"} and all(re.search(r"@sha256:[0-9a-f]{64}$", i) for i in pulled.values()),
@@ -46,7 +46,7 @@ def mib(v):
     return int(m.group(1)) * (1024 if m.group(2) == "g" else 1) if m else None
 caps = {n: (mib(v.get("mem_limit")), mib(v.get("memswap_limit"))) for n, v in s.items()}
 check(all(a and a == b for a, b in caps.values()), "every service has a memory cap equal to its swap cap", caps)
-check(sum(a for a, _ in caps.values() if a) == 12544, "the memory caps add up to 12,544 MiB",
+check(sum(a for a, _ in caps.values() if a) == 12800, "the memory caps add up to 12,800 MiB",
       sum(a for a, _ in caps.values() if a))
 check(all(isinstance(v.get("pids_limit"), int) and v["pids_limit"] > 0 for v in s.values()),
       "every service has a PID limit")
@@ -60,7 +60,7 @@ check(all(v.get("logging", {}).get("driver") == "json-file" and v["logging"].get
 users = {n: v.get("user") for n, v in s.items() if n != "hermes"}
 want_users = {n: f"${{{k}_UID:?}}:${{{k}_GID:?}}" for n, k in
               {"valkey": "VALKEY", "omniroute": "OMNIROUTE", "openclaw": "OPENCLAW", "paperclip-db": "PAPERCLIP",
-               "paperclip": "PAPERCLIP", "caddy": "CADDY"}.items()}
+               "paperclip": "PAPERCLIP", "matrix": "MATRIX", "caddy": "CADDY"}.items()}
 check(users == want_users and "user" not in s["hermes"] and
       s["hermes"]["environment"].get("HERMES_UID") == "${HERMES_UID:?}" and
       s["hermes"]["environment"].get("HERMES_GID") == "${HERMES_GID:?}" and
@@ -106,8 +106,9 @@ pairs = {"valkey": {"valkey", "omniroute"}, "paperclip-db": {"paperclip-db", "pa
          "llm-openclaw": {"omniroute", "openclaw"}, "llm-hermes": {"omniroute", "hermes"},
          "llm-paperclip": {"omniroute", "paperclip"}, "edge-omniroute": {"caddy", "omniroute"},
          "edge-openclaw": {"caddy", "openclaw"}, "edge-hermes": {"caddy", "hermes"},
-         "edge-paperclip": {"caddy", "paperclip"},
-         "paperclip-hermes": {"paperclip", "hermes"}, "paperclip-openclaw": {"paperclip", "openclaw"}}
+         "edge-paperclip": {"caddy", "paperclip"}, "edge-matrix": {"caddy", "matrix"},
+         "paperclip-hermes": {"paperclip", "hermes"}, "paperclip-openclaw": {"paperclip", "openclaw"},
+         "matrix-hermes": {"matrix", "hermes"}, "matrix-openclaw": {"matrix", "openclaw"}}
 internal = {n for n, v in nets.items() if (v or {}).get("internal") is True}
 check(internal == set(pairs) and all(members.get(n) == p for n, p in pairs.items()),
       "each internal network has exactly the two members the layout names",
@@ -135,15 +136,17 @@ check(both == {("caddy", "hermes"), ("caddy", "omniroute"), ("caddy", "openclaw"
                   "hermes": {"edge-hermes": ["hermes-edge"], "paperclip-hermes": ["hermes-worker"]},
                   "paperclip": {"edge-paperclip": ["paperclip-edge"], "paperclip-hermes": ["paperclip-api"],
                                 "paperclip-openclaw": ["paperclip-api"]},
+                  "matrix": {"edge-matrix": ["matrix-edge"], "matrix-hermes": ["matrix-server"],
+                             "matrix-openclaw": ["matrix-server"]},
                   "paperclip-db": {"paperclip-db": ["paperclip-db-internal"]}},
       "every pair that also shares a bridge talks by an alias on its internal network only, keeping paperclip-db-internal",
       (sorted(both), aliases))
 pc = set(s["paperclip"]["networks"])
 check(not pc & {"valkey", "llm-openclaw", "llm-hermes", "edge-hermes", "loop"},
       "Paperclip stays isolated from Valkey and other app edge/llm networks", pc)
-check(set(s["openclaw"]["networks"]) == {"egress", "llm-openclaw", "edge-openclaw", "paperclip-openclaw"} and
-      set(s["hermes"]["networks"]) == {"egress", "llm-hermes", "edge-hermes", "paperclip-hermes"},
-      "OpenClaw and Hermes join egress, OmniRoute, Caddy edge, and their own Paperclip worker network")
+check(set(s["openclaw"]["networks"]) == {"egress", "llm-openclaw", "edge-openclaw", "paperclip-openclaw", "matrix-openclaw"} and
+      set(s["hermes"]["networks"]) == {"egress", "llm-hermes", "edge-hermes", "paperclip-hermes", "matrix-hermes"},
+      "OpenClaw and Hermes join egress, OmniRoute, Caddy edge, Paperclip worker, and Matrix internal networks")
 
 check(c.get("profiles") == ["edge"] and c.get("read_only") is True and
       c.get("env_file") == [{"path": "/etc/vps-apps/caddy.env", "required": False}],

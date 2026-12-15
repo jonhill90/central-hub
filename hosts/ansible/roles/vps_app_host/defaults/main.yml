@@ -81,5 +81,7 @@ vps_app_host_compose_dir: /opt/vps-apps
 vps_app_host_caddy_user: caddy
 vps_app_host_caddy_dir: /var/lib/vps-apps/caddy
 vps_app_host_caddy_env: /etc/vps-apps/caddy.env
+vps_app_host_matrix_user: matrix
+vps_app_host_matrix_dir: /var/lib/vps-apps/matrix
 # Let's Encrypt's production directory on the VPS; the rehearsal VM sets the staging one (the spec, step 4).
 vps_app_host_acme_ca: https://acme-v02.api.letsencrypt.org/directory

@@ -45,8 +45,11 @@ networks:
   edge-openclaw: {internal: true}   # caddy, openclaw
   edge-hermes: {internal: true}     # caddy, hermes
   edge-paperclip: {internal: true}  # caddy, paperclip
+  edge-matrix: {internal: true}     # caddy, matrix
   paperclip-hermes: {internal: true}   # paperclip, hermes
   paperclip-openclaw: {internal: true} # paperclip, openclaw
+  matrix-hermes: {internal: true}      # matrix, hermes
+  matrix-openclaw: {internal: true}    # matrix, openclaw
 
 services:
   valkey:
@@ -124,6 +127,7 @@ services:
       edge-openclaw: {aliases: [openclaw-edge]}
       # Paperclip's upstream: resolves on paperclip-openclaw only, never to OpenClaw's address on egress.
       paperclip-openclaw: {aliases: [openclaw-worker]}
+      matrix-openclaw: {}
     # Loopback for vps-apply's proof, and the tailnet address for D-0046 rule 16's grant from c1.
     ports: ["127.0.0.1:18789:18789", "${TAILNET_IPV4:?}:18789:18789"]
     volumes: ["${OPENCLAW_HOME:?}/data:/home/node/.openclaw"]
@@ -158,6 +162,7 @@ services:
       edge-hermes: {aliases: [hermes-edge]}
       # Paperclip's upstream: resolves on paperclip-hermes only, never to Hermes's address on egress.
       paperclip-hermes: {aliases: [hermes-worker]}
+      matrix-hermes: {}
     volumes: ["${HERMES_HOME:?}/data:/opt/data"]
     env_file: ["${HERMES_HOME:?}/.config/vps-apps/secrets.env"]
     environment:
@@ -240,6 +245,41 @@ services:
     depends_on:
       paperclip-db: {condition: service_healthy}
 
+  matrix:
+    <<: *app
+    # Tuwunel v2.1.0 (2026-11-26, Apache-2.0, STD-0003 & STD-0006): private non-federated Rust Matrix homeserver.
+    image: ghcr.io/matrix-construct/tuwunel:v2.1.0@sha256:a2a37a82b82bf2c427da6040fe63d4d028e287d55b6cbbd977709d4a1645b0ab
+    container_name: matrix
+    # Started alongside Caddy once /etc/vps-apps/caddy.env names VPS_DOMAIN.
+    profiles: [edge]
+    user: "${MATRIX_UID:?}:${MATRIX_GID:?}"
+    read_only: true
+    # Keeps total VPS caps at 12,800 MiB (12.50 GiB; 13.00 GiB with system, meeting D-0046 rule 17's 2 GiB floor).
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 256
+    networks:
+      loop: {}
+      edge-matrix: {aliases: [matrix-edge]}
+      matrix-hermes: {aliases: [matrix-server]}
+      matrix-openclaw: {aliases: [matrix-server]}
+    ports: ["127.0.0.1:6167:6167"]
+    volumes:
+      - /var/lib/vps-apps/matrix:/var/lib/tuwunel
+    environment:
+      TUWUNEL_SERVER_NAME: "${MATRIX_SERVER_NAME:-matrix.local}"
+      TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
+      TUWUNEL_ADDRESS: 0.0.0.0
+      TUWUNEL_PORT: "6167"
+      TUWUNEL_ALLOW_FEDERATION: "false"
+      TUWUNEL_ALLOW_REGISTRATION: "false"
+      TUWUNEL_WELL_KNOWN__CLIENT: "https://${MATRIX_SERVER_NAME:-matrix.local}"
+    healthcheck:
+      test: ["CMD", "tuwunel", "--health-check"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
   caddy:
     <<: *app
     # Built here from caddy/Dockerfile: Caddy 2.11.9 plus caddy-dns/cloudflare v0.2.4, both stages pinned by digest.
@@ -248,7 +288,7 @@ services:
     build: {context: ./caddy, network: host}
     # localhost/: a local name, never pulled from a registry.
     # The Caddyfiles are baked into the image. Bump the revision when either changes.
-    image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4-r5
+    image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4-r6
     container_name: caddy
     # Started only once the private values exist (/etc/vps-apps/caddy.env): the role names this profile then.
     profiles: [edge]
@@ -257,7 +297,7 @@ services:
     mem_limit: 256m
     memswap_limit: 256m
     pids_limit: 256
-    networks: [egress, edge-omniroute, edge-openclaw, edge-hermes, edge-paperclip]
+    networks: [egress, edge-omniroute, edge-openclaw, edge-hermes, edge-paperclip, edge-matrix]
     # 443 on the tailnet address only, never 0.0.0.0, to 8443 inside (no capability).
     ports: ["${TAILNET_IPV4:?}:443:8443"]
     volumes:

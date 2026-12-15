@@ -11,7 +11,7 @@ mkdir -p "$dir"
   echo "# Stub values for CI only (docs/specs/0016-vps-ci-rehearsals-and-starter-hub-checks.md). No secret is here."
   echo "TAILNET_IPV4=$tailnet"
   echo "ACME_CA_SERVER=https://acme-staging-v02.api.letsencrypt.org/directory"
-  for v in VALKEY CADDY; do echo "${v}_UID=$id"; echo "${v}_GID=$id"; done
+  for v in VALKEY CADDY MATRIX; do echo "${v}_UID=$id"; echo "${v}_GID=$id"; done
   for app in omniroute openclaw hermes paperclip; do
     up=$(printf '%s' "$app" | tr '[:lower:]' '[:upper:]')
     mkdir -p "$dir/home/$app/.config/vps-apps"

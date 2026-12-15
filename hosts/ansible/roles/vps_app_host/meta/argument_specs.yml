@@ -32,4 +32,6 @@ argument_specs:
       vps_app_host_caddy_user: {type: str, description: "Caddy's own system user."}
       vps_app_host_caddy_dir: {type: path, description: "Caddy's certificates and ACME account, owned by its user."}
       vps_app_host_caddy_env: {type: path, description: "The owner's private, root-only file with the Cloudflare token and the domain."}
+      vps_app_host_matrix_user: {type: str, description: "Tuwunel Matrix homeserver's own system user."}
+      vps_app_host_matrix_dir: {type: path, description: "Tuwunel's embedded RocksDB data folder, owned by its user."}
       vps_app_host_acme_ca: {type: str, description: "The ACME directory Caddy uses."}
