@@ -122,7 +122,8 @@ services:
       llm-openclaw: {}
       # Caddy's upstream: resolves on edge-openclaw only, never to OpenClaw's address on egress.
       edge-openclaw: {aliases: [openclaw-edge]}
-      paperclip-openclaw: {}
+      # Paperclip's upstream: resolves on paperclip-openclaw only, never to OpenClaw's address on egress.
+      paperclip-openclaw: {aliases: [openclaw-worker]}
     # Loopback for vps-apply's proof, and the tailnet address for D-0046 rule 16's grant from c1.
     ports: ["127.0.0.1:18789:18789", "${TAILNET_IPV4:?}:18789:18789"]
     volumes: ["${OPENCLAW_HOME:?}/data:/home/node/.openclaw"]
@@ -155,7 +156,8 @@ services:
       llm-hermes: {}
       # Caddy's upstream: resolves on edge-hermes only, never to Hermes's address on egress.
       edge-hermes: {aliases: [hermes-edge]}
-      paperclip-hermes: {}
+      # Paperclip's upstream: resolves on paperclip-hermes only, never to Hermes's address on egress.
+      paperclip-hermes: {aliases: [hermes-worker]}
     volumes: ["${HERMES_HOME:?}/data:/opt/data"]
     env_file: ["${HERMES_HOME:?}/.config/vps-apps/secrets.env"]
     environment:
