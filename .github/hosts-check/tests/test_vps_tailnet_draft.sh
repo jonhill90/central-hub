@@ -84,9 +84,10 @@ def allowed(dom, dns_name, raw=None):
     status = raw if raw is not None else json.dumps({"Self": {"DNSName": dns_name}})
     out = content.render(vps_app_host_vps_domain_cmd={"stdout": dom}, vps_app_host_tailnet_ip={"stdout_lines": ["100.64.0.7"]},
                          vps_app_host_tailnet_status={"stdout": status}, vps_app_host_acme_ca="https://acme.example.test",
-                         vps_app_host_pw={u: ["x", "1000", "1000", "", f"/home/{u}"] for u in ("valkey", "caddy")},
+                         vps_app_host_pw={u: ["x", "1000", "1000", "", f"/home/{u}"] for u in ("valkey", "caddy", "matrix")},
                          vps_app_host_app_users=[],
-                         vps_app_host_caddy_user="caddy")
+                         vps_app_host_caddy_user="caddy",
+                         vps_app_host_matrix_user="matrix")
     got = [x for x in out.splitlines() if x.startswith("PAPERCLIP_ALLOWED_HOSTNAMES=")]
     return got[0].split("=", 1)[1] if got else None
 for dom, name, raw, want, what in (

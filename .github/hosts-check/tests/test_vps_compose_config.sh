@@ -38,7 +38,7 @@ count() { python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))
 # 1
 if render "$t/edge.json" "$t/stub/env" "$apps/compose.yaml" -- --profile edge; then
   [ -s "$t/edge.json.err" ] && bad "the render warned: $(cat "$t/edge.json.err")" || ok "compose.yaml renders with profile edge, no warning"
-  [ "$(count "$t/edge.json")" = 7 ] && ok "profile edge renders seven services" || bad "profile edge: $(count "$t/edge.json") services"
+  [ "$(count "$t/edge.json")" = 8 ] && ok "profile edge renders eight services" || bad "profile edge: $(count "$t/edge.json") services"
   checker "$t/edge.json" "$base_off" || fail=1
 else bad "compose.yaml (edge) does not render: $(cat "$t/edge.json.err")"; fi
 if render "$t/plain.json" "$t/stub/env" "$apps/compose.yaml"; then

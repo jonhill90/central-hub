@@ -106,9 +106,10 @@ check(all(re.fullmatch(pattern, "/gateway" + p) for p in allowed) and
       not any(re.search(pattern, p) for p in denied),
       "the mobile path allowlist admits client endpoints and excludes Webapp and unrelated API paths")
 check(upstream == {"@omniroute": "reverse_proxy omniroute-edge:20128", "@openclaw": "reverse_proxy openclaw-edge:18789",
-                   "@hermes": "reverse_proxy hermes-edge:9119", "@paperclip": "reverse_proxy paperclip-edge:3100"} and
+                   "@hermes": "reverse_proxy hermes-edge:9119", "@paperclip": "reverse_proxy paperclip-edge:3100",
+                   "@matrix": "reverse_proxy matrix-edge:6167"} and
       all(f"host {r[1:]}.{{$VPS_DOMAIN}}" in matchers[r] for r in routes),
-      "the four routes send each app's name to its container on its edge network by alias", upstream)
+      "the five routes send each app's name to its container on its edge network by alias", upstream)
 c_nets = yaml.safe_load((d / "compose.yaml").read_text())["services"]["omniroute"]["networks"]
 check(c_nets.get("edge-omniroute") == {"aliases": ["omniroute-edge"]},
       "omniroute-edge is OmniRoute's alias on edge-omniroute, so Caddy never dials its egress address", c_nets)
@@ -121,6 +122,9 @@ check(h_nets.get("edge-hermes") == {"aliases": ["hermes-edge"]},
 p_nets = yaml.safe_load((d / "compose.yaml").read_text())["services"]["paperclip"]["networks"]
 check(p_nets.get("edge-paperclip") == {"aliases": ["paperclip-edge"]},
       "paperclip-edge is Paperclip's alias on edge-paperclip, so Caddy never dials its egress address", p_nets)
+m_nets = yaml.safe_load((d / "compose.yaml").read_text())["services"]["matrix"]["networks"]
+check(m_nets.get("edge-matrix") == {"aliases": ["matrix-edge"]},
+      "matrix-edge is Matrix's alias on edge-matrix", m_nets)
 check(handles[-1] == "handle" and dict(body)["handle"] == ["respond 404", "}"],
       "the last handle block answers 404 for an unknown name", handles)
 check(not re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b(?<!100\.64\.0\.0)", apps) and
