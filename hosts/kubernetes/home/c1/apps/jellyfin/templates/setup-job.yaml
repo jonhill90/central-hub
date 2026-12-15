@@ -19,10 +19,10 @@ spec:
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 300
   successfulJobsHistoryLimit: 1
-  failedJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1
   jobTemplate:
     spec:
-      backoffLimit: 3
+      backoffLimit: 1
       activeDeadlineSeconds: 900
       ttlSecondsAfterFinished: 86400
       template:
