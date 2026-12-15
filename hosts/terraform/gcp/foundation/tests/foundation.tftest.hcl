@@ -126,3 +126,29 @@ run "refuses_a_malformed_org_id" {
 
   expect_failures = [var.org_id]
 }
+
+run "opt_in_budget_kill_switch_and_credit_pool" {
+  command = apply
+
+  variables {
+    enable_budget_kill_switch = true
+    credit_pool_budget_usd    = 300
+  }
+
+  assert {
+    condition     = length(google_billing_budget.credit_pool) == 1 && google_billing_budget.credit_pool[0].amount[0].specified_amount[0].units == "300"
+    error_message = "Opt-in credit pool budget must be created with 300 USD ceiling."
+  }
+  assert {
+    condition     = length(google_service_account.budget_kill_switch) == 1 && google_service_account.budget_kill_switch[0].account_id == "budget-kill-switch"
+    error_message = "Opt-in keyless budget-kill-switch service account must be created."
+  }
+  assert {
+    condition     = length(google_pubsub_subscription.budget_kill_switch) == 1 && google_pubsub_subscription.budget_kill_switch[0].name == "budget-alerts-kill-switch"
+    error_message = "Opt-in Pub/Sub kill-switch subscription must bind to budget-alerts."
+  }
+  assert {
+    condition     = length(google_pubsub_subscription_iam_member.budget_kill_switch_subscriber) == 1 && google_pubsub_subscription_iam_member.budget_kill_switch_subscriber[0].role == "roles/pubsub.subscriber"
+    error_message = "Opt-in kill-switch service account must have roles/pubsub.subscriber on the subscription."
+  }
+}

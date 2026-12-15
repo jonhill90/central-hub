@@ -184,3 +184,68 @@ resource "google_service_account_iam_member" "agent_workload_identity_user" {
   role               = "roles/iam.workloadIdentityUser"
   member             = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.agents.name}/subject/${var.oidc_allowed_subject}"
 }
+
+# ---- Opt-in credit-pool budget guard & keyless kill-switch subscription ------------------
+
+resource "google_billing_budget" "credit_pool" {
+  count           = var.enable_budget_kill_switch ? 1 : 0
+  billing_account = var.billing_account_id
+  display_name    = "credit-pool-budget-${var.credit_pool_budget_usd}-usd"
+
+  budget_filter {
+    projects = [
+      "projects/${google_project.infra.number}",
+      "projects/${google_project.ai_foundry.number}",
+    ]
+    calendar_period = "YEAR"
+  }
+
+  amount {
+    specified_amount {
+      currency_code = "USD"
+      units         = tostring(var.credit_pool_budget_usd)
+    }
+  }
+
+  dynamic "threshold_rules" {
+    for_each = var.budget_thresholds
+
+    content {
+      threshold_percent = threshold_rules.value
+      spend_basis       = "CURRENT_SPEND"
+    }
+  }
+
+  all_updates_rule {
+    pubsub_topic   = google_pubsub_topic.budget_alerts.id
+    schema_version = "1.0"
+  }
+}
+
+resource "google_service_account" "budget_kill_switch" {
+  count        = var.enable_budget_kill_switch ? 1 : 0
+  project      = google_project.infra.project_id
+  account_id   = "budget-kill-switch"
+  display_name = "Keyless budget kill-switch subscriber"
+
+  depends_on = [google_project_service.infra]
+}
+
+resource "google_pubsub_subscription" "budget_kill_switch" {
+  count   = var.enable_budget_kill_switch ? 1 : 0
+  project = google_project.infra.project_id
+  name    = "${var.budget_topic_name}-kill-switch"
+  topic   = google_pubsub_topic.budget_alerts.id
+
+  ack_deadline_seconds       = 20
+  message_retention_duration = "86400s"
+  retain_acked_messages      = false
+}
+
+resource "google_pubsub_subscription_iam_member" "budget_kill_switch_subscriber" {
+  count        = var.enable_budget_kill_switch ? 1 : 0
+  project      = google_project.infra.project_id
+  subscription = google_pubsub_subscription.budget_kill_switch[0].name
+  role         = "roles/pubsub.subscriber"
+  member       = "serviceAccount:${google_service_account.budget_kill_switch[0].email}"
+}

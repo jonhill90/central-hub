@@ -143,3 +143,20 @@ variable "oidc_allowed_subject" {
     error_message = "oidc_allowed_subject must not be empty."
   }
 }
+
+variable "enable_budget_kill_switch" {
+  description = "Opt-in: provision a keyless budget-kill-switch service account, Pub/Sub subscription on budget_alerts, and an annual credit-pool budget guard."
+  type        = bool
+  default     = false
+}
+
+variable "credit_pool_budget_usd" {
+  description = "Annual credit-pool guardrail in whole US dollars (e.g. 300 USD ceiling inside a 340 USD promotional credit pool) when enable_budget_kill_switch is true."
+  type        = number
+  default     = 300
+
+  validation {
+    condition     = var.credit_pool_budget_usd > 0 && floor(var.credit_pool_budget_usd) == var.credit_pool_budget_usd
+    error_message = "credit_pool_budget_usd must be a positive whole number."
+  }
+}
