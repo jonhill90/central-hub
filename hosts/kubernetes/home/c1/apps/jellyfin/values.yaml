@@ -51,8 +51,11 @@ adminSecret:
 
 setup:
   # How often the setup CronJob runs (see templates/setup-job.yaml for why it is not a hook).
+  # Default false: c1 prod runs a restored Jellyfin config whose admin password no longer matches
+  # the fresh jellyfin-admin Secret, causing 401 failures every 10 minutes. Set true only for a
+  # brand-new cluster bootstrapping Jellyfin from scratch without a config restore.
   schedule: "*/10 * * * *"
-  enabled: true
+  enabled: false
   adminUser: admin
   serverName: jellyfin
   uiCulture: en-US

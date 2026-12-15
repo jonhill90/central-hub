@@ -677,13 +677,15 @@ EOF
   fi
   # A cluster without ClusterIssuer lab-ca and with names that are not its own (dev: labCaIssuer, loginProbe
   # and jellyfinSetup false and panelCheckSuspended true, from k8s_gitops_source_lab_ca_issuer, _login_probe and _jellyfin_setup): the root passes
-  # jellyfin sso.labRoot.certificate and setup.enabled false and makes no login-probe, and jellyfin then makes no Certificate on lab-ca, and a setup CronJob that is suspended, with its admin Secret objects still rendered (the Application does not prune, so a CronJob an earlier render made would keep failing; c1 renders it with suspend false). c1, which leaves all three true, renders none of these changes, and Ansible passes them only when false (cases.txt).
+  # jellyfin sso.labRoot.certificate and setup.enabled false and makes no login-probe, and jellyfin then makes no Certificate on lab-ca, and a setup CronJob that is suspended, with its admin Secret objects still rendered (the Application does not prune, so a CronJob an earlier render made would keep failing; default c1 also renders suspend: true while --set setup.enabled=true renders suspend: false). c1, which leaves all three true, renders none of these changes, and Ansible passes them only when false (cases.txt).
   helm template root hosts/kubernetes/home/c1/root --set zone=example.com --set gatewayAddress=192.0.2.10 \
     --set labCaIssuer=false --set loginProbe=false --set jellyfinSetup=false --set hubFeed=false --set panelCheckSuspended=true > "$work/rendered/root-c1-dev-no-lab-ca.yaml"
   helm template monitoring-extras hosts/kubernetes/home/c1/apps/monitoring-extras --namespace monitoring \
     --set panelCheck.suspend=true > "$work/rendered/app-c1-monitoring-extras-dev-suspended.yaml"
   helm template jellyfin hosts/kubernetes/home/c1/apps/jellyfin --namespace media --set zone=example.com \
     --set sso.labRoot.certificate=false --set setup.enabled=false > "$work/rendered/app-c1-jellyfin-no-lab-ca.yaml"
+  helm template jellyfin hosts/kubernetes/home/c1/apps/jellyfin --namespace media --set zone=example.com \
+    --set setup.enabled=true > "$work/rendered/app-c1-jellyfin-setup-enabled.yaml"
   if ! grep -q 'name: "sso.labRoot.certificate"' "$work/rendered/root-c1-dev-no-lab-ca.yaml" ||
     grep -q 'name: login-probe$' "$work/rendered/root-c1-dev-no-lab-ca.yaml" ||
     grep -q 'kind: Certificate' "$work/rendered/app-c1-jellyfin-no-lab-ca.yaml" ||
@@ -695,7 +697,8 @@ EOF
     ! grep -q 'kind: ExternalSecret' "$work/rendered/app-c1-jellyfin-no-lab-ca.yaml" ||
     ! grep -q 'kind: CronJob' "$work/rendered/app-c1-jellyfin-no-lab-ca.yaml" ||
     ! grep -qE '^  suspend: true$' "$work/rendered/app-c1-jellyfin-no-lab-ca.yaml" ||
-    ! grep -qE '^  suspend: false$' "$work/rendered/app-c1-jellyfin.yaml" ||
+    ! grep -qE '^  suspend: true$' "$work/rendered/app-c1-jellyfin.yaml" ||
+    ! grep -qE '^  suspend: false$' "$work/rendered/app-c1-jellyfin-setup-enabled.yaml" ||
     grep -q 'setup.enabled' "$work/rendered/root-c1.yaml" ||
     ! grep -q 'kind: CronJob' "$work/rendered/app-c1-jellyfin.yaml" ||
     grep -q 'sso.labRoot.certificate' "$work/rendered/root-c1.yaml" ||
