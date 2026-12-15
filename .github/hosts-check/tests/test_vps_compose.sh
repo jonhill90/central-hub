@@ -131,8 +131,8 @@ check(both == {("caddy", "hermes"), ("caddy", "omniroute"), ("caddy", "openclaw"
                ("openclaw", "paperclip")} and
       aliases == {"omniroute": {"edge-omniroute": ["omniroute-edge"], "llm-openclaw": ["omniroute-llm"],
                                 "llm-hermes": ["omniroute-llm"], "llm-paperclip": ["omniroute-llm"]},
-                  "openclaw": {"edge-openclaw": ["openclaw-edge"]},
-                  "hermes": {"edge-hermes": ["hermes-edge"]},
+                  "openclaw": {"edge-openclaw": ["openclaw-edge"], "paperclip-openclaw": ["openclaw-worker"]},
+                  "hermes": {"edge-hermes": ["hermes-edge"], "paperclip-hermes": ["hermes-worker"]},
                   "paperclip": {"edge-paperclip": ["paperclip-edge"], "paperclip-hermes": ["paperclip-api"],
                                 "paperclip-openclaw": ["paperclip-api"]},
                   "paperclip-db": {"paperclip-db": ["paperclip-db-internal"]}},
