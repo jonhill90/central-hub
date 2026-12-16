@@ -11,6 +11,8 @@ import shutil
 import sys
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -262,7 +264,7 @@ class CapabilityProberCliTests(unittest.TestCase):
             if endpoint == "repos/example/clean-mcp":
                 return 0, json.dumps({
                     "full_name": "example/clean-mcp",
-                    "html_url": "https://github.com/example/clean-mcp",
+                    "html_url": "https://example.invalid/example/clean-mcp",
                     "description": "Strict FOSS MCP utility",
                     "stargazers_count": 42,
                     "default_branch": "main",
@@ -291,6 +293,54 @@ class CapabilityProberCliTests(unittest.TestCase):
         self.assertEqual(res["capability"]["family"], "mcps")
         self.assertEqual(res["receipt"]["ops03_quarantine"]["decision"], "ALLOW_SANDBOX")
         self.assertEqual(res["capability"]["receipt_path"], str(self.reg_path))
+
+    def test_ops03_fails_closed_on_non_dict_json_or_exit_code_mismatch(self) -> None:
+        mit_text = "MIT License\nPermission is hereby granted, free of charge."
+
+        list_script = self.tmp / "emit_list.py"
+        list_script.write_text("import sys; print('[]'); sys.exit(0)\n", encoding="utf-8")
+        q_list = prober.run_ops03_quarantine_check(
+            "example/list-json",
+            mit_text,
+            "# Test",
+            ops03_script=list_script,
+        )
+        self.assertEqual(q_list["decision"], "QUARANTINE_BLOCK")
+        self.assertIn("OPS03_INVALID_JSON", q_list["finding_rule_ids"])
+
+        mismatch_script = self.tmp / "emit_mismatch.py"
+        mismatch_script.write_text(
+            'import json, sys; print(json.dumps({"decision": "ALLOW_SANDBOX", "findings": []})); sys.exit(2)\n',
+            encoding="utf-8",
+        )
+        q_mismatch = prober.run_ops03_quarantine_check(
+            "example/exit-mismatch",
+            mit_text,
+            "# Test",
+            ops03_script=mismatch_script,
+        )
+        self.assertEqual(q_mismatch["decision"], "QUARANTINE_BLOCK")
+        self.assertIn("OPS03_EXIT_DECISION_MISMATCH", q_mismatch["finding_rule_ids"])
+
+    def test_github_api_redirect_handler_confines_host_and_path(self) -> None:
+        handler = prober._GitHubApiOnlyRedirectHandler()
+        orig = urllib.request.Request("https://api.github.com/repos/example/old")
+
+        allowed = handler.redirect_request(
+            orig, None, 301, "Moved", {}, "https://api.github.com/repositories/12345"
+        )
+        self.assertIsNotNone(allowed)
+        assert allowed is not None
+        self.assertEqual(allowed.full_url, "https://api.github.com/repositories/12345")
+
+        for bad_target in (
+            "https://evil.invalid/repos/example/old",
+            "http://api.github.com/repos/example/old",
+            "https://api.github.com/user",
+            "https://api.github.com/repos/example/old?leak=1",
+        ):
+            with self.assertRaises(urllib.error.HTTPError):
+                handler.redirect_request(orig, None, 302, "Found", {}, bad_target)
 
 
 class CapabilityProberRoleAndHygieneTests(unittest.TestCase):

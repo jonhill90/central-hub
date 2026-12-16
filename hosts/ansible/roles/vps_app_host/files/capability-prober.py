@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -422,6 +423,46 @@ def query_registry(
     }
 
 
+def _is_allowed_github_api_url(url: str) -> bool:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https":
+        return False
+    if (parsed.hostname or "").lower() != "api.github.com":
+        return False
+    if parsed.port not in (None, 443):
+        return False
+    if not parsed.path.startswith(("/repos/", "/repositories/")):
+        return False
+    if ".." in parsed.path or parsed.query or parsed.fragment:
+        return False
+    return True
+
+
+class _GitHubApiOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Confine HTTP redirects strictly to https://api.github.com/repos(itories)/..."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> Optional[urllib.request.Request]:
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        if not _is_allowed_github_api_url(target):
+            parsed = urllib.parse.urlsplit(target)
+            raise urllib.error.HTTPError(
+                req.full_url,
+                code,
+                f"Refused redirect outside https://api.github.com/repos/: {parsed.scheme}://{parsed.netloc}{parsed.path}",
+                headers,
+                fp,
+            )
+        return super().redirect_request(req, fp, code, msg, headers, target)
+
+
 def _default_gh_api(endpoint: str) -> Tuple[int, str, str]:
     clean = endpoint.lstrip("/")
     if not clean.startswith("repos/") or ".." in clean or "?" in clean or "#" in clean:
@@ -438,6 +479,8 @@ def _default_gh_api(endpoint: str) -> Tuple[int, str, str]:
         return proc.returncode, proc.stdout, proc.stderr
 
     url = f"https://api.github.com/{clean}"
+    if not _is_allowed_github_api_url(url):
+        return 2, "", f"Refused non-GitHub API URL: {url!r}"
     headers = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
@@ -447,8 +490,9 @@ def _default_gh_api(endpoint: str) -> Tuple[int, str, str]:
     if token:
         headers["Authorization"] = f"Bearer {token.strip()}"
     req = urllib.request.Request(url, headers=headers, method="GET")
+    opener = urllib.request.build_opener(_GitHubApiOnlyRedirectHandler())
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:  # nosec B310 - fixed https://api.github.com host
+        with opener.open(req, timeout=20) as resp:  # nosec B310 - confined to https://api.github.com/repos/
             return 0, resp.read().decode("utf-8", errors="replace"), ""
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
@@ -682,6 +726,14 @@ def run_ops03_quarantine_check(
     try:
         rec = json.loads(proc.stdout)
     except json.JSONDecodeError:
+        rec = None
+
+    if (
+        not isinstance(rec, dict)
+        or not isinstance(rec.get("findings", []), list)
+        or not isinstance(rec.get("findings_by_category", {}), dict)
+        or not isinstance(rec.get("osi_license_hints", []), list)
+    ):
         return {
             "gate": "OPS-03-supply-chain-quarantine",
             "script_path": str(script_path),
@@ -699,7 +751,7 @@ def run_ops03_quarantine_check(
                     "rule_id": "OPS03_INVALID_JSON",
                     "path": repo_slug,
                     "line": None,
-                    "message": "OPS-03 scanner emitted invalid JSON (fail-closed)",
+                    "message": "OPS-03 scanner emitted invalid JSON object shape (fail-closed)",
                     "snippet_redacted": True,
                 }
             ],
@@ -707,16 +759,37 @@ def run_ops03_quarantine_check(
             "sandbox_command_generated": False,
         }
 
-    findings = rec.get("findings", [])
+    findings = [f for f in rec.get("findings", []) if isinstance(f, dict)]
+    raw_decision = rec.get("decision")
+    if proc.returncode == 0 and raw_decision == "ALLOW_SANDBOX":
+        decision = "ALLOW_SANDBOX"
+    else:
+        decision = "QUARANTINE_BLOCK"
+        if proc.returncode != 0 and raw_decision == "ALLOW_SANDBOX":
+            findings.append(
+                {
+                    "severity": "CRITICAL",
+                    "category": "scan_error",
+                    "rule_id": "OPS03_EXIT_DECISION_MISMATCH",
+                    "path": repo_slug,
+                    "line": None,
+                    "message": f"OPS-03 scanner exited rc={proc.returncode} while claiming ALLOW_SANDBOX (fail-closed)",
+                    "snippet_redacted": True,
+                }
+            )
+
     rule_ids = sorted({str(f.get("rule_id", "UNKNOWN")) for f in findings})
+    finding_count = rec.get("finding_count", len(findings))
+    if not isinstance(finding_count, int) or finding_count < len(findings):
+        finding_count = len(findings)
     return {
-        "gate": rec.get("gate", "OPS-03-supply-chain-quarantine"),
+        "gate": str(rec.get("gate", "OPS-03-supply-chain-quarantine")),
         "script_path": str(script_path),
         "exit_code": proc.returncode,
-        "decision": rec.get("decision", "QUARANTINE_BLOCK"),
+        "decision": decision,
         "candidate_sha256": rec.get("candidate_sha256"),
         "files_scanned": rec.get("files_scanned", 0),
-        "finding_count": rec.get("finding_count", len(findings)),
+        "finding_count": finding_count,
         "findings_by_category": rec.get("findings_by_category", {}),
         "finding_rule_ids": rule_ids,
         "findings": findings,
@@ -918,11 +991,13 @@ def probe_github_candidate(
             f"blocked={','.join(rejected_sub_licenses)}]"
         )
 
+    repo_html_url = str(repo_meta.get("html_url") or f"github:{canonical_repo}")
+
     capability_entry: Dict[str, Any] = {
         "id": cap_id,
         "name": f"{canonical_repo} ({lic_eval['spdx_id']})",
         "repo": canonical_repo,
-        "html_url": repo_meta.get("html_url", f"https://github.com/{canonical_repo}"),
+        "html_url": repo_html_url,
         "family": resolved_family,
         "status": final_verdict,
         "provenance": "[measured live]",
@@ -948,10 +1023,10 @@ def probe_github_candidate(
             if not lic_eval["std0006_compliant"]
             else (
                 f"QUARANTINED by OPS-03 ({','.join(ops03_quarantine['finding_rule_ids'])}); "
-                f"strict-FOSS ({lic_eval['spdx_id']}) repo {repo_meta.get('html_url', f'https://github.com/{canonical_repo}')} "
+                f"strict-FOSS ({lic_eval['spdx_id']}) repo {repo_html_url} "
                 "must be installed only via pinned package/git checkout inside bubblewrap."
                 if final_verdict == "CANDIDATE_QUARANTINE_BLOCK"
-                else f"Self-hostable strict-FOSS repo {repo_meta.get('html_url', f'https://github.com/{canonical_repo}')} ({lic_eval['spdx_id']})."
+                else f"Self-hostable strict-FOSS repo {repo_html_url} ({lic_eval['spdx_id']})."
             )
         ),
         "receipt_path": str(registry_path),
