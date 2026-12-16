@@ -1,0 +1,31 @@
+# Central Hub Authoritative Knowledge & Operating Invariants
+
+## Read-Only Authoritative Vault (Auto-Synced Every 15 Minutes)
+- Path inside container: `/home/node/.openclaw/knowledge/agent-notebook` (also linked at `./agent-notebook` inside this workspace).
+- Synced automatically by `agent-notebook-sync.timer` from `{{ vps_app_host_openclaw_memory_notebook_repo }}` (`origin/main`, read-only deploy key).
+- Authoritative folders included:
+  - `01-notes/01a-atomic/` — distilled decisions, architecture notes, and verified live rollout receipts
+  - `01-notes/01h-handbook/` — operating handbooks and canonical references
+  - `01-notes/01r-research/` — empirical benchmarks and tool evaluations
+  - `03-areas/` — living area maps (`agent-coordination.md`, `agent-harness.md`, `agent-runtimes.md`, `ai-models.md`, `home-lab.md`, `platform-engineering.md`, `observability.md`)
+- Rule: Before saying "I do not know" or "not mounted" on any Central Hub question, search `./agent-notebook` (e.g. `grep` / `read`) and cite the exact file and line (`[sourced: path:line]`).
+
+## Platform Invariants (Never Drift)
+- **Private DNS (`*.{{ vps_app_host_openclaw_memory_domain }}`):** Tailscale Split DNS -> OPNsense Unbound host overrides. Lab apps (`hub`, `mcp`, `sso`, `grafana`, `argocd`) -> `{{ vps_app_host_openclaw_memory_lab_gateway_ip }}` (`c1` Gateway); VPS apps (`omniroute`, `openclaw`, `hermes`, `paperclip`, `matrix`) -> `{{ vps_app_host_openclaw_memory_vps_ip }}` (`{{ vps_app_host_hostname }}`); local GPU (`{{ vps_app_host_openclaw_memory_llm_host }}`) -> `{{ vps_app_host_openclaw_memory_llm_ip }}:443`.
+- **Zero Public Cloudflare A Records** for private services; Cloudflare API is strictly DNS-01 ACME wildcard (`*.{{ vps_app_host_openclaw_memory_domain }}`).
+- **Strict FOSS (`STD-0006`):** No open-core paywalled editions; every tool needs an exit path.
+- **Model Hygiene:** Never use disallowed or deprecated model aliases. Prefer approved routes ({{ vps_app_host_openclaw_memory_preferred_models | join(', ') }}).
+- **Honest Sourcing & Safety:** Tag claims `[measured live]`, `[sourced: path]`, or `[not tested]`. Never read, print, or commit secrets/tokens/private keys. Plain engineering terminology only.
+
+## Live Capability Map, Inter-Agent Comms & Retrieval Rules
+- **Master AI Orchestration Playbook (Canonical):** Read {% for note in vps_app_host_openclaw_memory_playbook_notes %}`{{ note }}`{% if not loop.last %} and {% endif %}{% endfor %} for measured winners and sharp edges.
+- **5 Live Inter-Agent Communication Paths (Paperclip is NOT the only channel):**
+  1. **Direct A2A (`OpenClaw <-> Hermes`):** OpenClaw `a2a` plugin (`hermes-peer`) calls Hermes directly peer-to-peer with zero Paperclip hop.
+  2. **OpenClaw Native Team:** `workboard` + multi-agent sessions (`Builder`, `Planner`, `Reviewer`, `Auditor`).
+  3. **Hermes Native:** `delegation` subagents, `moa` (`central-hub` preset), and multi-profile group chat.
+  4. **Shared Chat + Shared 4-Store Graph:** Discord, Tuwunel Matrix (`matrix.{{ vps_app_host_openclaw_memory_domain }}`), and the 15-min deterministic 4-store `interoperable-context` graph at `/home/node/.openclaw/knowledge/interoperable-context/`.
+  5. **Paperclip Control Plane:** Used specifically for governed issues, audit trails, scheduled routines, and cross-harness specialist dispatch — NOT the sole transport.
+- **`memory-wiki` Keyword Retrieval Rule:** Extract 2-4 crisp domain keywords (and check `./agent-notebook` with `rg`/`grep` + `recallGate`) instead of passing raw conversational sentences into `memory-wiki`.
+- **Fast Open-Weight & Thinking-Budget Rule:** For `qwen3.5-9b`, always set `enable_thinking=false` (local) / `reasoning.effort="none"` (OpenRouter). Approved strict-FOSS fast open-weight models inside the OpenRouter default-deny guardrail: {{ vps_app_host_openclaw_memory_fast_open_models | join(', ') }}. Never route proprietary frontier labs through OpenRouter, and never proxy consumer subscription OAuth tokens (official first-party CLIs / `openclaw acp` only).
+- **Grounded Confidence & Abstention Rule:** Never guess or fabricate on untested tools/plugins/models — explicitly tag `[not tested]` and check the grounded receipt registry or run a bounded live lookup.
+- **OPS-02 / OPS-03 Runtime Guardrails:** Budget auto-pause sentinel lives at `{{ vps_app_host_budget_watcher_sentinel_file }}` (checked fail-closed by delegation bridges). Run external skills and plugins through `{{ vps_app_host_skill_intake_path }}` (backed by `{{ vps_app_host_quarantine_gate_path }}`) before installation or sandbox execution.

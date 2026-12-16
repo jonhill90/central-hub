@@ -1,0 +1,144 @@
+---
+# Opt-in VPS budget/quota kill-switch watcher (OPS-02), supply-chain quarantine gate (OPS-03),
+# and OpenClaw workspace MEMORY.md codification (OPS-06). All flags default to false so CI
+# rehearsals remain unchanged until explicitly enabled.
+
+- name: Check budget watcher settings when enabled
+  ansible.builtin.assert:
+    that:
+      - vps_app_host_budget_watcher_path | length > 0
+      - vps_app_host_budget_watcher_state_dir | length > 0
+      - vps_app_host_budget_watcher_env_file | length > 0
+      - vps_app_host_budget_watcher_alert_channel is match('^#?[A-Za-z0-9._-]{1,64}$')
+      - (vps_app_host_budget_watcher_openrouter_limit_usd | float) > 0
+      - (vps_app_host_budget_watcher_gcp_ultra_limit_usd | float) > 0
+      - (vps_app_host_budget_watcher_gcp_credit_limit_usd | float) > 0
+      - (vps_app_host_budget_watcher_colab_limit_minutes | float) > 0
+    fail_msg: >-
+      vps_app_host_budget_watcher_enabled requires non-empty paths, a valid alert channel label,
+      and positive budget/quota limits
+    quiet: true
+  when: vps_app_host_budget_watcher_enabled | bool
+
+- name: Stat root-only budget watcher credentials file
+  ansible.builtin.stat:
+    path: "{{ vps_app_host_budget_watcher_env_file }}"
+  register: vps_app_host_budget_watcher_env_stat
+  when: vps_app_host_budget_watcher_enabled | bool
+
+- name: Refuse starting budget watcher without root-only 0600 credentials file
+  ansible.builtin.assert:
+    that:
+      - vps_app_host_budget_watcher_env_stat.stat.exists
+      - vps_app_host_budget_watcher_env_stat.stat.isreg
+      - vps_app_host_budget_watcher_env_stat.stat.uid == 0
+      - vps_app_host_budget_watcher_env_stat.stat.mode == '0600'
+    fail_msg: >-
+      {{ vps_app_host_budget_watcher_env_file }} must exist as a root-owned 0600 file before
+      enabling budget-quota-watcher.timer
+    quiet: true
+  when:
+    - vps_app_host_budget_watcher_enabled | bool
+    - not ansible_check_mode
+
+- name: Budget watcher state directory, root-owned
+  ansible.builtin.file:
+    path: "{{ vps_app_host_budget_watcher_state_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: vps_app_host_budget_watcher_enabled | bool
+
+- name: Budget watcher script, root-owned (OPS-02)
+  ansible.builtin.copy:
+    src: "{{ vps_app_host_budget_watcher_src }}"
+    dest: "{{ vps_app_host_budget_watcher_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: vps_app_host_budget_watcher_enabled | bool
+
+- name: Budget watcher systemd service and timer
+  ansible.builtin.template:
+    src: "budget-quota-watcher.{{ item }}.j2"
+    dest: "/etc/systemd/system/budget-quota-watcher.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  register: vps_app_host_budget_watcher_units
+  when: vps_app_host_budget_watcher_enabled | bool
+
+- name: Budget watcher timer enabled and started
+  ansible.builtin.systemd_service:
+    name: budget-quota-watcher.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ vps_app_host_budget_watcher_units is changed }}"
+  when:
+    - vps_app_host_budget_watcher_enabled | bool
+    - not (ansible_check_mode and (vps_app_host_budget_watcher_units is changed))
+
+- name: Supply-chain quarantine gate script, root-owned (OPS-03)
+  ansible.builtin.copy:
+    src: "{{ vps_app_host_quarantine_gate_src }}"
+    dest: "{{ vps_app_host_quarantine_gate_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: vps_app_host_quarantine_gate_enabled | bool
+
+- name: Pre-flight skill/plugin quarantine intake wrapper, root-owned (OPS-03)
+  ansible.builtin.copy:
+    src: vps-skill-intake.py
+    dest: "{{ vps_app_host_skill_intake_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: vps_app_host_quarantine_gate_enabled | bool
+
+- name: Check OpenClaw workspace MEMORY.md required private inputs when enabled (STD-0004)
+  ansible.builtin.assert:
+    that:
+      - vps_app_host_openclaw_memory_path | length > 0
+      - vps_app_host_openclaw_memory_domain is defined
+      - (vps_app_host_openclaw_memory_domain | string | trim | length) > 0
+      - vps_app_host_openclaw_memory_domain is not match('(?i)^(example\.(test|com|org|net|invalid)|.*\.(test|invalid))$')
+      - vps_app_host_openclaw_memory_notebook_repo is defined
+      - (vps_app_host_openclaw_memory_notebook_repo | string | trim | length) > 0
+      - vps_app_host_openclaw_memory_lab_gateway_ip is defined
+      - (vps_app_host_openclaw_memory_lab_gateway_ip | string | trim | length) > 0
+      - vps_app_host_openclaw_memory_lab_gateway_ip is not match('^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)')
+      - vps_app_host_openclaw_memory_vps_ip is defined
+      - (vps_app_host_openclaw_memory_vps_ip | string | trim | length) > 0
+      - vps_app_host_openclaw_memory_vps_ip is not match('^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)')
+      - vps_app_host_openclaw_memory_llm_host is defined
+      - (vps_app_host_openclaw_memory_llm_host | string | trim | length) > 0
+      - vps_app_host_openclaw_memory_llm_ip is defined
+      - (vps_app_host_openclaw_memory_llm_ip | string | trim | length) > 0
+      - vps_app_host_openclaw_memory_llm_ip is not match('^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)')
+      - vps_app_host_openclaw_memory_playbook_notes | length > 0
+    fail_msg: >-
+      vps_app_host_openclaw_memory_enabled requires real private inventory values for domain,
+      notebook_repo, lab_gateway_ip, vps_ip, llm_host, llm_ip, and playbook_notes (STD-0004)
+    quiet: true
+  when: vps_app_host_openclaw_memory_enabled | bool
+
+- name: OpenClaw workspace directory for MEMORY.md (OPS-06)
+  ansible.builtin.file:
+    path: "{{ vps_app_host_openclaw_memory_path | dirname }}"
+    state: directory
+    owner: openclaw
+    group: openclaw
+    mode: "0755"
+  when: vps_app_host_openclaw_memory_enabled | bool
+
+- name: OpenClaw workspace MEMORY.md (OPS-06)
+  ansible.builtin.template:
+    src: openclaw-memory.md.j2
+    dest: "{{ vps_app_host_openclaw_memory_path }}"
+    owner: openclaw
+    group: openclaw
+    mode: "0600"
+  when: vps_app_host_openclaw_memory_enabled | bool

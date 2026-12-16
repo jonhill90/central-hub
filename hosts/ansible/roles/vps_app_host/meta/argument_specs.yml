@@ -58,3 +58,96 @@ argument_specs:
         type: list
         elements: str
         description: "Allowlisted Paperclip specialist agent IDs for delegation."
+      vps_app_host_budget_watcher_enabled:
+        type: bool
+        description: "Install and schedule the OPS-02 unified budget and quota kill-switch watcher."
+      vps_app_host_budget_watcher_path:
+        type: path
+        description: "Destination path for budget-quota-watcher.py on the VPS."
+      vps_app_host_budget_watcher_src:
+        type: path
+        description: "Source path of budget-quota-watcher.py inside the checkout."
+      vps_app_host_budget_watcher_state_dir:
+        type: path
+        description: "Writable state directory for budget receipts, logs, and auto-pause sentinel."
+      vps_app_host_budget_watcher_env_file:
+        type: path
+        description: "Root-only 0600 env file holding OpenRouter key and alert webhook URL."
+      vps_app_host_budget_watcher_schedule:
+        type: str
+        description: "systemd OnCalendar schedule for the OPS-02 budget watcher timer."
+      vps_app_host_budget_watcher_randomized_delay:
+        type: str
+        description: "systemd RandomizedDelaySec jitter for the budget watcher timer."
+      vps_app_host_budget_watcher_openrouter_limit_usd:
+        type: float
+        description: "Monthly OpenRouter USD spend limit monitored by OPS-02."
+      vps_app_host_budget_watcher_gcp_receipt:
+        type: path
+        description: "Path to the GCP budget receipt JSON file evaluated by OPS-02."
+      vps_app_host_budget_watcher_gcp_ultra_limit_usd:
+        type: float
+        description: "Monthly GCP Ultra USD allowance cap evaluated by OPS-02."
+      vps_app_host_budget_watcher_gcp_credit_limit_usd:
+        type: float
+        description: "GCP credit-pool USD guard cap evaluated by OPS-02."
+      vps_app_host_budget_watcher_colab_log:
+        type: path
+        description: "Path to the Google Colab monthly usage JSONL/JSON log."
+      vps_app_host_budget_watcher_colab_limit_minutes:
+        type: float
+        description: "Monthly Google Colab GPU/TPU minute allowance evaluated by OPS-02."
+      vps_app_host_budget_watcher_sentinel_file:
+        type: path
+        description: "Path to the auto-pause sentinel JSON written at kill-switch threshold."
+      vps_app_host_budget_watcher_alert_channel:
+        type: str
+        description: "Logical alert channel label included in OPS-02 webhook notifications."
+      vps_app_host_quarantine_gate_enabled:
+        type: bool
+        description: "Install the OPS-03 supply-chain and prompt-injection quarantine gate CLI."
+      vps_app_host_quarantine_gate_path:
+        type: path
+        description: "Destination path for skill-supply-chain-quarantine.py on the VPS."
+      vps_app_host_quarantine_gate_src:
+        type: path
+        description: "Source path of skill-supply-chain-quarantine.py inside the checkout."
+      vps_app_host_skill_intake_path:
+        type: path
+        description: "Destination path for the fail-closed OPS-03 skill intake wrapper."
+      vps_app_host_openclaw_memory_enabled:
+        type: bool
+        description: "Render the codified OPS-06 OpenClaw workspace MEMORY.md template."
+      vps_app_host_openclaw_memory_path:
+        type: path
+        description: "Destination path for OpenClaw workspace MEMORY.md."
+      vps_app_host_openclaw_memory_domain:
+        type: str
+        description: "Private base domain for OpenClaw MEMORY.md (no default per STD-0004)."
+      vps_app_host_openclaw_memory_notebook_repo:
+        type: str
+        description: "Read-only notebook repo name for MEMORY.md (no default per STD-0004)."
+      vps_app_host_openclaw_memory_lab_gateway_ip:
+        type: str
+        description: "Lab gateway IP for OpenClaw MEMORY.md (no default per STD-0004)."
+      vps_app_host_openclaw_memory_vps_ip:
+        type: str
+        description: "VPS tailnet IP for OpenClaw MEMORY.md (no default per STD-0004)."
+      vps_app_host_openclaw_memory_llm_host:
+        type: str
+        description: "Local LLM hostname for OpenClaw MEMORY.md (no default per STD-0004)."
+      vps_app_host_openclaw_memory_llm_ip:
+        type: str
+        description: "Local LLM host IP for OpenClaw MEMORY.md (no default per STD-0004)."
+      vps_app_host_openclaw_memory_preferred_models:
+        type: list
+        elements: str
+        description: "Approved preferred model routes rendered into OpenClaw MEMORY.md."
+      vps_app_host_openclaw_memory_fast_open_models:
+        type: list
+        elements: str
+        description: "Approved strict-FOSS fast open-weight models rendered into MEMORY.md."
+      vps_app_host_openclaw_memory_playbook_notes:
+        type: list
+        elements: str
+        description: "Canonical playbook note paths referenced in OpenClaw MEMORY.md."
