@@ -9,7 +9,7 @@ tests="$root/.github/hosts-check/tests/test_skill_supply_chain_quarantine.py"
 if python3 -c "import pytest" >/dev/null 2>&1; then
   python3 -m pytest -q "$tests"
 else
-  python3 -m unittest -v "$tests"
+  python3 "$tests" -v
 fi
 
 # CLI smoke check: benign OSI skill -> ALLOW_SANDBOX (0); Commons Clause + curl|sh -> QUARANTINE_BLOCK (2)

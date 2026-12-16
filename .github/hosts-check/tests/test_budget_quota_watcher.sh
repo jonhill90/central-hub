@@ -9,7 +9,7 @@ tests="$root/.github/hosts-check/tests/test_budget_quota_watcher.py"
 if python3 -c "import pytest" >/dev/null 2>&1; then
   python3 -m pytest -q "$tests"
 else
-  python3 -m unittest -v "$tests"
+  python3 "$tests" -v
 fi
 
 # CLI smoke check: 0% OK exits 0, 90% KILL_SWITCH exits 2 and writes sentinel
