@@ -26,7 +26,6 @@ Design invariants:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -704,25 +703,23 @@ def build_cli_summary(receipt: dict[str, Any]) -> dict[str, Any]:
             "max_limit_usd": float(receipt.get("max_limit_usd", 0.0)),
             "limit_reset": str(receipt.get("limit_reset", "")),
             "allowed_models_count": len(receipt.get("allowed_models", [])),
-            "secrets_store_cmd_found": bool(receipt.get("secrets_store_cmd_found", False)),
+            "store_cli_available": bool(receipt.get("secrets_store_cmd_found", False)),
             "verify_compare": bool(receipt.get("verify_compare", False)),
             "outbound_sync_configured": bool(receipt.get("outbound_sync_configured", False)),
             "will_revoke_old": bool(receipt.get("revoke_old_hash")),
         }
     store = receipt.get("store") or {}
     outbound = receipt.get("outbound_sync") or {}
-    raw_hash = str(receipt.get("new_key_hash", ""))
-    id_digest = hashlib.sha256(raw_hash.encode("utf-8")).hexdigest()[:12] if raw_hash else ""
     return {
         "mode": "apply",
         "timestamp_utc": str(receipt.get("timestamp_utc", "")),
         "status": str(receipt.get("status", "")),
+        "rotated": receipt.get("status") == "rotated",
         "limit_usd": float(receipt.get("limit_usd", 0.0)),
         "limit_reset": str(receipt.get("limit_reset", "")),
         "compare": str(store.get("compare", "")),
         "sync_invoked": bool(outbound.get("sync_invoked", False)),
         "revoked_old": bool(receipt.get("revoked_old_hash")),
-        "rotated_id_sha256_prefix": id_digest,
     }
 
 
