@@ -1,0 +1,15 @@
+# Made-up example (STD-0004 rule 5). Real project IDs go only in git-ignored workload.tfvars.
+infra_project_id      = "prj-example-infra"
+ai_foundry_project_id = "prj-example-ai-foundry"
+primary_region        = "us-central1"
+primary_zone          = "us-central1-a"
+
+ultra_monthly_allowance_usd  = 40
+credit_pool_usd              = 340
+credit_pool_guard_usd        = 300
+colab_monthly_gpu_minutes    = 1000
+enable_cloud_run_worker      = true
+cloud_run_monthly_vcpu_hours = 40
+enable_staging_vm            = false
+staging_vm_machine_type      = "e2-micro"
+staging_vm_provisioning_model = "STANDARD"
