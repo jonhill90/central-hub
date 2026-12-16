@@ -51,18 +51,24 @@ def _validate_numeric_id(value: str, field_name: str) -> str:
     return cleaned
 
 
+ALLOWED_GITHUB_API_HOSTS = frozenset({"api.github.com"})
+
+
 def _validate_api_base(api_base: str, *, allow_insecure_local: bool = False) -> str:
     cleaned = str(api_base).strip().rstrip("/")
     parsed = urllib.parse.urlparse(cleaned)
-    if parsed.scheme == "https" and parsed.netloc:
+    host = (parsed.hostname or "").lower()
+    if parsed.username or parsed.password:
+        raise ValueError("api_base must not contain embedded credentials")
+    if parsed.scheme == "https" and host in ALLOWED_GITHUB_API_HOSTS:
         return cleaned
     if (
         allow_insecure_local
         and parsed.scheme == "http"
-        and parsed.hostname in ("127.0.0.1", "localhost", "::1")
+        and host in ("127.0.0.1", "localhost", "::1")
     ):
         return cleaned
-    raise ValueError("api_base must be an https:// URL")
+    raise ValueError("api_base must target https://api.github.com (or loopback with --allow-insecure-local)")
 
 
 def _validate_repos(repos: list[str]) -> list[str]:
