@@ -185,11 +185,15 @@ def _is_budget_paused(sentinel_path: Path | None) -> tuple[bool, str | None]:
         return True, "sentinel_unreadable_fail_closed"
     if not isinstance(doc, dict):
         return True, "sentinel_invalid_fail_closed"
-    if bool(doc.get("paused", True)):
-        raw_status = str(doc.get("status") or "KILL_SWITCH").strip()
-        safe_status = raw_status if SAFE_ID_RE.fullmatch(raw_status) else "KILL_SWITCH"
-        return True, safe_status
-    return False, None
+    if doc.get("schema_version") != 1 or not isinstance(doc.get("paused"), bool):
+        return True, "sentinel_invalid_fail_closed"
+    raw_status = doc.get("status")
+    if not isinstance(raw_status, str) or not SAFE_ID_RE.fullmatch(raw_status.strip()):
+        return True, "sentinel_invalid_fail_closed"
+    status = raw_status.strip()
+    if doc["paused"] is False and status == "OK":
+        return False, None
+    return True, status if doc["paused"] is True else "sentinel_invalid_fail_closed"
 
 
 def _read_bearer_credential(token_path: Path, enforce_mode: bool) -> str:

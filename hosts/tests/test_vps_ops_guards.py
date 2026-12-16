@@ -162,6 +162,16 @@ class VpsOpsGuardsRoleTests(unittest.TestCase):
         self.assertIn('mode: "0600"', self.ops_guards_text)
         for var_name in NO_DEFAULT_STD0004_VARS:
             self.assertIn(f"{var_name} is defined", self.ops_guards_text)
+        # Every regex in ops_guards.yml must compile cleanly under Python 3.11+ re.
+        for pattern in re.findall(r"match\('([^']+)'\)", self.ops_guards_text):
+            compiled = re.compile(pattern)
+            self.assertIsNotNone(compiled)
+        domain_patterns = re.findall(r"openclaw_memory_domain is not match\('([^']+)'\)", self.ops_guards_text)
+        self.assertEqual(len(domain_patterns), 1)
+        domain_re = re.compile(domain_patterns[0])
+        self.assertIsNotNone(domain_re.match("example.test"))
+        self.assertIsNotNone(domain_re.match("EXAMPLE.INVALID"))
+        self.assertIsNone(domain_re.match("ops.internal.local"))
 
     def test_templates_require_env_file_and_contain_zero_d0013_leaks(self) -> None:
         service_tmpl = (VPS_ROLE / "templates" / "budget-quota-watcher.service.j2").read_text(encoding="utf-8")
@@ -352,7 +362,7 @@ class BudgetSentinelEnforcementTests(unittest.TestCase):
 
         # 2. Active KILL_SWITCH sentinel -> 503 and zero upstream call.
         self.sentinel_file.write_text(
-            json.dumps({"paused": True, "status": "KILL_SWITCH"}),
+            json.dumps({"schema_version": 1, "paused": True, "status": "KILL_SWITCH"}),
             encoding="utf-8",
         )
         code, body = self._post_delegate()
@@ -366,11 +376,17 @@ class BudgetSentinelEnforcementTests(unittest.TestCase):
         self.assertTrue(health["budget_paused"])
         self.assertEqual(health["status"], "paused")
 
-        # 3. Corrupt sentinel JSON -> fail-closed 503.
+        # 3. Corrupt or incomplete sentinel JSON -> fail-closed 503.
         self.sentinel_file.write_text("{corrupt", encoding="utf-8")
         code, body = self._post_delegate()
         self.assertEqual(code, 503)
         self.assertEqual(body["sentinel_status"], "sentinel_unreadable_fail_closed")
+        self.assertEqual(self.upstream_calls, 1)
+
+        self.sentinel_file.write_text(json.dumps({"paused": False}), encoding="utf-8")
+        code, body = self._post_delegate()
+        self.assertEqual(code, 503)
+        self.assertEqual(body["sentinel_status"], "sentinel_invalid_fail_closed")
         self.assertEqual(self.upstream_calls, 1)
 
         # 4. Cleared sentinel -> delegation resumes.

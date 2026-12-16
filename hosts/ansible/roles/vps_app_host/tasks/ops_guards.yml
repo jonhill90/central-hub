@@ -104,7 +104,7 @@
       - vps_app_host_openclaw_memory_path | length > 0
       - vps_app_host_openclaw_memory_domain is defined
       - (vps_app_host_openclaw_memory_domain | string | trim | length) > 0
-      - vps_app_host_openclaw_memory_domain is not match('^(?i)(example\.(test|com|org|net|invalid)|.*\.(test|invalid))$')
+      - vps_app_host_openclaw_memory_domain is not match('(?i)^(example\.(test|com|org|net|invalid)|.*\.(test|invalid))$')
       - vps_app_host_openclaw_memory_notebook_repo is defined
       - (vps_app_host_openclaw_memory_notebook_repo | string | trim | length) > 0
       - vps_app_host_openclaw_memory_lab_gateway_ip is defined
