@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Mandatory OPS-03 supply-chain quarantine intake gate for external VPS skills/plugins.
+"""Fail-closed OPS-03 supply-chain quarantine intake wrapper for external VPS skills/plugins.
 
-Strict FOSS (Python 3 standard library only). Enforces skill-supply-chain-quarantine.py
-as a fail-closed pre-flight gate BEFORE any external skill or plugin directory is
-installed into a runtime skills folder.
+Strict FOSS (Python 3 standard library only). Runs skill-supply-chain-quarantine.py
+as a fail-closed pre-flight gate before installing an external skill or plugin directory
+into a runtime skills folder (when invoked; does not intercept direct filesystem writes).
 
 Exit codes:
   0 - ALLOW_SANDBOX (verified and installed, or check-only passed)
@@ -66,7 +66,13 @@ def _run_quarantine_gate(
     return allowed, receipt
 
 
-def _copy_verified_tree(src_dir: Path, dest_dir: Path, *, force: bool) -> None:
+def _copy_verified_tree(
+    src_dir: Path,
+    dest_dir: Path,
+    receipt: dict[str, Any],
+    *,
+    force: bool,
+) -> None:
     if dest_dir.is_symlink():
         raise ValueError("destination skill path must not be a symlink")
     if dest_dir.exists() and not force:
@@ -79,11 +85,22 @@ def _copy_verified_tree(src_dir: Path, dest_dir: Path, *, force: bool) -> None:
 
     stage_root = Path(tempfile.mkdtemp(prefix=".skill-intake-", dir=str(parent)))
     staged_copy = stage_root / dest_dir.name
+    backup_copy = stage_root / f"{dest_dir.name}.prev"
+    backed_up = False
     try:
         shutil.copytree(src_dir, staged_copy, symlinks=True)
+        receipt_out = staged_copy / ".quarantine-receipt.json"
+        receipt_out.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.chmod(receipt_out, 0o644)
         if dest_dir.exists():
-            shutil.rmtree(dest_dir)
-        os.replace(staged_copy, dest_dir)
+            os.replace(dest_dir, backup_copy)
+            backed_up = True
+        try:
+            os.replace(staged_copy, dest_dir)
+        except Exception:
+            if backed_up and backup_copy.exists() and not dest_dir.exists():
+                os.replace(backup_copy, dest_dir)
+            raise
     finally:
         if stage_root.exists():
             shutil.rmtree(stage_root, ignore_errors=True)
@@ -179,10 +196,7 @@ def intake_skill(
 
     dest_dir = target_dir / validated_name
     try:
-        _copy_verified_tree(candidate_path, dest_dir, force=force)
-        receipt_out = dest_dir / ".quarantine-receipt.json"
-        receipt_out.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.chmod(receipt_out, 0o644)
+        _copy_verified_tree(candidate_path, dest_dir, receipt, force=force)
     except (OSError, ValueError) as exc:
         return (
             {

@@ -114,7 +114,7 @@ argument_specs:
         description: "Source path of skill-supply-chain-quarantine.py inside the checkout."
       vps_app_host_skill_intake_path:
         type: path
-        description: "Destination path for the mandatory OPS-03 skill intake wrapper."
+        description: "Destination path for the fail-closed OPS-03 skill intake wrapper."
       vps_app_host_openclaw_memory_enabled:
         type: bool
         description: "Render the codified OPS-06 OpenClaw workspace MEMORY.md template."

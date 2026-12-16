@@ -488,6 +488,44 @@ class SkillIntakeEnforcementTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(report["error_code"], "candidate_root_symlink_rejected")
 
+    def test_force_replace_restores_existing_skill_if_swap_fails(self) -> None:
+        existing = self.target_dir / "good-skill"
+        existing.mkdir(parents=True)
+        (existing / "SKILL.md").write_text("# Original Version\n", encoding="utf-8")
+
+        candidate = self.tmp / "good-skill"
+        candidate.mkdir()
+        (candidate / "LICENSE").write_text("MIT License\n", encoding="utf-8")
+        (candidate / "SKILL.md").write_text("# New Version\n", encoding="utf-8")
+
+        real_replace = os.replace
+        calls = {"n": 0}
+
+        def failing_second_replace(src: Any, dst: Any) -> None:
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise OSError("simulated swap failure")
+            real_replace(src, dst)
+
+        orig_os_replace = skill_intake.os.replace
+        skill_intake.os.replace = failing_second_replace
+        try:
+            report, code = skill_intake.intake_skill(
+                candidate_path=candidate,
+                target_dir=self.target_dir,
+                skill_name="good-skill",
+                quarantine_bin=self.quarantine_bin,
+                require_osi_license=True,
+                check_only=False,
+                force=True,
+            )
+        finally:
+            skill_intake.os.replace = orig_os_replace
+
+        self.assertEqual(code, 2)
+        self.assertFalse(report["installed"])
+        self.assertEqual((existing / "SKILL.md").read_text(encoding="utf-8"), "# Original Version\n")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -89,7 +89,7 @@
     mode: "0755"
   when: vps_app_host_quarantine_gate_enabled | bool
 
-- name: Mandatory skill/plugin quarantine intake gate, root-owned (OPS-03)
+- name: Pre-flight skill/plugin quarantine intake wrapper, root-owned (OPS-03)
   ansible.builtin.copy:
     src: vps-skill-intake.py
     dest: "{{ vps_app_host_skill_intake_path }}"
