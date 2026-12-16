@@ -60,14 +60,18 @@ def _validate_api_base(api_base: str, *, allow_insecure_local: bool = False) -> 
     host = (parsed.hostname or "").lower()
     if parsed.username or parsed.password:
         raise ValueError("api_base must not contain embedded credentials")
-    if parsed.scheme == "https" and host in ALLOWED_GITHUB_API_HOSTS:
-        return cleaned
+    if parsed.path not in ("", "/") or parsed.params or parsed.query or parsed.fragment:
+        raise ValueError("api_base must not include a path, query, or fragment")
+    if parsed.scheme == "https" and host in ALLOWED_GITHUB_API_HOSTS and parsed.port in (None, 443):
+        return f"https://{host}"
     if (
         allow_insecure_local
         and parsed.scheme == "http"
         and host in ("127.0.0.1", "localhost", "::1")
     ):
-        return cleaned
+        port_part = f":{parsed.port}" if parsed.port is not None else ""
+        host_part = f"[{host}]" if ":" in host else host
+        return f"http://{host_part}{port_part}"
     raise ValueError("api_base must target https://api.github.com (or loopback with --allow-insecure-local)")
 
 

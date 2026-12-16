@@ -59,6 +59,8 @@ def _validate_api_url(url: str, allowed_hosts: frozenset[str] = DEFAULT_ALLOWED_
         raise ValueError("api_url must be a valid http:// or https:// URL")
     if parsed.username or parsed.password:
         raise ValueError("api_url must not contain embedded credentials")
+    if parsed.path not in ("", "/") or parsed.params or parsed.query or parsed.fragment:
+        raise ValueError("api_url must not include a path, query, or fragment")
     if host not in allowed_hosts:
         raise ValueError("api_url host is not in allowed_api_hosts")
     if parsed.scheme == "http" and host not in DEFAULT_ALLOWED_API_HOSTS:

@@ -113,10 +113,16 @@ class GitHubAppTokenTests(unittest.TestCase):
             bad_key.unlink(missing_ok=True)
 
     def test_refuses_non_github_api_base(self) -> None:
-        with self.assertRaises(ValueError):
-            gh_mod._validate_api_base("https://evil.example.test")
-        with self.assertRaises(ValueError):
-            gh_mod._validate_api_base("https://user:pass@api.github.com")
+        for bad_url in (
+            "https://evil.example.test",
+            "https://user:pass@api.github.com",
+            "https://api.github.com:8443",
+            "https://api.github.com/other",
+            "https://api.github.com?x=1",
+            "https://api.github.com#frag",
+        ):
+            with self.assertRaises(ValueError, msg=f"should reject {bad_url}"):
+                gh_mod._validate_api_base(bad_url)
         self.assertEqual(gh_mod._validate_api_base("https://api.github.com/"), "https://api.github.com")
 
     def test_dry_run_validates_key_without_printing_secret(self) -> None:
