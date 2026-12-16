@@ -24,7 +24,7 @@ flowchart LR
   Gateway -->|terminal.backend=bubblewrap| Bwrap["bubblewrap@1.5.5<br/>PID ns + RO rootfs + hidden HERMES_HOME"]
   Gateway -->|profile_routes| Deleg["advanced-delegation@1.2.1<br/>builder / verifier / researcher / architect / ops"]
   Gateway -->|/moa central-hub| MoA["Cross-family MoA<br/>fanout + aggregator"]
-  Gateway -->|read-only mirror| Vault["/opt/data/knowledge/agent-notebook<br/>+ /opt/data/skills"]
+  Gateway -->|skill_view references/ + grounded-recall| Vault["Synced Playbook References<br/>&amp; /opt/data/skills (HERMES_HOME masked in bwrap)"]
   Gateway -->|worktree-pr.sh| Bundle["SHA-256 Git Bundle<br/>pulled by lab handoff script"]
 ```
 
@@ -77,9 +77,9 @@ flowchart LR
    docker exec hermes hermes moa list
    ```
 
-4. **Guard against the `grounded-recall` and `holographic` `0/8` abstention trap.** Treat both plugins as fast recall candidates rather than sole sources of truth, and check canonical Markdown vault files (`/opt/data/knowledge/agent-notebook`) or typed `facts-db` records before answering.
-   why: head-to-head recall testing measured `8/8` positive recall for both plugins (`2.35 ms` p50 on `holographic`, `384.3 ms` on `grounded-recall`) but `0/8` adversarial abstention, and `grounded-recall` leaked superseded V1 values on `5/8` update cases.
-   expect: answers to unknown or superseded queries abstain cleanly instead of returning low-relevance chunks; canonical vault status frontmatter (`status: superseded`) overrides stale memory rows.
+4. **Guard against the `grounded-recall` and `holographic` `0/8` abstention trap.** Treat both plugins as fast recall candidates rather than sole sources of truth, and read canonical synced playbook notes through `skill_view` (`references/2026121602192705.md`) rather than attempting to open `/opt/data/knowledge/agent-notebook` inside the `bubblewrap` sandbox (which intentionally masks `HERMES_HOME` `/opt/data` with `HERMES_HOME_ENTRIES=0`).
+   why: head-to-head recall testing measured `8/8` positive recall for both plugins (`2.35 ms` p50 on `holographic`, `384.3 ms` on `grounded-recall`) but `0/8` adversarial abstention, and `grounded-recall` leaked superseded V1 values on `5/8` update cases. Syncing authoritative playbook references into `/opt/data/skills/<skill>/references/` via `agent-notebook-sync.service` lets Hermes read the exact canonical file outside `bubblewrap` without weakening `/opt/data` isolation.
+   expect: answers to unknown or superseded queries abstain cleanly instead of returning low-relevance chunks, `skill_view` returns the synced canonical playbook verbatim, and `ls -A /opt/data` inside `bubblewrap` stays `0`.
 
 5. **Run non-interactive automation with safe CLI flags.** Always pass top-level `--usage-file <path>` before `chat`, followed by `--query-file` (or stdin) with `--oneshot --format stream-json`, and parse the final `result` record.
    why: `--usage-file` is a top-level `hermes` option, and concatenating incremental `stream-json` chunks caused syntax truncation and missing token telemetry during multi-trial benchmarks; reading the final `result.text` and `result.tokens` fields eliminated truncation.
@@ -98,7 +98,7 @@ flowchart LR
    why: `D-0046` rule 3 keeps the VPS free of GitHub write credentials; checksummed bundles preserve full reviewability and reproducible re-testing on the lab side.
    expect: `worktree-pr.sh` writes `<bundle-id>.bundle`, `*.patch`, `pr-manifest.json`, and `SHA256SUMS`, and the lab handoff script verifies every checksum and re-runs repo tests before opening the PR.
 
-7. **Sync skills and verify mobile/voice gateway profiles.** Keep `/opt/data/skills/` readable by `hermes:hermes` (including the orchestration playbook skill pointer) and confirm `/gateway/health` over tailnet HTTPS after any skill or profile update.
+7. **Sync skills, playbook references, and mobile/voice gateway profiles.** Keep `/opt/data/skills/` readable by `hermes:hermes` (including the `central-hub-orchestration` skill pointer and auto-synced read-only `references/` playbook mirror populated by `agent-notebook-sync.service`) and confirm `/gateway/health` over tailnet HTTPS after any skill or profile update.
    why: mobile and voice clients share the container's `/opt/data/skills/` directory and authenticated `/gateway` route on port `8642`.
    expect: `GET https://hermes.<zone>/gateway/health` returns `200` over the tailnet, while unauthenticated `GET /gateway/v1/capabilities` rejects with `401`.
 
