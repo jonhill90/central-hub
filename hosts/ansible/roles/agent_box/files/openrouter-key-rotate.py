@@ -26,6 +26,7 @@ Design invariants:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -692,6 +693,39 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def build_cli_summary(receipt: dict[str, Any]) -> dict[str, Any]:
+    """Build a strictly non-sensitive CLI summary safe for stdout output."""
+    if receipt.get("mode") == "dry_run":
+        return {
+            "mode": "dry_run",
+            "timestamp_utc": str(receipt.get("timestamp_utc", "")),
+            "policy_valid": bool(receipt.get("policy_valid", False)),
+            "limit_usd": float(receipt.get("limit_usd", 0.0)),
+            "max_limit_usd": float(receipt.get("max_limit_usd", 0.0)),
+            "limit_reset": str(receipt.get("limit_reset", "")),
+            "allowed_models_count": len(receipt.get("allowed_models", [])),
+            "secrets_store_cmd_found": bool(receipt.get("secrets_store_cmd_found", False)),
+            "verify_compare": bool(receipt.get("verify_compare", False)),
+            "outbound_sync_configured": bool(receipt.get("outbound_sync_configured", False)),
+            "will_revoke_old": bool(receipt.get("revoke_old_hash")),
+        }
+    store = receipt.get("store") or {}
+    outbound = receipt.get("outbound_sync") or {}
+    raw_hash = str(receipt.get("new_key_hash", ""))
+    id_digest = hashlib.sha256(raw_hash.encode("utf-8")).hexdigest()[:12] if raw_hash else ""
+    return {
+        "mode": "apply",
+        "timestamp_utc": str(receipt.get("timestamp_utc", "")),
+        "status": str(receipt.get("status", "")),
+        "limit_usd": float(receipt.get("limit_usd", 0.0)),
+        "limit_reset": str(receipt.get("limit_reset", "")),
+        "compare": str(store.get("compare", "")),
+        "sync_invoked": bool(outbound.get("sync_invoked", False)),
+        "revoked_old": bool(receipt.get("revoked_old_hash")),
+        "rotated_id_sha256_prefix": id_digest,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     os.umask(0o077)
     parser = build_parser()
@@ -729,7 +763,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"status": "error", "error": safe_err}), file=sys.stderr)
         return 1
 
-    print(json.dumps(receipt, indent=2))
+    print(json.dumps(build_cli_summary(receipt), indent=2))
     return 0
 
 
