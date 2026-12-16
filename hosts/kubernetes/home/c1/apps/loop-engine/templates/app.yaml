@@ -20,8 +20,8 @@ LOOP_ENGINE_BOX_IMAGE (pinned by digest) and LOOP_ENGINE_NAMESPACE (the release'
 box namespace (Pod Security restricted), a Role there on Jobs, NetworkPolicies and pods only and its RoleBinding, the pod's
 ServiceAccount token and egress to the API server; false adds nothing. With it, liveBoxes.boxTokens true (app spec 0058)
 adds LOOP_ENGINE_BOX_TOKENS and create and delete on Secrets to that Role, and liveBoxes.tty k8s adds LOOP_ENGINE_BOX_TTY
-k8s; off adds nothing. paperclip.enabled true (app spec 0059) adds LOOP_ENGINE_PAPERCLIP_ENABLED and nothing else; false
-adds nothing. vpsEgress.enabled true adds LOOP_ENGINE_VPS_EGRESS_PROXY and LOOP_ENGINE_VPS_EGRESS_HOSTS and one egress rule to
+k8s; off adds nothing. paperclip.enabled true (app spec 0059) adds LOOP_ENGINE_PAPERCLIP_ENABLED (and, when paperclip.companyId
+is non-empty, LOOP_ENGINE_PAPERCLIP_COMPANY_ID) and nothing else; false adds nothing. vpsEgress.enabled true adds LOOP_ENGINE_VPS_EGRESS_PROXY and LOOP_ENGINE_VPS_EGRESS_HOSTS and one egress rule to
 the vps-egress proxy's pods on its port; false adds nothing. localLlm.enabled true adds HUB_EMBEDDINGS_URL,
 HUB_EMBEDDINGS_API_KEY_FILE, HUB_SYSTEM1_URL, HUB_SYSTEM1_API_KEY_FILE and HUB_SYSTEM1_POLICY_MODE and a 0400 read-only Secret
 mount in the server container only, ExternalSecret localLlm.secretName and dedicated egress NetworkPolicy <name>-local-llm scoped
@@ -48,7 +48,9 @@ and ingress on `port` from the Gateway; false adds nothing.
 {{- $boxes := and (kindIs "bool" $lb.enabled) $lb.enabled }}
 {{- $boxTokens := and $boxes (kindIs "bool" $lb.boxTokens) $lb.boxTokens }}
 {{- $tty := and $boxes (eq (toString $lb.tty) "k8s") }}
-{{- $paperclip := and (kindIs "bool" $v.paperclip.enabled) $v.paperclip.enabled }}
+{{- $pc := $v.paperclip }}
+{{- $paperclip := and (kindIs "bool" $pc.enabled) $pc.enabled }}
+{{- $paperclipCompanyId := and $paperclip (kindIs "string" $pc.companyId) (ne (toString $pc.companyId) "") }}
 {{- $sch := $v.scheduler }}
 {{- $scheduler := and (kindIs "bool" $sch.enabled) $sch.enabled }}
 {{- $seed := and (kindIs "bool" $v.starterSeed.enabled) $v.starterSeed.enabled }}
@@ -265,6 +267,9 @@ spec:
             {{- if $paperclip }}
             # The Paperclip adapter (app spec 0059): its connector's actions; a call to the VPS still needs the egress proxy.
             - {name: LOOP_ENGINE_PAPERCLIP_ENABLED, value: "1"}
+            {{- if $paperclipCompanyId }}
+            - {name: LOOP_ENGINE_PAPERCLIP_COMPANY_ID, value: {{ $pc.companyId | quote }}}
+            {{- end }}
             {{- end }}
             {{- if $vpsEgress }}
             # The VPS egress proxy (apps/vps-egress): calls to the VPS's tailnet name only go through it; never a secret.

@@ -30,7 +30,8 @@
 # boxTokens on (app spec 0058) adds LOOP_ENGINE_BOX_TOKENS and only create and delete on Secrets to the box Role, and tty
 # k8s adds LOOP_ENGINE_BOX_TTY and nothing else (pods/exec is already granted; no pods/portforward); either without live
 # boxes, a quoted boxTokens and a tty other than off or k8s are refused. paperclip on (app spec 0059) adds
-# LOOP_ENGINE_PAPERCLIP_ENABLED and nothing else. vpsEgress off (the live value) adds nothing; on adds
+# LOOP_ENGINE_PAPERCLIP_ENABLED (and, when paperclip.companyId is non-empty, LOOP_ENGINE_PAPERCLIP_COMPANY_ID) and nothing else;
+# paperclip off with companyId set adds nothing; non-string or malformed companyId is refused. vpsEgress off (the live value) adds nothing; on adds
 # LOOP_ENGINE_VPS_EGRESS_PROXY (the .svc.cluster.local URL of vps-egress's Service) and LOOP_ENGINE_VPS_EGRESS_HOSTS (the
 # VPS's tailnet name) last in the server's env and one egress rule to the vps-egress pods on 1056 before public HTTPS, and
 # nothing else; a quoted switch, no host, an IP for a host, the short .svc URL and a URL that is not the policy's proxy are
@@ -115,6 +116,10 @@ helm template loop-engine "$chart" "${base[@]}" --set liveBoxes.enabled=true --s
 helm template loop-engine "$chart" "${base[@]}" --set liveBoxes.enabled=true --set liveBoxes.tty=k8s \
   > "$out/app-c1-loop-engine-box-tty.yaml"
 helm template loop-engine "$chart" "${base[@]}" --set paperclip.enabled=true > "$out/app-c1-loop-engine-paperclip.yaml"
+helm template loop-engine "$chart" "${base[@]}" --set paperclip.enabled=true \
+  --set paperclip.companyId=11111111-1111-4111-8111-111111111111 > "$out/app-c1-loop-engine-paperclip-company.yaml"
+helm template loop-engine "$chart" "${base[@]}" --set paperclip.enabled=false \
+  --set paperclip.companyId=11111111-1111-4111-8111-111111111111 > "$tmp/le-paperclip-off-company.yaml"
 # The VPS egress proxy over the baseline (the root passes the host from vpsEgressHost).
 helm template loop-engine "$chart" "${base[@]}" --set vpsEgress.enabled=true --set vpsEgress.host=vps.example.ts.net \
   > "$out/app-c1-loop-engine-vps-egress.yaml"
@@ -612,8 +617,11 @@ for name, want_env, want_rules in (("app-c1-loop-engine-box-tokens.yaml", tokens
     assert xsrv["env"] == bsrv["env"] + want_env, (name, xsrv["env"])
     assert {**xpod, "containers": [{**xsrv, "env": bsrv["env"]}]} == bpod, name
     assert [x for x in xd_ if x["kind"] not in ("Deployment", "Role")] == [x for x in bd if x["kind"] not in ("Deployment", "Role")]
-# paperclip: LOOP_ENGINE_PAPERCLIP_ENABLED last in the server's env, nothing else in any object.
-assert le_live["paperclip"] == {"enabled": True}, le_live["paperclip"]
+# paperclip: LOOP_ENGINE_PAPERCLIP_ENABLED last in the server's env (plus LOOP_ENGINE_PAPERCLIP_COMPANY_ID when companyId is
+# non-empty), nothing else in any object; default companyId stays empty in this public repo (D-0013).
+assert le_live["paperclip"] == {"enabled": True, "companyId": ""}, le_live["paperclip"]
+assert "LOOP_ENGINE_PAPERCLIP_COMPANY_ID" not in (out / "app-c1-loop-engine-paperclip.yaml").read_text()
+assert "LOOP_ENGINE_PAPERCLIP_COMPANY_ID" not in (out / "app-c1-loop-engine-live.yaml").read_text()
 pd = docs(out / "app-c1-loop-engine-paperclip.yaml")
 assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in pd) == kinds
 ppod = one(pd, "Deployment")["spec"]["template"]["spec"]
@@ -621,6 +629,15 @@ ppod = one(pd, "Deployment")["spec"]["template"]["spec"]
 assert psrv["env"] == srv["env"] + paperclip_env, psrv["env"]
 assert {**ppod, "containers": [{**psrv, "env": srv["env"]}]} == pod
 assert [x for x in pd if x["kind"] != "Deployment"] == [x for x in d if x["kind"] != "Deployment"]
+pcd = docs(out / "app-c1-loop-engine-paperclip-company.yaml")
+assert sorted(f'{x["kind"]}/{x["metadata"]["name"]}' for x in pcd) == kinds
+pcpod = one(pcd, "Deployment")["spec"]["template"]["spec"]
+(pcsrv,) = pcpod["containers"]
+assert pcsrv["env"] == srv["env"] + paperclip_env + [
+    {"name": "LOOP_ENGINE_PAPERCLIP_COMPANY_ID", "value": "11111111-1111-4111-8111-111111111111"}], pcsrv["env"]
+assert {**pcpod, "containers": [{**pcsrv, "env": srv["env"]}]} == pod
+assert [x for x in pcd if x["kind"] != "Deployment"] == [x for x in d if x["kind"] != "Deployment"]
+assert (tmp / "le-paperclip-off-company.yaml").read_text() == on_text
 
 # The VPS egress proxy (apps/vps-egress, D-0046 rule 16). Off in the chart's own values, so a render with no host (dev's, and
 # every one above) has nothing of it; the root switches it on for c1 (below).
@@ -1326,6 +1343,16 @@ for c in "--set-string liveWorkbench.enabled=true|liveWorkbench.enabled must be 
   "--set-string paperclip.enabled=true|paperclip.enabled must be a real boolean" \
   "--set-string paperclip.enabled=false|paperclip.enabled must be a real boolean" \
   "--set paperclip.enabled=null|paperclip.enabled must be a real boolean" \
+  "--set paperclip.companyId=null|paperclip.companyId must be a string" \
+  "--set paperclip.companyId=true|paperclip.companyId must be a string" \
+  "--set paperclip.companyId=123|paperclip.companyId must be a string" \
+  "--set paperclip.companyId=a/b|paperclip.companyId must be a Paperclip company id" \
+  "--set paperclip.companyId=a.b|paperclip.companyId must be a Paperclip company id" \
+  "--set paperclip.companyId=-bad|paperclip.companyId must be a Paperclip company id" \
+  "--set paperclip.companyId=_bad|paperclip.companyId must be a Paperclip company id" \
+  "--set paperclip.companyId=a;b|paperclip.companyId must be a Paperclip company id" \
+  "--set paperclip.companyId=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|paperclip.companyId must be a Paperclip company id" \
+  "--set paperclip.enabled=false --set paperclip.companyId=../bad|paperclip.companyId must be a Paperclip company id" \
   "--set-string scheduler.enabled=true|scheduler.enabled must be a real boolean" \
   "--set scheduler.enabled=true --set scheduler.tickSeconds=0|needs scheduler.tickSeconds, a whole number from 1 to 3600" \
   "--set scheduler.enabled=true --set scheduler.tickSeconds=3601|needs scheduler.tickSeconds, a whole number from 1 to 3600" \
