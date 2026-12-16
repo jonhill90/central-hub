@@ -533,22 +533,50 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 return
 
             assignee_id = issue.get("assigneeAgentId")
-            write_token_path = (
-                agent_token_map.get(assignee_id, config.token_file)
-                if isinstance(assignee_id, str)
-                else config.token_file
-            )
+            if not isinstance(assignee_id, str) or not assignee_id.strip():
+                self._send(403, {"error": "assignee_not_allowed"})
+                return
+            assignee_id = assignee_id.strip()
+            if agent_token_map:
+                if assignee_id not in agent_token_map:
+                    self._send(403, {"error": "assignee_not_allowed"})
+                    return
+                write_token_path = agent_token_map[assignee_id]
+            else:
+                if not config.allowed_agents or assignee_id not in config.allowed_agents:
+                    self._send(403, {"error": "assignee_not_allowed"})
+                    return
+                write_token_path = config.token_file
+
+            raw_checkout_run_id = issue.get("checkoutRunId")
+            checkout_run_id: str | None = None
+            if raw_checkout_run_id is not None and str(raw_checkout_run_id).strip():
+                if not isinstance(raw_checkout_run_id, str) or not UUID_RE.fullmatch(
+                    raw_checkout_run_id.strip()
+                ):
+                    self._send(502, {"error": "invalid_upstream_response"})
+                    return
+                checkout_run_id = raw_checkout_run_id.strip()
+
+            if checkout_run_id is not None:
+                if caller_run_id is not None and caller_run_id.lower() != checkout_run_id.lower():
+                    self._send(409, {"error": "run_id_mismatch"})
+                    return
+                effective_run_id: str | None = checkout_run_id
+            else:
+                if issue.get("status") == "in_progress":
+                    self._send(409, {"error": "missing_checkout_run_id"})
+                    return
+                if caller_run_id is not None:
+                    self._send(409, {"error": "run_id_mismatch"})
+                    return
+                effective_run_id = None
+
             try:
                 write_credential = _read_bearer_credential(write_token_path, config.enforce_token_mode)
             except (OSError, PermissionError, ValueError):
                 self._send(500, {"error": "credential_unavailable"})
                 return
-
-            effective_run_id = caller_run_id
-            if effective_run_id is None:
-                checkout_run_id = issue.get("checkoutRunId")
-                if isinstance(checkout_run_id, str) and UUID_RE.fullmatch(checkout_run_id.strip()):
-                    effective_run_id = checkout_run_id.strip()
 
             patch_payload: dict[str, Any] = {"status": status}
             if comment_text:

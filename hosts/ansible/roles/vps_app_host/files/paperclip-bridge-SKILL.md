@@ -10,33 +10,40 @@ description: Zero-secret localhost Paperclip bridge (http://127.0.0.1:8649) for 
 ## Endpoints
 
 1. **Health check:**
+
    ```bash
    curl -fsS http://127.0.0.1:8649/health
    ```
 
 2. **List open/blocked issues (sanitized fields):**
+
    ```bash
    curl -fsS "http://127.0.0.1:8649/issues?status=blocked,in_progress,todo&limit=25"
    ```
+
    Allowed `status` values: `backlog`, `todo`, `in_progress`, `in_review`, `blocked`, `done`, `cancelled`. `limit`: `1..100`.
 
 3. **Inspect a single issue and recent comments (UUID required):**
+
    ```bash
    curl -fsS "http://127.0.0.1:8649/issues/<ISSUE_UUID>"
    ```
 
 4. **Post an audit comment and transition issue disposition (`done`, `blocked`, or `in_review`):**
+
    ```bash
    curl -fsS -X POST "http://127.0.0.1:8649/issues/<ISSUE_UUID>/disposition" \
      -H "Content-Type: application/json" \
-     -d '{"status":"done","comment":"Watchdog sweep summary [measured live].","runId":"<RUN_UUID_IF_KNOWN>"}'
+     -d '{"status":"done","comment":"Watchdog sweep summary [measured live].","runId":"<RUN_UUID>"}'
    ```
+
    - `status` MUST be one of `done`, `blocked`, or `in_review`.
    - `comment` is optional (bounded to 8000 characters).
-   - `runId` (or `X-Paperclip-Run-Id` header) is optional; include your run UUID when present in task context.
+   - `runId` (or `X-Paperclip-Run-Id` header) must match the issue's active checked-out run UUID when provided.
    - Always call `/issues/<ISSUE_UUID>/disposition` on your assigned issue before finishing so Paperclip records a durable state change and does not trigger `issue_disposition_repair`.
 
 5. **Delegate a child issue to an allowlisted specialist (`POST /delegate`):**
+
    ```bash
    curl -fsS -X POST "http://127.0.0.1:8649/delegate" \
      -H "Content-Type: application/json" \

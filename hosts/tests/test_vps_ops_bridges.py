@@ -534,11 +534,88 @@ class PaperclipDelegationBridgeTests(unittest.TestCase):
                 self.assertEqual(ctx.exception.code, 400)
             self.assertEqual(len(self.received), 0)
 
-            # Valid disposition selects agent_token_files[agent-1], falls back to checkoutRunId, bounds comment.
+            # Explicit matching runId succeeds; mismatched valid UUID runId is rejected with 409.
+            mismatch_req = urllib.request.Request(
+                f"{base}/issues/{issue_uuid}/disposition",
+                data=json.dumps(
+                    {
+                        "status": "done",
+                        "runId": "33333333-3333-4333-8333-333333333333",
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx_mismatch:
+                urllib.request.urlopen(mismatch_req, timeout=5)
+            self.assertEqual(ctx_mismatch.exception.code, 409)
+            self.assertEqual(
+                json.loads(ctx_mismatch.exception.read().decode("utf-8")),
+                {"error": "run_id_mismatch"},
+            )
+            self.assertEqual([r for r in self.received if r.get("method") == "PATCH"], [])
+
+            # Unmapped assignee is rejected with 403 and zero upstream PATCH calls.
+            self.issue_assignee_id = "agent-unmapped"
+            unmapped_req = urllib.request.Request(
+                f"{base}/issues/{issue_uuid}/disposition",
+                data=json.dumps({"status": "done"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx_unmapped:
+                urllib.request.urlopen(unmapped_req, timeout=5)
+            self.assertEqual(ctx_unmapped.exception.code, 403)
+            self.assertEqual(
+                json.loads(ctx_unmapped.exception.read().decode("utf-8")),
+                {"error": "assignee_not_allowed"},
+            )
+            self.assertEqual([r for r in self.received if r.get("method") == "PATCH"], [])
+            self.issue_assignee_id = "agent-1"
+
+            # Cross-company issue is rejected with 404 and zero upstream PATCH calls.
+            self.issue_company_id = "other-company"
+            cross_req = urllib.request.Request(
+                f"{base}/issues/{issue_uuid}/disposition",
+                data=json.dumps({"status": "done"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx_cross:
+                urllib.request.urlopen(cross_req, timeout=5)
+            self.assertEqual(ctx_cross.exception.code, 404)
+            self.assertEqual([r for r in self.received if r.get("method") == "PATCH"], [])
+            self.issue_company_id = "company-example-1"
+
+            # in_progress issue without checkoutRunId fails closed with 409.
+            self.issue_checkout_run_id = None
+            no_checkout_req = urllib.request.Request(
+                f"{base}/issues/{issue_uuid}/disposition",
+                data=json.dumps({"status": "done"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx_no_checkout:
+                urllib.request.urlopen(no_checkout_req, timeout=5)
+            self.assertEqual(ctx_no_checkout.exception.code, 409)
+            self.assertEqual(
+                json.loads(ctx_no_checkout.exception.read().decode("utf-8")),
+                {"error": "missing_checkout_run_id"},
+            )
+            self.assertEqual([r for r in self.received if r.get("method") == "PATCH"], [])
+            self.issue_checkout_run_id = "22222222-2222-4222-8222-222222222222"
+
+            # Valid disposition with matching runId selects agent_token_files[agent-1] and bounds comment.
             long_comment = "A" * 9000
             req = urllib.request.Request(
                 f"{base}/issues/{issue_uuid}/disposition",
-                data=json.dumps({"status": "done", "comment": long_comment}).encode("utf-8"),
+                data=json.dumps(
+                    {
+                        "status": "done",
+                        "comment": long_comment,
+                        "runId": "22222222-2222-4222-8222-222222222222",
+                    }
+                ).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
