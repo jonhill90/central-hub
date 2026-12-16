@@ -172,6 +172,9 @@ check(s["valkey"]["volumes"][0] == "./valkey.conf:/etc/valkey/valkey.conf:ro" an
       "the valkey container reads hosts/vps-apps/valkey.conf and the host package's data folder")
 check(s["paperclip"]["environment"]["PAPERCLIP_DEPLOYMENT_MODE"] == "authenticated",
       "Paperclip runs in authenticated mode only (D-0046 rule 20)")
+check(s["openclaw"]["environment"].get("NODE_OPTIONS") == "--max-old-space-size=1024",
+      "OpenClaw caps main-thread V8 old-space to 1024 MiB inside its 3 GiB container",
+      s["openclaw"]["environment"].get("NODE_OPTIONS"))
 text = open(sys.argv[1]).read()
 sources = [str(vol).split(":")[0] for v in s.values() for vol in v.get("volumes", [])]
 check(not re.search(r"\b(?!127\.0\.0\.1\b|0\.0\.0\.0\b)\d{1,3}(\.\d{1,3}){3}\b", text) and
