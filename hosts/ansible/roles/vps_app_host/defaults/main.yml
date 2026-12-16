@@ -112,6 +112,14 @@ vps_app_host_paperclip_bridge_skill_dirs: []
 vps_app_host_paperclip_bridge_allowed_projects: []
 vps_app_host_paperclip_bridge_allowed_agents: []
 
+# Opt-in ASK-25 Mac-free grounded capability registry CLI & bubblewrap-safe skill (OPS-04).
+vps_app_host_capability_prober_enabled: false
+vps_app_host_capability_prober_path: /usr/local/bin/capability-prober
+vps_app_host_capability_prober_registry_dir: /srv/capability-registry
+vps_app_host_capability_prober_registry_path: /srv/capability-registry/capability_registry.json
+vps_app_host_capability_prober_skill_dirs: []
+vps_app_host_capability_prober_openclaw_registry_path: /home/openclaw/data/knowledge/capability_registry.json
+
 # Opt-in OPS-02 unified budget/quota kill-switch watcher, OPS-03 supply-chain quarantine gate,
 # and OPS-06 OpenClaw workspace MEMORY.md codification (zero-snowflake IaC; all default false).
 vps_app_host_budget_watcher_enabled: false

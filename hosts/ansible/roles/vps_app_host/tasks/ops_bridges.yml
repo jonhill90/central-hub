@@ -154,3 +154,151 @@
   when:
     - vps_app_host_paperclip_bridge_enabled | bool
     - vps_app_host_paperclip_bridge_skill_dirs | length > 0
+
+- name: Check capability-prober settings when enabled
+  ansible.builtin.assert:
+    that:
+      - vps_app_host_capability_prober_path is match('^/')
+      - vps_app_host_capability_prober_registry_dir is match('^/')
+      - vps_app_host_capability_prober_registry_path is match('^/')
+      - vps_app_host_quarantine_gate_path is match('^/')
+    fail_msg: >-
+      vps_app_host_capability_prober_enabled requires absolute CLI, registry, and OPS-03 quarantine paths
+    quiet: true
+  when: vps_app_host_capability_prober_enabled | bool
+
+- name: Capability registry directory, root-owned
+  ansible.builtin.file:
+    path: "{{ vps_app_host_capability_prober_registry_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: vps_app_host_capability_prober_enabled | bool
+
+- name: Ensure OPS-03 supply-chain quarantine gate is installed for capability-prober
+  ansible.builtin.copy:
+    src: "{{ vps_app_host_quarantine_gate_src }}"
+    dest: "{{ vps_app_host_quarantine_gate_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: vps_app_host_capability_prober_enabled | bool
+
+- name: Capability prober CLI, root-owned (ASK-25 / OPS-04)
+  ansible.builtin.copy:
+    src: capability-prober.py
+    dest: "{{ vps_app_host_capability_prober_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: vps_app_host_capability_prober_enabled | bool
+
+- name: Capability prober skill directories for Hermes profiles
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: hermes
+    group: hermes
+    mode: "0755"
+  loop: "{{ vps_app_host_capability_prober_skill_dirs }}"
+  when:
+    - vps_app_host_capability_prober_enabled | bool
+    - vps_app_host_capability_prober_skill_dirs | length > 0
+
+- name: Capability prober skill references directories for Hermes profiles
+  ansible.builtin.file:
+    path: "{{ item }}/references"
+    state: directory
+    owner: hermes
+    group: hermes
+    mode: "0755"
+  loop: "{{ vps_app_host_capability_prober_skill_dirs }}"
+  when:
+    - vps_app_host_capability_prober_enabled | bool
+    - vps_app_host_capability_prober_skill_dirs | length > 0
+
+- name: Capability prober skill installed for Hermes profiles
+  ansible.builtin.copy:
+    src: capability-prober-SKILL.md
+    dest: "{{ item }}/SKILL.md"
+    owner: hermes
+    group: hermes
+    mode: "0644"
+  loop: "{{ vps_app_host_capability_prober_skill_dirs }}"
+  when:
+    - vps_app_host_capability_prober_enabled | bool
+    - vps_app_host_capability_prober_skill_dirs | length > 0
+
+- name: Stat host capability registry JSON before syncing agent copies
+  ansible.builtin.stat:
+    path: "{{ vps_app_host_capability_prober_registry_path }}"
+  register: vps_app_host_capability_prober_registry_stat
+  when: vps_app_host_capability_prober_enabled | bool
+
+- name: Sync read-only capability registry JSON into Hermes skill references
+  ansible.builtin.copy:
+    src: "{{ vps_app_host_capability_prober_registry_path }}"
+    dest: "{{ item }}/references/capability_registry.json"
+    remote_src: true
+    owner: hermes
+    group: hermes
+    mode: "0444"
+  loop: "{{ vps_app_host_capability_prober_skill_dirs }}"
+  when:
+    - vps_app_host_capability_prober_enabled | bool
+    - vps_app_host_capability_prober_skill_dirs | length > 0
+    - vps_app_host_capability_prober_registry_stat.stat.exists | default(false)
+
+- name: Render compact capability index into Hermes skill references
+  ansible.builtin.command:
+    argv:
+      - "{{ vps_app_host_capability_prober_path }}"
+      - --registry
+      - "{{ vps_app_host_capability_prober_registry_path }}"
+      - index
+      - --output
+      - "{{ item }}/references/capability_index.md"
+  loop: "{{ vps_app_host_capability_prober_skill_dirs }}"
+  register: vps_app_host_capability_prober_index_cmd
+  changed_when: "(vps_app_host_capability_prober_index_cmd.stdout | default('{}', true) | from_json).status | default('') == 'WRITTEN'"
+  when:
+    - vps_app_host_capability_prober_enabled | bool
+    - vps_app_host_capability_prober_skill_dirs | length > 0
+    - vps_app_host_capability_prober_registry_stat.stat.exists | default(false)
+    - not ansible_check_mode
+
+- name: Set read-only ownership and mode on rendered capability index
+  ansible.builtin.file:
+    path: "{{ item }}/references/capability_index.md"
+    owner: hermes
+    group: hermes
+    mode: "0444"
+  loop: "{{ vps_app_host_capability_prober_skill_dirs }}"
+  when:
+    - vps_app_host_capability_prober_enabled | bool
+    - vps_app_host_capability_prober_skill_dirs | length > 0
+    - vps_app_host_capability_prober_registry_stat.stat.exists | default(false)
+    - not ansible_check_mode
+
+- name: Stat OpenClaw knowledge directory before syncing capability registry
+  ansible.builtin.stat:
+    path: "{{ vps_app_host_capability_prober_openclaw_registry_path | dirname }}"
+  register: vps_app_host_capability_prober_openclaw_dir_stat
+  when:
+    - vps_app_host_capability_prober_enabled | bool
+    - vps_app_host_capability_prober_openclaw_registry_path | length > 0
+
+- name: Sync read-only capability registry JSON into OpenClaw knowledge directory
+  ansible.builtin.copy:
+    src: "{{ vps_app_host_capability_prober_registry_path }}"
+    dest: "{{ vps_app_host_capability_prober_openclaw_registry_path }}"
+    remote_src: true
+    owner: openclaw
+    group: openclaw
+    mode: "0644"
+  when:
+    - vps_app_host_capability_prober_enabled | bool
+    - vps_app_host_capability_prober_openclaw_registry_path | length > 0
+    - vps_app_host_capability_prober_registry_stat.stat.exists | default(false)
+    - vps_app_host_capability_prober_openclaw_dir_stat.stat.isdir | default(false)
