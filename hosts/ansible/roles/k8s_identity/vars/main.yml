@@ -70,11 +70,16 @@ k8s_identity_groups:
   - {name: lab-admins, role: admin}
   - {name: lab-viewers, role: viewer}
 
+# Opt-in least-privilege VPS agent user (D-0046 rule 3): strictly lab-viewers only, never lab-admins.
+k8s_identity_vps_agent_users: >-
+  {{ [{'username': k8s_identity_vps_agent_username, 'first_name': 'VPS', 'last_name': 'Agent', 'groups': ['lab-viewers']}]
+  if k8s_identity_vps_agent_enabled | bool else [] }}
+
 # Every user, the owner first. The password key is PASSWORD_ and the user name in capitals, with
 # anything that is not a letter or digit as an underscore.
 k8s_identity_users: >-
   {{ [{'username': k8s_identity_owner_username, 'email': k8s_identity_owner_email, 'groups': ['lab-admins']}]
-  + k8s_identity_extra_users }}
+  + k8s_identity_extra_users + k8s_identity_vps_agent_users }}
 k8s_identity_password_keys: >-
   {{ k8s_identity_users | map(attribute='username') | map('upper') | map('regex_replace', '[^A-Z0-9]', '_')
   | map('regex_replace', '^', 'PASSWORD_') | list }}

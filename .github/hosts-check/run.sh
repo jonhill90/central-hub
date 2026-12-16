@@ -523,6 +523,8 @@ EOF
   bash "$here/tests/test_sso_realm.sh"
   # Brokered sign-in (k8s_identity_identity_providers) in realm.yaml.j2: none by default, Entra ID, authentik and GitHub on.
   bash "$here/tests/test_realm_idps.sh" "$work/rendered"
+  # Opt-in least-privilege VPS agent user (lab-viewers only) and optional hub-mcp device grant in realm.yaml.j2.
+  bash "$here/tests/test_identity_vps_agent.sh" "$work/rendered"
   # The secret-store app with OpenBao in the cluster turned on (dev first, D-0058), so its `openbao`
   # store and test ExternalSecret are schema-checked too.
   helm template secret-store hosts/kubernetes/home/c1/apps/secret-store --namespace external-secrets \
