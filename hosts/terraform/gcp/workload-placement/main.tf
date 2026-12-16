@@ -2,34 +2,6 @@
 # Enforces all four GCAF org policies (zero SA keys, US locations, uniform bucket access, zero VM external IPs)
 # and verifies modeled burn stays inside the $40/mo Google AI Ultra allowance and $300/$340 credit-pool guard.
 
-locals {
-  # Conservative public us-central1 list rates (USD/hr) used for pre-apply cost-guard checks.
-  e2_hourly_usd = {
-    "e2-micro"      = 0.0084
-    "e2-small"      = 0.0168
-    "e2-medium"     = 0.0335
-    "e2-standard-2" = 0.0670
-  }
-
-  spot_discount_multiplier = var.staging_vm_provisioning_model == "SPOT" ? 0.35 : 1.0
-
-  # Cloud Run v2 Job: ~$0.0864/vCPU-hr + ~$0.009/GiB-hr (~$0.0954/hr for 1 vCPU / 1 GiB); free tier covers first 50 vCPU-hrs/mo.
-  cloud_run_billable_hours   = max(0, var.cloud_run_monthly_vcpu_hours - 50)
-  cloud_run_monthly_usd      = var.enable_cloud_run_worker ? floor((local.cloud_run_billable_hours * 0.0954 * 100) + 0.5) / 100 : 0
-  staging_vm_raw_monthly_usd = var.enable_staging_vm ? (local.e2_hourly_usd[var.staging_vm_machine_type] * local.spot_discount_multiplier * var.staging_vm_monthly_hours) : 0
-  # e2-micro Always-Free covers 1 instance in us-central1 (standard provisioning) up to 744 hrs/mo.
-  staging_vm_monthly_usd = (var.enable_staging_vm && var.staging_vm_machine_type == "e2-micro" && var.staging_vm_provisioning_model == "STANDARD") ? 0 : floor((local.staging_vm_raw_monthly_usd * 100) + 0.5) / 100
-  # Bucket lifecycle keeps staging <5 GiB Always-Free tier in us-central1.
-  storage_monthly_usd = 0
-
-  estimated_monthly_usd     = floor(((local.cloud_run_monthly_usd + local.staging_vm_monthly_usd + local.storage_monthly_usd) * 100) + 0.5) / 100
-  estimated_annual_usd      = floor((local.estimated_monthly_usd * 12 * 100) + 0.5) / 100
-  fits_ultra_allowance      = local.estimated_monthly_usd <= var.ultra_monthly_allowance_usd
-  fits_credit_pool_guard    = local.estimated_annual_usd <= var.credit_pool_guard_usd && var.credit_pool_guard_usd <= var.credit_pool_usd
-  idle_baseline_monthly_usd = 0
-  staging_bucket_name       = "${var.ai_foundry_project_id}-${var.staging_bucket_suffix}"
-}
-
 # ---- Keyless workload identity (zero JSON keys) ------------------------------------------
 
 resource "google_service_account" "workload_runner" {
@@ -43,7 +15,7 @@ resource "google_service_account" "workload_runner" {
 
 resource "google_storage_bucket" "eval_staging" {
   project                     = var.ai_foundry_project_id
-  name                        = local.staging_bucket_name
+  name                        = "${var.ai_foundry_project_id}-${var.staging_bucket_suffix}"
   location                    = var.primary_region
   storage_class               = "STANDARD"
   uniform_bucket_level_access = true
@@ -115,7 +87,11 @@ resource "google_cloud_run_v2_job" "eval_worker" {
 
   lifecycle {
     precondition {
-      condition     = local.fits_ultra_allowance && local.fits_credit_pool_guard
+      condition = (
+        floor((((var.enable_cloud_run_worker ? floor((max(0, var.cloud_run_monthly_vcpu_hours - 50) * 0.0954 * 100) + 0.5) / 100 : 0) + ((var.enable_staging_vm && var.staging_vm_machine_type == "e2-micro" && var.staging_vm_provisioning_model == "STANDARD") ? 0 : floor(((var.enable_staging_vm ? (lookup({ "e2-micro" = 0.0084, "e2-small" = 0.0168, "e2-medium" = 0.0335, "e2-standard-2" = 0.0670 }, var.staging_vm_machine_type, 0.0670) * (var.staging_vm_provisioning_model == "SPOT" ? 0.35 : 1.0) * var.staging_vm_monthly_hours) : 0) * 100) + 0.5) / 100)) * 100) + 0.5) / 100 <= var.ultra_monthly_allowance_usd
+        && floor((floor((((var.enable_cloud_run_worker ? floor((max(0, var.cloud_run_monthly_vcpu_hours - 50) * 0.0954 * 100) + 0.5) / 100 : 0) + ((var.enable_staging_vm && var.staging_vm_machine_type == "e2-micro" && var.staging_vm_provisioning_model == "STANDARD") ? 0 : floor(((var.enable_staging_vm ? (lookup({ "e2-micro" = 0.0084, "e2-small" = 0.0168, "e2-medium" = 0.0335, "e2-standard-2" = 0.0670 }, var.staging_vm_machine_type, 0.0670) * (var.staging_vm_provisioning_model == "SPOT" ? 0.35 : 1.0) * var.staging_vm_monthly_hours) : 0) * 100) + 0.5) / 100)) * 100) + 0.5) / 100 * 12 * 100) + 0.5) / 100 <= var.credit_pool_guard_usd
+        && var.credit_pool_guard_usd <= var.credit_pool_usd
+      )
       error_message = "Modeled workload cost exceeds the $40/mo Ultra allowance or $300/$340 credit-pool guard."
     }
   }
@@ -136,7 +112,7 @@ resource "google_compute_subnetwork" "staging_subnet" {
   name                     = "gcaf-staging-us-central1"
   region                   = var.primary_region
   network                  = google_compute_network.staging_vpc[0].id
-  ip_cidr_range            = "10.240.0.0/28"
+  ip_cidr_range            = var.staging_subnet_cidr
   private_ip_google_access = true
 }
 
@@ -185,7 +161,11 @@ resource "google_compute_instance" "staging_runner" {
 
   lifecycle {
     precondition {
-      condition     = local.fits_ultra_allowance && local.fits_credit_pool_guard
+      condition = (
+        floor((((var.enable_cloud_run_worker ? floor((max(0, var.cloud_run_monthly_vcpu_hours - 50) * 0.0954 * 100) + 0.5) / 100 : 0) + ((var.enable_staging_vm && var.staging_vm_machine_type == "e2-micro" && var.staging_vm_provisioning_model == "STANDARD") ? 0 : floor(((var.enable_staging_vm ? (lookup({ "e2-micro" = 0.0084, "e2-small" = 0.0168, "e2-medium" = 0.0335, "e2-standard-2" = 0.0670 }, var.staging_vm_machine_type, 0.0670) * (var.staging_vm_provisioning_model == "SPOT" ? 0.35 : 1.0) * var.staging_vm_monthly_hours) : 0) * 100) + 0.5) / 100)) * 100) + 0.5) / 100 <= var.ultra_monthly_allowance_usd
+        && floor((floor((((var.enable_cloud_run_worker ? floor((max(0, var.cloud_run_monthly_vcpu_hours - 50) * 0.0954 * 100) + 0.5) / 100 : 0) + ((var.enable_staging_vm && var.staging_vm_machine_type == "e2-micro" && var.staging_vm_provisioning_model == "STANDARD") ? 0 : floor(((var.enable_staging_vm ? (lookup({ "e2-micro" = 0.0084, "e2-small" = 0.0168, "e2-medium" = 0.0335, "e2-standard-2" = 0.0670 }, var.staging_vm_machine_type, 0.0670) * (var.staging_vm_provisioning_model == "SPOT" ? 0.35 : 1.0) * var.staging_vm_monthly_hours) : 0) * 100) + 0.5) / 100)) * 100) + 0.5) / 100 * 12 * 100) + 0.5) / 100 <= var.credit_pool_guard_usd
+        && var.credit_pool_guard_usd <= var.credit_pool_usd
+      )
       error_message = "Modeled staging VM cost exceeds the $40/mo Ultra allowance or $300/$340 credit-pool guard."
     }
   }
@@ -195,11 +175,11 @@ resource "google_compute_instance" "staging_runner" {
 
 check "budget_and_credit_pool_guard" {
   assert {
-    condition     = local.fits_ultra_allowance
-    error_message = "Estimated monthly spend (${local.estimated_monthly_usd} USD) exceeds Ultra monthly allowance (${var.ultra_monthly_allowance_usd} USD)."
+    condition     = floor((((var.enable_cloud_run_worker ? floor((max(0, var.cloud_run_monthly_vcpu_hours - 50) * 0.0954 * 100) + 0.5) / 100 : 0) + ((var.enable_staging_vm && var.staging_vm_machine_type == "e2-micro" && var.staging_vm_provisioning_model == "STANDARD") ? 0 : floor(((var.enable_staging_vm ? (lookup({ "e2-micro" = 0.0084, "e2-small" = 0.0168, "e2-medium" = 0.0335, "e2-standard-2" = 0.0670 }, var.staging_vm_machine_type, 0.0670) * (var.staging_vm_provisioning_model == "SPOT" ? 0.35 : 1.0) * var.staging_vm_monthly_hours) : 0) * 100) + 0.5) / 100)) * 100) + 0.5) / 100 <= var.ultra_monthly_allowance_usd
+    error_message = "Estimated monthly spend exceeds Ultra monthly allowance (${var.ultra_monthly_allowance_usd} USD)."
   }
   assert {
-    condition     = local.fits_credit_pool_guard
-    error_message = "Estimated annual spend (${local.estimated_annual_usd} USD) exceeds credit pool guard (${var.credit_pool_guard_usd} / ${var.credit_pool_usd} USD)."
+    condition     = floor((floor((((var.enable_cloud_run_worker ? floor((max(0, var.cloud_run_monthly_vcpu_hours - 50) * 0.0954 * 100) + 0.5) / 100 : 0) + ((var.enable_staging_vm && var.staging_vm_machine_type == "e2-micro" && var.staging_vm_provisioning_model == "STANDARD") ? 0 : floor(((var.enable_staging_vm ? (lookup({ "e2-micro" = 0.0084, "e2-small" = 0.0168, "e2-medium" = 0.0335, "e2-standard-2" = 0.0670 }, var.staging_vm_machine_type, 0.0670) * (var.staging_vm_provisioning_model == "SPOT" ? 0.35 : 1.0) * var.staging_vm_monthly_hours) : 0) * 100) + 0.5) / 100)) * 100) + 0.5) / 100 * 12 * 100) + 0.5) / 100 <= var.credit_pool_guard_usd && var.credit_pool_guard_usd <= var.credit_pool_usd
+    error_message = "Estimated annual spend exceeds credit pool guard (${var.credit_pool_guard_usd} / ${var.credit_pool_usd} USD)."
   }
 }

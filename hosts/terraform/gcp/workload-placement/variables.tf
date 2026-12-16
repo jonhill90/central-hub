@@ -115,6 +115,17 @@ variable "enable_staging_vm" {
   default     = false
 }
 
+variable "staging_subnet_cidr" {
+  description = "IPv4 CIDR block for the optional staging subnet (defaults to RFC 5737 test range in public repo; pass a private subnet CIDR via unversioned tfvars at apply time)."
+  type        = string
+  default     = "198.51.100.0/28"
+
+  validation {
+    condition     = can(cidrhost(var.staging_subnet_cidr, 0))
+    error_message = "staging_subnet_cidr must be a valid IPv4 CIDR block."
+  }
+}
+
 variable "staging_vm_machine_type" {
   description = "Machine type for the optional staging VM (e2-micro is Always-Free eligible in us-central1; e2-standard-2 for ephemeral CI)."
   type        = string

@@ -11,15 +11,15 @@ output "eval_staging_bucket" {
 output "cost_guard_summary" {
   description = "Modeled monthly/annual spend and headroom against Ultra ($40/mo) and credit pool ($340 / $300 guard)."
   value = {
-    idle_baseline_monthly_usd   = local.idle_baseline_monthly_usd
-    estimated_monthly_usd       = local.estimated_monthly_usd
-    estimated_annual_usd        = local.estimated_annual_usd
+    idle_baseline_monthly_usd   = 0
+    estimated_monthly_usd       = floor((((var.enable_cloud_run_worker ? floor((max(0, var.cloud_run_monthly_vcpu_hours - 50) * 0.0954 * 100) + 0.5) / 100 : 0) + ((var.enable_staging_vm && var.staging_vm_machine_type == "e2-micro" && var.staging_vm_provisioning_model == "STANDARD") ? 0 : floor(((var.enable_staging_vm ? (lookup({ "e2-micro" = 0.0084, "e2-small" = 0.0168, "e2-medium" = 0.0335, "e2-standard-2" = 0.0670 }, var.staging_vm_machine_type, 0.0670) * (var.staging_vm_provisioning_model == "SPOT" ? 0.35 : 1.0) * var.staging_vm_monthly_hours) : 0) * 100) + 0.5) / 100)) * 100) + 0.5) / 100
+    estimated_annual_usd        = floor((floor((((var.enable_cloud_run_worker ? floor((max(0, var.cloud_run_monthly_vcpu_hours - 50) * 0.0954 * 100) + 0.5) / 100 : 0) + ((var.enable_staging_vm && var.staging_vm_machine_type == "e2-micro" && var.staging_vm_provisioning_model == "STANDARD") ? 0 : floor(((var.enable_staging_vm ? (lookup({ "e2-micro" = 0.0084, "e2-small" = 0.0168, "e2-medium" = 0.0335, "e2-standard-2" = 0.0670 }, var.staging_vm_machine_type, 0.0670) * (var.staging_vm_provisioning_model == "SPOT" ? 0.35 : 1.0) * var.staging_vm_monthly_hours) : 0) * 100) + 0.5) / 100)) * 100) + 0.5) / 100 * 12 * 100) + 0.5) / 100
     ultra_monthly_allowance_usd = var.ultra_monthly_allowance_usd
     credit_pool_usd             = var.credit_pool_usd
     credit_pool_guard_usd       = var.credit_pool_guard_usd
     colab_monthly_gpu_minutes   = var.colab_monthly_gpu_minutes
-    fits_ultra_allowance        = local.fits_ultra_allowance
-    fits_credit_pool_guard      = local.fits_credit_pool_guard
+    fits_ultra_allowance        = floor((((var.enable_cloud_run_worker ? floor((max(0, var.cloud_run_monthly_vcpu_hours - 50) * 0.0954 * 100) + 0.5) / 100 : 0) + ((var.enable_staging_vm && var.staging_vm_machine_type == "e2-micro" && var.staging_vm_provisioning_model == "STANDARD") ? 0 : floor(((var.enable_staging_vm ? (lookup({ "e2-micro" = 0.0084, "e2-small" = 0.0168, "e2-medium" = 0.0335, "e2-standard-2" = 0.0670 }, var.staging_vm_machine_type, 0.0670) * (var.staging_vm_provisioning_model == "SPOT" ? 0.35 : 1.0) * var.staging_vm_monthly_hours) : 0) * 100) + 0.5) / 100)) * 100) + 0.5) / 100 <= var.ultra_monthly_allowance_usd
+    fits_credit_pool_guard      = floor((floor((((var.enable_cloud_run_worker ? floor((max(0, var.cloud_run_monthly_vcpu_hours - 50) * 0.0954 * 100) + 0.5) / 100 : 0) + ((var.enable_staging_vm && var.staging_vm_machine_type == "e2-micro" && var.staging_vm_provisioning_model == "STANDARD") ? 0 : floor(((var.enable_staging_vm ? (lookup({ "e2-micro" = 0.0084, "e2-small" = 0.0168, "e2-medium" = 0.0335, "e2-standard-2" = 0.0670 }, var.staging_vm_machine_type, 0.0670) * (var.staging_vm_provisioning_model == "SPOT" ? 0.35 : 1.0) * var.staging_vm_monthly_hours) : 0) * 100) + 0.5) / 100)) * 100) + 0.5) / 100 * 12 * 100) + 0.5) / 100 <= var.credit_pool_guard_usd && var.credit_pool_guard_usd <= var.credit_pool_usd
   }
 }
 
