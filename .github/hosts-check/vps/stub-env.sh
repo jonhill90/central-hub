@@ -12,7 +12,7 @@ mkdir -p "$dir"
   echo "TAILNET_IPV4=$tailnet"
   echo "ACME_CA_SERVER=https://acme-staging-v02.api.letsencrypt.org/directory"
   for v in VALKEY CADDY MATRIX; do echo "${v}_UID=$id"; echo "${v}_GID=$id"; done
-  for app in omniroute openclaw hermes paperclip; do
+  for app in omniroute openclaw hermes paperclip manifest; do
     up=$(printf '%s' "$app" | tr '[:lower:]' '[:upper:]')
     mkdir -p "$dir/home/$app/.config/vps-apps"
     : > "$dir/home/$app/.config/vps-apps/secrets.env"

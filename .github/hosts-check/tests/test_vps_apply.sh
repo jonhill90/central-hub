@@ -45,13 +45,14 @@ def bad(msg):
     fail = 1
 
 home = t / "home"
-homes = {"omniroute": home, "openclaw": t / "home-openclaw", "hermes": t / "home-hermes", "paperclip": t / "home-paperclip"}
+homes = {"omniroute": home, "openclaw": t / "home-openclaw", "hermes": t / "home-hermes",
+         "paperclip": t / "home-paperclip", "manifest": t / "home-manifest"}
 for h in homes.values():
     h.mkdir()
 m.WORK, m.LOGS, m.SUMMARY = t, t / "logs", t / "logs/summary.jsonl"
 m.VALKEY_SECRET = t / "valkey/vps-secret.conf"
 m.VALKEY_SECRET.parent.mkdir(parents=True)
-m.OMNIROUTE_WAIT = m.PAPERCLIP_WAIT = 0
+m.OMNIROUTE_WAIT = m.PAPERCLIP_WAIT = m.MANIFEST_WAIT = 0
 m.pwd = types.SimpleNamespace(getpwnam=lambda name: types.SimpleNamespace(pw_uid=os.getuid(), pw_dir=str(homes.get(name, home))))
 m.grp = types.SimpleNamespace(getgrnam=lambda name: types.SimpleNamespace(gr_gid=os.getgid()))
 
@@ -109,12 +110,15 @@ app_env = {a: homes[a] / ".config/vps-apps/secrets.env" for a in ("openclaw", "h
 app_conf = {"openclaw": homes["openclaw"] / "data/openclaw.json", "hermes": homes["hermes"] / "data/config.yaml"}
 pc_file = homes["paperclip"] / ".config/vps-apps/secrets.env"
 pc_names = {"POSTGRES_PASSWORD", "DATABASE_URL", "BETTER_AUTH_SECRET", "PAPERCLIP_AGENT_JWT_SECRET"}
+mf_file = homes["manifest"] / ".config/vps-apps/secrets.env"
+mf_names = {"POSTGRES_PASSWORD", "DATABASE_URL", "BETTER_AUTH_SECRET", "MANIFEST_ENCRYPTION_KEY"}
 
 # A stand-in OmniRoute: health and /v1/models for the proof, and the management login and key API. Like OmniRoute, it
 # keeps the password it first signed in with (omni["pw"]); /api/keys needs the session cookie from the login.
 codes, omni = {}, {"pw": None, "minted": [], "keys_status": 201}
 # A stand-in Paperclip's health body, as the 2026-11-30 run read it: its mode and exposure.
-bodies = {"/api/health": json.dumps({"status": "ok", "deploymentMode": "authenticated", "deploymentExposure": "private"}).encode()}
+bodies = {"/api/health": json.dumps({"status": "ok", "deploymentMode": "authenticated", "deploymentExposure": "private"}).encode(),
+          "/api/v1/health": json.dumps({"status": "healthy", "uptime_seconds": 42}).encode()}
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(codes.get(self.path, 404))
@@ -143,8 +147,8 @@ class H(http.server.BaseHTTPRequestHandler):
 srv = http.server.HTTPServer(("127.0.0.1", 0), H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{srv.server_port}"
-m.OMNIROUTE_URL = m.OPENCLAW_URL = m.PAPERCLIP_URL = base
-codes.update({"/api/health": 200, "/v1/models": 401, "/healthz": 200})
+m.OMNIROUTE_URL = m.OPENCLAW_URL = m.PAPERCLIP_URL = m.MANIFEST_URL = base
+codes.update({"/api/health": 200, "/api/v1/health": 200, "/v1/models": 401, "/healthz": 200})
 
 def secrets(rotate):
     calls.clear()
@@ -162,7 +166,7 @@ def secrets_values():
 
 def no_values(out, pw, env):
     values = list(env.values()) + [v for e in apps().values() for k, v in e.items() if k != "OPENAI_BASE_URL"] + \
-        list(m.read_env(pc_file).values())
+        list(m.read_env(pc_file).values()) + list(m.read_env(mf_file).values())
     leaked = [v for v in values if v in out] + (["valkey password"] if pw in out else [])
     return not leaked and "session-not-printed" not in out
 
@@ -522,7 +526,7 @@ else: bad(f"host ok: exit {code}, {text!r}")
 # into the runtime file. A stand-in `docker inspect` answers each container's state, start time and health.
 (t / "runtime").write_text("docker\n")
 running = {c: "true" for c in m.CONTAINERS}
-health = {"caddy": "healthy"}
+health = {"caddy": "healthy", "manifest-db": "healthy"}
 started = "2026-12-01T08:00:00.123456789Z"
 def drun(argv, **kw):
     calls.append(argv)
@@ -563,14 +567,17 @@ if len(mobile_key) >= 43 and mobile_key not in (a["hermes"]["OPENAI_API_KEY"],
     ok("Docker adds a dedicated Hermes API key to the mode-0600 env file and prints only its name")
 else: bad("Docker Hermes API key generation or file protection")
 recreated = [c[-1] for c in calls if c[:len(m.COMPOSE)] == m.COMPOSE and "--force-recreate" in c]
+mf = m.read_env(mf_file)
 if env["REDIS_URL"] == f"redis://:{pw}@valkey:6379" and pc["DATABASE_URL"].endswith(f"@paperclip-db-internal:{m.PAPERCLIP_DB_PORT}/paperclip") and \
+        set(mf) == mf_names and mf["DATABASE_URL"] == f"postgresql://manifest:{mf['POSTGRES_PASSWORD']}@manifest-db-internal:{m.MANIFEST_DB_PORT}/manifest" and \
+        stat.S_IMODE(mf_file.stat().st_mode) == 0o600 and \
         a["openclaw"]["OPENAI_BASE_URL"] == a["hermes"]["OPENAI_BASE_URL"] == "http://omniroute-llm:20128/v1" and \
         "base_url: http://omniroute-llm:20128/v1" in app_conf["hermes"].read_text() and "127.0.0.1" not in app_conf["hermes"].read_text() and \
         no_values(out, pw, env):
-    ok("under Docker secrets writes the Docker addresses: valkey, paperclip-db-internal and omniroute, in a new config too")
+    ok("under Docker secrets writes the Docker addresses and Manifest 0600 secrets (manifest-db-internal)")
 else: bad(f"docker addresses: {out!r}")
-if sorted(recreated) == ["hermes", "omniroute", "openclaw", "paperclip"] and recreate("omniroute") in calls and \
-        not any(c[:1] == ["runuser"] or "systemctl" in c for c in calls):
+if sorted(recreated) == ["hermes", "manifest-gateway", "omniroute", "openclaw", "paperclip"] and recreate("omniroute") in calls and \
+        recreate("manifest-gateway") in calls and not any(c[:1] == ["runuser"] or "systemctl" in c for c in calls):
     ok("each running container whose secrets changed is made again by Compose, and no Podman unit or host Valkey is touched")
 else: bad(f"docker recreate: {recreated} {calls}")
 calls.clear()
@@ -707,11 +714,40 @@ if first_restart_failed and first_written and recreate("hermes") in calls and ru
     ok("resending the same mobile key starts Hermes after a failed recreation leaves the container missing")
 else: bad("a failed Hermes recreation can be retried with the same mobile key")
 running["hermes"] = "true"
+before_mf = m.read_env(mf_file)
 calls.clear()
 out, pw, env = secrets(True)
+after_mf = m.read_env(mf_file)
 if apps()["hermes"].get("API_SERVER_KEY") == retry_mobile_key and retry_mobile_key not in out and no_values(out, pw, env):
     ok("secrets rotation retains the independently managed mobile API key")
 else: bad("secrets rotation replaced or printed the mobile API key")
+if after_mf["POSTGRES_PASSWORD"] == before_mf["POSTGRES_PASSWORD"] and \
+        after_mf["DATABASE_URL"] == before_mf["DATABASE_URL"] and \
+        after_mf["MANIFEST_ENCRYPTION_KEY"] == before_mf["MANIFEST_ENCRYPTION_KEY"] and \
+        after_mf["BETTER_AUTH_SECRET"] != before_mf["BETTER_AUTH_SECRET"] and \
+        not any(v in out for v in before_mf.values()) and no_values(out, pw, env):
+    ok("secrets rotation keeps Manifest DB password and encryption key while rotating BETTER_AUTH_SECRET")
+else: bad(f"manifest secrets rotation: {out!r}")
+
+r = m.manifest_db_proof()
+if r == "pass (healthy)": ok("manifest-db proof passes when container health is healthy")
+else: bad(f"manifest-db proof healthy: {r}")
+health["manifest-db"] = "unhealthy"
+r = m.manifest_db_proof()
+if r == "FAIL (health unhealthy)": ok("manifest-db proof fails when container health is not healthy")
+else: bad(f"manifest-db proof unhealthy: {r}")
+health["manifest-db"] = "healthy"
+r = m.manifest_gateway_proof(base)
+if r == "pass (health 200, healthy)": ok("manifest-gateway proof passes on /api/v1/health 200 healthy")
+else: bad(f"manifest-gateway proof healthy: {r}")
+bodies["/api/v1/health"] = json.dumps({"status": "degraded"}).encode()
+r = m.manifest_gateway_proof(base)
+if r.startswith("FAIL") and "degraded" not in r: ok("manifest-gateway proof fails when status is not healthy without printing body")
+else: bad(f"manifest-gateway proof degraded: {r}")
+bodies["/api/v1/health"] = json.dumps({"status": "healthy", "uptime_seconds": 42}).encode()
+r = m.manifest_gateway_proof(dead)
+if r.startswith("FAIL: "): ok("manifest-gateway proof fails when nothing listens")
+else: bad(f"manifest-gateway proof dead: {r}")
 
 state_file = homes["hermes"] / m.HERMES_STATE
 for doc, want, label in (({"gateway_state": "running", "updated_at": "2026-12-01T08:00:05+00:00", "pid": "not-printed"}, "pass", "a running gateway whose state was written since its container started"),
@@ -794,10 +830,11 @@ def docker_status():
     return out.getvalue()
 lines = docker_status()
 if "vps-apply: runtime: docker" in lines and "vps-apply: valkey: active" in lines and \
+        "vps-apply: manifest secrets: BETTER_AUTH_SECRET, DATABASE_URL, MANIFEST_ENCRYPTION_KEY, POSTGRES_PASSWORD" in lines and \
         all(f"vps-apply: {c}: active" in lines for c in m.CONTAINERS[1:]) and \
-        all(f"vps-apply: {c} proof: pass" in lines for c in ("omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "caddy")) and \
+        all(f"vps-apply: {c} proof: pass" in lines for c in ("omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway", "caddy")) and \
         not any(c[:1] == ["runuser"] or "systemctl" in c for c in calls) and "cf-token" not in lines and "example.test" not in lines:
-    ok("status under Docker reads every container's state and runs every proof, Hermes Agent's and Caddy's too")
+    ok("status under Docker reads every container's state and runs every proof, Manifest, Hermes Agent and Caddy too")
 else: bad(f"docker status: {lines!r}")
 m.CADDY_ENV.unlink()
 lines = docker_status()
@@ -838,7 +875,7 @@ for app, text in {"omniroute": "REDIS_URL=redis://:pw@127.0.0.1:6379\n", "opencl
         (units / f"{unit}.container").write_text("[Container]\n")
 host.volume("paperclip-data").mkdir(parents=True)
 (host.volume("paperclip-data") / "uploads.bin").write_bytes(b"paperclip files")
-host.status = [f"{n} proof: pass" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip")]
+host.status = [f"{n} proof: pass" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
 writers = ("paperclip", "openclaw", "hermes", "omniroute")
 
 # Each restore and the final backup leave a mark in the event log; after the final backup the host's dump.rdb is

@@ -1,4 +1,4 @@
-# The VPS apps (D-0046, docs/specs/0011-vps-docker-compose-caddy.md): seven containers in one Docker Compose
+# The VPS apps (D-0046, docs/specs/0011-vps-docker-compose-caddy.md): ten containers in one Docker Compose
 # project. Config only: no secret, host name, domain or address. Role vps_app_host copies this file to
 # /opt/vps-apps/compose.yaml and writes /opt/vps-apps/.env with this host's own values (each app user's uid, gid and
 # home folder, the tailnet IPv4 address). Every image is pinned by digest and pulled, except Caddy's, the one image
@@ -34,18 +34,23 @@ networks:
       com.docker.network.bridge.enable_icc: "false"
   # Internal networks have no way out. Each joins exactly the two containers that talk.
   # Pairs that also share egress talk by an alias on their internal network only so container names never resolve to
-  # the bridge address where traffic drops: omniroute-edge, omniroute-llm, openclaw-edge, hermes-edge, paperclip-edge
-  # (plus paperclip-db-internal for existing DATABASE_URL secrets).
-  valkey: {internal: true}          # valkey, omniroute
-  paperclip-db: {internal: true}    # paperclip-db, paperclip
-  llm-openclaw: {internal: true}    # omniroute, openclaw
-  llm-hermes: {internal: true}      # omniroute, hermes
-  llm-paperclip: {internal: true}   # omniroute, paperclip
-  edge-omniroute: {internal: true}  # caddy, omniroute
-  edge-openclaw: {internal: true}   # caddy, openclaw
-  edge-hermes: {internal: true}     # caddy, hermes
-  edge-paperclip: {internal: true}  # caddy, paperclip
-  edge-matrix: {internal: true}     # caddy, matrix
+  # the bridge address where traffic drops: omniroute-edge, omniroute-llm, manifest-edge, manifest-llm,
+  # openclaw-edge, hermes-edge, paperclip-edge (plus paperclip-db-internal and manifest-db-internal for DATABASE_URL).
+  valkey: {internal: true}             # valkey, omniroute
+  paperclip-db: {internal: true}       # paperclip-db, paperclip
+  manifest-db: {internal: true}        # manifest-db, manifest-gateway
+  llm-openclaw: {internal: true}       # omniroute, openclaw
+  llm-hermes: {internal: true}         # omniroute, hermes
+  llm-paperclip: {internal: true}      # omniroute, paperclip
+  manifest-openclaw: {internal: true}  # manifest-gateway, openclaw
+  manifest-hermes: {internal: true}    # manifest-gateway, hermes
+  manifest-paperclip: {internal: true} # manifest-gateway, paperclip
+  edge-omniroute: {internal: true}     # caddy, omniroute
+  edge-manifest: {internal: true}      # caddy, manifest-gateway
+  edge-openclaw: {internal: true}      # caddy, openclaw
+  edge-hermes: {internal: true}        # caddy, hermes
+  edge-paperclip: {internal: true}     # caddy, paperclip
+  edge-matrix: {internal: true}        # caddy, matrix
   paperclip-hermes: {internal: true}   # paperclip, hermes
   paperclip-openclaw: {internal: true} # paperclip, openclaw
   matrix-hermes: {internal: true}      # matrix, hermes
@@ -85,9 +90,10 @@ services:
     image: docker.io/diegosouzapw/omniroute@sha256:2c4c755a54f8ce5341bc1856580b71f47a0f16a9afab4a55f84d540810631f68
     container_name: omniroute
     user: "${OMNIROUTE_UID:?}:${OMNIROUTE_GID:?}"
-    # D-0046 rule 1: 2.5 GiB.
-    mem_limit: 2560m
-    memswap_limit: 2560m
+    # D-0046 rule 1 & 17: 1,792 MiB (rebalanced -768m from 2,560 MiB to fit manifest-gateway + manifest-db
+    # inside the 12,800 MiB total cap ceiling; live omniroute usage measured at 593.1 MiB / 23.17%).
+    mem_limit: 1792m
+    memswap_limit: 1792m
     pids_limit: 512
     networks:
       egress: {}
@@ -123,6 +129,7 @@ services:
     networks:
       egress: {}
       llm-openclaw: {}
+      manifest-openclaw: {}
       # Caddy's upstream: resolves on edge-openclaw only, never to OpenClaw's address on egress.
       edge-openclaw: {aliases: [openclaw-edge]}
       # Paperclip's upstream: resolves on paperclip-openclaw only, never to OpenClaw's address on egress.
@@ -158,6 +165,7 @@ services:
     networks:
       egress: {}
       llm-hermes: {}
+      manifest-hermes: {}
       # Caddy's upstream: resolves on edge-hermes only, never to Hermes's address on egress.
       edge-hermes: {aliases: [hermes-edge]}
       # Paperclip's upstream: resolves on paperclip-hermes only, never to Hermes's address on egress.
@@ -220,6 +228,7 @@ services:
       egress: {}
       paperclip-db: {}
       llm-paperclip: {}
+      manifest-paperclip: {}
       # Caddy's upstream: resolves on edge-paperclip only, never to Paperclip's address on egress.
       edge-paperclip: {aliases: [paperclip-edge]}
       paperclip-hermes: {aliases: [paperclip-api]}
@@ -244,6 +253,68 @@ services:
       PAPERCLIP_SENTRY_RUN_FAILURES: "off"
     depends_on:
       paperclip-db: {condition: service_healthy}
+
+  manifest-db:
+    <<: *app
+    # PostgreSQL 16.10 on Debian bookworm: the same digest D-0046 rule 18 pins for paperclip-db.
+    image: docker.io/library/postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
+    container_name: manifest-db
+    user: "${MANIFEST_UID:?}:${MANIFEST_GID:?}"
+    # D-0046 rule 17: 256 MiB (balanced with manifest-gateway from omniroute to keep 12,800 MiB total).
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 256
+    networks:
+      # Manifest's DATABASE_URL host: container-only 5432 on internal manifest-db network (zero host port publish).
+      manifest-db: {aliases: [manifest-db-internal]}
+    # A folder the manifest user owns, so the image's entrypoint runs initdb as that user with no chown.
+    volumes: ["${MANIFEST_HOME:?}/db:/var/lib/postgresql/data"]
+    env_file: ["${MANIFEST_HOME:?}/.config/vps-apps/secrets.env"]
+    environment:
+      POSTGRES_USER: manifest
+      POSTGRES_DB: manifest
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "manifest", "-d", "manifest"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  manifest-gateway:
+    <<: *app
+    # Manifest (mnfst/llm-gateway, MIT, STD-0006), built 2026-12-15 (D-0046; explicit STD-0003 soak waiver
+    # following the live ASK-11 router bake-off).
+    image: docker.io/manifestdotbuild/manifest@sha256:f5cf57863f16cbe4e6b8a6141ddd6e5a306541f1d1a3dddfe19870716b5e2bcf
+    container_name: manifest-gateway
+    user: "${MANIFEST_UID:?}:${MANIFEST_GID:?}"
+    # D-0046 rule 17: 512 MiB (balanced with manifest-db from omniroute to keep 12,800 MiB total).
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 256
+    networks:
+      egress: {}
+      manifest-db: {}
+      # App upstreams on each internal Manifest network: resolve there only, never to Manifest's egress address.
+      manifest-openclaw: {aliases: [manifest-llm]}
+      manifest-hermes: {aliases: [manifest-llm]}
+      manifest-paperclip: {aliases: [manifest-llm]}
+      # Caddy's upstream: resolves on edge-manifest only, never to Manifest's egress address.
+      edge-manifest: {aliases: [manifest-edge]}
+    # Loopback only for vps-apply's proof and owner SSH tunnel; HTTPS arrives through tailnet-only Caddy.
+    ports: ["127.0.0.1:2099:2099"]
+    env_file: ["${MANIFEST_HOME:?}/.config/vps-apps/secrets.env"]
+    environment:
+      NODE_ENV: production
+      PORT: "2099"
+      BIND_ADDRESS: 0.0.0.0
+      BETTER_AUTH_URL: "${MANIFEST_BETTER_AUTH_URL:-http://127.0.0.1:2099}"
+    depends_on:
+      manifest-db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:2099/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 45s
+      retries: 6
 
   matrix:
     <<: *app
@@ -288,7 +359,7 @@ services:
     build: {context: ./caddy, network: host}
     # localhost/: a local name, never pulled from a registry.
     # The Caddyfiles are baked into the image. Bump the revision when either changes.
-    image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4-r6
+    image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4-r7
     container_name: caddy
     # Started only once the private values exist (/etc/vps-apps/caddy.env): the role names this profile then.
     profiles: [edge]
@@ -297,7 +368,7 @@ services:
     mem_limit: 256m
     memswap_limit: 256m
     pids_limit: 256
-    networks: [egress, edge-omniroute, edge-openclaw, edge-hermes, edge-paperclip, edge-matrix]
+    networks: [egress, edge-omniroute, edge-openclaw, edge-hermes, edge-paperclip, edge-matrix, edge-manifest]
     # 443 on the tailnet address only, never 0.0.0.0, to 8443 inside (no capability).
     ports: ["${TAILNET_IPV4:?}:443:8443"]
     volumes:

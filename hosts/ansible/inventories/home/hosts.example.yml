@@ -133,6 +133,14 @@ all:
             - { hostname: sso, address: "{{ k8s_gateway_address }}", description: "Short alias, Keycloak on c1" }
             - { hostname: jellyfin, address: "{{ k8s_gateway_address }}", description: "Short alias, Jellyfin on c1" }
             - { hostname: ntfy, address: "{{ k8s_gateway_address }}", description: "Short alias, ntfy on c1" }
+            # Private VPS app aliases (D-0046): point at the VPS tailnet IPv4 in the private hosts.yml;
+            # paired with home/tailnet's vps_split_dns_names, with zero public Cloudflare A/AAAA/CNAME records.
+            # - { hostname: omniroute, address: "<VPS tailnet IPv4>", description: "VPS app, OmniRoute LLM router" }
+            # - { hostname: manifest, address: "<VPS tailnet IPv4>", description: "VPS app, Manifest LLM router" }
+            # - { hostname: openclaw, address: "<VPS tailnet IPv4>", description: "VPS app, OpenClaw gateway" }
+            # - { hostname: hermes, address: "<VPS tailnet IPv4>", description: "VPS app, Hermes Agent" }
+            # - { hostname: paperclip, address: "<VPS tailnet IPv4>", description: "VPS app, Paperclip control plane" }
+            # - { hostname: matrix, address: "<VPS tailnet IPv4>", description: "VPS app, Tuwunel Matrix homeserver" }
           opnsense_lab_vlan_settings:
             prod: { ifname: opt1, dhcp: true, bootstrap: false }
             qa: { ifname: opt2, dhcp: false, bootstrap: false }

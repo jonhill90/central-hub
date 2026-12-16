@@ -727,6 +727,18 @@ components:
     sources:
       - image:docker.io/diegosouzapw/omniroute
     checked: 2026-11-18
+  - name: Manifest
+    kind: software
+    used-for: low-latency OpenAI-compatible LLM router on the VPS apps host beside OmniRoute behind tailnet-only Caddy (D-0046)
+    licence: MIT
+    licence-source: https://github.com/mnfst/llm-gateway/blob/main/LICENSE
+    paid-edition: none found; self-hosted MIT repository with no paid edition or commercial licence gate
+    paid-edition-source: https://github.com/mnfst/llm-gateway
+    verdict: pass
+    exit-path: OmniRoute runs side-by-side behind the same OpenAI-compatible API, or clients call providers directly; Postgres state exports via plain pg_dump
+    sources:
+      - image:docker.io/manifestdotbuild/manifest
+    checked: 2026-12-16
   - name: OpenClaw
     kind: software
     used-for: the OpenClaw gateway on the VPS apps host, one Quadlet unit under user openclaw, loopback only (D-0046)

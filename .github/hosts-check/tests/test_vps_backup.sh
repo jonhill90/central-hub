@@ -196,16 +196,17 @@ files["paperclip"].write_text(pc_before.replace("@127.0.0.1:5432/", "@paperclip-
 r, out = quiet(m.addresses, "podman")
 check(files["paperclip"].read_text() == pc_before, "addresses podman puts an old @paperclip-db host back on loopback")
 
-host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "caddy")]
+host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway", "caddy")]
 r, out = quiet(m.proofs, 0)
-check(r is None and "caddy" in out, "proofs passes when every app's proof, and Caddy's under Docker, passed", out)
+check(r is None and "caddy" in out and "manifest-gateway" in out, "proofs passes when every app's proof, Manifest and Caddy under Docker, passed", out)
 for label, status in (("missing", [x for x in host.status if not x.startswith("hermes")]),
                       ("failed", [x.replace("hermes proof: pass", "hermes proof: FAIL") for x in host.status]),
+                      ("missing Manifest", [x for x in host.status if not x.startswith("manifest-gateway")]),
                       ("missing Caddy", host.status[:-1])):
     keep, host.status = host.status, status
     r, out = quiet(m.proofs, 0)
     host.status = keep
-    who = "caddy" if "Caddy" in label else "hermes"
+    who = "caddy" if "Caddy" in label else ("manifest-gateway" if "Manifest" in label else "hermes")
     check(isinstance(r, m.Fail) and str(r) == f"proofs: no pass for {who}", f"proofs fails on a {label} proof", r)
 m.CADDY_ENV.unlink()
 host.status = host.status[:-1]

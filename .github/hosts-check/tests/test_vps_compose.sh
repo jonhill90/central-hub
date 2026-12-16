@@ -26,13 +26,14 @@ def bad(msg):
 def check(cond, msg, detail=""):
     ok(msg) if cond else bad(f"{msg}: {detail}")
 
-names = {"valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "matrix", "caddy"}
+names = {"valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway",
+         "matrix", "caddy"}
 hermes = s["hermes"]
 check({k: v for k, v in hermes["environment"].items() if k.startswith("API_SERVER_")} ==
       {"API_SERVER_ENABLED": "true", "API_SERVER_HOST": "0.0.0.0", "API_SERVER_PORT": "8642"} and
       "ports" not in hermes and "network_mode" not in hermes,
       "Hermes API uses the container network and gets its key only from env_file")
-check(doc.get("name") == "vps-apps" and set(s) == names, "project vps-apps has exactly the eight services", sorted(s))
+check(doc.get("name") == "vps-apps" and set(s) == names, "project vps-apps has exactly the ten services", sorted(s))
 
 pulled = {n: v["image"] for n, v in s.items() if "build" not in v}
 check(set(pulled) == names - {"caddy"} and all(re.search(r"@sha256:[0-9a-f]{64}$", i) for i in pulled.values()),
@@ -60,7 +61,8 @@ check(all(v.get("logging", {}).get("driver") == "json-file" and v["logging"].get
 users = {n: v.get("user") for n, v in s.items() if n != "hermes"}
 want_users = {n: f"${{{k}_UID:?}}:${{{k}_GID:?}}" for n, k in
               {"valkey": "VALKEY", "omniroute": "OMNIROUTE", "openclaw": "OPENCLAW", "paperclip-db": "PAPERCLIP",
-               "paperclip": "PAPERCLIP", "matrix": "MATRIX", "caddy": "CADDY"}.items()}
+               "paperclip": "PAPERCLIP", "manifest-db": "MANIFEST", "manifest-gateway": "MANIFEST",
+               "matrix": "MATRIX", "caddy": "CADDY"}.items()}
 check(users == want_users and "user" not in s["hermes"] and
       s["hermes"]["environment"].get("HERMES_UID") == "${HERMES_UID:?}" and
       s["hermes"]["environment"].get("HERMES_GID") == "${HERMES_GID:?}" and
@@ -100,11 +102,15 @@ members = {}
 for n, v in s.items():
     for net in v.get("networks", []):
         members.setdefault(net, set()).add(n)
-check(members.get("egress") == {"caddy", "omniroute", "openclaw", "hermes", "paperclip"},
-      "only Caddy, OmniRoute, OpenClaw, Hermes and Paperclip join egress", members.get("egress"))
+check(members.get("egress") == {"caddy", "omniroute", "manifest-gateway", "openclaw", "hermes", "paperclip"},
+      "only Caddy, OmniRoute, Manifest, OpenClaw, Hermes and Paperclip join egress", members.get("egress"))
 pairs = {"valkey": {"valkey", "omniroute"}, "paperclip-db": {"paperclip-db", "paperclip"},
+         "manifest-db": {"manifest-db", "manifest-gateway"},
          "llm-openclaw": {"omniroute", "openclaw"}, "llm-hermes": {"omniroute", "hermes"},
-         "llm-paperclip": {"omniroute", "paperclip"}, "edge-omniroute": {"caddy", "omniroute"},
+         "llm-paperclip": {"omniroute", "paperclip"},
+         "manifest-openclaw": {"manifest-gateway", "openclaw"}, "manifest-hermes": {"manifest-gateway", "hermes"},
+         "manifest-paperclip": {"manifest-gateway", "paperclip"},
+         "edge-omniroute": {"caddy", "omniroute"}, "edge-manifest": {"caddy", "manifest-gateway"},
          "edge-openclaw": {"caddy", "openclaw"}, "edge-hermes": {"caddy", "hermes"},
          "edge-paperclip": {"caddy", "paperclip"}, "edge-matrix": {"caddy", "matrix"},
          "paperclip-hermes": {"paperclip", "hermes"}, "paperclip-openclaw": {"paperclip", "openclaw"},
@@ -127,26 +133,36 @@ aliases = {n: {net: (cfg or {}).get("aliases") for net, cfg in v["networks"].ite
 aliases = {n: a for n, a in aliases.items() if a}
 both = {tuple(sorted((a, b))) for net in internal for a in members.get(net, ()) for b in members.get(net, ())
         if a != b and any(members.get(x, set()) >= {a, b} for x in ("egress", "loop"))}
-check(both == {("caddy", "hermes"), ("caddy", "omniroute"), ("caddy", "openclaw"), ("caddy", "paperclip"),
-               ("hermes", "omniroute"), ("hermes", "paperclip"), ("omniroute", "openclaw"), ("omniroute", "paperclip"),
-               ("openclaw", "paperclip")} and
+check(both == {("caddy", "hermes"), ("caddy", "manifest-gateway"), ("caddy", "omniroute"), ("caddy", "openclaw"),
+               ("caddy", "paperclip"), ("hermes", "manifest-gateway"), ("hermes", "omniroute"),
+               ("hermes", "paperclip"), ("manifest-gateway", "openclaw"), ("manifest-gateway", "paperclip"),
+               ("omniroute", "openclaw"), ("omniroute", "paperclip"), ("openclaw", "paperclip")} and
       aliases == {"omniroute": {"edge-omniroute": ["omniroute-edge"], "llm-openclaw": ["omniroute-llm"],
                                 "llm-hermes": ["omniroute-llm"], "llm-paperclip": ["omniroute-llm"]},
+                  "manifest-gateway": {"edge-manifest": ["manifest-edge"], "manifest-openclaw": ["manifest-llm"],
+                                       "manifest-hermes": ["manifest-llm"], "manifest-paperclip": ["manifest-llm"]},
                   "openclaw": {"edge-openclaw": ["openclaw-edge"], "paperclip-openclaw": ["openclaw-worker"]},
                   "hermes": {"edge-hermes": ["hermes-edge"], "paperclip-hermes": ["hermes-worker"]},
                   "paperclip": {"edge-paperclip": ["paperclip-edge"], "paperclip-hermes": ["paperclip-api"],
                                 "paperclip-openclaw": ["paperclip-api"]},
                   "matrix": {"edge-matrix": ["matrix-edge"], "matrix-hermes": ["matrix-server"],
                              "matrix-openclaw": ["matrix-server"]},
-                  "paperclip-db": {"paperclip-db": ["paperclip-db-internal"]}},
-      "every pair that also shares a bridge talks by an alias on its internal network only, keeping paperclip-db-internal",
+                  "paperclip-db": {"paperclip-db": ["paperclip-db-internal"]},
+                  "manifest-db": {"manifest-db": ["manifest-db-internal"]}},
+      "every pair that also shares a bridge talks by an alias on its internal network only, keeping paperclip-db-internal and manifest-db-internal",
       (sorted(both), aliases))
 pc = set(s["paperclip"]["networks"])
-check(not pc & {"valkey", "llm-openclaw", "llm-hermes", "edge-hermes", "loop"},
-      "Paperclip stays isolated from Valkey and other app edge/llm networks", pc)
-check(set(s["openclaw"]["networks"]) == {"egress", "llm-openclaw", "edge-openclaw", "paperclip-openclaw", "matrix-openclaw"} and
-      set(s["hermes"]["networks"]) == {"egress", "llm-hermes", "edge-hermes", "paperclip-hermes", "matrix-hermes"},
-      "OpenClaw and Hermes join egress, OmniRoute, Caddy edge, Paperclip worker, and Matrix internal networks")
+check(not pc & {"valkey", "llm-openclaw", "llm-hermes", "manifest-db", "edge-hermes", "loop"},
+      "Paperclip stays isolated from Valkey, manifest-db, and other app edge/llm networks", pc)
+check(set(s["openclaw"]["networks"]) == {"egress", "llm-openclaw", "manifest-openclaw", "edge-openclaw",
+                                         "paperclip-openclaw", "matrix-openclaw"} and
+      set(s["hermes"]["networks"]) == {"egress", "llm-hermes", "manifest-hermes", "edge-hermes",
+                                       "paperclip-hermes", "matrix-hermes"},
+      "OpenClaw and Hermes join egress, OmniRoute, Manifest, Caddy edge, Paperclip worker, and Matrix internal networks")
+check("ports" not in s["manifest-db"] and set(s["manifest-db"]["networks"]) == {"manifest-db"} and
+      s["manifest-gateway"]["ports"] == ["127.0.0.1:2099:2099"],
+      "manifest-db publishes zero host ports on its internal network only, and manifest-gateway binds 127.0.0.1:2099 only",
+      (s["manifest-db"].get("ports"), s["manifest-db"].get("networks"), s["manifest-gateway"].get("ports")))
 
 check(c.get("profiles") == ["edge"] and c.get("read_only") is True and
       c.get("env_file") == [{"path": "/etc/vps-apps/caddy.env", "required": False}],

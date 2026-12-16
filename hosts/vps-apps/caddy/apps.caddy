@@ -69,6 +69,14 @@
 		# Tuwunel's alias on edge-matrix: private non-federated Matrix homeserver.
 		reverse_proxy matrix-edge:6167
 	}
+	@manifest {
+		host manifest.{$VPS_DOMAIN}
+		remote_ip 100.64.0.0/10
+	}
+	handle @manifest {
+		# Manifest's alias on edge-manifest: its container name could resolve to its egress address.
+		reverse_proxy manifest-edge:2099
+	}
 	handle {
 		respond 404
 	}
