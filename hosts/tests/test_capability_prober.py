@@ -343,6 +343,7 @@ class CapabilityProberCliTests(unittest.TestCase):
             "https://api.github.com/repos/example/./old",
             "https://api.github.com/repos/example/%2e/old",
             "https://user@api.github.com/repos/example/old",
+            "https://@api.github.com/repos/example/old",
         ):
             with self.assertRaises(urllib.error.HTTPError):
                 handler.redirect_request(orig, None, 302, "Found", {}, bad_target)

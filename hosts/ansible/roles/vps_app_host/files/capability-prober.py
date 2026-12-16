@@ -426,11 +426,13 @@ def _is_allowed_github_api_url(url: str) -> bool:
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https":
         return False
+    if parsed.netloc.lower() not in ("api.github.com", "api.github.com:443"):
+        return False
     if (parsed.hostname or "").lower() != "api.github.com":
         return False
     if parsed.port not in (None, 443):
         return False
-    if parsed.query or parsed.fragment or parsed.username or parsed.password:
+    if parsed.query or parsed.fragment or parsed.username is not None or parsed.password is not None:
         return False
     raw_path = parsed.path
     decoded_once = urllib.parse.unquote(raw_path)
