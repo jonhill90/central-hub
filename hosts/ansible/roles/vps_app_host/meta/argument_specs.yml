@@ -50,5 +50,11 @@ argument_specs:
       vps_app_host_paperclip_bridge_port: {type: int, description: "Loopback TCP port for the Paperclip delegation bridge."}
       vps_app_host_paperclip_bridge_company_id: {type: str, description: "Paperclip company identifier (supplied via private inventory)."}
       vps_app_host_paperclip_bridge_token_file: {type: path, description: "Path to the 0600 Paperclip orchestrator token file on the host."}
-      vps_app_host_paperclip_bridge_allowed_projects: {type: list, elements: str, description: "Allowlisted Paperclip project identifiers for delegation."}
-      vps_app_host_paperclip_bridge_allowed_agents: {type: list, elements: str, description: "Allowlisted Paperclip specialist agent identifiers for delegation."}
+      vps_app_host_paperclip_bridge_allowed_projects:
+        type: list
+        elements: str
+        description: "Allowlisted Paperclip project IDs for delegation."
+      vps_app_host_paperclip_bridge_allowed_agents:
+        type: list
+        elements: str
+        description: "Allowlisted Paperclip specialist agent IDs for delegation."
