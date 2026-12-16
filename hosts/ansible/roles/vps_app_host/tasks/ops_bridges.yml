@@ -1,0 +1,132 @@
+---
+# Opt-in VPS operational bridges and Interoperable Context sync (zero-snowflake IaC).
+# All toggles default to false so CI rehearsals remain unchanged until explicitly enabled.
+
+- name: Interoperable Context output directory
+  ansible.builtin.file:
+    path: "{{ vps_app_host_context_sync_out_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: vps_app_host_context_sync_enabled | bool
+
+- name: Interoperable Context outbound snapshot source directory
+  ansible.builtin.file:
+    path: "{{ vps_app_host_context_sync_out_dir }}/sources"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: vps_app_host_context_sync_enabled | bool
+
+- name: Interoperable Context sync script, root-owned
+  ansible.builtin.copy:
+    src: sync-interoperable-context.py
+    dest: "{{ vps_app_host_context_sync_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: vps_app_host_context_sync_enabled | bool
+
+- name: Interoperable Context sync systemd service and timer
+  ansible.builtin.template:
+    src: "interoperable-context-sync.{{ item }}.j2"
+    dest: "/etc/systemd/system/interoperable-context-sync.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  register: vps_app_host_context_sync_units
+  when: vps_app_host_context_sync_enabled | bool
+
+- name: Interoperable Context sync timer enabled and started
+  ansible.builtin.systemd_service:
+    name: interoperable-context-sync.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ vps_app_host_context_sync_units is changed }}"
+  when:
+    - vps_app_host_context_sync_enabled | bool
+    - not (ansible_check_mode and (vps_app_host_context_sync_units is changed))
+
+- name: Rex <-> Matrix chat bridge script, root-owned
+  ansible.builtin.copy:
+    src: rex-chat-bridge.py
+    dest: "{{ vps_app_host_rex_bridge_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: vps_app_host_rex_bridge_enabled | bool
+
+- name: Check Paperclip delegation bridge settings when enabled
+  ansible.builtin.assert:
+    that:
+      - vps_app_host_paperclip_bridge_company_id | length > 0
+      - vps_app_host_paperclip_bridge_allowed_projects | length > 0
+      - vps_app_host_paperclip_bridge_allowed_agents | length > 0
+      - vps_app_host_paperclip_bridge_host in ['127.0.0.1', '::1', 'localhost']
+    fail_msg: >-
+      vps_app_host_paperclip_bridge_enabled requires company_id, non-empty allowed_projects and
+      allowed_agents, and a loopback bind host
+    quiet: true
+  when: vps_app_host_paperclip_bridge_enabled | bool
+
+- name: Paperclip delegation bridge script folder
+  ansible.builtin.file:
+    path: "{{ vps_app_host_paperclip_bridge_path | dirname }}"
+    state: directory
+    owner: hermes
+    group: hermes
+    mode: "0750"
+  when: vps_app_host_paperclip_bridge_enabled | bool
+
+- name: Paperclip delegation bridge script
+  ansible.builtin.copy:
+    src: paperclip-delegation-bridge.py
+    dest: "{{ vps_app_host_paperclip_bridge_path }}"
+    owner: hermes
+    group: hermes
+    mode: "0755"
+  register: vps_app_host_paperclip_bridge_script
+  when: vps_app_host_paperclip_bridge_enabled | bool
+
+- name: Paperclip delegation bridge config folder
+  ansible.builtin.file:
+    path: "{{ vps_app_host_paperclip_bridge_config_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: vps_app_host_paperclip_bridge_enabled | bool
+
+- name: Paperclip delegation bridge configuration (no secrets)
+  ansible.builtin.template:
+    src: paperclip-delegation-bridge.json.j2
+    dest: "{{ vps_app_host_paperclip_bridge_config_path }}"
+    owner: root
+    group: hermes
+    mode: "0640"
+  register: vps_app_host_paperclip_bridge_config
+  when: vps_app_host_paperclip_bridge_enabled | bool
+
+- name: Paperclip delegation bridge systemd unit
+  ansible.builtin.template:
+    src: paperclip-delegation-bridge.service.j2
+    dest: /etc/systemd/system/paperclip-delegation-bridge.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: vps_app_host_paperclip_bridge_unit
+  when: vps_app_host_paperclip_bridge_enabled | bool
+
+- name: Paperclip delegation bridge service enabled and running
+  ansible.builtin.systemd_service:
+    name: paperclip-delegation-bridge.service
+    enabled: true
+    state: >-
+      {{ 'restarted' if (vps_app_host_paperclip_bridge_script is changed or vps_app_host_paperclip_bridge_config is changed) else 'started' }}
+    daemon_reload: "{{ vps_app_host_paperclip_bridge_unit is changed }}"
+  when:
+    - vps_app_host_paperclip_bridge_enabled | bool
+    - not (ansible_check_mode and (vps_app_host_paperclip_bridge_unit is changed))

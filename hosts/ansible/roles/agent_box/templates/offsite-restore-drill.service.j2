@@ -1,0 +1,14 @@
+# Managed by the agent_box role (central-hub hosts/ansible).
+[Unit]
+Description=Monthly non-destructive encrypted restic restore drill with SHA-256 parity check
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User={{ agent_box_keys_user }}
+Group={{ agent_box_keys_user }}
+NoNewPrivileges=true
+PrivateTmp=true
+EnvironmentFile={{ agent_box_offsite_restore_drill_env_file }}
+ExecStart=/usr/bin/python3 -I {{ agent_box_libexec_dir }}/offsite-watchdog-restore-drill.py restore-drill --read-data-subset {{ agent_box_offsite_restore_drill_subset }} --receipt {{ agent_box_offsite_restore_drill_receipt_path }}

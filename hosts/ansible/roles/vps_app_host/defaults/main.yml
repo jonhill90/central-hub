@@ -85,3 +85,25 @@ vps_app_host_matrix_user: matrix
 vps_app_host_matrix_dir: /var/lib/vps-apps/matrix
 # Let's Encrypt's production directory on the VPS; the rehearsal VM sets the staging one (the spec, step 4).
 vps_app_host_acme_ca: https://acme-v02.api.letsencrypt.org/directory
+
+# Opt-in VPS operational bridges and context graph sync (zero-snowflake IaC). All default to false so CI
+# rehearsals stay unchanged; real IDs and allowlists belong in the private inventory.
+vps_app_host_context_sync_enabled: false
+vps_app_host_context_sync_path: /usr/local/sbin/sync-interoperable-context.py
+vps_app_host_context_sync_out_dir: /srv/interoperable-context
+vps_app_host_context_sync_notebook_dir: /srv/agent-notebook-mirror
+vps_app_host_context_sync_interval: 15min
+
+vps_app_host_rex_bridge_enabled: false
+vps_app_host_rex_bridge_path: /usr/local/bin/rex-chat-bridge.py
+
+vps_app_host_paperclip_bridge_enabled: false
+vps_app_host_paperclip_bridge_path: /home/hermes/data/scripts/paperclip-delegation-bridge.py
+vps_app_host_paperclip_bridge_config_path: /etc/vps-apps/paperclip-delegation-bridge.json
+vps_app_host_paperclip_bridge_api_url: http://paperclip-api:3100
+vps_app_host_paperclip_bridge_host: 127.0.0.1
+vps_app_host_paperclip_bridge_port: 8649
+vps_app_host_paperclip_bridge_company_id: ""
+vps_app_host_paperclip_bridge_token_file: /opt/data/paperclip-orchestrator-token
+vps_app_host_paperclip_bridge_allowed_projects: []
+vps_app_host_paperclip_bridge_allowed_agents: []

@@ -35,3 +35,26 @@ argument_specs:
       vps_app_host_matrix_user: {type: str, description: "Tuwunel Matrix homeserver's own system user."}
       vps_app_host_matrix_dir: {type: path, description: "Tuwunel's embedded RocksDB data folder, owned by its user."}
       vps_app_host_acme_ca: {type: str, description: "The ACME directory Caddy uses."}
+      vps_app_host_context_sync_enabled: {type: bool, description: "Install and schedule the Interoperable Context ontology graph sync timer."}
+      vps_app_host_context_sync_path: {type: path, description: "Where sync-interoperable-context.py is installed."}
+      vps_app_host_context_sync_out_dir: {type: path, description: "Output directory for Interoperable Context bundles and outbound snapshots."}
+      vps_app_host_context_sync_notebook_dir: {type: path, description: "Read-only agent-notebook mirror directory scanned by context sync."}
+      vps_app_host_context_sync_interval: {type: str, description: "systemd OnUnitActiveSec interval for the context sync timer."}
+      vps_app_host_rex_bridge_enabled: {type: bool, description: "Install the Rex <-> Matrix unified thread bridge script."}
+      vps_app_host_rex_bridge_path: {type: path, description: "Where rex-chat-bridge.py is installed."}
+      vps_app_host_paperclip_bridge_enabled: {type: bool, description: "Install and run the least-privilege Paperclip localhost delegation bridge."}
+      vps_app_host_paperclip_bridge_path: {type: path, description: "Where paperclip-delegation-bridge.py is installed."}
+      vps_app_host_paperclip_bridge_config_path: {type: path, description: "Path to the Paperclip delegation bridge JSON config file (no secrets)."}
+      vps_app_host_paperclip_bridge_api_url: {type: str, description: "Upstream Paperclip API base URL."}
+      vps_app_host_paperclip_bridge_host: {type: str, description: "Loopback bind address for the Paperclip delegation bridge."}
+      vps_app_host_paperclip_bridge_port: {type: int, description: "Loopback TCP port for the Paperclip delegation bridge."}
+      vps_app_host_paperclip_bridge_company_id: {type: str, description: "Paperclip company identifier (supplied via private inventory)."}
+      vps_app_host_paperclip_bridge_token_file: {type: path, description: "Path to the 0600 Paperclip orchestrator token file on the host."}
+      vps_app_host_paperclip_bridge_allowed_projects:
+        type: list
+        elements: str
+        description: "Allowlisted Paperclip project IDs for delegation."
+      vps_app_host_paperclip_bridge_allowed_agents:
+        type: list
+        elements: str
+        description: "Allowlisted Paperclip specialist agent IDs for delegation."

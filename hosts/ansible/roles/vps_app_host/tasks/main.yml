@@ -178,6 +178,13 @@
     loop_var: vps_app_host_app
   when: vps_app_host_runtime == 'podman'
 
+- name: Include opt-in VPS operational bridges and context graph sync
+  ansible.builtin.include_tasks: ops_bridges.yml
+  when: >-
+    (vps_app_host_context_sync_enabled | bool) or
+    (vps_app_host_rex_bridge_enabled | bool) or
+    (vps_app_host_paperclip_bridge_enabled | bool)
+
 - name: Close the public SSH door and turn the host firewall on, only after the owner's card
   ansible.builtin.include_tasks: harden.yml
   when: vps_app_host_harden | bool

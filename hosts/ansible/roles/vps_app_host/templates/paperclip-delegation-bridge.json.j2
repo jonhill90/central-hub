@@ -1,0 +1,11 @@
+{{
+  {
+    'api_url': vps_app_host_paperclip_bridge_api_url,
+    'bind_host': vps_app_host_paperclip_bridge_host,
+    'bind_port': vps_app_host_paperclip_bridge_port | int,
+    'company_id': vps_app_host_paperclip_bridge_company_id,
+    'token_file': vps_app_host_paperclip_bridge_token_file,
+    'allowed_projects': vps_app_host_paperclip_bridge_allowed_projects,
+    'allowed_agents': vps_app_host_paperclip_bridge_allowed_agents,
+  } | to_nice_json
+}}

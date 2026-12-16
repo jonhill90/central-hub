@@ -1612,6 +1612,19 @@
   when: agent_box_lifeline_interface | length > 0
   tags: [lifeline]
 
+# --- Off-site dead-man's-switch, monthly restore drill, and GitHub App token CLI -----------------------
+
+- name: Install opt-in off-site watchdog, monthly restore drill, and GitHub App token CLI
+  ansible.builtin.include_tasks:
+    file: offsite_dr_and_ghapp.yml
+    apply:
+      tags: [wrappers, offsite_dr, github_app_token]
+  when: >-
+    (agent_box_offsite_watchdog_enabled | bool) or
+    (agent_box_offsite_restore_drill_enabled | bool) or
+    (agent_box_github_app_token_cli_enabled | bool)
+  tags: [wrappers, offsite_dr, github_app_token]
+
 # --- box-apply's baseline, last, so only a run that got this far writes it -----------------------------
 
 - name: box-apply's baseline (only when agent_box_self_apply is true)
