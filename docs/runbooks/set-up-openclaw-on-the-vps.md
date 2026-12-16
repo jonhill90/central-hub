@@ -67,5 +67,7 @@ To make the key and token again, run `secrets rotate`: it makes new values for e
 
 ## Related
 
+- [Operate OpenClaw orchestration and knowledge on the VPS](openclaw-orchestration-and-knowledge.md)
 - [Set up the VPS apps host](set-up-the-vps-app-host.md)
 - [Set up Hermes Agent on the VPS](set-up-hermes-agent-on-the-vps.md)
+- [Route LLM traffic across Manifest, OmniRoute, and guardrails](llm-routing-manifest-omniroute-and-guardrails.md)

@@ -224,3 +224,12 @@ What each run shows, and any of the real-host assumptions it settles, goes in th
 - To make new secrets, run `secrets-rotate`. Services that read them restart with them. Under Docker, a running container whose secrets changed is made again.
 - To leave the Docker runtime, follow [the rollback](#the-docker-runtime).
 - To remove the setup, the owner deletes the app users and packages; that is a delete, so it is the owner's step. The VPS itself is never torn down (D-0046 rule 10).
+
+## Related
+
+- [Set up Hermes Agent on the VPS](set-up-hermes-agent-on-the-vps.md)
+- [Operate Hermes Agent orchestration and sandboxes on the VPS](hermes-orchestration-and-sandboxes.md)
+- [Set up OpenClaw on the VPS](set-up-openclaw-on-the-vps.md)
+- [Operate OpenClaw orchestration and knowledge on the VPS](openclaw-orchestration-and-knowledge.md)
+- [Operate Paperclip control plane and specialist routing](paperclip-control-plane-and-routing.md)
+- [Route LLM traffic across Manifest, OmniRoute, and guardrails](llm-routing-manifest-omniroute-and-guardrails.md)
