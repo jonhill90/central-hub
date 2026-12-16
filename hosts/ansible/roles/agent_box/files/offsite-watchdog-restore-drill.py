@@ -39,6 +39,18 @@ SAFE_SNAPSHOT_RE = re.compile(r"^(latest|[0-9a-fA-F]{6,64})$")
 SAFE_SUBSET_RE = re.compile(r"^([1-9][0-9]?%|100%|[0-9]+[KMGTP]?|[1-9][0-9]*/[1-9][0-9]*)$")
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        raise urllib.error.HTTPError(req.full_url, code, "redirects_disabled", headers, fp)
+
+
+def _open_no_redirect(req: urllib.request.Request, *, timeout: int, context: ssl.SSLContext | None) -> Any:
+    handlers: list[Any] = [_NoRedirectHandler()]
+    if context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    return urllib.request.build_opener(*handlers).open(req, timeout=timeout)
+
+
 def _utc_now() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -189,7 +201,7 @@ def dispatch_alert(
             method="POST",
         )
         ctx = _build_ssl_context(ca_bundle) if webhook_url.startswith("https://") else None
-        with urllib.request.urlopen(req, timeout=timeout_s, context=ctx) as resp:
+        with _open_no_redirect(req, timeout=timeout_s, context=ctx) as resp:
             return {"channel": channel, "sent": True, "http_status": int(resp.status)}
 
     # Matrix Client-Server API: PUT /_matrix/client/v3/rooms/{roomId}/send/m.room.message/{txnId}
@@ -220,7 +232,7 @@ def dispatch_alert(
         method="PUT",
     )
     ctx = _build_ssl_context(ca_bundle) if url.startswith("https://") else None
-    with urllib.request.urlopen(req, timeout=timeout_s, context=ctx) as resp:
+    with _open_no_redirect(req, timeout=timeout_s, context=ctx) as resp:
         return {"channel": "matrix", "sent": True, "http_status": int(resp.status)}
 
 

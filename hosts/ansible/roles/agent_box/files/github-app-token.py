@@ -35,6 +35,11 @@ JWT_IAT_SKEW_SECONDS = 60
 JWT_EXP_OFFSET_SECONDS = 540  # 10-minute total window (iat = now - 60, exp = now + 540)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        raise urllib.error.HTTPError(req.full_url, code, "redirects_disabled", headers, fp)
+
+
 def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
@@ -206,14 +211,17 @@ def exchange_installation_token(
         },
         method="POST",
     )
+    opener = urllib.request.build_opener(_NoRedirectHandler())
     try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with opener.open(req, timeout=timeout_s) as resp:
             if resp.status not in (200, 201):
                 raise RuntimeError(f"github_api_unexpected_status_{resp.status}")
             parsed = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as err:
         code = err.code
         err.close()
+        if 300 <= code < 400:
+            raise RuntimeError(f"github_api_redirect_rejected_{code}") from None
         raise RuntimeError(f"github_api_http_error_{code}") from None
     except urllib.error.URLError:
         raise RuntimeError("github_api_connection_failed") from None

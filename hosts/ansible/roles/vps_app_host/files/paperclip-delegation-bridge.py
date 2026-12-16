@@ -27,9 +27,15 @@ from typing import Any
 MAX_BODY_BYTES = 65536
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 DEFAULT_API_URL = "http://paperclip-api:3100"
+DEFAULT_ALLOWED_API_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "paperclip-api"})
 DEFAULT_BIND_HOST = "127.0.0.1"
 DEFAULT_BIND_PORT = 8649
 DEFAULT_TOKEN_FILE = "/opt/data/paperclip-orchestrator-token"
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        raise urllib.error.HTTPError(req.full_url, code, "redirects_disabled", headers, fp)
 
 
 @dataclass(frozen=True)
@@ -46,10 +52,17 @@ class BridgeConfig:
     enforce_token_mode: bool = True
 
 
-def _validate_api_url(url: str) -> str:
+def _validate_api_url(url: str, allowed_hosts: frozenset[str] = DEFAULT_ALLOWED_API_HOSTS) -> str:
     parsed = urllib.parse.urlparse(url.strip())
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or not host:
         raise ValueError("api_url must be a valid http:// or https:// URL")
+    if parsed.username or parsed.password:
+        raise ValueError("api_url must not contain embedded credentials")
+    if host not in allowed_hosts:
+        raise ValueError("api_url host is not in allowed_api_hosts")
+    if parsed.scheme == "http" and host not in DEFAULT_ALLOWED_API_HOSTS:
+        raise ValueError("plain http:// api_url is only permitted for loopback or internal paperclip-api")
     return url.strip().rstrip("/")
 
 
@@ -100,8 +113,11 @@ def load_config(config_path: str | None = None, env: dict[str, str] | None = Non
             raise ValueError("config file must contain a JSON object")
         file_data = loaded
 
+    extra_hosts_raw = file_data.get("allowed_api_hosts", [])
+    extra_hosts = frozenset(str(h).strip().lower() for h in extra_hosts_raw if str(h).strip())
     api_url = _validate_api_url(
-        env_map.get("PAPERCLIP_API_URL") or str(file_data.get("api_url") or DEFAULT_API_URL)
+        env_map.get("PAPERCLIP_API_URL") or str(file_data.get("api_url") or DEFAULT_API_URL),
+        allowed_hosts=DEFAULT_ALLOWED_API_HOSTS | extra_hosts,
     )
     company_id_raw = env_map.get("PAPERCLIP_COMPANY_ID") or str(file_data.get("company_id") or "")
     company_id = _validate_safe_id(company_id_raw, "company_id")
@@ -254,8 +270,9 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 },
                 method="POST",
             )
+            opener = urllib.request.build_opener(_NoRedirectHandler())
             try:
-                with urllib.request.urlopen(req, timeout=config.timeout_s) as resp:
+                with opener.open(req, timeout=config.timeout_s) as resp:
                     body = json.loads(resp.read().decode("utf-8"))
                     self._send(
                         resp.status,
@@ -271,7 +288,10 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
             except urllib.error.HTTPError as err:
                 code = err.code
                 err.close()
-                self._send(code, {"error": "upstream_http_error", "status": code})
+                if 300 <= code < 400:
+                    self._send(502, {"error": "upstream_redirect_rejected", "status": code})
+                else:
+                    self._send(code, {"error": "upstream_http_error", "status": code})
             except Exception:
                 self._send(502, {"error": "upstream_unreachable"})
 

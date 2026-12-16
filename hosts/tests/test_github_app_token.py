@@ -164,6 +164,12 @@ class GitHubAppTokenTests(unittest.TestCase):
                         "body": body,
                     }
                 )
+                if status_code[0] == 302:
+                    self.send_response(302)
+                    self.send_header("Location", "http://127.0.0.1:9/exfiltrate")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if status_code[0] != 201:
                     err = b'{"message":"Bad credentials"}'
                     self.send_response(status_code[0])
@@ -274,6 +280,31 @@ class GitHubAppTokenTests(unittest.TestCase):
             self.assertIn("github_api_http_error_401", proc_err.stderr)
             self.assertNotIn("PRIVATE KEY", proc_err.stderr)
             self.assertNotIn(bearer_jwt, proc_err.stderr)
+
+            # 4. HTTP 302 redirect must be rejected without forwarding JWT
+            status_code[0] = 302
+            proc_redir = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    str(SCRIPT_PATH),
+                    "--app-id",
+                    "123456",
+                    "--installation-id",
+                    "987654",
+                    "--private-key-file",
+                    str(self.priv_key),
+                    "--api-base",
+                    api_base,
+                    "--allow-insecure-local",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_redir.returncode, 1)
+            self.assertIn("github_api_redirect_rejected_302", proc_redir.stderr)
+            self.assertNotIn(bearer_jwt, proc_redir.stderr)
         finally:
             srv.shutdown()
             srv.server_close()

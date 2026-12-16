@@ -67,6 +67,12 @@ class PaperclipDelegationBridgeTests(unittest.TestCase):
                         "body": body,
                     }
                 )
+                if test_case.upstream_status == 302:
+                    self.send_response(302)
+                    self.send_header("Location", "http://127.0.0.1:9/exfiltrate")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if test_case.upstream_status != 201:
                     raw = json.dumps({"detail": "secret-upstream-trace"}).encode("utf-8")
                     self.send_response(test_case.upstream_status)
@@ -130,6 +136,59 @@ class PaperclipDelegationBridgeTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             paperclip_bridge.load_config(str(cfg_file), env={})
+
+    def test_refuses_untrusted_upstream_api_host_and_redirects(self) -> None:
+        cfg_file = self.tmp / "untrusted-upstream.json"
+        cfg_file.write_text(
+            json.dumps(
+                {
+                    "api_url": "http://untrusted.example.test:3100",
+                    "company_id": "company-example-1",
+                    "token_file": str(self.token_file),
+                    "allowed_projects": ["proj-1"],
+                    "allowed_agents": ["agent-1"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaises(ValueError):
+            paperclip_bridge.load_config(str(cfg_file), env={})
+
+        self.upstream_status = 302
+        cfg = paperclip_bridge.BridgeConfig(
+            api_url=self.api_url,
+            company_id="company-example-1",
+            token_file=self.token_file,
+            allowed_projects=frozenset({"proj-1"}),
+            allowed_agents=frozenset({"agent-1"}),
+            bind_host="127.0.0.1",
+            bind_port=0,
+        )
+        srv, base = self._start_bridge(cfg)
+        try:
+            req = urllib.request.Request(
+                f"{base}/delegate",
+                data=json.dumps(
+                    {
+                        "parentId": "parent-99",
+                        "projectId": "proj-1",
+                        "assigneeAgentId": "agent-1",
+                        "title": "Trigger redirect rejection",
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req, timeout=5)
+            self.assertEqual(ctx.exception.code, 502)
+            self.assertEqual(
+                json.loads(ctx.exception.read().decode("utf-8")),
+                {"error": "upstream_redirect_rejected", "status": 302},
+            )
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
     def test_health_and_allowlisted_delegation_roundtrip(self) -> None:
         cfg = paperclip_bridge.BridgeConfig(
