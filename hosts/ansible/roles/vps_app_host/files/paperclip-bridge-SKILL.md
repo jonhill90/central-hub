@@ -39,7 +39,7 @@ description: Zero-secret localhost Paperclip bridge (http://127.0.0.1:8649) for 
 
    - `status` MUST be one of `done`, `blocked`, or `in_review`.
    - `comment` is optional (bounded to 8000 characters).
-   - `runId` (or `X-Paperclip-Run-Id` header) must match the issue's active checked-out run UUID when provided.
+   - `runId` (or `X-Paperclip-Run-Id` header) is **required** and must match the issue's active checked-out run UUID (never exposed on `GET /issues*`).
    - Always call `/issues/<ISSUE_UUID>/disposition` on your assigned issue before finishing so Paperclip records a durable state change and does not trigger `issue_disposition_repair`.
 
 5. **Delegate a child issue to an allowlisted specialist (`POST /delegate`):**

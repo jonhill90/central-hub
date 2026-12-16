@@ -16,6 +16,7 @@ variables (no hardcoded private IDs, hostnames, or secrets).
 from __future__ import annotations
 
 import argparse
+import hmac
 import ipaddress
 import json
 import os
@@ -501,12 +502,13 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
             raw_run_id = req_data.get("runId")
             if raw_run_id is None:
                 raw_run_id = self.headers.get("X-Paperclip-Run-Id")
-            caller_run_id: str | None = None
-            if raw_run_id is not None and str(raw_run_id).strip():
-                if not isinstance(raw_run_id, str) or not UUID_RE.fullmatch(raw_run_id.strip()):
-                    self._send(400, {"error": "invalid_run_id"})
-                    return
-                caller_run_id = raw_run_id.strip()
+            if raw_run_id is None or (isinstance(raw_run_id, str) and not raw_run_id.strip()):
+                self._send(400, {"error": "run_id_required"})
+                return
+            if not isinstance(raw_run_id, str) or not UUID_RE.fullmatch(raw_run_id.strip()):
+                self._send(400, {"error": "invalid_run_id"})
+                return
+            caller_run_id = raw_run_id.strip()
 
             try:
                 read_credential = _read_bearer_credential(config.token_file, config.enforce_token_mode)
@@ -549,28 +551,21 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 write_token_path = config.token_file
 
             raw_checkout_run_id = issue.get("checkoutRunId")
-            checkout_run_id: str | None = None
-            if raw_checkout_run_id is not None and str(raw_checkout_run_id).strip():
-                if not isinstance(raw_checkout_run_id, str) or not UUID_RE.fullmatch(
-                    raw_checkout_run_id.strip()
-                ):
-                    self._send(502, {"error": "invalid_upstream_response"})
-                    return
-                checkout_run_id = raw_checkout_run_id.strip()
-
-            if checkout_run_id is not None:
-                if caller_run_id is not None and caller_run_id.lower() != checkout_run_id.lower():
-                    self._send(409, {"error": "run_id_mismatch"})
-                    return
-                effective_run_id: str | None = checkout_run_id
-            else:
-                if issue.get("status") == "in_progress":
-                    self._send(409, {"error": "missing_checkout_run_id"})
-                    return
-                if caller_run_id is not None:
-                    self._send(409, {"error": "run_id_mismatch"})
-                    return
-                effective_run_id = None
+            if raw_checkout_run_id is None or (
+                isinstance(raw_checkout_run_id, str) and not raw_checkout_run_id.strip()
+            ):
+                self._send(409, {"error": "issue_not_checked_out"})
+                return
+            if not isinstance(raw_checkout_run_id, str) or not UUID_RE.fullmatch(
+                raw_checkout_run_id.strip()
+            ):
+                self._send(502, {"error": "invalid_upstream_response"})
+                return
+            checkout_run_id = raw_checkout_run_id.strip()
+            if not hmac.compare_digest(caller_run_id.lower(), checkout_run_id.lower()):
+                self._send(409, {"error": "run_id_mismatch"})
+                return
+            effective_run_id = checkout_run_id
 
             try:
                 write_credential = _read_bearer_credential(write_token_path, config.enforce_token_mode)

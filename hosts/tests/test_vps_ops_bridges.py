@@ -485,6 +485,7 @@ class PaperclipDelegationBridgeTests(unittest.TestCase):
                 detail = json.loads(resp.read().decode("utf-8"))
             self.assertEqual(detail["identifier"], "HUB-10")
             self.assertNotIn("internalSecret", detail)
+            self.assertNotIn("checkoutRunId", detail)
             self.assertEqual(len(detail["comments"]), 1)
             self.assertNotIn("secretField", detail["comments"][0])
 
@@ -514,13 +515,15 @@ class PaperclipDelegationBridgeTests(unittest.TestCase):
         )
         srv, base = self._start_bridge(cfg)
         issue_uuid = "11111111-1111-4111-8111-111111111111"
+        active_run_id = "22222222-2222-4222-8222-222222222222"
         try:
-            # Disallowed status and non-UUID IDs rejected before calling upstream.
+            # Disallowed status, missing/invalid runId, and non-UUID IDs rejected before calling upstream.
             for url, body in (
-                (f"{base}/issues/{issue_uuid}/disposition", {"status": "cancelled"}),
-                (f"{base}/issues/{issue_uuid}/disposition", {"status": "todo"}),
-                (f"{base}/issues/not-a-uuid/disposition", {"status": "done"}),
-                (f"{base}/issues/{issue_uuid}/disposition", {"status": "done", "comment": 123}),
+                (f"{base}/issues/{issue_uuid}/disposition", {"status": "done"}),
+                (f"{base}/issues/{issue_uuid}/disposition", {"status": "cancelled", "runId": active_run_id}),
+                (f"{base}/issues/{issue_uuid}/disposition", {"status": "todo", "runId": active_run_id}),
+                (f"{base}/issues/not-a-uuid/disposition", {"status": "done", "runId": active_run_id}),
+                (f"{base}/issues/{issue_uuid}/disposition", {"status": "done", "comment": 123, "runId": active_run_id}),
                 (f"{base}/issues/{issue_uuid}/disposition", {"status": "done", "runId": "bad-run"}),
             ):
                 req = urllib.request.Request(
@@ -559,7 +562,7 @@ class PaperclipDelegationBridgeTests(unittest.TestCase):
             self.issue_assignee_id = "agent-unmapped"
             unmapped_req = urllib.request.Request(
                 f"{base}/issues/{issue_uuid}/disposition",
-                data=json.dumps({"status": "done"}).encode("utf-8"),
+                data=json.dumps({"status": "done", "runId": active_run_id}).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
@@ -577,7 +580,7 @@ class PaperclipDelegationBridgeTests(unittest.TestCase):
             self.issue_company_id = "other-company"
             cross_req = urllib.request.Request(
                 f"{base}/issues/{issue_uuid}/disposition",
-                data=json.dumps({"status": "done"}).encode("utf-8"),
+                data=json.dumps({"status": "done", "runId": active_run_id}).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
@@ -587,11 +590,11 @@ class PaperclipDelegationBridgeTests(unittest.TestCase):
             self.assertEqual([r for r in self.received if r.get("method") == "PATCH"], [])
             self.issue_company_id = "company-example-1"
 
-            # in_progress issue without checkoutRunId fails closed with 409.
+            # Issue without active checkoutRunId fails closed with 409.
             self.issue_checkout_run_id = None
             no_checkout_req = urllib.request.Request(
                 f"{base}/issues/{issue_uuid}/disposition",
-                data=json.dumps({"status": "done"}).encode("utf-8"),
+                data=json.dumps({"status": "done", "runId": active_run_id}).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
@@ -600,10 +603,10 @@ class PaperclipDelegationBridgeTests(unittest.TestCase):
             self.assertEqual(ctx_no_checkout.exception.code, 409)
             self.assertEqual(
                 json.loads(ctx_no_checkout.exception.read().decode("utf-8")),
-                {"error": "missing_checkout_run_id"},
+                {"error": "issue_not_checked_out"},
             )
             self.assertEqual([r for r in self.received if r.get("method") == "PATCH"], [])
-            self.issue_checkout_run_id = "22222222-2222-4222-8222-222222222222"
+            self.issue_checkout_run_id = active_run_id
 
             # Valid disposition with matching runId selects agent_token_files[agent-1] and bounds comment.
             long_comment = "A" * 9000
@@ -613,7 +616,7 @@ class PaperclipDelegationBridgeTests(unittest.TestCase):
                     {
                         "status": "done",
                         "comment": long_comment,
-                        "runId": "22222222-2222-4222-8222-222222222222",
+                        "runId": active_run_id,
                     }
                 ).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
@@ -628,14 +631,14 @@ class PaperclipDelegationBridgeTests(unittest.TestCase):
             patch_calls = [r for r in self.received if r.get("method") == "PATCH"]
             self.assertEqual(len(patch_calls), 1)
             self.assertEqual(patch_calls[0]["auth"], "Bearer ephemeral-verifier-bearer")
-            self.assertEqual(patch_calls[0]["run_id"], "22222222-2222-4222-8222-222222222222")
+            self.assertEqual(patch_calls[0]["run_id"], active_run_id)
             self.assertEqual(len(patch_calls[0]["body"]["comment"]), paperclip_bridge.MAX_COMMENT_CHARS)
 
             # Group-readable per-agent token file fails closed with 500 credential_unavailable.
             os.chmod(verifier_token, 0o640)
             req2 = urllib.request.Request(
                 f"{base}/issues/{issue_uuid}/disposition",
-                data=json.dumps({"status": "in_review"}).encode("utf-8"),
+                data=json.dumps({"status": "in_review", "runId": active_run_id}).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
