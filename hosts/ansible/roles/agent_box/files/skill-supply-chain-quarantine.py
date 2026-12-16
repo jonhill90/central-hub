@@ -110,42 +110,44 @@ PLACEHOLDER_WORDS = (
 SECRET_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "SECRET_OPENROUTER_KEY",
-        re.compile(r"\bsk-or-v1-[A-Za-z0-9]{16,}\b"),
+        re.compile(r"(?<![A-Za-z0-9])sk-or-v1-[A-Za-z0-9]{16,}(?![A-Za-z0-9])"),
         "Hardcoded OpenRouter API key detected",
     ),
     (
         "SECRET_ANTHROPIC_KEY",
-        re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b"),
+        re.compile(r"(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"),
         "Hardcoded Anthropic API key detected",
     ),
     (
         "SECRET_OPENAI_KEY",
-        re.compile(r"\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{24,}\b"),
+        re.compile(r"(?<![A-Za-z0-9])sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{24,}(?![A-Za-z0-9_-])"),
         "Hardcoded OpenAI-style secret key detected",
     ),
     (
         "SECRET_GITHUB_TOKEN",
-        re.compile(r"\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,})\b"),
+        re.compile(
+            r"(?<![A-Za-z0-9])(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,})(?![A-Za-z0-9])"
+        ),
         "Hardcoded GitHub token detected",
     ),
     (
         "SECRET_AWS_ACCESS_KEY",
-        re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+        re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])"),
         "Hardcoded AWS access key ID detected",
     ),
     (
         "SECRET_GOOGLE_API_KEY",
-        re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
+        re.compile(r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])"),
         "Hardcoded Google API key detected",
     ),
     (
         "SECRET_SLACK_TOKEN",
-        re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b"),
+        re.compile(r"(?<![A-Za-z0-9])xox[baprs]-[0-9A-Za-z-]{10,}(?![A-Za-z0-9-])"),
         "Hardcoded Slack token detected",
     ),
     (
         "SECRET_OPENBAO_TOKEN",
-        re.compile(r"\bhvs\.[A-Za-z0-9_-]{20,}\b"),
+        re.compile(r"(?<![A-Za-z0-9])hvs\.[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"),
         "Hardcoded OpenBao/Vault service token detected",
     ),
     (
@@ -392,65 +394,129 @@ def _is_within_root(target: Path, root_real: Path) -> bool:
         return False
 
 
-def check_symlink_safety(link_path: Path, root_real: Path, rel_display: str) -> Finding | None:
-    """Verify symlink never escapes candidate root (handles broken & chained symlinks)."""
+def redact_secrets_in_string(value: str) -> tuple[str, bool]:
+    """Scrub any secret-like substring from paths/names before emitting receipts."""
+    redacted = value
+    found = False
+    for rule_id, pattern, _ in SECRET_RULES:
+        def _repl(match: re.Match[str]) -> str:
+            nonlocal found
+            token = match.group(1) if rule_id == "SECRET_LITERAL_ASSIGNMENT" else match.group(0)
+            if _is_placeholder_literal(token):
+                return match.group(0)
+            found = True
+            return "<REDACTED_SECRET>"
+
+        redacted = pattern.sub(_repl, redacted)
+    return redacted, found
+
+
+def check_symlink_safety(
+    link_path: Path,
+    root_real: Path,
+    rel_display: str,
+) -> tuple[Finding | None, Path | None]:
+    """Verify symlink never escapes candidate root, points to a directory, or targets .git.
+
+    Returns (finding, resolved_regular_file_path_or_none).
+    """
     try:
         raw_target = os.readlink(link_path)
     except OSError:
-        return Finding(
-            severity="CRITICAL",
-            category="symlink_escape",
-            rule_id="SYMLINK_UNREADABLE",
-            path=rel_display,
-            line=None,
-            message="Symlink target could not be read (fail-closed)",
+        return (
+            Finding(
+                severity="CRITICAL",
+                category="symlink_escape",
+                rule_id="SYMLINK_UNREADABLE",
+                path=rel_display,
+                line=None,
+                message="Symlink target could not be read (fail-closed)",
+            ),
+            None,
         )
 
     raw_target_path = Path(raw_target)
+    resolved = Path(os.path.realpath(link_path))
     if raw_target_path.is_absolute():
-        resolved = Path(os.path.realpath(link_path))
         if not _is_within_root(resolved, root_real):
-            return Finding(
-                severity="CRITICAL",
-                category="symlink_escape",
-                rule_id="SYMLINK_ABSOLUTE_ESCAPE",
-                path=rel_display,
-                line=None,
-                message="Absolute symlink resolves outside candidate root",
+            return (
+                Finding(
+                    severity="CRITICAL",
+                    category="symlink_escape",
+                    rule_id="SYMLINK_ABSOLUTE_ESCAPE",
+                    path=rel_display,
+                    line=None,
+                    message="Absolute symlink resolves outside candidate root",
+                ),
+                None,
             )
         if not resolved.exists():
-            return Finding(
-                severity="HIGH",
+            return (
+                Finding(
+                    severity="HIGH",
+                    category="symlink_escape",
+                    rule_id="SYMLINK_DANGLING_ABSOLUTE",
+                    path=rel_display,
+                    line=None,
+                    message="Dangling absolute symlink rejected fail-closed",
+                ),
+                None,
+            )
+    else:
+        lexical = Path(os.path.normpath(str(link_path.parent / raw_target_path)))
+        if not _is_within_root(lexical, root_real) or not _is_within_root(resolved, root_real):
+            return (
+                Finding(
+                    severity="CRITICAL",
+                    category="symlink_escape",
+                    rule_id="SYMLINK_OUTSIDE_ROOT",
+                    path=rel_display,
+                    line=None,
+                    message="Symlink resolves outside candidate root",
+                ),
+                None,
+            )
+        if not resolved.exists():
+            return (
+                Finding(
+                    severity="HIGH",
+                    category="symlink_escape",
+                    rule_id="SYMLINK_DANGLING",
+                    path=rel_display,
+                    line=None,
+                    message="Dangling symlink rejected fail-closed",
+                ),
+                None,
+            )
+
+    rel_target_parts = resolved.relative_to(root_real).parts
+    if ".git" in rel_target_parts:
+        return (
+            Finding(
+                severity="CRITICAL",
                 category="symlink_escape",
-                rule_id="SYMLINK_DANGLING_ABSOLUTE",
+                rule_id="SYMLINK_INTO_GIT",
                 path=rel_display,
                 line=None,
-                message="Dangling absolute symlink rejected fail-closed",
-            )
-        return None
+                message="Symlink targeting .git metadata rejected fail-closed",
+            ),
+            None,
+        )
 
-    # Relative symlink: check both normalized lexical path and realpath
-    lexical = Path(os.path.normpath(str(link_path.parent / raw_target_path)))
-    resolved = Path(os.path.realpath(link_path))
-    if not _is_within_root(lexical, root_real) or not _is_within_root(resolved, root_real):
-        return Finding(
-            severity="CRITICAL",
-            category="symlink_escape",
-            rule_id="SYMLINK_OUTSIDE_ROOT",
-            path=rel_display,
-            line=None,
-            message="Symlink resolves outside candidate root",
+    if resolved.is_dir():
+        return (
+            Finding(
+                severity="HIGH",
+                category="symlink_escape",
+                rule_id="SYMLINK_TO_DIRECTORY",
+                path=rel_display,
+                line=None,
+                message="Directory symlink rejected fail-closed to prevent unscanned traversal",
+            ),
+            None,
         )
-    if not resolved.exists():
-        return Finding(
-            severity="HIGH",
-            category="symlink_escape",
-            rule_id="SYMLINK_DANGLING",
-            path=rel_display,
-            line=None,
-            message="Dangling symlink rejected fail-closed",
-        )
-    return None
+
+    return None, resolved
 
 
 def scan_text_content(
@@ -537,36 +603,37 @@ def scan_text_content(
                     )
                 )
 
-        # License checks on license files, manifests, READMEs, and SKILL.md
+        # License checks: scan ALL text files for non-OSI / source-available declarations
+        # (including source headers), and extract OSI SPDX hints from license/manifest/README files.
         if is_license_file or is_manifest_or_readme:
             for spdx_name, spdx_re in OSI_SPDX_HINTS:
                 if spdx_re.search(line):
                     osi_hints.add(spdx_name)
 
-            for rule_id, pattern, message in NON_OSI_LICENSE_RULES:
-                if pattern.search(line):
-                    findings.append(
-                        Finding(
-                            severity="CRITICAL",
-                            category="non_osi_license",
-                            rule_id=rule_id,
-                            path=rel_path,
-                            line=lineno,
-                            message=message,
-                        )
-                    )
-
-            if PROPRIETARY_METADATA_RE.search(line):
+        for rule_id, pattern, message in NON_OSI_LICENSE_RULES:
+            if pattern.search(line):
                 findings.append(
                     Finding(
                         severity="CRITICAL",
                         category="non_osi_license",
-                        rule_id="LICENSE_PROPRIETARY_METADATA",
+                        rule_id=rule_id,
                         path=rel_path,
                         line=lineno,
-                        message="Proprietary or non-FOSS license declaration detected (violates STD-0006)",
+                        message=message,
                     )
                 )
+
+        if PROPRIETARY_METADATA_RE.search(line):
+            findings.append(
+                Finding(
+                    severity="CRITICAL",
+                    category="non_osi_license",
+                    rule_id="LICENSE_PROPRIETARY_METADATA",
+                    path=rel_path,
+                    line=lineno,
+                    message="Proprietary or non-FOSS license declaration detected (violates STD-0006)",
+                )
+            )
 
     # Whole-file check for "All Rights Reserved" in a LICENSE file with no OSI grant
     if is_license_file and re.search(r"(?i)\ball\s+rights\s+reserved\b", text):
@@ -604,6 +671,10 @@ def build_bubblewrap_argv(
         "/",
         "--tmpfs",
         "/home",
+        "--tmpfs",
+        "/root",
+        "--tmpfs",
+        "/run",
         "--tmpfs",
         "/tmp",
         "--tmpfs",
@@ -649,6 +720,7 @@ def scan_candidate(
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     max_files: int = DEFAULT_MAX_FILES,
     bwrap_bin: str = "bwrap",
+    require_osi_license: bool = False,
 ) -> tuple[dict[str, Any], int]:
     evaluated_at = utc_now_iso()
     findings: list[Finding] = []
@@ -657,26 +729,56 @@ def scan_candidate(
     symlinks_checked = 0
     digest = hashlib.sha256()
 
+    effective_exec_cmd = exec_cmd if exec_cmd is not None else list(DEFAULT_SANDBOX_CMD)
+    for token in effective_exec_cmd:
+        _, has_secret = redact_secrets_in_string(token)
+        if has_secret:
+            findings.append(
+                Finding(
+                    severity="CRITICAL",
+                    category="hardcoded_secret",
+                    rule_id="SECRET_IN_EXEC_CMD",
+                    path="<exec_cmd>",
+                    line=None,
+                    message="Caller-supplied --exec-cmd contains secret-shaped material (fail-closed)",
+                )
+            )
+            break
+
+    raw_name = candidate_path.name or str(candidate_path)
+    safe_candidate_name, name_has_secret = redact_secrets_in_string(raw_name)
+    if name_has_secret:
+        findings.append(
+            Finding(
+                severity="CRITICAL",
+                category="hardcoded_secret",
+                rule_id="SECRET_IN_CANDIDATE_NAME",
+                path=safe_candidate_name,
+                line=None,
+                message="Candidate path/name contains secret-shaped material (redacted)",
+            )
+        )
+
     if not candidate_path.exists() and not candidate_path.is_symlink():
         findings.append(
             Finding(
                 severity="CRITICAL",
                 category="scan_error",
                 rule_id="CANDIDATE_NOT_FOUND",
-                path=candidate_path.name or ".",
+                path=safe_candidate_name or ".",
                 line=None,
                 message="Candidate path does not exist (fail-closed)",
             )
         )
         return _finalize_receipt(
-            candidate_name=candidate_path.name or str(candidate_path),
+            candidate_name=safe_candidate_name,
             candidate_root_real=None,
             candidate_sha256=None,
             files_scanned=0,
             symlinks_checked=0,
             findings=findings,
             osi_hints=osi_hints,
-            exec_cmd=exec_cmd or list(DEFAULT_SANDBOX_CMD),
+            exec_cmd=effective_exec_cmd,
             bwrap_bin=bwrap_bin,
             evaluated_at=evaluated_at,
         )
@@ -689,30 +791,77 @@ def scan_candidate(
                 severity="CRITICAL",
                 category="symlink_escape",
                 rule_id="CANDIDATE_ROOT_IS_SYMLINK",
-                path=candidate_path.name or ".",
+                path=safe_candidate_name or ".",
                 line=None,
                 message="Candidate root itself is a symlink (fail-closed)",
             )
         )
         return _finalize_receipt(
-            candidate_name=candidate_path.name or str(candidate_path),
+            candidate_name=safe_candidate_name,
             candidate_root_real=None,
             candidate_sha256=None,
             files_scanned=0,
             symlinks_checked=symlinks_checked,
             findings=findings,
             osi_hints=osi_hints,
-            exec_cmd=exec_cmd or list(DEFAULT_SANDBOX_CMD),
+            exec_cmd=effective_exec_cmd,
             bwrap_bin=bwrap_bin,
             evaluated_at=evaluated_at,
         )
 
     root_real = Path(os.path.realpath(candidate_path))
+    safe_root_name, root_name_has_secret = redact_secrets_in_string(root_real.name)
+    if root_name_has_secret and not name_has_secret:
+        findings.append(
+            Finding(
+                severity="CRITICAL",
+                category="hardcoded_secret",
+                rule_id="SECRET_IN_CANDIDATE_NAME",
+                path=safe_root_name,
+                line=None,
+                message="Candidate directory/file name contains secret-shaped material (redacted)",
+            )
+        )
+
     files_to_scan: list[tuple[str, Path]] = []
+    seen_realpaths: set[Path] = set()
+
+    def _queue_file(rel_label: str, path_obj: Path) -> bool:
+        safe_rel, rel_has_secret = redact_secrets_in_string(rel_label)
+        if rel_has_secret:
+            findings.append(
+                Finding(
+                    severity="CRITICAL",
+                    category="hardcoded_secret",
+                    rule_id="SECRET_IN_FILENAME",
+                    path=safe_rel,
+                    line=None,
+                    message="Relative file path contains secret-shaped material (redacted)",
+                )
+            )
+        resolved_obj = Path(os.path.realpath(path_obj))
+        if resolved_obj in seen_realpaths:
+            return True
+        if len(files_to_scan) >= max_files:
+            findings.append(
+                Finding(
+                    severity="HIGH",
+                    category="scan_error",
+                    rule_id="MAX_FILES_EXCEEDED",
+                    path=safe_rel,
+                    line=None,
+                    message=f"Candidate exceeds maximum scanned file count ({max_files})",
+                )
+            )
+            return False
+        seen_realpaths.add(resolved_obj)
+        files_to_scan.append((safe_rel, resolved_obj))
+        return True
 
     if root_real.is_file():
-        files_to_scan.append((root_real.name, root_real))
+        _queue_file(safe_root_name, root_real)
     elif root_real.is_dir():
+        limit_hit = False
         for dirpath, dirnames, filenames in os.walk(root_real, topdown=True, followlinks=False):
             # Sort for deterministic scanning and hashing
             dirnames.sort()
@@ -724,9 +873,21 @@ def scan_candidate(
             for dname in dirnames:
                 dpath = current_dir / dname
                 rel = dpath.relative_to(root_real).as_posix()
+                safe_rel, rel_has_secret = redact_secrets_in_string(rel)
+                if rel_has_secret:
+                    findings.append(
+                        Finding(
+                            severity="CRITICAL",
+                            category="hardcoded_secret",
+                            rule_id="SECRET_IN_FILENAME",
+                            path=safe_rel,
+                            line=None,
+                            message="Directory path contains secret-shaped material (redacted)",
+                        )
+                    )
                 if dpath.is_symlink():
                     symlinks_checked += 1
-                    sym_finding = check_symlink_safety(dpath, root_real, rel)
+                    sym_finding, _ = check_symlink_safety(dpath, root_real, safe_rel)
                     if sym_finding is not None:
                         findings.append(sym_finding)
                     continue
@@ -738,27 +899,23 @@ def scan_candidate(
             for fname in filenames:
                 fpath = current_dir / fname
                 rel = fpath.relative_to(root_real).as_posix()
+                safe_rel, _ = redact_secrets_in_string(rel)
                 if fpath.is_symlink():
                     symlinks_checked += 1
-                    sym_finding = check_symlink_safety(fpath, root_real, rel)
+                    sym_finding, resolved_target = check_symlink_safety(fpath, root_real, safe_rel)
                     if sym_finding is not None:
                         findings.append(sym_finding)
-                    # Do not follow symlinks when hashing/reading to avoid loops or escapes
+                    elif resolved_target is not None:
+                        # Queue resolved internal target so symlinked content is ALWAYS scanned.
+                        target_rel = resolved_target.relative_to(root_real).as_posix()
+                        if not _queue_file(target_rel, resolved_target):
+                            limit_hit = True
+                            break
                     continue
-                files_to_scan.append((rel, fpath))
-                if len(files_to_scan) > max_files:
-                    findings.append(
-                        Finding(
-                            severity="HIGH",
-                            category="scan_error",
-                            rule_id="MAX_FILES_EXCEEDED",
-                            path=rel,
-                            line=None,
-                            message=f"Candidate exceeds maximum scanned file count ({max_files})",
-                        )
-                    )
+                if not _queue_file(rel, fpath):
+                    limit_hit = True
                     break
-            if len(files_to_scan) > max_files:
+            if limit_hit:
                 break
     else:
         findings.append(
@@ -766,7 +923,7 @@ def scan_candidate(
                 severity="CRITICAL",
                 category="scan_error",
                 rule_id="CANDIDATE_UNSUPPORTED_TYPE",
-                path=candidate_path.name or ".",
+                path=safe_root_name or ".",
                 line=None,
                 message="Candidate is neither a regular file nor a directory (fail-closed)",
             )
@@ -854,11 +1011,10 @@ def scan_candidate(
         if binary_hit:
             continue
 
-        # Decode text (skip non-UTF8 image/asset blobs only if no NUL-free text; flag NUL bytes in code/docs)
+        # Decode text (skip non-UTF8 image/asset blobs only if benign non-executable asset)
         try:
             text = raw_bytes.decode("utf-8")
         except UnicodeDecodeError:
-            # Non-UTF-8 binary data (e.g., PNG/font) — skip text scan if benign non-executable asset
             continue
 
         lower_name = fpath.name.lower()
@@ -874,15 +1030,27 @@ def scan_candidate(
             )
         )
 
+    if require_osi_license and not osi_hints:
+        findings.append(
+            Finding(
+                severity="HIGH",
+                category="non_osi_license",
+                rule_id="LICENSE_OSI_MISSING",
+                path=safe_root_name,
+                line=None,
+                message="No OSI-approved license identifier detected while --require-osi-license is enforced (STD-0006)",
+            )
+        )
+
     return _finalize_receipt(
-        candidate_name=root_real.name,
+        candidate_name=safe_root_name,
         candidate_root_real=root_real,
         candidate_sha256=digest.hexdigest(),
         files_scanned=files_scanned,
         symlinks_checked=symlinks_checked,
         findings=findings,
         osi_hints=osi_hints,
-        exec_cmd=exec_cmd or list(DEFAULT_SANDBOX_CMD),
+        exec_cmd=effective_exec_cmd,
         bwrap_bin=bwrap_bin,
         evaluated_at=evaluated_at,
     )
@@ -961,6 +1129,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum number of files scanned per candidate (default: %(default)s).",
     )
     parser.add_argument(
+        "--require-osi-license",
+        action="store_true",
+        help="Require at least one detected OSI SPDX license hint or quarantine-block (STD-0006).",
+    )
+    parser.add_argument(
         "--receipt-out",
         default=None,
         help="Optional path to also write the JSON quarantine receipt.",
@@ -983,6 +1156,7 @@ def main(argv: list[str] | None = None) -> int:
         max_file_bytes=args.max_file_bytes,
         max_files=args.max_files,
         bwrap_bin=args.bwrap_bin,
+        require_osi_license=bool(args.require_osi_license),
     )
     rendered = json.dumps(receipt, indent=2, sort_keys=True) + "\n"
     if args.receipt_out:

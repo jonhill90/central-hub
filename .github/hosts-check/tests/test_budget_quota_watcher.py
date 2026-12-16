@@ -416,6 +416,63 @@ class TestBudgetQuotaWatcher(unittest.TestCase):
             self.assertNotIn("100.101.", text)
             self.assertNotIn("10.1.", text)
 
+    def test_sanitizes_untrusted_limit_reset_and_writes_sentinel_on_top_level_error(self) -> None:
+        receipt = self._write_json(
+            "or_weird_reset.json",
+            {
+                "data": {
+                    "label": "sk-or-v1-741...439",
+                    "usage_monthly": 0.1,
+                    "limit": 5.0,
+                    "limit_reset": "secret-leak-injected-string",
+                }
+            },
+        )
+        proc = run_cli(["--openrouter-receipt", str(receipt)])
+        self.assertEqual(proc.returncode, 0)
+        self.assertNotIn("secret-leak-injected-string", proc.stdout)
+        rep = json.loads(proc.stdout)
+        self.assertEqual(rep["meters"][0]["metadata"]["limit_reset"], "unknown")
+
+        # Invalid alert channel fails closed AND writes auto-pause sentinel
+        sentinel_bad_ch = self.tmp_path / "bad_channel_sentinel.json"
+        proc_bad_ch = run_cli(
+            [
+                "--openrouter-receipt",
+                str(receipt),
+                "--alert-channel",
+                "bad channel with secret token\nnewline",
+                "--sentinel-file",
+                str(sentinel_bad_ch),
+            ]
+        )
+        self.assertEqual(proc_bad_ch.returncode, 3)
+        self.assertNotIn("bad channel with secret token", proc_bad_ch.stdout)
+        self.assertTrue(sentinel_bad_ch.exists())
+        rep_bad_ch = json.loads(proc_bad_ch.stdout)
+        self.assertEqual(rep_bad_ch["error_code"], "invalid_alert_channel")
+        self.assertTrue(rep_bad_ch["sentinel_written"])
+
+        # Top-level threshold validation error also writes sentinel
+        sentinel_bad_th = self.tmp_path / "bad_thresh_sentinel.json"
+        proc_bad_th = run_cli(
+            [
+                "--openrouter-receipt",
+                str(receipt),
+                "--warn-pct",
+                "95",
+                "--high-pct",
+                "80",
+                "--kill-pct",
+                "90",
+                "--sentinel-file",
+                str(sentinel_bad_th),
+            ]
+        )
+        self.assertEqual(proc_bad_th.returncode, 3)
+        self.assertTrue(sentinel_bad_th.exists())
+        self.assertEqual(json.loads(proc_bad_th.stdout)["error_code"], "invalid_threshold_order")
+
 
 if __name__ == "__main__":
     unittest.main()

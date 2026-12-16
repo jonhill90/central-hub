@@ -69,6 +69,8 @@ STATUS_ACTION = {
 
 MASKED_LABEL_RE = re.compile(r"^[A-Za-z0-9_-]{3,16}\.\.\.[A-Za-z0-9_-]{2,8}$")
 MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+ALERT_CHANNEL_RE = re.compile(r"^#?[A-Za-z0-9._-]{1,64}$")
+ALLOWED_LIMIT_RESETS = frozenset({"daily", "weekly", "monthly", "none", "unknown"})
 
 
 class WatcherProbeError(RuntimeError):
@@ -137,6 +139,24 @@ def sanitize_masked_label(raw: Any) -> str:
         if MASKED_LABEL_RE.fullmatch(candidate):
             return candidate
     return "masked"
+
+
+def sanitize_limit_reset(raw: Any) -> str:
+    """Allowlist upstream OpenRouter limit_reset values so untrusted strings never reach logs."""
+    if raw is None:
+        return "none"
+    if isinstance(raw, str):
+        norm = raw.strip().lower()
+        if norm in ALLOWED_LIMIT_RESETS:
+            return norm
+    return "unknown"
+
+
+def validate_alert_channel(raw: str) -> str:
+    candidate = raw.strip()
+    if not ALERT_CHANNEL_RE.fullmatch(candidate):
+        raise WatcherProbeError("invalid_alert_channel")
+    return candidate
 
 
 def classify_usage(
@@ -258,8 +278,7 @@ def _parse_openrouter_payload(
         else configured_limit_usd
     )
 
-    limit_reset = data.get("limit_reset")
-    limit_reset_str = str(limit_reset).strip() if limit_reset is not None else "unknown"
+    limit_reset_str = sanitize_limit_reset(data.get("limit_reset"))
     is_free_tier = bool(data.get("is_free_tier", False))
 
     metadata: dict[str, Any] = {
@@ -715,6 +734,7 @@ def dispatch_alert_webhook(
 
 def evaluate_all(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     evaluated_at = utc_now_iso()
+    alert_channel = validate_alert_channel(args.alert_channel)
     policy = ThresholdPolicy(
         warn_pct=args.warn_pct,
         high_pct=args.high_pct,
@@ -865,7 +885,7 @@ def evaluate_all(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
                     write_auto_pause_sentinel(
                         sentinel_path,
                         overall_status=overall_status,
-                        alert_channel=args.alert_channel,
+                        alert_channel=alert_channel,
                         triggered_sources=triggered_sources,
                         evaluated_at_utc=evaluated_at,
                     )
@@ -889,7 +909,7 @@ def evaluate_all(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         "watcher": "OPS-02-budget-quota-watcher",
         "evaluated_at_utc": evaluated_at,
         "dry_run": bool(args.dry_run),
-        "alert_channel": args.alert_channel,
+        "alert_channel": alert_channel,
         "thresholds_pct": {
             "warn": policy.warn_pct,
             "high": policy.high_pct,
@@ -916,7 +936,7 @@ def evaluate_all(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
             webhook_url_arg=args.alert_webhook_url,
             webhook_url_file=Path(args.alert_webhook_url_file) if args.alert_webhook_url_file else None,
             webhook_url_env=args.alert_webhook_url_env,
-            alert_channel=args.alert_channel,
+            alert_channel=alert_channel,
             overall_status=overall_status,
             public_summary=public_report,
             timeout_s=args.timeout_seconds,
@@ -1086,15 +1106,45 @@ def main(argv: list[str] | None = None) -> int:
     try:
         report, exit_code = evaluate_all(args)
     except WatcherProbeError as exc:
+        evaluated_at = utc_now_iso()
+        sentinel_written = False
+        sentinel_active = False
+        sentinel_error: str | None = None
+        if args.sentinel_file:
+            sentinel_path = Path(args.sentinel_file)
+            if not args.dry_run:
+                try:
+                    safe_channel = (
+                        args.alert_channel.strip()
+                        if isinstance(args.alert_channel, str)
+                        and ALERT_CHANNEL_RE.fullmatch(args.alert_channel.strip())
+                        else DEFAULT_ALERT_CHANNEL
+                    )
+                    write_auto_pause_sentinel(
+                        sentinel_path,
+                        overall_status="FAIL_CLOSED_ERROR",
+                        alert_channel=safe_channel,
+                        triggered_sources=["watcher_configuration"],
+                        evaluated_at_utc=evaluated_at,
+                    )
+                    sentinel_written = True
+                except OSError:
+                    sentinel_error = "sentinel_write_failed"
+            sentinel_active = sentinel_path.exists() or sentinel_written
         report = {
             "schema_version": 1,
             "watcher": "OPS-02-budget-quota-watcher",
-            "evaluated_at_utc": utc_now_iso(),
+            "evaluated_at_utc": evaluated_at,
+            "dry_run": bool(args.dry_run),
             "overall_status": "FAIL_CLOSED_ERROR",
             "overall_action": STATUS_ACTION["FAIL_CLOSED_ERROR"],
             "kill_switch_active": True,
+            "sentinel_written": sentinel_written,
+            "sentinel_active": sentinel_active,
             "error_code": exc.code,
         }
+        if sentinel_error:
+            report["sentinel_error"] = sentinel_error
         exit_code = EXIT_FAIL_CLOSED
     sys.stdout.write(json.dumps(report, indent=2, sort_keys=True) + "\n")
     return exit_code
