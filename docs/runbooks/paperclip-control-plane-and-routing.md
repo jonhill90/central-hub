@@ -58,9 +58,9 @@ Additional review and verification specialists reporting to `Orchestrator`: `Her
    why: stale `claude_local` rows silently fail on a container host that holds no local Claude CLI binary.
    expect: 5 `hermes_gateway` agents (`Orchestrator`, `Hermes Architect`, `Hermes Ops`, `Hermes Researcher`, `Hermes Verifier`), 4 `openclaw_gateway` agents (`OpenClaw Auditor`, `OpenClaw Builder`, `OpenClaw Planner`, `OpenClaw Reviewer`), and `0` `claude_local` agents.
 
-2. **Verify the `Orchestrator` -> specialist localhost delegation bridge (`127.0.0.1:8649`).** Confirm the bridge listens only on loopback inside the `hermes` container and enforces the strict 8-agent and 8-project allowlist.
-   why: isolating the `0600` Paperclip agent API key outside the `bubblewrap` sandbox lets `Orchestrator` invoke zero-secret `/usr/local/bin/delegate-paperclip-issue` without exposing credentials to sandboxed tools.
-   expect: `paperclip-delegation-bridge.py` binds `127.0.0.1:8649`, rejects unlisted agent or project UUIDs, and spawns child issues that execute on the target specialist.
+2. **Verify the `Orchestrator` and `Hermes Verifier` localhost Paperclip bridge (`127.0.0.1:8649`).** Confirm the bridge listens only on loopback inside the `hermes` container, enforces the strict 8-agent and 8-project delegation allowlist, serves read-only `GET /issues` and `GET /issues/<uuid>` summaries, and accepts only allowlisted dispositions (`done`, `blocked`, `in_review`) on `POST /issues/<uuid>/disposition`.
+   why: isolating `0600` Paperclip agent API keys outside the `bubblewrap` sandbox (`HERMES_HOME_ENTRIES=0`) lets `Orchestrator` delegate child issues and `Hermes Verifier` complete `TASK-WATCHDOG` sweeps via `paperclip-bridge` (`SKILL.md`) without exposing `PAPERCLIP_API_KEY` to sandboxed tools.
+   expect: `paperclip-delegation-bridge.py` binds `127.0.0.1:8649`, rejects unlisted agent/project UUIDs and disallowed disposition statuses, and completes live `TASK-WATCHDOG` runs to `done` with zero `HTTP 401` errors or `issue_disposition_repair` escalations.
 
 3. **Validate all 8 channel `execution_defaults`.** Run Paperclip's strict schema check (`resolveChatExecutionDefaults()` and `chatExecutionDefaultsSchema.strict()`) whenever a channel mapping or project ID changes.
    why: silent schema drift drops channel routing back to default fallback behavior.

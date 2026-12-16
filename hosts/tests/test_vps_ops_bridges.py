@@ -50,6 +50,9 @@ class PaperclipDelegationBridgeTests(unittest.TestCase):
 
         self.received: list[dict[str, Any]] = []
         self.upstream_status = 201
+        self.issue_company_id = "company-example-1"
+        self.issue_assignee_id = "agent-1"
+        self.issue_checkout_run_id: str | None = "22222222-2222-4222-8222-222222222222"
         received_ref = self.received
         test_case = self
 
@@ -57,11 +60,131 @@ class PaperclipDelegationBridgeTests(unittest.TestCase):
             def log_message(self, fmt: str, *args: Any) -> None:
                 return
 
+            def _send_json(self, code: int, payload: Any) -> None:
+                raw = json.dumps(payload).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self) -> None:
+                received_ref.append(
+                    {
+                        "method": "GET",
+                        "path": self.path,
+                        "auth": self.headers.get("Authorization"),
+                    }
+                )
+                if test_case.upstream_status == 302:
+                    self.send_response(302)
+                    self.send_header("Location", "http://127.0.0.1:9/exfiltrate")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if self.path.startswith("/api/companies/company-example-1/issues"):
+                    self._send_json(
+                        200,
+                        [
+                            {
+                                "id": "11111111-1111-4111-8111-111111111111",
+                                "identifier": "HUB-10",
+                                "status": "blocked",
+                                "title": "Watchdog blocked issue",
+                                "assigneeAgentId": test_case.issue_assignee_id,
+                                "updatedAt": "2026-12-16T12:00:00Z",
+                                "parentId": None,
+                                "internalSecret": "must-not-leak",
+                            },
+                            {
+                                "id": "11111111-1111-4111-8111-111111111112",
+                                "identifier": "HUB-11",
+                                "status": "todo",
+                                "title": "Second issue",
+                                "assigneeAgentId": "agent-2",
+                                "updatedAt": "2026-12-16T12:05:00Z",
+                                "parentId": "11111111-1111-4111-8111-111111111111",
+                                "internalSecret": "must-not-leak-2",
+                            },
+                        ],
+                    )
+                    return
+                if self.path.endswith("/comments"):
+                    self._send_json(
+                        200,
+                        [
+                            {
+                                "id": "comment-1",
+                                "authorAgentId": test_case.issue_assignee_id,
+                                "authorUserId": None,
+                                "createdAt": "2026-12-16T12:01:00Z",
+                                "body": "Initial sweep note",
+                                "secretField": "never-expose",
+                            }
+                        ],
+                    )
+                    return
+                if self.path.startswith("/api/issues/"):
+                    issue_id = self.path.split("/api/issues/", 1)[1]
+                    self._send_json(
+                        200,
+                        {
+                            "id": issue_id,
+                            "companyId": test_case.issue_company_id,
+                            "identifier": "HUB-10",
+                            "status": "in_progress",
+                            "title": "Watchdog sweep",
+                            "description": "Audit stalled subtrees",
+                            "assigneeAgentId": test_case.issue_assignee_id,
+                            "updatedAt": "2026-12-16T12:00:00Z",
+                            "parentId": None,
+                            "checkoutRunId": test_case.issue_checkout_run_id,
+                            "internalSecret": "must-not-leak",
+                        },
+                    )
+                    return
+                self._send_json(404, {"error": "not_found"})
+
+            def do_PATCH(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                received_ref.append(
+                    {
+                        "method": "PATCH",
+                        "path": self.path,
+                        "auth": self.headers.get("Authorization"),
+                        "run_id": self.headers.get("X-Paperclip-Run-Id"),
+                        "body": body,
+                    }
+                )
+                if test_case.upstream_status == 302:
+                    self.send_response(302)
+                    self.send_header("Location", "http://127.0.0.1:9/exfiltrate")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if test_case.upstream_status >= 400:
+                    self._send_json(test_case.upstream_status, {"detail": "secret-upstream-trace"})
+                    return
+                issue_id = self.path.split("/api/issues/", 1)[1]
+                self._send_json(
+                    200,
+                    {
+                        "id": issue_id,
+                        "identifier": "HUB-10",
+                        "status": body["status"],
+                        "assigneeAgentId": test_case.issue_assignee_id,
+                        "updatedAt": "2026-12-16T12:10:00Z",
+                        "internalSecret": "must-not-leak",
+                    },
+                )
+
             def do_POST(self) -> None:
                 length = int(self.headers.get("Content-Length", "0"))
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
                 received_ref.append(
                     {
+                        "method": "POST",
                         "path": self.path,
                         "auth": self.headers.get("Authorization"),
                         "body": body,
@@ -321,6 +444,132 @@ class PaperclipDelegationBridgeTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_list_and_get_issue_sanitize_fields_and_validate_inputs(self) -> None:
+        cfg = paperclip_bridge.BridgeConfig(
+            api_url=self.api_url,
+            company_id="company-example-1",
+            token_file=self.token_file,
+            allowed_projects=frozenset({"proj-1"}),
+            allowed_agents=frozenset({"agent-1"}),
+            bind_host="127.0.0.1",
+            bind_port=0,
+        )
+        srv, base = self._start_bridge(cfg)
+        try:
+            with urllib.request.urlopen(
+                f"{base}/issues?status=blocked,in_progress,todo&limit=1", timeout=5
+            ) as resp:
+                self.assertEqual(resp.status, 200)
+                listed = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(listed["count"], 1)
+            self.assertEqual(
+                set(listed["issues"][0].keys()),
+                {"id", "identifier", "status", "title", "assigneeAgentId", "updatedAt", "parentId"},
+            )
+            self.assertNotIn("internalSecret", listed["issues"][0])
+
+            # Invalid status filter and out-of-range limit must be rejected cleanly.
+            for bad_url in (
+                f"{base}/issues?status=bogus",
+                f"{base}/issues?limit=0",
+                f"{base}/issues?limit=500",
+                f"{base}/issues?unknown=1",
+                f"{base}/issues/not-a-uuid",
+            ):
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(bad_url, timeout=5)
+                self.assertEqual(ctx.exception.code, 400)
+
+            issue_uuid = "11111111-1111-4111-8111-111111111111"
+            with urllib.request.urlopen(f"{base}/issues/{issue_uuid}", timeout=5) as resp:
+                detail = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(detail["identifier"], "HUB-10")
+            self.assertNotIn("internalSecret", detail)
+            self.assertEqual(len(detail["comments"]), 1)
+            self.assertNotIn("secretField", detail["comments"][0])
+
+            # Cross-company issue must not be disclosed.
+            self.issue_company_id = "other-company"
+            with self.assertRaises(urllib.error.HTTPError) as ctx2:
+                urllib.request.urlopen(f"{base}/issues/{issue_uuid}", timeout=5)
+            self.assertEqual(ctx2.exception.code, 404)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_disposition_enforces_allowlist_per_agent_token_and_run_id(self) -> None:
+        verifier_token = self.tmp / "verifier-token"
+        verifier_token.write_text("ephemeral-verifier-bearer\n", encoding="utf-8")
+        os.chmod(verifier_token, 0o600)
+
+        cfg = paperclip_bridge.BridgeConfig(
+            api_url=self.api_url,
+            company_id="company-example-1",
+            token_file=self.token_file,
+            allowed_projects=frozenset({"proj-1"}),
+            allowed_agents=frozenset({"agent-1"}),
+            bind_host="127.0.0.1",
+            bind_port=0,
+            agent_token_files=(("agent-1", verifier_token),),
+        )
+        srv, base = self._start_bridge(cfg)
+        issue_uuid = "11111111-1111-4111-8111-111111111111"
+        try:
+            # Disallowed status and non-UUID IDs rejected before calling upstream.
+            for url, body in (
+                (f"{base}/issues/{issue_uuid}/disposition", {"status": "cancelled"}),
+                (f"{base}/issues/{issue_uuid}/disposition", {"status": "todo"}),
+                (f"{base}/issues/not-a-uuid/disposition", {"status": "done"}),
+                (f"{base}/issues/{issue_uuid}/disposition", {"status": "done", "comment": 123}),
+                (f"{base}/issues/{issue_uuid}/disposition", {"status": "done", "runId": "bad-run"}),
+            ):
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(body).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req, timeout=5)
+                self.assertEqual(ctx.exception.code, 400)
+            self.assertEqual(len(self.received), 0)
+
+            # Valid disposition selects agent_token_files[agent-1], falls back to checkoutRunId, bounds comment.
+            long_comment = "A" * 9000
+            req = urllib.request.Request(
+                f"{base}/issues/{issue_uuid}/disposition",
+                data=json.dumps({"status": "done", "comment": long_comment}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                data = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(data["status"], "done")
+            self.assertTrue(data["commentPosted"])
+            self.assertNotIn("internalSecret", data)
+            patch_calls = [r for r in self.received if r.get("method") == "PATCH"]
+            self.assertEqual(len(patch_calls), 1)
+            self.assertEqual(patch_calls[0]["auth"], "Bearer ephemeral-verifier-bearer")
+            self.assertEqual(patch_calls[0]["run_id"], "22222222-2222-4222-8222-222222222222")
+            self.assertEqual(len(patch_calls[0]["body"]["comment"]), paperclip_bridge.MAX_COMMENT_CHARS)
+
+            # Group-readable per-agent token file fails closed with 500 credential_unavailable.
+            os.chmod(verifier_token, 0o640)
+            req2 = urllib.request.Request(
+                f"{base}/issues/{issue_uuid}/disposition",
+                data=json.dumps({"status": "in_review"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx2:
+                urllib.request.urlopen(req2, timeout=5)
+            self.assertEqual(ctx2.exception.code, 500)
+            self.assertEqual(json.loads(ctx2.exception.read().decode("utf-8")), {"error": "credential_unavailable"})
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 class RexChatBridgeTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -530,6 +779,7 @@ class VpsRoleHygieneTests(unittest.TestCase):
         uuid_re = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
         files = [
             VPS_ROLE / "files" / "paperclip-delegation-bridge.py",
+            VPS_ROLE / "files" / "paperclip-bridge-SKILL.md",
             VPS_ROLE / "files" / "rex-chat-bridge.py",
             VPS_ROLE / "files" / "sync-interoperable-context.py",
             VPS_ROLE / "tasks" / "ops_bridges.yml",
@@ -543,6 +793,9 @@ class VpsRoleHygieneTests(unittest.TestCase):
             self.assertIsNone(private_ip_re.search(text), f"hardcoded private IP in {path}")
             self.assertIsNone(uuid_re.search(text), f"hardcoded UUID in {path}")
             self.assertNotIn(".ts.net", text, f"hardcoded tailnet FQDN in {path}")
+
+        compose_text = (REPO_ROOT / "hosts" / "vps-apps" / "compose.yaml").read_text(encoding="utf-8")
+        self.assertIn('OMNIROUTE_DISABLE_LOCAL_HEALTHCHECK: "true"', compose_text)
 
 
 if __name__ == "__main__":

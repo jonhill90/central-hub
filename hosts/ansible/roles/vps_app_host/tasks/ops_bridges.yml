@@ -130,3 +130,27 @@
   when:
     - vps_app_host_paperclip_bridge_enabled | bool
     - not (ansible_check_mode and (vps_app_host_paperclip_bridge_unit is changed))
+
+- name: Paperclip bridge skill directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: hermes
+    group: hermes
+    mode: "0755"
+  loop: "{{ vps_app_host_paperclip_bridge_skill_dirs }}"
+  when:
+    - vps_app_host_paperclip_bridge_enabled | bool
+    - vps_app_host_paperclip_bridge_skill_dirs | length > 0
+
+- name: Paperclip bridge skill installed for Hermes profiles
+  ansible.builtin.copy:
+    src: paperclip-bridge-SKILL.md
+    dest: "{{ item }}/SKILL.md"
+    owner: hermes
+    group: hermes
+    mode: "0644"
+  loop: "{{ vps_app_host_paperclip_bridge_skill_dirs }}"
+  when:
+    - vps_app_host_paperclip_bridge_enabled | bool
+    - vps_app_host_paperclip_bridge_skill_dirs | length > 0

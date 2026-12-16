@@ -110,6 +110,9 @@ services:
     env_file: ["${OMNIROUTE_HOME:?}/.config/vps-apps/secrets.env"]
     environment:
       REQUIRE_API_KEY: "true"
+      # Disable OmniRoute's unauthenticated 30s localHealthCheck (/v1/models) probe, which treats HTTP 401
+      # from Hermes API server as healthy and spams invalid-key warnings every 30s.
+      OMNIROUTE_DISABLE_LOCAL_HEALTHCHECK: "true"
     depends_on:
       valkey: {condition: service_healthy}
 

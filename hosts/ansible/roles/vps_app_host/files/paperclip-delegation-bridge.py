@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""Least-privilege localhost delegation bridge for the Paperclip orchestrator.
+"""Least-privilege localhost delegation and disposition bridge for Paperclip.
 
-Reads its API token outside agent sandboxes from a 0600 file and only permits
-delegating child issues to explicitly allowlisted specialist agents and projects.
+Reads its API tokens outside agent sandboxes from 0600 files and exposes only
+explicitly allowlisted loopback endpoints:
+  - GET  /health
+  - GET  /issues?status=blocked,in_progress,todo&limit=25
+  - GET  /issues/<uuid>
+  - POST /issues/<uuid>/disposition
+  - POST /delegate
+
 All identifiers, paths, and endpoints are supplied via JSON config or environment
 variables (no hardcoded private IDs, hostnames, or secrets).
 """
@@ -25,7 +31,21 @@ from pathlib import Path
 from typing import Any
 
 MAX_BODY_BYTES = 65536
+MAX_COMMENT_CHARS = 8000
+MAX_LIST_LIMIT = 100
+DEFAULT_LIST_LIMIT = 25
+MAX_ISSUE_COMMENTS = 10
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+ISSUE_DETAIL_PATH_RE = re.compile(r"^/issues/([^/]+)$")
+ISSUE_DISPOSITION_PATH_RE = re.compile(r"^/issues/([^/]+)/disposition$")
+ALLOWED_LIST_STATUSES = frozenset(
+    {"backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"}
+)
+DEFAULT_LIST_STATUSES = ("blocked", "in_progress", "todo")
+ALLOWED_DISPOSITION_STATUSES = frozenset({"done", "blocked", "in_review"})
 DEFAULT_API_URL = "http://paperclip-api:3100"
 DEFAULT_ALLOWED_API_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "paperclip-api"})
 DEFAULT_BIND_HOST = "127.0.0.1"
@@ -51,6 +71,7 @@ class BridgeConfig:
     allow_non_loopback: bool = False
     enforce_token_mode: bool = True
     budget_sentinel_path: Path | None = None
+    agent_token_files: tuple[tuple[str, Path], ...] = ()
 
 
 def _validate_api_url(url: str, allowed_hosts: frozenset[str] = DEFAULT_ALLOWED_API_HOSTS) -> str:
@@ -105,6 +126,27 @@ def _parse_id_list(raw: Any) -> frozenset[str]:
     return frozenset(_validate_safe_id(item, "allowlist entry") for item in items)
 
 
+def _parse_agent_token_files(raw: Any) -> tuple[tuple[str, Path], ...]:
+    if raw is None or raw == "":
+        return ()
+    data = raw
+    if isinstance(raw, str):
+        loaded = json.loads(raw)
+        if not isinstance(loaded, dict):
+            raise ValueError("agent_token_files must be a JSON object mapping agent IDs to file paths")
+        data = loaded
+    if not isinstance(data, dict):
+        raise ValueError("agent_token_files must be a mapping of agent IDs to file paths")
+    pairs: list[tuple[str, Path]] = []
+    for key, val in sorted(data.items()):
+        agent_id = _validate_safe_id(str(key), "agent_token_files key")
+        path_str = str(val).strip()
+        if not path_str:
+            raise ValueError(f"agent_token_files path for {agent_id} must not be empty")
+        pairs.append((agent_id, Path(path_str)))
+    return tuple(pairs)
+
+
 def load_config(config_path: str | None = None, env: dict[str, str] | None = None) -> BridgeConfig:
     env_map = env if env is not None else os.environ
     file_data: dict[str, Any] = {}
@@ -138,6 +180,11 @@ def load_config(config_path: str | None = None, env: dict[str, str] | None = Non
         if "PAPERCLIP_ALLOWED_AGENTS" in env_map
         else file_data.get("allowed_agents", [])
     )
+    agent_token_files = _parse_agent_token_files(
+        env_map.get("PAPERCLIP_AGENT_TOKEN_FILES")
+        if "PAPERCLIP_AGENT_TOKEN_FILES" in env_map
+        else file_data.get("agent_token_files", {})
+    )
     allow_non_loopback = bool(file_data.get("allow_non_loopback", False))
     bind_host = _validate_bind_host(
         env_map.get("PAPERCLIP_BRIDGE_HOST") or str(file_data.get("bind_host") or DEFAULT_BIND_HOST),
@@ -170,6 +217,7 @@ def load_config(config_path: str | None = None, env: dict[str, str] | None = Non
         allow_non_loopback=allow_non_loopback,
         enforce_token_mode=enforce_token_mode,
         budget_sentinel_path=budget_sentinel_path,
+        agent_token_files=agent_token_files,
     )
 
 
@@ -210,7 +258,60 @@ def _read_bearer_credential(token_path: Path, enforce_mode: bool) -> str:
     return value
 
 
+def _sanitize_issue_summary(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": item.get("id"),
+        "identifier": item.get("identifier"),
+        "status": item.get("status"),
+        "title": item.get("title"),
+        "assigneeAgentId": item.get("assigneeAgentId"),
+        "updatedAt": item.get("updatedAt"),
+        "parentId": item.get("parentId"),
+    }
+
+
+def _sanitize_comment(item: dict[str, Any]) -> dict[str, Any]:
+    raw_body = item.get("body")
+    body_text = raw_body[:1000] if isinstance(raw_body, str) else ""
+    return {
+        "id": item.get("id"),
+        "authorAgentId": item.get("authorAgentId"),
+        "authorUserId": item.get("authorUserId"),
+        "createdAt": item.get("createdAt"),
+        "body": body_text,
+    }
+
+
+def _upstream_json_request(
+    config: BridgeConfig,
+    method: str,
+    path: str,
+    credential: str,
+    payload: dict[str, Any] | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> tuple[int, Any]:
+    headers = {"Authorization": f"Bearer {credential}"}
+    data: bytes | None = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode("utf-8")
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(
+        f"{config.api_url}{path}",
+        data=data,
+        headers=headers,
+        method=method,
+    )
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    with opener.open(req, timeout=config.timeout_s) as resp:
+        raw = resp.read().decode("utf-8")
+        return resp.status, json.loads(raw) if raw else {}
+
+
 def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
+    agent_token_map = dict(config.agent_token_files)
+
     class DelegationHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
             return
@@ -223,26 +324,270 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(body)
 
-        def do_GET(self) -> None:
-            if self.path == "/health":
-                paused, sentinel_status = _is_budget_paused(config.budget_sentinel_path)
-                payload: dict[str, Any] = {
-                    "status": "paused" if paused else "ok",
-                    "allowed_agents": len(config.allowed_agents),
-                    "allowed_projects": len(config.allowed_projects),
-                }
-                if config.budget_sentinel_path is not None:
-                    payload["budget_paused"] = paused
-                if sentinel_status:
-                    payload["sentinel_status"] = sentinel_status
-                self._send(200, payload)
-                return
-            self._send(404, {"error": "not_found"})
+        def _read_json_body(self) -> dict[str, Any] | None:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send(400, {"error": "invalid_content_length"})
+                return None
+            if length <= 0 or length > MAX_BODY_BYTES:
+                self._send(413 if length > MAX_BODY_BYTES else 400, {"error": "invalid_body_length"})
+                return None
+            try:
+                req_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(req_data, dict):
+                    raise ValueError("body must be a JSON object")
+                return req_data
+            except Exception:
+                self._send(400, {"error": "invalid_json"})
+                return None
 
-        def do_POST(self) -> None:
-            if self.path != "/delegate":
-                self._send(404, {"error": "not_found"})
+        def _send_upstream_error(self, err: urllib.error.HTTPError) -> None:
+            code = err.code
+            err.close()
+            if 300 <= code < 400:
+                self._send(502, {"error": "upstream_redirect_rejected", "status": code})
+            else:
+                self._send(code, {"error": "upstream_http_error", "status": code})
+
+        def _handle_list_issues(self, query: str) -> None:
+            params = urllib.parse.parse_qs(query, keep_blank_values=True)
+            unknown_keys = set(params) - {"status", "limit"}
+            if unknown_keys:
+                self._send(400, {"error": "invalid_query_parameter"})
                 return
+
+            if "status" in params:
+                raw_statuses: list[str] = []
+                for entry in params["status"]:
+                    for part in entry.split(","):
+                        token = part.strip().lower()
+                        if not token or token not in ALLOWED_LIST_STATUSES:
+                            self._send(400, {"error": "invalid_status_filter"})
+                            return
+                        if token not in raw_statuses:
+                            raw_statuses.append(token)
+                if not raw_statuses:
+                    self._send(400, {"error": "invalid_status_filter"})
+                    return
+                statuses = tuple(raw_statuses)
+            else:
+                statuses = DEFAULT_LIST_STATUSES
+
+            limit = DEFAULT_LIST_LIMIT
+            if "limit" in params:
+                if len(params["limit"]) != 1:
+                    self._send(400, {"error": "invalid_limit"})
+                    return
+                try:
+                    limit = int(params["limit"][0].strip())
+                except ValueError:
+                    self._send(400, {"error": "invalid_limit"})
+                    return
+                if not (1 <= limit <= MAX_LIST_LIMIT):
+                    self._send(400, {"error": "invalid_limit"})
+                    return
+
+            try:
+                credential = _read_bearer_credential(config.token_file, config.enforce_token_mode)
+            except (OSError, PermissionError, ValueError):
+                self._send(500, {"error": "credential_unavailable"})
+                return
+
+            status_qs = urllib.parse.urlencode({"status": ",".join(statuses)})
+            try:
+                code, body = _upstream_json_request(
+                    config,
+                    "GET",
+                    f"/api/companies/{config.company_id}/issues?{status_qs}",
+                    credential,
+                )
+            except urllib.error.HTTPError as err:
+                self._send_upstream_error(err)
+                return
+            except Exception:
+                self._send(502, {"error": "upstream_unreachable"})
+                return
+
+            if not isinstance(body, list):
+                self._send(502, {"error": "invalid_upstream_response"})
+                return
+            sanitized = [
+                _sanitize_issue_summary(item)
+                for item in body[:limit]
+                if isinstance(item, dict)
+            ]
+            self._send(code, {"issues": sanitized, "count": len(sanitized)})
+
+        def _handle_get_issue(self, issue_id: str) -> None:
+            if not UUID_RE.fullmatch(issue_id):
+                self._send(400, {"error": "invalid_issue_id"})
+                return
+            try:
+                credential = _read_bearer_credential(config.token_file, config.enforce_token_mode)
+            except (OSError, PermissionError, ValueError):
+                self._send(500, {"error": "credential_unavailable"})
+                return
+
+            try:
+                code, issue = _upstream_json_request(
+                    config,
+                    "GET",
+                    f"/api/issues/{issue_id}",
+                    credential,
+                )
+            except urllib.error.HTTPError as err:
+                self._send_upstream_error(err)
+                return
+            except Exception:
+                self._send(502, {"error": "upstream_unreachable"})
+                return
+
+            if not isinstance(issue, dict) or issue.get("companyId") != config.company_id:
+                self._send(404, {"error": "issue_not_found"})
+                return
+
+            comments: list[dict[str, Any]] = []
+            try:
+                _, raw_comments = _upstream_json_request(
+                    config,
+                    "GET",
+                    f"/api/issues/{issue_id}/comments",
+                    credential,
+                )
+                if isinstance(raw_comments, list):
+                    comments = [
+                        _sanitize_comment(c)
+                        for c in raw_comments[-MAX_ISSUE_COMMENTS:]
+                        if isinstance(c, dict)
+                    ]
+            except urllib.error.HTTPError as err:
+                err.close()
+            except Exception:
+                pass
+
+            raw_desc = issue.get("description")
+            summary = _sanitize_issue_summary(issue)
+            summary["description"] = raw_desc[:2000] if isinstance(raw_desc, str) else ""
+            summary["comments"] = comments
+            self._send(code, summary)
+
+        def _handle_disposition(self, issue_id: str) -> None:
+            if not UUID_RE.fullmatch(issue_id):
+                self._send(400, {"error": "invalid_issue_id"})
+                return
+
+            req_data = self._read_json_body()
+            if req_data is None:
+                return
+
+            raw_status = req_data.get("status")
+            if not isinstance(raw_status, str):
+                self._send(400, {"error": "invalid_disposition_status"})
+                return
+            status = raw_status.strip().lower()
+            if status not in ALLOWED_DISPOSITION_STATUSES:
+                self._send(400, {"error": "invalid_disposition_status"})
+                return
+
+            raw_comment = req_data.get("comment")
+            comment_text = ""
+            if raw_comment is not None:
+                if not isinstance(raw_comment, str):
+                    self._send(400, {"error": "invalid_comment"})
+                    return
+                comment_text = raw_comment.strip()[:MAX_COMMENT_CHARS]
+
+            raw_run_id = req_data.get("runId")
+            if raw_run_id is None:
+                raw_run_id = self.headers.get("X-Paperclip-Run-Id")
+            caller_run_id: str | None = None
+            if raw_run_id is not None and str(raw_run_id).strip():
+                if not isinstance(raw_run_id, str) or not UUID_RE.fullmatch(raw_run_id.strip()):
+                    self._send(400, {"error": "invalid_run_id"})
+                    return
+                caller_run_id = raw_run_id.strip()
+
+            try:
+                read_credential = _read_bearer_credential(config.token_file, config.enforce_token_mode)
+            except (OSError, PermissionError, ValueError):
+                self._send(500, {"error": "credential_unavailable"})
+                return
+
+            try:
+                _, issue = _upstream_json_request(
+                    config,
+                    "GET",
+                    f"/api/issues/{issue_id}",
+                    read_credential,
+                )
+            except urllib.error.HTTPError as err:
+                self._send_upstream_error(err)
+                return
+            except Exception:
+                self._send(502, {"error": "upstream_unreachable"})
+                return
+
+            if not isinstance(issue, dict) or issue.get("companyId") != config.company_id:
+                self._send(404, {"error": "issue_not_found"})
+                return
+
+            assignee_id = issue.get("assigneeAgentId")
+            write_token_path = (
+                agent_token_map.get(assignee_id, config.token_file)
+                if isinstance(assignee_id, str)
+                else config.token_file
+            )
+            try:
+                write_credential = _read_bearer_credential(write_token_path, config.enforce_token_mode)
+            except (OSError, PermissionError, ValueError):
+                self._send(500, {"error": "credential_unavailable"})
+                return
+
+            effective_run_id = caller_run_id
+            if effective_run_id is None:
+                checkout_run_id = issue.get("checkoutRunId")
+                if isinstance(checkout_run_id, str) and UUID_RE.fullmatch(checkout_run_id.strip()):
+                    effective_run_id = checkout_run_id.strip()
+
+            patch_payload: dict[str, Any] = {"status": status}
+            if comment_text:
+                patch_payload["comment"] = comment_text
+            extra_headers = {"X-Paperclip-Run-Id": effective_run_id} if effective_run_id else None
+
+            try:
+                code, patched = _upstream_json_request(
+                    config,
+                    "PATCH",
+                    f"/api/issues/{issue_id}",
+                    write_credential,
+                    payload=patch_payload,
+                    extra_headers=extra_headers,
+                )
+            except urllib.error.HTTPError as err:
+                self._send_upstream_error(err)
+                return
+            except Exception:
+                self._send(502, {"error": "upstream_unreachable"})
+                return
+
+            if not isinstance(patched, dict):
+                self._send(502, {"error": "invalid_upstream_response"})
+                return
+
+            self._send(
+                code,
+                {
+                    "id": patched.get("id"),
+                    "identifier": patched.get("identifier"),
+                    "status": patched.get("status"),
+                    "assigneeAgentId": patched.get("assigneeAgentId"),
+                    "updatedAt": patched.get("updatedAt"),
+                    "commentPosted": bool(comment_text),
+                },
+            )
+
+        def _handle_delegate(self) -> None:
             paused, sentinel_status = _is_budget_paused(config.budget_sentinel_path)
             if paused:
                 self._send(
@@ -253,20 +598,9 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                     },
                 )
                 return
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-            except ValueError:
-                self._send(400, {"error": "invalid_content_length"})
-                return
-            if length <= 0 or length > MAX_BODY_BYTES:
-                self._send(413 if length > MAX_BODY_BYTES else 400, {"error": "invalid_body_length"})
-                return
-            try:
-                req_data = json.loads(self.rfile.read(length).decode("utf-8"))
-                if not isinstance(req_data, dict):
-                    raise ValueError("body must be a JSON object")
-            except Exception:
-                self._send(400, {"error": "invalid_json"})
+
+            req_data = self._read_json_body()
+            if req_data is None:
                 return
 
             parent_id = str(req_data.get("parentId", "")).strip()
@@ -295,51 +629,79 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 self._send(500, {"error": "credential_unavailable"})
                 return
 
-            payload = json.dumps(
-                {
-                    "parentId": parent_id,
-                    "projectId": project_id,
-                    "assigneeAgentId": assignee_id,
-                    "status": "todo",
-                    "priority": priority,
-                    "title": title,
-                    "description": desc,
-                }
-            ).encode("utf-8")
-
-            req = urllib.request.Request(
-                f"{config.api_url}/api/companies/{config.company_id}/issues",
-                data=payload,
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {credential}",
-                },
-                method="POST",
-            )
-            opener = urllib.request.build_opener(_NoRedirectHandler())
             try:
-                with opener.open(req, timeout=config.timeout_s) as resp:
-                    body = json.loads(resp.read().decode("utf-8"))
-                    self._send(
-                        resp.status,
-                        {
-                            "id": body.get("id"),
-                            "identifier": body.get("identifier"),
-                            "parentId": body.get("parentId"),
-                            "projectId": body.get("projectId"),
-                            "assigneeAgentId": body.get("assigneeAgentId"),
-                            "status": body.get("status"),
-                        },
-                    )
+                code, body = _upstream_json_request(
+                    config,
+                    "POST",
+                    f"/api/companies/{config.company_id}/issues",
+                    credential,
+                    payload={
+                        "parentId": parent_id,
+                        "projectId": project_id,
+                        "assigneeAgentId": assignee_id,
+                        "status": "todo",
+                        "priority": priority,
+                        "title": title,
+                        "description": desc,
+                    },
+                )
             except urllib.error.HTTPError as err:
-                code = err.code
-                err.close()
-                if 300 <= code < 400:
-                    self._send(502, {"error": "upstream_redirect_rejected", "status": code})
-                else:
-                    self._send(code, {"error": "upstream_http_error", "status": code})
+                self._send_upstream_error(err)
+                return
             except Exception:
                 self._send(502, {"error": "upstream_unreachable"})
+                return
+
+            if not isinstance(body, dict):
+                self._send(502, {"error": "invalid_upstream_response"})
+                return
+
+            self._send(
+                code,
+                {
+                    "id": body.get("id"),
+                    "identifier": body.get("identifier"),
+                    "parentId": body.get("parentId"),
+                    "projectId": body.get("projectId"),
+                    "assigneeAgentId": body.get("assigneeAgentId"),
+                    "status": body.get("status"),
+                },
+            )
+
+        def do_GET(self) -> None:
+            parsed = urllib.parse.urlsplit(self.path)
+            if parsed.path == "/health":
+                paused, sentinel_status = _is_budget_paused(config.budget_sentinel_path)
+                payload: dict[str, Any] = {
+                    "status": "paused" if paused else "ok",
+                    "allowed_agents": len(config.allowed_agents),
+                    "allowed_projects": len(config.allowed_projects),
+                }
+                if config.budget_sentinel_path is not None:
+                    payload["budget_paused"] = paused
+                if sentinel_status:
+                    payload["sentinel_status"] = sentinel_status
+                self._send(200, payload)
+                return
+            if parsed.path == "/issues":
+                self._handle_list_issues(parsed.query)
+                return
+            match = ISSUE_DETAIL_PATH_RE.fullmatch(parsed.path)
+            if match:
+                self._handle_get_issue(match.group(1))
+                return
+            self._send(404, {"error": "not_found"})
+
+        def do_POST(self) -> None:
+            parsed = urllib.parse.urlsplit(self.path)
+            if parsed.path == "/delegate":
+                self._handle_delegate()
+                return
+            match = ISSUE_DISPOSITION_PATH_RE.fullmatch(parsed.path)
+            if match:
+                self._handle_disposition(match.group(1))
+                return
+            self._send(404, {"error": "not_found"})
 
     return DelegationHandler
 
@@ -368,6 +730,7 @@ def main(argv: list[str] | None = None) -> int:
             "bind_port": cfg.bind_port,
             "allowed_projects": len(cfg.allowed_projects),
             "allowed_agents": len(cfg.allowed_agents),
+            "agent_token_files": len(cfg.agent_token_files),
         }
         sys.stdout.write(json.dumps(summary, sort_keys=True) + "\n")
         return 0

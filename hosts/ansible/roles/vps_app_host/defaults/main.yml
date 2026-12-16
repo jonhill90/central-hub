@@ -107,6 +107,8 @@ vps_app_host_paperclip_bridge_host: 127.0.0.1
 vps_app_host_paperclip_bridge_port: 8649
 vps_app_host_paperclip_bridge_company_id: ""
 vps_app_host_paperclip_bridge_token_file: /opt/data/paperclip-orchestrator-token
+vps_app_host_paperclip_bridge_agent_token_files: {}
+vps_app_host_paperclip_bridge_skill_dirs: []
 vps_app_host_paperclip_bridge_allowed_projects: []
 vps_app_host_paperclip_bridge_allowed_agents: []
 

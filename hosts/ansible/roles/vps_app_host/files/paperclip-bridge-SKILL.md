@@ -1,0 +1,50 @@
+---
+name: paperclip-bridge
+description: Zero-secret localhost Paperclip bridge (http://127.0.0.1:8649) for listing issues, reading issue details/comments, posting allowlisted dispositions (done, blocked, in_review), and delegating specialist child issues without ever needing PAPERCLIP_API_KEY inside bubblewrap.
+---
+
+# Paperclip Localhost Bridge (`http://127.0.0.1:8649`)
+
+`PAPERCLIP_API_KEY` is intentionally absent inside Hermes `bubblewrap` sandboxes and `/opt/data` stays masked (`HERMES_HOME_ENTRIES=0`). Never ask for `PAPERCLIP_API_KEY` or try to read `/opt/data` tokens. Instead, call the allowlisted loopback bridge at `http://127.0.0.1:8649`, which holds `0600` credentials outside the sandbox.
+
+## Endpoints
+
+1. **Health check:**
+   ```bash
+   curl -fsS http://127.0.0.1:8649/health
+   ```
+
+2. **List open/blocked issues (sanitized fields):**
+   ```bash
+   curl -fsS "http://127.0.0.1:8649/issues?status=blocked,in_progress,todo&limit=25"
+   ```
+   Allowed `status` values: `backlog`, `todo`, `in_progress`, `in_review`, `blocked`, `done`, `cancelled`. `limit`: `1..100`.
+
+3. **Inspect a single issue and recent comments (UUID required):**
+   ```bash
+   curl -fsS "http://127.0.0.1:8649/issues/<ISSUE_UUID>"
+   ```
+
+4. **Post an audit comment and transition issue disposition (`done`, `blocked`, or `in_review`):**
+   ```bash
+   curl -fsS -X POST "http://127.0.0.1:8649/issues/<ISSUE_UUID>/disposition" \
+     -H "Content-Type: application/json" \
+     -d '{"status":"done","comment":"Watchdog sweep summary [measured live].","runId":"<RUN_UUID_IF_KNOWN>"}'
+   ```
+   - `status` MUST be one of `done`, `blocked`, or `in_review`.
+   - `comment` is optional (bounded to 8000 characters).
+   - `runId` (or `X-Paperclip-Run-Id` header) is optional; include your run UUID when present in task context.
+   - Always call `/issues/<ISSUE_UUID>/disposition` on your assigned issue before finishing so Paperclip records a durable state change and does not trigger `issue_disposition_repair`.
+
+5. **Delegate a child issue to an allowlisted specialist (`POST /delegate`):**
+   ```bash
+   curl -fsS -X POST "http://127.0.0.1:8649/delegate" \
+     -H "Content-Type: application/json" \
+     -d '{"parentId":"<PARENT_UUID>","projectId":"<PROJECT_UUID>","assigneeAgentId":"<AGENT_UUID>","title":"...","description":"..."}'
+   ```
+
+## Hard Boundaries
+
+- Never call `http://paperclip-api:3100/api/issues*` directly with missing credentials (it returns `401`/`404`). Use `http://127.0.0.1:8649`.
+- Never probe `/opt/data` or request secret injection into the `hermes_gateway` environment.
+- Use plain `curl -fsS` directly — never pipe into `python3 -c`, `node -e`, or `bash -c` (inline `-c`/`-e` execution flags trigger Hermes's interactive approval gate, which cannot be answered on headless `api_server` runs).
