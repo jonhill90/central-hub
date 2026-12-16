@@ -930,6 +930,8 @@ check_scripts() {
   bash "$here/tests/test_desktop_allow_ksm.sh"
   bash "$here/tests/test_narrow_agent_access.sh"
   bash "$here/tests/test_desktop_trust_check.sh"
+  bash "$here/tests/test_budget_quota_watcher.sh"
+  bash "$here/tests/test_skill_supply_chain_quarantine.sh"
   actionlint -shellcheck="$(command -v shellcheck)"
   echo "scripts: actionlint passed on $(git ls-files -- '.github/workflows/*.yml' | wc -l) workflows"
 }

@@ -1,0 +1,12 @@
+# Managed by the agent_box role (central-hub hosts/ansible).
+# Periodic timer for OPS-02 unified budget and quota kill-switch watcher.
+[Unit]
+Description=Periodic run of the Unified Budget and Quota Kill-Switch Watcher (OPS-02)
+
+[Timer]
+OnCalendar={{ agent_box_budget_watcher_schedule | default('*-*-* *:00/15:00 UTC') }}
+Persistent=true
+RandomizedDelaySec=2m
+
+[Install]
+WantedBy=timers.target
