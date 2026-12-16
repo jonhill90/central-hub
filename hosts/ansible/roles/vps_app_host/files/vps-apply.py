@@ -109,16 +109,23 @@ PAPERCLIP_URL = "http://127.0.0.1:3100"
 # Seconds to wait for Paperclip's health after this run restarted it: its first start ran its migrations and answered
 # after 23 s on 2026-11-30 (D-0046 rule 17).
 PAPERCLIP_WAIT = 120
+MANIFEST_USER = "manifest"
+# Manifest's secrets file names (D-0046). POSTGRES_PASSWORD and MANIFEST_ENCRYPTION_KEY are kept across rotations.
+MANIFEST_NAMES = ("POSTGRES_PASSWORD", "DATABASE_URL", "BETTER_AUTH_SECRET", "MANIFEST_ENCRYPTION_KEY")
+MANIFEST_DB_PORT = 5432
+MANIFEST_URL = "http://127.0.0.1:2099"
+MANIFEST_WAIT = 60
 APPS = ("omniroute", "openclaw", "hermes", "paperclip")
 # Each app user's units in start order, where it runs more than the one named after it.
 APP_UNITS = {"paperclip": ("paperclip-db", "paperclip")}
 # The only words a failed `secrets` run records or prints about the agent apps: fixed labels, never a value.
 APP_FAIL_LABELS = ("openclaw key", "hermes key", "openclaw restart", "hermes restart", "paperclip restart",
-                   "paperclip health")
+                   "paperclip health", "manifest-gateway restart", "manifest-gateway health")
 # Docker mode (the spec): the Compose project, its containers in start order, and Caddy's private file.
 COMPOSE = ["docker", "compose", "--project-directory", "/opt/vps-apps"]
 COMPOSE_ENV = Path("/opt/vps-apps/.env")
-CONTAINERS = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "caddy")
+CONTAINERS = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db",
+              "manifest-gateway", "caddy")
 CADDY_ENV = Path("/etc/vps-apps/caddy.env")
 # Hermes Agent v0.23.1 writes its gateway's state here, in its data folder (gateway/status.py, gateway_state.json).
 HERMES_STATE = "data/gateway_state.json"
@@ -172,7 +179,8 @@ TASK_NAME = re.compile(r"""^\s*(?:-\s+)?name:[ \t]*(?:"([^"\n]+)"|'([^'\n]+)'|([
 BACKUP_FAIL = re.compile(r"vps-backup: FAIL: ([^\"\\\n]+)")
 # Every label vps-backup.py's Fail carries (its `run()` labels and its own raises); keep in step with it.
 BACKUP_WRITERS = ("paperclip", "openclaw", "hermes", "omniroute")
-BACKUP_PROOFS = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "caddy")
+BACKUP_PROOFS = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db",
+                 "manifest-gateway", "caddy")
 BACKUP_FAIL_LABELS = frozenset({
     "valkey auth", "valkey lastsave", "valkey bgsave", "valkey info", "valkey password", "valkey bgsave not finished",
     "row counts", "row counts differ", "podman volume", "pg_dump", "pg_restore --list", "pg_restore", "pg_isready",
@@ -457,7 +465,8 @@ def make_secrets(rotate):
             die("omniroute restart failed")
         print(f"vps-apply: {OMNIROUTE_USER}: restarted")
         restarted = True
-    failed = make_app_secrets(rotate, restarted, mobile_api_key) + make_paperclip_secrets(rotate)
+    failed = make_app_secrets(rotate, restarted, mobile_api_key) + make_paperclip_secrets(rotate) + \
+        make_manifest_secrets(rotate)
     # Only the fixed labels are recorded or printed, whatever the list holds.
     labels = ", ".join(label for label in APP_FAIL_LABELS if label in failed)
     if failed:
@@ -599,6 +608,52 @@ def make_paperclip_secrets(rotate):
     return failed
 
 
+def make_manifest_secrets(rotate):
+    """Manifest's secrets file under Docker (D-0046), restarted with it when manifest-gateway runs. Returns fixed
+    failure labels only; prints names and proofs only, never a value."""
+    if runtime() != "docker":
+        return []
+    try:
+        home = app_home(MANIFEST_USER)
+    except KeyError:
+        print(f"vps-apply: secrets: skipped {MANIFEST_USER} (no such user yet; run host first)")
+        return []
+    path = home / ".config/vps-apps/secrets.env"
+    old = read_env(path)
+    have = {} if rotate else old
+    # Kept even on `rotate`: PostgreSQL sets POSTGRES_PASSWORD only on first initdb, and MANIFEST_ENCRYPTION_KEY
+    # encrypts stored provider credentials in Manifest's database.
+    db_password = old.get("POSTGRES_PASSWORD") or secrets.token_hex(32)
+    enc_key = old.get("MANIFEST_ENCRYPTION_KEY") or secrets.token_hex(32)
+    want = {"POSTGRES_PASSWORD": db_password,
+            "DATABASE_URL": f"postgresql://manifest:{db_password}@manifest-db-internal:{MANIFEST_DB_PORT}/manifest",
+            "BETTER_AUTH_SECRET": have.get("BETTER_AUTH_SECRET") or secrets.token_hex(32),
+            "MANIFEST_ENCRYPTION_KEY": enc_key}
+    # Names from the fixed list only, never read out of a dict that holds values.
+    made = [k for k in MANIFEST_NAMES if old.get(k) != want[k]]
+    kept = [k for k in MANIFEST_NAMES if k not in made]
+    if want != old:
+        ensure_owned_directory(home / ".config", MANIFEST_USER, MANIFEST_USER)
+        ensure_owned_directory(path.parent, MANIFEST_USER, MANIFEST_USER)
+        write_secret_file(path, "".join(f"{k}={v}\n" for k, v in want.items()), MANIFEST_USER, MANIFEST_USER, 0o600)
+    print(f"vps-apply: manifest secrets: made {', '.join(made) or 'none'}; kept {', '.join(kept) or 'none'}")
+    failed = []
+    if want != old and app_state("manifest-gateway") == "active":
+        r = restart_app("manifest-gateway")
+        if r is None or r.returncode != 0:
+            print("vps-apply: manifest-gateway: restart FAIL", file=sys.stderr)
+            return ["manifest-gateway restart"]
+        print("vps-apply: manifest-gateway: restarted")
+        if not health_ready(MANIFEST_URL, MANIFEST_WAIT, "/api/v1/health"):
+            print("vps-apply: manifest-gateway: health FAIL after restart", file=sys.stderr)
+            failed.append("manifest-gateway health")
+    if app_state("manifest-db") == "active":
+        print(f"vps-apply: manifest-db proof: {manifest_db_proof()}")
+    if app_state("manifest-gateway") == "active":
+        print(f"vps-apply: manifest-gateway proof: {manifest_gateway_proof()}")
+    return failed
+
+
 class MintError(Exception):
     """A failed OmniRoute sign-in or key request: a fixed step label and an HTTP status or fixed reason, never a value."""
 
@@ -607,12 +662,12 @@ class MintError(Exception):
         self.step, self.status = step, status
 
 
-def health_ready(base, wait):
-    """True once an app's /api/health (OmniRoute's or Paperclip's) answers 200, polling for up to `wait` seconds."""
+def health_ready(base, wait, path="/api/health"):
+    """True once an app's health endpoint answers 200, polling for up to `wait` seconds."""
     deadline = time.monotonic() + wait
     while True:
         try:
-            if http_code(f"{base}/api/health") == 200:
+            if http_code(f"{base}{path}") == 200:
                 return True
         except (OSError, ValueError):
             pass
@@ -732,13 +787,13 @@ def status():
     names = sorted(read_env(home / ".config/vps-apps" / OMNIROUTE_SECRETS))
     print(f"vps-apply: valkey password file: {'present' if VALKEY_SECRET.is_file() else 'absent'}")
     print(f"vps-apply: omniroute secrets: {', '.join(names) or 'none'}")
-    for app in (*APP_NAMES, PAPERCLIP_USER):
+    docker = runtime() == "docker"
+    for app in (*APP_NAMES, PAPERCLIP_USER, *((MANIFEST_USER,) if docker else ())):
         try:
             names = sorted(read_env(app_home(app) / ".config/vps-apps/secrets.env"))
         except KeyError:
             names = ["no such user"]
         print(f"vps-apply: {app} secrets: {', '.join(names) or 'none'}")
-    docker = runtime() == "docker"
     print(f"vps-apply: runtime: {runtime()}")
     if docker:
         active = app_state("valkey")
@@ -750,7 +805,8 @@ def status():
     units = [(c, c) for c in CONTAINERS[1:]] if docker else \
         [(app, unit) for app in APPS for unit in APP_UNITS.get(app, (app,))]
     proofs = {OMNIROUTE_USER: omniroute_proof, "openclaw": openclaw_proof, "hermes": hermes_proof,
-              "paperclip-db": paperclip_db_proof, PAPERCLIP_USER: paperclip_proof, "caddy": caddy_proof}
+              "paperclip-db": paperclip_db_proof, PAPERCLIP_USER: paperclip_proof,
+              "manifest-db": manifest_db_proof, "manifest-gateway": manifest_gateway_proof, "caddy": caddy_proof}
     for app, unit in units:
         if unit == "caddy" and not CADDY_ENV.is_file():
             # The role leaves Caddy stopped until the owner's private values are on the host (the spec).
@@ -941,6 +997,32 @@ def paperclip_proof(base=None):
         authenticated = False
     return "pass (health 200, authenticated mode)" if code == 200 and authenticated else \
         f"FAIL (health {int(code)}, authenticated mode: {authenticated}; want 200 and True)"
+
+
+def manifest_db_proof():
+    """manifest-db publishes no host port (internal network only), so its proof is its Docker health status."""
+    health = docker_inspect("manifest-db", "{{.State.Health.Status}}")
+    return "pass (healthy)" if health == "healthy" else f"FAIL (health {health or 'none'})"
+
+
+def manifest_gateway_proof(base=None):
+    """/api/v1/health answers 200 with status=healthy on the loopback publish. Never prints the body."""
+    base = base or MANIFEST_URL
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(urllib.request.Request(f"{base}/api/v1/health"), timeout=5) as r:
+            code, raw = r.status, r.read(65536)
+    except urllib.error.HTTPError as e:
+        code, raw = int(e.code), b""
+        e.close()
+    except (OSError, ValueError) as e:
+        return f"FAIL: {type(e).__name__}"
+    try:
+        healthy = find_key(json.loads(raw), "status") == "healthy"
+    except ValueError:
+        healthy = False
+    return "pass (health 200, healthy)" if code == 200 and healthy else \
+        f"FAIL (health {int(code)}, healthy: {healthy}; want 200 and True)"
 
 
 def main(argv):

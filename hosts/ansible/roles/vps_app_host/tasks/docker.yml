@@ -96,7 +96,16 @@
     create_home: false
     home: "{{ vps_app_host_matrix_dir }}"
 
-- name: Caddy's certificate folder, Matrix's data folder, and the root-only folder of Caddy's private file
+- name: Manifest LLM router's own system user, with no login
+  ansible.builtin.user:
+    name: "{{ vps_app_host_manifest_user }}"
+    system: true
+    shell: /sbin/nologin
+    password: "!"
+    create_home: true
+    home: "{{ vps_app_host_manifest_dir }}"
+
+- name: Caddy's certificate folder, Matrix and Manifest folders, and Caddy's private env folder
   ansible.builtin.file:
     path: "{{ item.path }}"
     state: directory
@@ -106,6 +115,8 @@
   loop:
     - {path: "{{ vps_app_host_caddy_dir }}", owner: "{{ vps_app_host_caddy_user }}"}
     - {path: "{{ vps_app_host_matrix_dir }}", owner: "{{ vps_app_host_matrix_user }}"}
+    - {path: "{{ vps_app_host_manifest_dir }}", owner: "{{ vps_app_host_manifest_user }}"}
+    - {path: "{{ vps_app_host_manifest_dir }}/db", owner: "{{ vps_app_host_manifest_user }}"}
     - {path: "{{ vps_app_host_caddy_env | dirname }}", owner: root}
 
 - name: The Compose project's folders
@@ -200,12 +211,16 @@
       {% set _fqdn = _fqdn if _fqdn is match('^[a-z0-9-]+([.][a-z0-9-]+)+$') else '' %}
       PAPERCLIP_ALLOWED_HOSTNAMES={{ [('paperclip.' ~ _dom) if _dom else '', _fqdn, _ip, 'paperclip-api'] | select | join(',') }}
       MATRIX_SERVER_NAME={{ ('matrix.' ~ _dom) if _dom else 'matrix.local' }}
+      MANIFEST_BETTER_AUTH_URL={{ ('https://manifest.' ~ _dom) if _dom else 'http://127.0.0.1:2099' }}
       VALKEY_UID={{ vps_app_host_pw['valkey'][1] }}
       VALKEY_GID={{ vps_app_host_pw['valkey'][2] }}
       CADDY_UID={{ vps_app_host_pw[vps_app_host_caddy_user][1] }}
       CADDY_GID={{ vps_app_host_pw[vps_app_host_caddy_user][2] }}
       MATRIX_UID={{ vps_app_host_pw[vps_app_host_matrix_user][1] }}
       MATRIX_GID={{ vps_app_host_pw[vps_app_host_matrix_user][2] }}
+      MANIFEST_UID={{ vps_app_host_pw[vps_app_host_manifest_user][1] }}
+      MANIFEST_GID={{ vps_app_host_pw[vps_app_host_manifest_user][2] }}
+      MANIFEST_HOME={{ vps_app_host_pw[vps_app_host_manifest_user][4] }}
       {% for app in vps_app_host_app_users %}
       {{ app | upper }}_UID={{ vps_app_host_pw[app][1] }}
       {{ app | upper }}_GID={{ vps_app_host_pw[app][2] }}

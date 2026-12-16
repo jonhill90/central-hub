@@ -87,7 +87,8 @@ def main(argv=None):
     # OmniRoute by its alias on edge-omniroute: Caddy shares egress with it too, where its name could resolve.
     upstreams = (("omniroute", "omniroute-edge:20128"), ("openclaw", "openclaw-edge:18789"),
                  ("hermes", "hermes-edge:8642"), ("hermes", "hermes-edge:9119"),
-                 ("paperclip", "paperclip-edge:3100"), ("matrix", "matrix-edge:6167"))
+                 ("paperclip", "paperclip-edge:3100"), ("matrix", "matrix-edge:6167"),
+                 ("manifest", "manifest-edge:2099"))
     want = [(f"{a}.{args.domain}", RANGE, [u]) for a, u in upstreams]
     check(apps == want, "each app route matches its own name and the tailnet range again, and proxies to its container "
           "on its edge network", apps)

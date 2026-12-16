@@ -143,6 +143,13 @@ http:
       service: matrix
       tls:
         certResolver: cloudflare
+    manifest:
+      rule: 'Host(`manifest.{{ env "VPS_DOMAIN" }}`)'
+      entryPoints: [websecure]
+      middlewares: [tailscale-only, security-headers]
+      service: manifest
+      tls:
+        certResolver: cloudflare
   services:
     omniroute:
       loadBalancer:
@@ -160,6 +167,9 @@ http:
     matrix:
       loadBalancer:
         servers: [{url: "http://matrix-edge:6167"}]
+    manifest:
+      loadBalancer:
+        servers: [{url: "http://manifest-edge:2099"}]
 ```
 
 *In words:* Traefik listens on 8443 in its container, which Compose publishes on the tailnet address's 443 only, and reads its routes from one file. Each of the three routes, omniroute, openclaw and paperclip under the private zone, lets in only the tailnet's `100.64.0.0/10` first, then adds the same headers Caddy sets, and sends the request to the same backend as `apps.caddy`. One wildcard certificate comes from Let's Encrypt by Cloudflare's DNS-01 challenge. The token and the zone come from the private env file at run time. There is no dashboard, no API and no Docker socket.

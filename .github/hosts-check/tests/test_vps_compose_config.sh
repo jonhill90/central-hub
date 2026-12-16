@@ -38,12 +38,12 @@ count() { python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))
 # 1
 if render "$t/edge.json" "$t/stub/env" "$apps/compose.yaml" -- --profile edge; then
   [ -s "$t/edge.json.err" ] && bad "the render warned: $(cat "$t/edge.json.err")" || ok "compose.yaml renders with profile edge, no warning"
-  [ "$(count "$t/edge.json")" = 8 ] && ok "profile edge renders eight services" || bad "profile edge: $(count "$t/edge.json") services"
+  [ "$(count "$t/edge.json")" = 10 ] && ok "profile edge renders ten services" || bad "profile edge: $(count "$t/edge.json") services"
   checker "$t/edge.json" "$base_off" || fail=1
 else bad "compose.yaml (edge) does not render: $(cat "$t/edge.json.err")"; fi
 if render "$t/plain.json" "$t/stub/env" "$apps/compose.yaml"; then
-  if [ "$(count "$t/plain.json")" = 6 ] && ! grep -q '"caddy"' "$t/plain.json"; then
-    ok "without profile edge Caddy is left out (six services), as on a VPS without the owner's private file"
+  if [ "$(count "$t/plain.json")" = 8 ] && ! grep -q '"caddy"' "$t/plain.json"; then
+    ok "without profile edge Caddy is left out (eight services), as on a VPS without the owner's private file"
   else bad "without profile edge: $(count "$t/plain.json") services"; fi
   checker "$t/plain.json" omniroute:20128,openclaw:18789,paperclip:3100 >"$t/plain.check" || { cat "$t/plain.check"; fail=1; }
 else bad "compose.yaml does not render: $(cat "$t/plain.json.err")"; fi

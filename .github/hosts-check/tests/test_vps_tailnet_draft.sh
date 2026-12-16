@@ -40,11 +40,11 @@ check(pc["environment"].get("PAPERCLIP_PUBLIC_URL") == "http://${TAILNET_IPV4:?}
 check(pc["environment"].get("PAPERCLIP_DEPLOYMENT_MODE") == "authenticated" and
       pc["environment"].get("PAPERCLIP_DEPLOYMENT_EXPOSURE") == "private",
       "Paperclip stays in authenticated mode with private exposure (D-0046 rule 20)")
-check(pc["networks"] == {"egress": {}, "paperclip-db": {}, "llm-paperclip": {},
+check(pc["networks"] == {"egress": {}, "paperclip-db": {}, "llm-paperclip": {}, "manifest-paperclip": {},
                          "edge-paperclip": {"aliases": ["paperclip-edge"]},
                          "paperclip-hermes": {"aliases": ["paperclip-api"]},
                          "paperclip-openclaw": {"aliases": ["paperclip-api"]}},
-      "Paperclip joins its database, OmniRoute, Caddy, egress, and worker networks (paperclip-api)",
+      "Paperclip joins its database, OmniRoute, Manifest, Caddy, egress, and worker networks (paperclip-api)",
       pc["networks"])
 forbidden = {"network_mode", "extra_hosts", "dns", "dns_search", "cap_add", "privileged", "devices", "pid", "ipc",
              "userns_mode"}
@@ -80,14 +80,17 @@ env = jinja2.Environment()
 env.filters.update(FilterModule().filters())
 env.tests.update(TestModule().tests())
 content = env.from_string(env_task.get("ansible.builtin.copy", {}).get("content", ""))
-def allowed(dom, dns_name, raw=None):
+def render_env(dom, dns_name, raw=None):
     status = raw if raw is not None else json.dumps({"Self": {"DNSName": dns_name}})
-    out = content.render(vps_app_host_vps_domain_cmd={"stdout": dom}, vps_app_host_tailnet_ip={"stdout_lines": ["100.64.0.7"]},
-                         vps_app_host_tailnet_status={"stdout": status}, vps_app_host_acme_ca="https://acme.example.test",
-                         vps_app_host_pw={u: ["x", "1000", "1000", "", f"/home/{u}"] for u in ("valkey", "caddy", "matrix")},
-                         vps_app_host_app_users=[],
-                         vps_app_host_caddy_user="caddy",
-                         vps_app_host_matrix_user="matrix")
+    return content.render(vps_app_host_vps_domain_cmd={"stdout": dom}, vps_app_host_tailnet_ip={"stdout_lines": ["100.64.0.7"]},
+                          vps_app_host_tailnet_status={"stdout": status}, vps_app_host_acme_ca="https://acme.example.test",
+                          vps_app_host_pw={u: ["x", "1000", "1000", "", f"/home/{u}"] for u in ("valkey", "caddy", "matrix", "manifest")},
+                          vps_app_host_app_users=[],
+                          vps_app_host_caddy_user="caddy",
+                          vps_app_host_matrix_user="matrix",
+                          vps_app_host_manifest_user="manifest")
+def allowed(dom, dns_name, raw=None):
+    out = render_env(dom, dns_name, raw)
     got = [x for x in out.splitlines() if x.startswith("PAPERCLIP_ALLOWED_HOSTNAMES=")]
     return got[0].split("=", 1)[1] if got else None
 for dom, name, raw, want, what in (
@@ -101,6 +104,9 @@ for dom, name, raw, want, what in (
         ("", "bad name,with comma.", None, "100.64.0.7,paperclip-api", "a name that is not a DNS name is left out")):
     got = allowed(dom, name, raw)
     check(got == want, f"PAPERCLIP_ALLOWED_HOSTNAMES {what}", got)
+check("MANIFEST_BETTER_AUTH_URL=https://manifest.example.test" in render_env("example.test", "vps.tail.example.").splitlines() and
+      "MANIFEST_BETTER_AUTH_URL=http://127.0.0.1:2099" in render_env("", "vps.tail.example.").splitlines(),
+      "MANIFEST_BETTER_AUTH_URL switches to https://manifest.<domain> when VPS_DOMAIN is set and falls back to loopback")
 lens = [(i, len(x)) for i, x in enumerate(tasks.splitlines(), 1) if len(x) > 160]
 check(not lens, "every line of the role's docker.yml is 160 characters or fewer (yamllint)", lens)
 sys.exit(fail)

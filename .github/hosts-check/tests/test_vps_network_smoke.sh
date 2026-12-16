@@ -92,7 +92,7 @@ import json, sys
 rows = [json.loads(x) for x in sys.stdin.read().splitlines() if x.strip()]
 rows = rows[0] if len(rows) == 1 and isinstance(rows[0], list) else rows
 print(" ".join(sorted("%s:%s:%s" % (r["Service"], p["URL"], p["PublishedPort"]) for r in rows for p in r.get("Publishers") or [] if p.get("PublishedPort"))))')
-want="caddy:$tailnet:443 matrix:127.0.0.1:6167 omniroute:$tailnet:20128 omniroute:127.0.0.1:20128 openclaw:$tailnet:18789 openclaw:127.0.0.1:18789 paperclip-db:127.0.0.1:5432 paperclip:$tailnet:3100 paperclip:127.0.0.1:3100 unaddressed:127.0.0.1:9999 valkey:127.0.0.1:6379"
+want="caddy:$tailnet:443 manifest-gateway:127.0.0.1:2099 matrix:127.0.0.1:6167 omniroute:$tailnet:20128 omniroute:127.0.0.1:20128 openclaw:$tailnet:18789 openclaw:127.0.0.1:18789 paperclip-db:127.0.0.1:5432 paperclip:$tailnet:3100 paperclip:127.0.0.1:3100 unaddressed:127.0.0.1:9999 valkey:127.0.0.1:6379"
 [ "$(tr ' ' '\n' <<<"$pubs" | sort | tr '\n' ' ' | sed 's/ $//')" = "$(tr ' ' '\n' <<<"$want" | sort | tr '\n' ' ' | sed 's/ $//')" ] \
   && ok "Compose publishes exactly the project's ports, each on 127.0.0.1 or the tailnet address" || bad "published: $pubs"
 [ -z "$(exposed)" ] && ok "every DNAT rule names 127.0.0.1 or the tailnet address: nothing on every address" || bad "exposed: $(exposed)"
@@ -129,7 +129,7 @@ chain="-N DOCKER-USER
 for port in 443 20128 18789 3100; do
   from_ns pub "$tailnet:$port" && bad "the public side reaches $tailnet:$port after the guard" || ok "the public side reaches no tailnet port $port after the guard"
 done
-for port in 5432 6379 6167; do
+for port in 5432 6379 6167 2099; do
   from_ns pub "$pub_host:$port" && bad "the public side reaches loopback-only port $port" || ok "the public side reaches no loopback-only port $port"
   from_ns tn "$tailnet:$port" && bad "the tailnet reaches loopback-only port $port" || ok "the tailnet reaches no loopback-only port $port"
   curl -s -m 3 -o /dev/null "http://127.0.0.1:$port/hostname" && ok "the host reaches loopback port $port (vps-apply's proof)" || bad "the host cannot reach 127.0.0.1:$port"
@@ -142,19 +142,25 @@ for port in 20128 18789 3100; do
 done
 
 # 4
-for c in valkey paperclip-db matrix; do
+for c in valkey paperclip-db manifest-db matrix; do
   get "$c" "$outside:8080" && bad "$c reaches the outside host" || ok "$c reaches no outside host"
 done
-for c in omniroute openclaw hermes paperclip; do
+for c in omniroute manifest-gateway openclaw hermes paperclip; do
   get "$c" "$outside:8080" && ok "$c reaches the outside host through vps-egress" \
     || bad "$c cannot reach the outside host"
 done
 get hermes omniroute-llm:20128 && ok "hermes reaches omniroute by alias on llm-hermes" || bad "hermes cannot reach omniroute-llm"
 get openclaw omniroute-llm:20128 && ok "openclaw reaches omniroute by alias on llm-openclaw" || bad "openclaw cannot reach omniroute-llm"
 get paperclip omniroute-llm:20128 && ok "paperclip reaches omniroute by alias on llm-paperclip" || bad "paperclip cannot reach omniroute-llm"
+get hermes manifest-llm:2099 && ok "hermes reaches manifest by alias on manifest-hermes" || bad "hermes cannot reach manifest-llm"
+get openclaw manifest-llm:2099 && ok "openclaw reaches manifest by alias on manifest-openclaw" || bad "openclaw cannot reach manifest-llm"
+get paperclip manifest-llm:2099 && ok "paperclip reaches manifest by alias on manifest-paperclip" || bad "paperclip cannot reach manifest-llm"
+get manifest-gateway manifest-db-internal:5432 && ok "manifest-gateway reaches its database by its alias on manifest-db" \
+  || bad "manifest-gateway cannot reach manifest-db-internal"
 get paperclip paperclip-db-internal:5432 && ok "paperclip reaches its database by its alias on paperclip-db" \
   || bad "paperclip cannot reach paperclip-db-internal"
 get caddy omniroute-edge:20128 && ok "caddy reaches omniroute by its alias on edge-omniroute" || bad "caddy cannot reach omniroute-edge"
+get caddy manifest-edge:2099 && ok "caddy reaches manifest by its alias on edge-manifest" || bad "caddy cannot reach manifest-edge"
 get caddy openclaw-edge:18789 && ok "caddy reaches openclaw by its alias on edge-openclaw" || bad "caddy cannot reach openclaw-edge"
 get caddy hermes-edge:9119 && ok "caddy reaches hermes by its alias on edge-hermes" || bad "caddy cannot reach hermes-edge"
 get caddy paperclip-edge:3100 && ok "caddy reaches paperclip by its alias on edge-paperclip" || bad "caddy cannot reach paperclip-edge"
@@ -162,6 +168,9 @@ get caddy matrix-edge:6167 && ok "caddy reaches matrix by its alias on edge-matr
 get hermes matrix-server:6167 && ok "hermes reaches matrix by its alias on matrix-hermes" || bad "hermes cannot reach matrix-server"
 get openclaw matrix-server:6167 && ok "openclaw reaches matrix by its alias on matrix-openclaw" || bad "openclaw cannot reach matrix-server"
 get omniroute valkey:6379 && ok "omniroute reaches valkey" || bad "omniroute cannot reach valkey"
+get manifest-gateway valkey:6379 && bad "manifest-gateway reaches valkey" || ok "manifest-gateway does not reach valkey"
+get manifest-gateway paperclip-db-internal:5432 && bad "manifest-gateway reaches paperclip-db" || ok "manifest-gateway does not reach paperclip-db"
+get paperclip manifest-db-internal:5432 && bad "paperclip reaches manifest-db" || ok "paperclip does not reach manifest-db"
 get paperclip valkey:6379 && bad "paperclip reaches valkey (D-0046 rule 15)" || ok "paperclip does not reach valkey (D-0046 rule 15)"
 get paperclip openclaw:18789 && bad "paperclip reaches openclaw (D-0046 rule 15)" || ok "paperclip does not reach openclaw (D-0046 rule 15)"
 get hermes valkey:6379 && bad "hermes reaches valkey" || ok "hermes does not reach valkey"

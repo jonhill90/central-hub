@@ -206,6 +206,10 @@ def backup(trigger):
             run(as_user("paperclip", ["podman", "unshare", "tar", "-C", mount, "-cf", "-", "."]), "paperclip data",
                 stdout=f)
     keep = [VALKEY_SECRET, *(home(a) / ".config/vps-apps/secrets.env" for a in (*DATA_APPS, "paperclip"))]
+    try:
+        keep.append(home("manifest") / ".config/vps-apps/secrets.env")
+    except KeyError:
+        pass
     keep += [p for p in (CADDY_ENV,) if p.is_file()]
     run(["tar", "-C", "/", "-cf", str(out / "secrets.tar"), *(str(p).lstrip("/") for p in keep if p.is_file())],
         "secrets")
@@ -351,9 +355,13 @@ def quadlet(app, *args):
 
 
 def required_proofs():
-    """Every proof the running runtime must show: one per app, and Caddy's once its private file exists."""
+    """Every proof the running runtime must show: one per app, Manifest under Docker, and Caddy once its file exists."""
     names = ["valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"]
-    return names + ["caddy"] if runtime() == "docker" and CADDY_ENV.is_file() else names
+    if runtime() == "docker":
+        names += ["manifest-db", "manifest-gateway"]
+        if CADDY_ENV.is_file():
+            names.append("caddy")
+    return names
 
 
 def proofs(wait=WAIT):
