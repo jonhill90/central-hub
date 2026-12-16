@@ -1,0 +1,10 @@
+# Managed by the vps_app_host role (central-hub hosts/ansible).
+[Unit]
+Description=Sync Central Hub Interoperable Context Ontology Graph across VPS Harnesses
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=INTEROPERABLE_CONTEXT_OUT_DIR={{ vps_app_host_context_sync_out_dir }}
+Environment=INTEROPERABLE_CONTEXT_NOTEBOOK_ROOT={{ vps_app_host_context_sync_notebook_dir }}
+ExecStart=/usr/bin/python3 -I {{ vps_app_host_context_sync_path }}

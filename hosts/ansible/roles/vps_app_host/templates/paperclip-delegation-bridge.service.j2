@@ -1,0 +1,18 @@
+# Managed by the vps_app_host role (central-hub hosts/ansible).
+[Unit]
+Description=Least-privilege Paperclip localhost delegation bridge
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hermes
+Group=hermes
+ExecStart=/usr/bin/python3 -I {{ vps_app_host_paperclip_bridge_path }} --config {{ vps_app_host_paperclip_bridge_config_path }}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+# Managed by the agent_box role (central-hub hosts/ansible).
+[Unit]
+Description=Off-site dead-man's-switch HTTPS endpoint health watchdog
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User={{ agent_box_keys_user }}
+Group={{ agent_box_keys_user }}
+NoNewPrivileges=true
+PrivateTmp=true
+ExecStart=/usr/bin/python3 -I {{ agent_box_libexec_dir }}/offsite-watchdog-restore-drill.py watchdog --config {{ agent_box_offsite_watchdog_config_path }} --receipt {{ agent_box_offsite_watchdog_receipt_path }}

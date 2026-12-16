@@ -1,0 +1,11 @@
+# Managed by the vps_app_host role (central-hub hosts/ansible).
+[Unit]
+Description=Run Interoperable Context Graph Bridge on schedule
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec={{ vps_app_host_context_sync_interval }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

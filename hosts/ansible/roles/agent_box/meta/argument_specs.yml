@@ -384,3 +384,43 @@ argument_specs:
         type: path
         default: /var/lib/agent-box-harness-worker
         description: "The worker's own folder (the session user's, 0700): worker-token, and the only place it may write besides that user's home."
+      agent_box_offsite_watchdog_enabled:
+        type: bool
+        default: false
+        description: "Install and enable the off-site HTTPS dead-man's-switch watchdog timer."
+      agent_box_offsite_watchdog_config_path:
+        type: path
+        default: /var/lib/agent-box/offsite-watchdog.json
+        description: "Path to the watchdog JSON configuration file on the host."
+      agent_box_offsite_watchdog_receipt_path:
+        type: path
+        default: /var/lib/agent-box/state/offsite-watchdog-receipt.json
+        description: "Path where the watchdog writes its latest JSON receipt."
+      agent_box_offsite_watchdog_interval:
+        type: str
+        default: 5min
+        description: "systemd OnUnitActiveSec interval for the off-site watchdog timer."
+      agent_box_offsite_restore_drill_enabled:
+        type: bool
+        default: false
+        description: "Install and enable the monthly non-destructive encrypted restic restore drill timer."
+      agent_box_offsite_restore_drill_env_file:
+        type: path
+        default: /etc/agent-keys/offsite-restore-drill.env
+        description: "Path to the 0600 EnvironmentFile setting RESTIC_REPOSITORY and RESTIC_PASSWORD_FILE."
+      agent_box_offsite_restore_drill_receipt_path:
+        type: path
+        default: /var/lib/agent-box/state/offsite-restore-drill-receipt.json
+        description: "Path where the monthly restore drill writes its JSON receipt."
+      agent_box_offsite_restore_drill_subset:
+        type: str
+        default: "5%"
+        description: "Restic check --read-data-subset argument used during the monthly restore drill."
+      agent_box_offsite_restore_drill_on_calendar:
+        type: str
+        default: "*-*-01 06:00:00 UTC"
+        description: "systemd OnCalendar schedule for the monthly restic restore drill."
+      agent_box_github_app_token_cli_enabled:
+        type: bool
+        default: false
+        description: "Install the strict-FOSS GitHub App installation token CLI under agent_box_libexec_dir."

@@ -1,0 +1,79 @@
+---
+# Opt-in off-site dead-man's-switch watchdog, monthly restic restore drill, and
+# strict-FOSS GitHub App installation token CLI. All flags default to false.
+
+- name: Off-site watchdog and restore-drill script, root-owned
+  ansible.builtin.copy:
+    src: offsite-watchdog-restore-drill.py
+    dest: "{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: ["{{ agent_box_libexec_dir }}/offsite-watchdog-restore-drill.py"]
+  loop_control:
+    label: "{{ item }}"
+  when: (agent_box_offsite_watchdog_enabled | bool) or (agent_box_offsite_restore_drill_enabled | bool)
+  tags: [wrappers, offsite_dr]
+
+- name: Off-site watchdog systemd service and timer
+  ansible.builtin.template:
+    src: "offsite-watchdog.{{ item }}.j2"
+    dest: "/etc/systemd/system/offsite-watchdog.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  loop_control:
+    label: "/etc/systemd/system/offsite-watchdog.{{ item }}"
+  register: agent_box_offsite_watchdog_units
+  when: agent_box_offsite_watchdog_enabled | bool
+  tags: [wrappers, offsite_dr]
+
+- name: Off-site watchdog timer enabled and started
+  ansible.builtin.systemd_service:
+    name: offsite-watchdog.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ agent_box_offsite_watchdog_units is changed }}"
+  when:
+    - agent_box_offsite_watchdog_enabled | bool
+    - not (ansible_check_mode and (agent_box_offsite_watchdog_units is changed))
+  tags: [wrappers, offsite_dr]
+
+- name: Monthly off-site restore-drill systemd service and timer
+  ansible.builtin.template:
+    src: "offsite-restore-drill.{{ item }}.j2"
+    dest: "/etc/systemd/system/offsite-restore-drill.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  loop_control:
+    label: "/etc/systemd/system/offsite-restore-drill.{{ item }}"
+  register: agent_box_offsite_restore_drill_units
+  when: agent_box_offsite_restore_drill_enabled | bool
+  tags: [wrappers, offsite_dr]
+
+- name: Monthly off-site restore-drill timer enabled and started
+  ansible.builtin.systemd_service:
+    name: offsite-restore-drill.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ agent_box_offsite_restore_drill_units is changed }}"
+  when:
+    - agent_box_offsite_restore_drill_enabled | bool
+    - not (ansible_check_mode and (agent_box_offsite_restore_drill_units is changed))
+  tags: [wrappers, offsite_dr]
+
+- name: GitHub App token CLI script, root-owned
+  ansible.builtin.copy:
+    src: github-app-token.py
+    dest: "{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: ["{{ agent_box_libexec_dir }}/github-app-token.py"]
+  loop_control:
+    label: "{{ item }}"
+  when: agent_box_github_app_token_cli_enabled | bool
+  tags: [wrappers, github_app_token]
