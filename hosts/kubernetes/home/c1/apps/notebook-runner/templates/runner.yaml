@@ -44,6 +44,8 @@ metadata:
 data:
   start.sh: |
 {{ .Files.Get "files/start.sh" | indent 4 }}
+  job-completed.sh: |
+{{ .Files.Get "files/job-completed.sh" | indent 4 }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -74,6 +76,7 @@ spec:
         app.kubernetes.io/name: {{ .Values.name }}
       annotations:
         checksum/start: {{ .Files.Get "files/start.sh" | sha256sum }}
+        checksum/job-completed: {{ .Files.Get "files/job-completed.sh" | sha256sum }}
     spec:
       serviceAccountName: {{ .Values.name }}
       automountServiceAccountToken: false
@@ -113,11 +116,11 @@ spec:
         - name: runner
           persistentVolumeClaim: {claimName: {{ .Values.name }}}
         - name: start
-          configMap: {name: {{ .Values.name }}-start}
+          configMap: {name: {{ .Values.name }}-start, defaultMode: 0555}
         - name: token
           secret: {secretName: {{ .Values.name }}-token, optional: true}
         - name: tmp
-          emptyDir: {sizeLimit: 2Gi}
+          emptyDir: {sizeLimit: 4Gi}
 ---
 # Nothing comes in. Out: DNS, and public addresses only; the lab's private ranges and the tailnet's
 # are excepted, so a job has no path to a lab address.
