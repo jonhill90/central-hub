@@ -183,7 +183,8 @@
   when: >-
     (vps_app_host_context_sync_enabled | bool) or
     (vps_app_host_rex_bridge_enabled | bool) or
-    (vps_app_host_paperclip_bridge_enabled | bool)
+    (vps_app_host_paperclip_bridge_enabled | bool) or
+    (vps_app_host_capability_prober_enabled | bool)
 
 - name: Include opt-in VPS budget watcher, quarantine gate, and OpenClaw workspace memory
   ansible.builtin.include_tasks: ops_guards.yml

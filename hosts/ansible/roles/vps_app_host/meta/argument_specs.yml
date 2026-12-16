@@ -160,3 +160,22 @@ argument_specs:
         type: list
         elements: str
         description: "Canonical playbook note paths referenced in OpenClaw MEMORY.md."
+      vps_app_host_capability_prober_enabled:
+        type: bool
+        description: "Install the ASK-25 Mac-free capability-prober CLI, OPS-03 wiring, and skill references."
+      vps_app_host_capability_prober_path:
+        type: path
+        description: "Destination path for the capability-prober CLI on the VPS."
+      vps_app_host_capability_prober_registry_dir:
+        type: path
+        description: "Root-owned directory holding the read-only grounded capability registry JSON."
+      vps_app_host_capability_prober_registry_path:
+        type: path
+        description: "Path to the host-level capability_registry.json read by capability-prober."
+      vps_app_host_capability_prober_skill_dirs:
+        type: list
+        elements: path
+        description: "Hermes skill directories receiving capability-prober SKILL.md and read-only references."
+      vps_app_host_capability_prober_openclaw_registry_path:
+        type: path
+        description: "Destination path for OpenClaw's read-only capability_registry.json copy."
