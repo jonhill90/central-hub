@@ -430,10 +430,21 @@ def _is_allowed_github_api_url(url: str) -> bool:
         return False
     if parsed.port not in (None, 443):
         return False
-    if not parsed.path.startswith(("/repos/", "/repositories/")):
+    if parsed.query or parsed.fragment or parsed.username or parsed.password:
         return False
-    if ".." in parsed.path or parsed.query or parsed.fragment:
+    raw_path = parsed.path
+    decoded_once = urllib.parse.unquote(raw_path)
+    decoded_twice = urllib.parse.unquote(decoded_once)
+    if "%" in decoded_twice:
         return False
+    for candidate in (raw_path, decoded_once, decoded_twice):
+        if "\\" in candidate or ".." in candidate:
+            return False
+        if not candidate.startswith(("/repos/", "/repositories/")):
+            return False
+        segments = [seg for seg in candidate.split("/") if seg]
+        if any(seg in (".", "..") for seg in segments):
+            return False
     return True
 
 
