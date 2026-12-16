@@ -10,11 +10,16 @@ Design invariants:
 - Strict OpenRouter scope: open-weight, System-1, and embedding models only.
   Frontier vendors (anthropic/*, openai/*, google/*, x-ai/*) and auto-routing
   (auto, openrouter/*) are unconditionally rejected before any API call.
-- Zero secret exposure: management keys and newly minted keys are read via
-  stdin or 0600 file descriptors, passed to child processes exclusively via
-  stdin, and never printed, logged, or passed in command-line arguments.
-- Rollback on failure: if writing to secrets-store-prod or outbound sync fails
-  after a new key is minted, the newly minted key is revoked immediately.
+- Zero secret exposure: management keys, prior keys, and newly minted keys are
+  read via stdin or 0600 files, passed to child processes exclusively via
+  stdin, never passed in argv, and scrubbed with `redact_secrets()` from every
+  subprocess error, HTTP error, and raised exception.
+- Safe rollback: before mutating the secrets store, attempts to read the prior
+  key in memory. If failure occurs before store mutation, revokes the newly
+  minted key. If failure occurs after store mutation (e.g., compare or outbound
+  sync fails), restores the prior key first and only revokes the new key when
+  restore succeeds; otherwise keeps the new key active so the secrets store
+  never holds a revoked key.
 - Strict FOSS / stdlib-only: uses only Python 3 standard library modules.
 """
 
@@ -33,7 +38,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 DEFAULT_API_BASE = "https://openrouter.ai/api/v1"
 DEFAULT_SECRETS_STORE_CMD = "/usr/local/bin/secrets-store-prod"
@@ -47,6 +52,11 @@ VALID_LIMIT_RESETS = ("daily", "weekly", "monthly")
 STORE_PATH_RE = re.compile(r"^c1(/[a-z0-9][a-z0-9_-]*)+$")
 STORE_KEY_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 KEY_HASH_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
+
+REDACTED_MARKER = "[REDACTED]"
+SECRET_TOKEN_RE = re.compile(r"sk-or-v1-[A-Za-z0-9_-]+")
+BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
+AUTH_HEADER_RE = re.compile(r"(?i)\b(Authorization|X-Vault-Token)\s*:\s*[^\r\n]+")
 
 DEFAULT_ALLOWED_MODEL_PREFIXES: tuple[str, ...] = (
     "deepseek/",
@@ -103,6 +113,24 @@ class RotationPolicy:
     verify_compare: bool = True
     revoke_old_hash: str | None = None
     dry_run: bool = False
+
+
+def redact_secrets(text: str, secrets: Iterable[str | None] = ()) -> str:
+    """Scrub exact secret values and credential patterns from error text."""
+    if not text:
+        return ""
+    scrubbed = str(text)
+    exact_values = sorted(
+        {s.strip() for s in secrets if isinstance(s, str) and s.strip()},
+        key=len,
+        reverse=True,
+    )
+    for secret in exact_values:
+        scrubbed = scrubbed.replace(secret, REDACTED_MARKER)
+    scrubbed = SECRET_TOKEN_RE.sub(REDACTED_MARKER, scrubbed)
+    scrubbed = BEARER_RE.sub(f"Bearer {REDACTED_MARKER}", scrubbed)
+    scrubbed = AUTH_HEADER_RE.sub(rf"\1: {REDACTED_MARKER}", scrubbed)
+    return scrubbed
 
 
 def normalize_model_id(raw: str) -> str:
@@ -204,7 +232,7 @@ def read_secret_input(
 def mask_label(raw_key: str) -> str:
     """Return a non-secret display label like OpenRouter's own masked prefix/suffix."""
     if len(raw_key) < 16:
-        return "<redacted>"
+        return REDACTED_MARKER
     return f"{raw_key[:10]}...{raw_key[-3:]}"
 
 
@@ -246,9 +274,17 @@ class OpenRouterClient:
                 raw = resp.read().decode("utf-8")
                 return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:
-            raise RotationError(f"OpenRouter {method} {path} returned HTTP {exc.code}") from None
+            detail = ""
+            try:
+                body = exc.read().decode("utf-8", errors="replace").strip()
+                if body:
+                    detail = f": {redact_secrets(body, (bearer_token,))[:200]}"
+            except Exception:
+                detail = ""
+            raise RotationError(f"OpenRouter {method} {path} returned HTTP {exc.code}{detail}") from None
         except urllib.error.URLError as exc:
-            raise RotationError(f"OpenRouter {method} {path} network error: {exc.reason}") from None
+            reason = redact_secrets(str(exc.reason), (bearer_token,))[:200]
+            raise RotationError(f"OpenRouter {method} {path} network error: {reason}") from None
         except json.JSONDecodeError:
             raise RotationError(f"OpenRouter {method} {path} returned non-JSON response") from None
 
@@ -296,16 +332,51 @@ class OpenRouterClient:
         self._request_json("DELETE", f"/keys/{key_hash}", management_key)
 
 
-def store_in_secrets_store(
+def _format_subprocess_error(
+    proc: subprocess.CompletedProcess[str],
+    secrets: Iterable[str | None],
+) -> str:
+    raw = (proc.stderr or proc.stdout or "").strip()
+    return redact_secrets(raw, secrets)[:240]
+
+
+def read_prior_secret(
+    *,
+    secrets_store_cmd: str,
+    store_path: str,
+    store_key: str,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> str | None:
+    """Best-effort read of the existing stored secret before mutating the store.
+
+    Returns None cleanly on first-time keys or when the store wrapper does not
+    expose a `get` subcommand. Never prints or logs the returned value.
+    """
+    proc = runner(
+        [secrets_store_cmd, "get", store_path, store_key],
+        input="",
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    val = (proc.stdout or "").strip()
+    if not val or any(ch.isspace() for ch in val):
+        return None
+    return val
+
+
+def put_secret_in_store(
     *,
     secrets_store_cmd: str,
     store_path: str,
     store_key: str,
     secret_value: str,
-    verify_compare: bool,
+    secrets_to_redact: Iterable[str | None] = (),
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
-) -> dict[str, Any]:
-    """Pipe the rotated key into secrets-store-prod put <path> <key> via stdin."""
+) -> int:
+    """Pipe a secret into secrets-store-prod put <path> <key> via stdin."""
     put_proc = runner(
         [secrets_store_cmd, "put", store_path, store_key],
         input=secret_value,
@@ -314,35 +385,36 @@ def store_in_secrets_store(
         check=False,
     )
     if put_proc.returncode != 0:
-        err = (put_proc.stderr or put_proc.stdout or "").strip()[:240]
+        err = _format_subprocess_error(put_proc, (*secrets_to_redact, secret_value))
         raise RotationError(f"secrets-store put failed (rc={put_proc.returncode}): {err}")
+    return put_proc.returncode
 
-    compare_status = "skipped"
-    if verify_compare:
-        cmp_proc = runner(
-            [secrets_store_cmd, "compare"],
-            input="",
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        if cmp_proc.returncode != 0:
-            err = (cmp_proc.stderr or cmp_proc.stdout or "").strip()[:240]
-            raise RotationError(f"secrets-store compare failed (rc={cmp_proc.returncode}): {err}")
-        compare_status = "pass"
 
-    return {
-        "store_path": store_path,
-        "store_key": store_key,
-        "put_rc": put_proc.returncode,
-        "compare": compare_status,
-    }
+def compare_secrets_store(
+    *,
+    secrets_store_cmd: str,
+    secrets_to_redact: Iterable[str | None] = (),
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> str:
+    """Run secrets-store-prod compare and verify SOPS/OpenBao parity."""
+    cmp_proc = runner(
+        [secrets_store_cmd, "compare"],
+        input="",
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if cmp_proc.returncode != 0:
+        err = _format_subprocess_error(cmp_proc, secrets_to_redact)
+        raise RotationError(f"secrets-store compare failed (rc={cmp_proc.returncode}): {err}")
+    return "pass"
 
 
 def push_outbound_sync(
     *,
     sync_argv: list[str],
     secret_value: str,
+    secrets_to_redact: Iterable[str | None] = (),
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> dict[str, Any]:
     """Push the rotated key outbound to a gateway sync hook exclusively over stdin."""
@@ -354,7 +426,7 @@ def push_outbound_sync(
         check=False,
     )
     if proc.returncode != 0:
-        err = (proc.stderr or proc.stdout or "").strip()[:240]
+        err = _format_subprocess_error(proc, (*secrets_to_redact, secret_value))
         raise RotationError(f"outbound sync command failed (rc={proc.returncode}): {err}")
     return {"sync_rc": proc.returncode, "sync_invoked": True}
 
@@ -390,6 +462,7 @@ def rotate_key(
             "outbound_sync_configured": bool(sync_argv),
             "revoke_old_hash": checked.revoke_old_hash,
             "actions_planned": [
+                f"{checked.secrets_store_cmd} get {checked.store_path} {checked.store_key} (best-effort prior backup in memory)",
                 "POST /api/v1/keys (mint scoped open-weight key)",
                 "GET /api/v1/key (verify limit, limit_reset, non-provisioning)",
                 f"{checked.secrets_store_cmd} put {checked.store_path} {checked.store_key} <stdin>",
@@ -402,6 +475,13 @@ def rotate_key(
     if not management_key:
         raise RotationError("management_key is required when not running in --dry-run mode")
 
+    prior_secret = read_prior_secret(
+        secrets_store_cmd=checked.secrets_store_cmd,
+        store_path=checked.store_path,
+        store_key=checked.store_key,
+        runner=runner,
+    )
+
     api = client or OpenRouterClient(checked.api_base)
     new_key, created_meta = api.create_key(
         management_key,
@@ -410,6 +490,8 @@ def rotate_key(
         limit_reset=checked.limit_reset,
     )
     new_hash = str(created_meta["hash"])
+    known_secrets = (management_key, new_key, prior_secret)
+    store_mutated = False
 
     try:
         verified_meta = api.verify_key(new_key)
@@ -419,27 +501,82 @@ def rotate_key(
             raise RotationError(
                 f"verified key limit_reset ({verified_meta.get('limit_reset')}) != {checked.limit_reset}"
             )
-        store_receipt = store_in_secrets_store(
+
+        put_rc = put_secret_in_store(
             secrets_store_cmd=checked.secrets_store_cmd,
             store_path=checked.store_path,
             store_key=checked.store_key,
             secret_value=new_key,
-            verify_compare=checked.verify_compare,
+            secrets_to_redact=known_secrets,
             runner=runner,
         )
+        store_mutated = True
+
+        compare_status = "skipped"
+        if checked.verify_compare:
+            compare_status = compare_secrets_store(
+                secrets_store_cmd=checked.secrets_store_cmd,
+                secrets_to_redact=known_secrets,
+                runner=runner,
+            )
+
+        store_receipt = {
+            "store_path": checked.store_path,
+            "store_key": checked.store_key,
+            "put_rc": put_rc,
+            "compare": compare_status,
+        }
+
         sync_receipt: dict[str, Any] = {"sync_invoked": False}
         if sync_argv:
             sync_receipt = push_outbound_sync(
                 sync_argv=sync_argv,
                 secret_value=new_key,
+                secrets_to_redact=known_secrets,
                 runner=runner,
             )
-    except Exception:
-        try:
-            api.revoke_key(management_key, new_hash)
-        except Exception:
-            pass
-        raise
+    except Exception as exc:
+        base_msg = redact_secrets(str(exc), known_secrets)
+        if not store_mutated:
+            try:
+                api.revoke_key(management_key, new_hash)
+            except Exception:
+                pass
+            raise RotationError(base_msg) from None
+
+        # Store was mutated: never revoke new_hash unless prior_secret is restored first.
+        if prior_secret is not None:
+            restore_proc = runner(
+                [checked.secrets_store_cmd, "put", checked.store_path, checked.store_key],
+                input=prior_secret,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            if restore_proc.returncode == 0:
+                try:
+                    api.revoke_key(management_key, new_hash)
+                    rollback_note = f"prior secret restored to {checked.store_path}/{checked.store_key}; new key {new_hash} revoked"
+                except Exception as revoke_exc:
+                    r_err = redact_secrets(str(revoke_exc), known_secrets)
+                    rollback_note = (
+                        f"prior secret restored to {checked.store_path}/{checked.store_key}; "
+                        f"failed to revoke new key {new_hash} ({r_err})"
+                    )
+                raise RotationError(f"{base_msg} [rollback: {rollback_note}]") from None
+
+            restore_err = _format_subprocess_error(restore_proc, known_secrets)
+            raise RotationError(
+                f"{base_msg} [rollback failed: could not restore prior secret "
+                f"(rc={restore_proc.returncode}: {restore_err}); kept new key {new_hash} active "
+                f"so {checked.store_path}/{checked.store_key} does not hold a revoked key]"
+            ) from None
+
+        raise RotationError(
+            f"{base_msg} [rollback skipped: no prior secret available to restore; "
+            f"kept new key {new_hash} active in {checked.store_path}/{checked.store_key} "
+            f"to avoid leaving a revoked key in the store]"
+        ) from None
 
     revoked_old = False
     if checked.revoke_old_hash:
@@ -572,8 +709,8 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=args.dry_run,
     )
 
+    mgmt_key = None
     try:
-        mgmt_key = None
         if not args.dry_run:
             mgmt_key = read_secret_input(
                 key_file=args.management_key_file,
@@ -585,7 +722,8 @@ def main(argv: list[str] | None = None) -> int:
             sync_argv=args.outbound_sync_cmd,
         )
     except RotationError as exc:
-        print(json.dumps({"status": "error", "error": str(exc)}), file=sys.stderr)
+        safe_err = redact_secrets(str(exc), (mgmt_key,))
+        print(json.dumps({"status": "error", "error": safe_err}), file=sys.stderr)
         return 1
 
     print(json.dumps(receipt, indent=2))

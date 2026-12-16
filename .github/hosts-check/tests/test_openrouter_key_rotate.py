@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import urllib.error
 from pathlib import Path
 from typing import Any
 
@@ -159,14 +160,17 @@ def test_policy_guardrails_reject_invalid_inputs(bad_kwargs: dict[str, Any]) -> 
 
 def test_full_rotation_pipes_secrets_via_stdin_only_and_revokes_old() -> None:
     client = FakeOpenRouterClient()
+    prior_key = "sk-or-v1-synthetic-prior-key-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     calls: list[tuple[list[str], str]] = []
 
     def fake_runner(argv: list[str], *, input: str, text: bool, capture_output: bool, check: bool):
         assert text is True and capture_output is True and check is False
-        # Zero secret exposure in argv
         for arg in argv:
             assert client.minted_key not in arg
+            assert prior_key not in arg
         calls.append((list(argv), input))
+        if len(argv) >= 2 and argv[1] == "get":
+            return subprocess.CompletedProcess(argv, 0, stdout=prior_key + "\n", stderr="")
         return subprocess.CompletedProcess(argv, 0, stdout="ok\n", stderr="")
 
     policy = mod.RotationPolicy(
@@ -189,6 +193,7 @@ def test_full_rotation_pipes_secrets_via_stdin_only_and_revokes_old() -> None:
     )
     serialized = json.dumps(receipt)
     assert client.minted_key not in serialized
+    assert prior_key not in serialized
     assert "sk-or-v1-mgmt" not in serialized
     assert receipt["status"] == "rotated"
     assert receipt["new_key_hash"] == client.minted_hash
@@ -198,16 +203,19 @@ def test_full_rotation_pipes_secrets_via_stdin_only_and_revokes_old() -> None:
     assert client.revoked == ["hash_old_9876543210"]
 
     assert calls == [
+        (["/usr/local/bin/secrets-store-prod", "get", "c1/openrouter", "omniroute-openweight"], ""),
         (["/usr/local/bin/secrets-store-prod", "put", "c1/openrouter", "omniroute-openweight"], client.minted_key),
         (["/usr/local/bin/secrets-store-prod", "compare"], ""),
         (["/usr/local/bin/gateway-sync-hook"], client.minted_key),
     ]
 
 
-def test_rollback_revokes_newly_minted_key_when_store_fails() -> None:
+def test_rollback_revokes_newly_minted_key_when_put_fails_before_mutation() -> None:
     client = FakeOpenRouterClient()
 
     def failing_runner(argv: list[str], *, input: str, text: bool, capture_output: bool, check: bool):
+        if len(argv) >= 2 and argv[1] == "get":
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="key not found")
         return subprocess.CompletedProcess(argv, 1, stdout="", stderr="simulated SOPS write error")
 
     policy = mod.RotationPolicy(
@@ -228,8 +236,240 @@ def test_rollback_revokes_newly_minted_key_when_store_fails() -> None:
             runner=failing_runner,
         )
 
-    # New key rolled back; old key untouched
     assert client.revoked == [client.minted_hash]
+
+
+def test_compare_failure_after_put_restores_prior_secret_then_revokes_new() -> None:
+    client = FakeOpenRouterClient()
+    prior_key = "sk-or-v1-synthetic-prior-key-11111111111111111111111111111111"
+    store_state = {"value": prior_key}
+    calls: list[tuple[list[str], str]] = []
+
+    def runner(argv: list[str], *, input: str, text: bool, capture_output: bool, check: bool):
+        calls.append((list(argv), input))
+        if argv[1] == "get":
+            return subprocess.CompletedProcess(argv, 0, stdout=store_state["value"] + "\n", stderr="")
+        if argv[1] == "put":
+            store_state["value"] = input
+            return subprocess.CompletedProcess(argv, 0, stdout="written\n", stderr="")
+        if argv[1] == "compare":
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="DIFF: c1/openrouter omniroute-openweight differs")
+        raise AssertionError(f"unexpected argv: {argv}")
+
+    policy = mod.RotationPolicy(
+        key_name="omniroute-openweight",
+        store_path="c1/openrouter",
+        store_key="omniroute-openweight",
+        limit_usd=5.0,
+        max_limit_usd=20.0,
+        limit_reset="monthly",
+        revoke_old_hash="hash_old_must_not_revoke",
+        dry_run=False,
+    )
+    with pytest.raises(mod.RotationError) as exc_info:
+        mod.rotate_key(
+            policy,
+            management_key="sk-or-v1-mgmt-synthetic-test-key",
+            client=client,
+            runner=runner,
+        )
+
+    assert "prior secret restored" in str(exc_info.value)
+    assert store_state["value"] == prior_key
+    assert client.revoked == [client.minted_hash]
+    assert calls[-1] == (
+        ["/usr/local/bin/secrets-store-prod", "put", "c1/openrouter", "omniroute-openweight"],
+        prior_key,
+    )
+
+
+def test_outbound_sync_failure_after_put_restores_prior_secret_then_revokes_new() -> None:
+    client = FakeOpenRouterClient()
+    prior_key = "sk-or-v1-synthetic-prior-key-22222222222222222222222222222222"
+    store_state = {"value": prior_key}
+
+    def runner(argv: list[str], *, input: str, text: bool, capture_output: bool, check: bool):
+        if argv[0] == "/usr/local/bin/gateway-sync-hook":
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="gateway returned HTTP 502")
+        if argv[1] == "get":
+            return subprocess.CompletedProcess(argv, 0, stdout=store_state["value"] + "\n", stderr="")
+        if argv[1] == "put":
+            store_state["value"] = input
+            return subprocess.CompletedProcess(argv, 0, stdout="written\n", stderr="")
+        if argv[1] == "compare":
+            return subprocess.CompletedProcess(argv, 0, stdout="PASS\n", stderr="")
+        raise AssertionError(f"unexpected argv: {argv}")
+
+    policy = mod.RotationPolicy(
+        key_name="omniroute-openweight",
+        store_path="c1/openrouter",
+        store_key="omniroute-openweight",
+        limit_usd=5.0,
+        max_limit_usd=20.0,
+        limit_reset="monthly",
+        revoke_old_hash="hash_old_must_not_revoke",
+        dry_run=False,
+    )
+    with pytest.raises(mod.RotationError) as exc_info:
+        mod.rotate_key(
+            policy,
+            management_key="sk-or-v1-mgmt-synthetic-test-key",
+            client=client,
+            sync_argv=["/usr/local/bin/gateway-sync-hook"],
+            runner=runner,
+        )
+
+    assert "outbound sync command failed" in str(exc_info.value)
+    assert "prior secret restored" in str(exc_info.value)
+    assert store_state["value"] == prior_key
+    assert client.revoked == [client.minted_hash]
+
+
+def test_failed_store_restore_keeps_new_key_alive() -> None:
+    client = FakeOpenRouterClient()
+    prior_key = "sk-or-v1-synthetic-prior-key-33333333333333333333333333333333"
+    put_count = 0
+
+    def runner(argv: list[str], *, input: str, text: bool, capture_output: bool, check: bool):
+        nonlocal put_count
+        if argv[0] == "/usr/local/bin/gateway-sync-hook":
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="sync timeout")
+        if argv[1] == "get":
+            return subprocess.CompletedProcess(argv, 0, stdout=prior_key + "\n", stderr="")
+        if argv[1] == "put":
+            put_count += 1
+            if put_count == 1:
+                return subprocess.CompletedProcess(argv, 0, stdout="written\n", stderr="")
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="OpenBao sealed during restore")
+        if argv[1] == "compare":
+            return subprocess.CompletedProcess(argv, 0, stdout="PASS\n", stderr="")
+        raise AssertionError(f"unexpected argv: {argv}")
+
+    policy = mod.RotationPolicy(
+        key_name="omniroute-openweight",
+        store_path="c1/openrouter",
+        store_key="omniroute-openweight",
+        limit_usd=5.0,
+        max_limit_usd=20.0,
+        limit_reset="monthly",
+        revoke_old_hash="hash_old_must_not_revoke",
+        dry_run=False,
+    )
+    with pytest.raises(mod.RotationError) as exc_info:
+        mod.rotate_key(
+            policy,
+            management_key="sk-or-v1-mgmt-synthetic-test-key",
+            client=client,
+            sync_argv=["/usr/local/bin/gateway-sync-hook"],
+            runner=runner,
+        )
+
+    msg = str(exc_info.value)
+    assert "rollback failed" in msg
+    assert f"kept new key {client.minted_hash} active" in msg
+    assert client.revoked == []
+
+
+def test_first_time_key_without_prior_keeps_new_key_alive_on_downstream_failure() -> None:
+    client = FakeOpenRouterClient()
+
+    def runner(argv: list[str], *, input: str, text: bool, capture_output: bool, check: bool):
+        if argv[1] == "get":
+            return subprocess.CompletedProcess(argv, 2, stdout="", stderr="usage: get unsupported")
+        if argv[1] == "put":
+            return subprocess.CompletedProcess(argv, 0, stdout="written\n", stderr="")
+        if argv[1] == "compare":
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="compare mismatch")
+        raise AssertionError(f"unexpected argv: {argv}")
+
+    policy = mod.RotationPolicy(
+        key_name="omniroute-openweight",
+        store_path="c1/openrouter",
+        store_key="omniroute-openweight",
+        limit_usd=5.0,
+        max_limit_usd=20.0,
+        limit_reset="monthly",
+        dry_run=False,
+    )
+    with pytest.raises(mod.RotationError) as exc_info:
+        mod.rotate_key(
+            policy,
+            management_key="sk-or-v1-mgmt-synthetic-test-key",
+            client=client,
+            runner=runner,
+        )
+
+    msg = str(exc_info.value)
+    assert "no prior secret available to restore" in msg
+    assert f"kept new key {client.minted_hash} active" in msg
+    assert client.revoked == []
+
+
+def test_subprocess_errors_redact_all_secrets_and_token_patterns() -> None:
+    mgmt_key = "sk-or-v1-mgmt-super-secret-value-999999"
+    new_key = "sk-or-v1-new-super-secret-value-888888"
+    prior_key = "sk-or-v1-prior-super-secret-value-777777"
+    extra_token = "sk-or-v1-unexpected-leaked-token-666666"
+    client = FakeOpenRouterClient(minted_key=new_key)
+
+    def leaky_runner(argv: list[str], *, input: str, text: bool, capture_output: bool, check: bool):
+        if argv[0] == "/usr/local/bin/gateway-sync-hook":
+            return subprocess.CompletedProcess(
+                argv,
+                1,
+                stdout="",
+                stderr=(
+                    f"sync error for key={new_key} mgmt={mgmt_key} prior={prior_key} "
+                    f"other={extra_token} Authorization: Bearer tok_abc123XYZ"
+                ),
+            )
+        if argv[1] == "get":
+            return subprocess.CompletedProcess(argv, 0, stdout=prior_key + "\n", stderr="")
+        if argv[1] == "put":
+            return subprocess.CompletedProcess(argv, 0, stdout="ok\n", stderr="")
+        if argv[1] == "compare":
+            return subprocess.CompletedProcess(argv, 0, stdout="PASS\n", stderr="")
+        raise AssertionError(f"unexpected argv: {argv}")
+
+    policy = mod.RotationPolicy(
+        key_name="omniroute-openweight",
+        store_path="c1/openrouter",
+        store_key="omniroute-openweight",
+        limit_usd=5.0,
+        max_limit_usd=20.0,
+        limit_reset="monthly",
+        dry_run=False,
+    )
+    with pytest.raises(mod.RotationError) as exc_info:
+        mod.rotate_key(
+            policy,
+            management_key=mgmt_key,
+            client=client,
+            sync_argv=["/usr/local/bin/gateway-sync-hook"],
+            runner=leaky_runner,
+        )
+
+    err_text = str(exc_info.value)
+    assert "[REDACTED]" in err_text
+    for leaked in (mgmt_key, new_key, prior_key, extra_token, "tok_abc123XYZ"):
+        assert leaked not in err_text
+
+
+def test_http_error_body_redacts_secrets() -> None:
+    mgmt_key = "sk-or-v1-mgmt-http-leak-test-123456"
+
+    def fake_opener(req, timeout=20):
+        body = io.BytesIO(f"rejected Authorization: Bearer {mgmt_key}".encode("utf-8"))
+        raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, body)
+
+    client = mod.OpenRouterClient("https://openrouter.ai/api/v1", opener=fake_opener)
+    with pytest.raises(mod.RotationError) as exc_info:
+        client.create_key(mgmt_key, name="test", limit_usd=5.0, limit_reset="monthly")
+
+    err_text = str(exc_info.value)
+    assert "HTTP 401" in err_text
+    assert "[REDACTED]" in err_text
+    assert mgmt_key not in err_text
 
 
 def test_read_secret_input_checks_file_permissions(tmp_path: Path) -> None:
