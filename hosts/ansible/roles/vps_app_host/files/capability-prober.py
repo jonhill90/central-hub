@@ -5,10 +5,10 @@ Pure-stdlib, strict-FOSS (STD-0006) CLI implementing the Central Hub grounded
 capability contract without requiring any developer workstation:
   - Deterministic grounded lookup (`FOUND`, `REJECT_STD0006`, `QUARANTINE_BLOCK`,
     or honest `NOT_TESTED` abstention with zero fabrication).
-  - Live GitHub candidate probing via `gh api` (when installed) or stdlib HTTPS
-    (`https://api.github.com`) with full decoded LICENSE STD-0006 scanning,
-    split `model_licenses/*` auditing, static supply-chain checks, and
-    fail-closed OPS-03 quarantine verification.
+  - Live GitHub candidate probing via stdlib HTTPS (`https://api.github.com`)
+    confined by a strict redirect handler with full decoded LICENSE STD-0006
+    scanning, split `model_licenses/*` auditing, static supply-chain checks,
+    and fail-closed OPS-03 quarantine verification.
   - Deterministic 10-case confidence & abstention calibration (`calibrate`).
   - Compact Markdown index rendering (`index`) for read-only skill references
     inside bubblewrap-isolated agent sandboxes (`HERMES_HOME_ENTRIES=0`).
@@ -22,7 +22,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -467,16 +466,6 @@ def _default_gh_api(endpoint: str) -> Tuple[int, str, str]:
     clean = endpoint.lstrip("/")
     if not clean.startswith("repos/") or ".." in clean or "?" in clean or "#" in clean:
         return 2, "", f"Refused invalid GitHub API endpoint: {endpoint!r}"
-
-    if shutil.which("gh"):
-        proc = subprocess.run(
-            ["gh", "api", clean],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        return proc.returncode, proc.stdout, proc.stderr
 
     url = f"https://api.github.com/{clean}"
     if not _is_allowed_github_api_url(url):
