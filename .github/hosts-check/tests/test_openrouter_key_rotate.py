@@ -210,13 +210,15 @@ def test_full_rotation_pipes_secrets_via_stdin_only_and_revokes_old() -> None:
     ]
 
 
-def test_rollback_revokes_newly_minted_key_when_put_fails_before_mutation() -> None:
-    client = FakeOpenRouterClient()
+def test_rollback_revokes_newly_minted_key_when_verify_fails_before_put() -> None:
+    class BadVerifyClient(FakeOpenRouterClient):
+        def verify_key(self, secret_key: str) -> dict[str, object]:
+            return {"label": "sk-or-v1-bad...999", "limit": 99.0, "limit_reset": "monthly"}
 
-    def failing_runner(argv: list[str], *, input: str, text: bool, capture_output: bool, check: bool):
-        if len(argv) >= 2 and argv[1] == "get":
-            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="key not found")
-        return subprocess.CompletedProcess(argv, 1, stdout="", stderr="simulated SOPS write error")
+    client = BadVerifyClient()
+
+    def runner(argv: list[str], *, input: str, text: bool, capture_output: bool, check: bool):
+        return subprocess.CompletedProcess(argv, 1, stdout="", stderr="key not found")
 
     policy = mod.RotationPolicy(
         key_name="omniroute-openweight",
@@ -228,7 +230,77 @@ def test_rollback_revokes_newly_minted_key_when_put_fails_before_mutation() -> N
         revoke_old_hash="hash_old_should_stay_alive",
         dry_run=False,
     )
-    with pytest.raises(mod.RotationError, match="secrets-store put failed"):
+    with pytest.raises(mod.RotationError, match="exceeds max_limit_usd"):
+        mod.rotate_key(
+            policy,
+            management_key="sk-or-v1-mgmt-synthetic-test-key",
+            client=client,
+            runner=runner,
+        )
+
+    assert client.revoked == [client.minted_hash]
+
+
+def test_partial_put_failure_restores_prior_secret_then_revokes_new() -> None:
+    client = FakeOpenRouterClient()
+    prior_key = "sk-or-v1-synthetic-prior-key-00000000000000000000000000000000"
+    store_state = {"value": prior_key}
+    put_attempts = {"count": 0}
+
+    def runner(argv: list[str], *, input: str, text: bool, capture_output: bool, check: bool):
+        if argv[1] == "get":
+            return subprocess.CompletedProcess(argv, 0, stdout=store_state["value"] + "\n", stderr="")
+        if argv[1] == "put":
+            put_attempts["count"] += 1
+            store_state["value"] = input
+            if put_attempts["count"] == 1:
+                # Simulate partial write (store mutated) followed by non-zero exit
+                return subprocess.CompletedProcess(argv, 1, stdout="", stderr="OpenBao sync failed after SOPS write")
+            return subprocess.CompletedProcess(argv, 0, stdout="restored\n", stderr="")
+        raise AssertionError(f"unexpected argv: {argv}")
+
+    policy = mod.RotationPolicy(
+        key_name="omniroute-openweight",
+        store_path="c1/openrouter",
+        store_key="omniroute-openweight",
+        limit_usd=5.0,
+        max_limit_usd=20.0,
+        limit_reset="monthly",
+        revoke_old_hash="hash_old_should_stay_alive",
+        dry_run=False,
+    )
+    with pytest.raises(mod.RotationError) as exc_info:
+        mod.rotate_key(
+            policy,
+            management_key="sk-or-v1-mgmt-synthetic-test-key",
+            client=client,
+            runner=runner,
+        )
+
+    assert "prior secret restored" in str(exc_info.value)
+    assert store_state["value"] == prior_key
+    assert client.revoked == [client.minted_hash]
+
+
+def test_partial_put_failure_without_prior_keeps_new_key_active() -> None:
+    client = FakeOpenRouterClient()
+
+    def failing_runner(argv: list[str], *, input: str, text: bool, capture_output: bool, check: bool):
+        if len(argv) >= 2 and argv[1] == "get":
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="key not found")
+        return subprocess.CompletedProcess(argv, 1, stdout="", stderr="simulated partial write error")
+
+    policy = mod.RotationPolicy(
+        key_name="omniroute-openweight",
+        store_path="c1/openrouter",
+        store_key="omniroute-openweight",
+        limit_usd=5.0,
+        max_limit_usd=20.0,
+        limit_reset="monthly",
+        revoke_old_hash="hash_old_should_stay_alive",
+        dry_run=False,
+    )
+    with pytest.raises(mod.RotationError) as exc_info:
         mod.rotate_key(
             policy,
             management_key="sk-or-v1-mgmt-synthetic-test-key",
@@ -236,7 +308,8 @@ def test_rollback_revokes_newly_minted_key_when_put_fails_before_mutation() -> N
             runner=failing_runner,
         )
 
-    assert client.revoked == [client.minted_hash]
+    assert "to avoid leaving a revoked key in the store" in str(exc_info.value)
+    assert client.revoked == []
 
 
 def test_compare_failure_after_put_restores_prior_secret_then_revokes_new() -> None:

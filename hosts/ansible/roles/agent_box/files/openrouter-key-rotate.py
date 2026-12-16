@@ -502,6 +502,10 @@ def rotate_key(
                 f"verified key limit_reset ({verified_meta.get('limit_reset')}) != {checked.limit_reset}"
             )
 
+        # Mark store_mutated BEFORE invoking put: a non-zero put exit can still have
+        # partially written SOPS or OpenBao, so rollback must restore prior_secret first
+        # (or leave new_hash active if no prior secret can be restored).
+        store_mutated = True
         put_rc = put_secret_in_store(
             secrets_store_cmd=checked.secrets_store_cmd,
             store_path=checked.store_path,
@@ -510,7 +514,6 @@ def rotate_key(
             secrets_to_redact=known_secrets,
             runner=runner,
         )
-        store_mutated = True
 
         compare_status = "skipped"
         if checked.verify_compare:
