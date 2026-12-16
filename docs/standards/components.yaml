@@ -896,3 +896,14 @@ components:
     sources: []
     not-detected: its address is in a private values file, not in the repository
     checked: 2026-11-14
+  - name: OpenRouter
+    kind: hosted
+    used-for: scoped, monthly-capped open-weight, System-1 and embedding inference key management via openrouter-key-rotate.py (D-0046)
+    licence: closed service; OpenAI-compatible HTTP API
+    licence-source: https://openrouter.ai/docs/quickstart
+    paid-edition: metered pay-as-you-go inference credits; free and capped keys supported
+    paid-edition-source: https://openrouter.ai/pricing
+    verdict: hosted
+    exit-path: switch gateway upstreams to local llama-server (MIT) or direct open-weight provider OpenAI-compatible APIs without changing downstream clients
+    sources: [url:openrouter.ai/api/v1]
+    checked: 2026-12-16
