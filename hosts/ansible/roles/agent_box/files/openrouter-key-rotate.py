@@ -692,37 +692,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def build_cli_summary(receipt: dict[str, Any]) -> dict[str, Any]:
-    """Build a strictly non-sensitive CLI summary safe for stdout output."""
-    if receipt.get("mode") == "dry_run":
-        return {
-            "mode": "dry_run",
-            "timestamp_utc": str(receipt.get("timestamp_utc", "")),
-            "policy_valid": bool(receipt.get("policy_valid", False)),
-            "limit_usd": float(receipt.get("limit_usd", 0.0)),
-            "max_limit_usd": float(receipt.get("max_limit_usd", 0.0)),
-            "limit_reset": str(receipt.get("limit_reset", "")),
-            "allowed_models_count": len(receipt.get("allowed_models", [])),
-            "store_cli_available": bool(receipt.get("secrets_store_cmd_found", False)),
-            "verify_compare": bool(receipt.get("verify_compare", False)),
-            "outbound_sync_configured": bool(receipt.get("outbound_sync_configured", False)),
-            "will_revoke_old": bool(receipt.get("revoke_old_hash")),
-        }
-    store = receipt.get("store") or {}
-    outbound = receipt.get("outbound_sync") or {}
-    return {
-        "mode": "apply",
-        "timestamp_utc": str(receipt.get("timestamp_utc", "")),
-        "status": str(receipt.get("status", "")),
-        "rotated": receipt.get("status") == "rotated",
-        "limit_usd": float(receipt.get("limit_usd", 0.0)),
-        "limit_reset": str(receipt.get("limit_reset", "")),
-        "compare": str(store.get("compare", "")),
-        "sync_invoked": bool(outbound.get("sync_invoked", False)),
-        "revoked_old": bool(receipt.get("revoked_old_hash")),
-    }
-
-
 def main(argv: list[str] | None = None) -> int:
     os.umask(0o077)
     parser = build_parser()
@@ -745,13 +714,14 @@ def main(argv: list[str] | None = None) -> int:
 
     mgmt_key = None
     try:
+        checked = validate_policy(policy)
         if not args.dry_run:
             mgmt_key = read_secret_input(
                 key_file=args.management_key_file,
                 use_stdin=args.management_key_stdin,
             )
-        receipt = rotate_key(
-            policy,
+        rotate_key(
+            checked,
             management_key=mgmt_key,
             sync_argv=args.outbound_sync_cmd,
         )
@@ -760,7 +730,37 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"status": "error", "error": safe_err}), file=sys.stderr)
         return 1
 
-    print(json.dumps(build_cli_summary(receipt), indent=2))
+    timestamp_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    reset_cadence = (
+        "monthly"
+        if checked.limit_reset == "monthly"
+        else ("weekly" if checked.limit_reset == "weekly" else "daily")
+    )
+    if checked.dry_run:
+        summary = {
+            "mode": "dry_run",
+            "timestamp_utc": timestamp_utc,
+            "policy_valid": True,
+            "limit_usd": float(checked.limit_usd),
+            "max_limit_usd": float(checked.max_limit_usd),
+            "limit_reset": reset_cadence,
+            "allowed_models_count": len(checked.allowed_models),
+            "verify_compare": bool(checked.verify_compare),
+            "outbound_sync_configured": bool(args.outbound_sync_cmd),
+            "will_revoke_old": bool(checked.revoke_old_hash),
+        }
+    else:
+        summary = {
+            "mode": "apply",
+            "timestamp_utc": timestamp_utc,
+            "status": "rotated",
+            "limit_usd": float(checked.limit_usd),
+            "limit_reset": reset_cadence,
+            "compare": "pass" if checked.verify_compare else "skipped",
+            "sync_invoked": bool(args.outbound_sync_cmd),
+            "revoked_old": bool(checked.revoke_old_hash),
+        }
+    print(json.dumps(summary, indent=2))
     return 0
 
 
