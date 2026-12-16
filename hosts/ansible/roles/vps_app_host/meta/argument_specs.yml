@@ -52,6 +52,13 @@ argument_specs:
       vps_app_host_paperclip_bridge_port: {type: int, description: "Loopback TCP port for the Paperclip delegation bridge."}
       vps_app_host_paperclip_bridge_company_id: {type: str, description: "Paperclip company identifier (supplied via private inventory)."}
       vps_app_host_paperclip_bridge_token_file: {type: path, description: "Path to the 0600 Paperclip orchestrator token file on the host."}
+      vps_app_host_paperclip_bridge_agent_token_files:
+        type: dict
+        description: "Optional mapping of allowlisted agent IDs to 0600 token file paths used for self-owned issue dispositions."
+      vps_app_host_paperclip_bridge_skill_dirs:
+        type: list
+        elements: path
+        description: "Optional Hermes skill target directories where paperclip-bridge/SKILL.md is installed."
       vps_app_host_paperclip_bridge_allowed_projects:
         type: list
         elements: str
