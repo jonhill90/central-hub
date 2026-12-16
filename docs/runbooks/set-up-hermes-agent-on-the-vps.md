@@ -76,6 +76,8 @@ The VPS Docker gateway listens on port 8642 inside the Hermes container. Caddy r
 
 ## Related
 
+- [Operate Hermes Agent orchestration and sandboxes on the VPS](hermes-orchestration-and-sandboxes.md)
 - [Set up the VPS apps host](set-up-the-vps-app-host.md)
 - [Set up OpenClaw on the VPS](set-up-openclaw-on-the-vps.md)
+- [Route LLM traffic across Manifest, OmniRoute, and guardrails](llm-routing-manifest-omniroute-and-guardrails.md)
 - [Secrets and the VPS](../reference/secrets-and-vps.md)
