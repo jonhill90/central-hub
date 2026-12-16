@@ -389,6 +389,16 @@ class BudgetSentinelEnforcementTests(unittest.TestCase):
         self.assertEqual(body["sentinel_status"], "sentinel_invalid_fail_closed")
         self.assertEqual(self.upstream_calls, 1)
 
+        # Boolean schema_version (True == 1 in Python) must also fail closed.
+        self.sentinel_file.write_text(
+            json.dumps({"schema_version": True, "paused": False, "status": "OK"}),
+            encoding="utf-8",
+        )
+        code, body = self._post_delegate()
+        self.assertEqual(code, 503)
+        self.assertEqual(body["sentinel_status"], "sentinel_invalid_fail_closed")
+        self.assertEqual(self.upstream_calls, 1)
+
         # 4. Cleared sentinel -> delegation resumes.
         self.sentinel_file.unlink()
         code, _ = self._post_delegate()

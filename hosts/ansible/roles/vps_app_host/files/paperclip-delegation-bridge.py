@@ -185,7 +185,8 @@ def _is_budget_paused(sentinel_path: Path | None) -> tuple[bool, str | None]:
         return True, "sentinel_unreadable_fail_closed"
     if not isinstance(doc, dict):
         return True, "sentinel_invalid_fail_closed"
-    if doc.get("schema_version") != 1 or not isinstance(doc.get("paused"), bool):
+    schema_version = doc.get("schema_version")
+    if isinstance(schema_version, bool) or schema_version != 1 or not isinstance(doc.get("paused"), bool):
         return True, "sentinel_invalid_fail_closed"
     raw_status = doc.get("status")
     if not isinstance(raw_status, str) or not SAFE_ID_RE.fullmatch(raw_status.strip()):
