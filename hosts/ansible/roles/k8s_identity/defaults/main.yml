@@ -56,6 +56,13 @@ k8s_identity_user_emails: {}
 # (lab-admins or lab-viewers). Every user's password is a line in the values file below.
 k8s_identity_extra_users: []
 
+# Dedicated least-privilege VPS agent user for read-only hub-mcp calls (D-0046 rule 3): off by default so
+# existing realms and secrets stay unchanged until opted in. When enabled, adds one user in group `lab-viewers`
+# only (never `lab-admins`, no TOTP seed; its password key is PASSWORD_<USERNAME> in the values file / OpenBao
+# c1/identity). Can be created in place on a live realm via `--tags secrets,users` with k8s_identity_ensure_users.
+k8s_identity_vps_agent_enabled: false
+k8s_identity_vps_agent_username: agent-vps
+
 # A second factor for admins (D-0037): every member of this group gets a TOTP seed, a line TOTP_<USER NAME>
 # in the values file (base32, made like the passwords), imported as the user's OTP credential, so the
 # seed survives each delete and import of the realm. Keycloak then asks admins for the code at every
@@ -174,6 +181,10 @@ k8s_identity_homeassistant_name: homeassistant
 # The hub MCP server's client (hosts/kubernetes/home/c1/apps/hub-mcp): the audience its tokens must carry (the chart's
 # auth.audience). A public client with PKCE and loopback redirects for agents' MCP clients, so no secret and no Secret copy.
 k8s_identity_hub_mcp_name: hub-mcp
+# Optional RFC 8628 OAuth 2.0 device authorization grant on client `hub-mcp`: false by default so existing realm
+# renders stay unchanged; set true to allow headless harnesses (such as `hermes mcp login hub-mcp --flow device`)
+# alongside standard PKCE S256 loopback sign-in.
+k8s_identity_hub_mcp_device_grant: false
 # Clients whose callers ask for scope offline_access (Claude Code's MCP sign-in and Vaultwarden's OIDC SSO do): `--tags secrets,clients` gives each
 # the offline_access client scope and the groups that hold realm role offline_access in realm.yaml.j2 that role (tasks/clients.yml).
 k8s_identity_offline_clients: ["{{ k8s_identity_hub_mcp_name }}", "{{ k8s_identity_vaultwarden_name }}"]
