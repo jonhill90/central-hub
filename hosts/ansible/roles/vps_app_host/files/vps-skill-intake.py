@@ -87,6 +87,7 @@ def _copy_verified_tree(
     staged_copy = stage_root / dest_dir.name
     backup_copy = stage_root / f"{dest_dir.name}.prev"
     backed_up = False
+    preserve_backup = False
     try:
         shutil.copytree(src_dir, staged_copy, symlinks=True)
         receipt_out = staged_copy / ".quarantine-receipt.json"
@@ -99,10 +100,16 @@ def _copy_verified_tree(
             os.replace(staged_copy, dest_dir)
         except Exception:
             if backed_up and backup_copy.exists() and not dest_dir.exists():
-                os.replace(backup_copy, dest_dir)
+                try:
+                    os.replace(backup_copy, dest_dir)
+                except OSError:
+                    preserve_backup = True
             raise
     finally:
-        if stage_root.exists():
+        if preserve_backup:
+            if staged_copy.exists():
+                shutil.rmtree(staged_copy, ignore_errors=True)
+        elif stage_root.exists():
             shutil.rmtree(stage_root, ignore_errors=True)
 
 
