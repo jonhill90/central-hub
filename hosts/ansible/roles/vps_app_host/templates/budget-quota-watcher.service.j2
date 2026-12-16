@@ -1,0 +1,29 @@
+# Managed by the vps_app_host role (central-hub hosts/ansible).
+# Evaluates OpenRouter, GCP Ultra/credit-pool, and Google Colab monthly usage caps (OPS-02).
+# Posts alerts at >= 50%/80% and writes an auto-pause sentinel at >= 90% or on fail-closed errors.
+[Unit]
+Description=Unified Budget and Quota Kill-Switch Watcher (OPS-02)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths={{ vps_app_host_budget_watcher_state_dir }}
+EnvironmentFile=-{{ vps_app_host_budget_watcher_env_file }}
+ExecStart=/usr/bin/python3 {{ vps_app_host_budget_watcher_path }} \
+  --openrouter-live \
+  --openrouter-limit-usd {{ vps_app_host_budget_watcher_openrouter_limit_usd }} \
+  --gcp-receipt {{ vps_app_host_budget_watcher_gcp_receipt }} \
+  --gcp-ultra-limit-usd {{ vps_app_host_budget_watcher_gcp_ultra_limit_usd }} \
+  --gcp-credit-limit-usd {{ vps_app_host_budget_watcher_gcp_credit_limit_usd }} \
+  --colab-log {{ vps_app_host_budget_watcher_colab_log }} \
+  --colab-limit-minutes {{ vps_app_host_budget_watcher_colab_limit_minutes }} \
+  --sentinel-file {{ vps_app_host_budget_watcher_sentinel_file }} \
+  --alert-webhook-url-env BUDGET_ALERT_WEBHOOK_URL \
+  --alert-channel {{ vps_app_host_budget_watcher_alert_channel }}

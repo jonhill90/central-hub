@@ -107,3 +107,43 @@ vps_app_host_paperclip_bridge_company_id: ""
 vps_app_host_paperclip_bridge_token_file: /opt/data/paperclip-orchestrator-token
 vps_app_host_paperclip_bridge_allowed_projects: []
 vps_app_host_paperclip_bridge_allowed_agents: []
+
+# Opt-in OPS-02 unified budget/quota kill-switch watcher, OPS-03 supply-chain quarantine gate,
+# and OPS-06 OpenClaw workspace MEMORY.md codification (zero-snowflake IaC; all default false).
+vps_app_host_budget_watcher_enabled: false
+vps_app_host_budget_watcher_path: /usr/local/bin/budget-quota-watcher.py
+vps_app_host_budget_watcher_src: "{{ role_path }}/../agent_box/files/budget-quota-watcher.py"
+vps_app_host_budget_watcher_state_dir: /var/lib/vps-budget
+vps_app_host_budget_watcher_env_file: /etc/vps-apps/budget-watcher.env
+vps_app_host_budget_watcher_schedule: daily
+vps_app_host_budget_watcher_randomized_delay: 15m
+vps_app_host_budget_watcher_openrouter_limit_usd: 5.0
+vps_app_host_budget_watcher_gcp_receipt: /var/lib/vps-budget/gcp-budget-receipt.json
+vps_app_host_budget_watcher_gcp_ultra_limit_usd: 40.0
+vps_app_host_budget_watcher_gcp_credit_limit_usd: 340.0
+vps_app_host_budget_watcher_colab_log: /var/lib/vps-budget/colab-usage.jsonl
+vps_app_host_budget_watcher_colab_limit_minutes: 1000.0
+vps_app_host_budget_watcher_sentinel_file: /var/lib/vps-budget/auto-pause.json
+vps_app_host_budget_watcher_alert_channel: "#alerts"
+
+vps_app_host_quarantine_gate_enabled: false
+vps_app_host_quarantine_gate_path: /usr/local/bin/skill-supply-chain-quarantine.py
+vps_app_host_quarantine_gate_src: "{{ role_path }}/../agent_box/files/skill-supply-chain-quarantine.py"
+
+vps_app_host_openclaw_memory_enabled: false
+vps_app_host_openclaw_memory_path: /home/openclaw/data/workspace/MEMORY.md
+vps_app_host_openclaw_memory_domain: example.test
+vps_app_host_openclaw_memory_notebook_repo: owner/agent-notebook
+vps_app_host_openclaw_memory_lab_gateway_ip: 192.0.2.10
+vps_app_host_openclaw_memory_vps_ip: 198.51.100.10
+vps_app_host_openclaw_memory_llm_host: llm.example.test
+vps_app_host_openclaw_memory_llm_ip: 203.0.113.10
+vps_app_host_openclaw_memory_preferred_models:
+  - omniroute/local-first
+  - omniroute/local-fast
+  - omniroute/local-uncensored
+vps_app_host_openclaw_memory_fast_open_models:
+  - deepseek/deepseek-v4.1-flash-1214 (MIT)
+  - qwen/qwen4-35b-a3b (Apache-2.0)
+vps_app_host_openclaw_memory_playbook_notes:
+  - ./agent-notebook/01-notes/01h-handbook/orchestration-playbook.md

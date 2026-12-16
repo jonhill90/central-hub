@@ -1,0 +1,12 @@
+# Managed by the vps_app_host role (central-hub hosts/ansible).
+# Scheduled timer for OPS-02 unified budget and quota kill-switch watcher.
+[Unit]
+Description=Scheduled run of the Unified Budget and Quota Kill-Switch Watcher (OPS-02)
+
+[Timer]
+OnCalendar={{ vps_app_host_budget_watcher_schedule }}
+Persistent=true
+RandomizedDelaySec={{ vps_app_host_budget_watcher_randomized_delay }}
+
+[Install]
+WantedBy=timers.target
