@@ -1,6 +1,6 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at f4f62d08, specs
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 1fbb0fb7, specs
 -- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043, 0044, 0045, 0046, 0047, 0049, 0050, 0056, 0057,
--- 0059, 0078 and 0080): its statements as they are there, without its BEGIN and COMMIT, then the
+-- 0059, 0078, 0080 and 0082): its statements as they are there, without its BEGIN and COMMIT, then the
 -- grants below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so
 -- it applies whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement
 -- creates only what is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK
@@ -60,15 +60,23 @@
 -- its receipt; never deleted. facts_loader (loop-engine) reads, adds and changes all five as their triggers allow and only
 -- adds history rows; facts_reader reads the effect ledger and the ontology versions and history, and never the messages
 -- or the approvals, whose payloads and parameters are read only through loop-engine.
--- A connector may also be cloudflare (spec 0078, workbench_connectors_kind_check, dropped if it exists and added again).
+-- A connector may also be cloudflare (spec 0078) or web_feed (RSS/Atom/JSON Feed; workbench_connectors_kind_check,
+-- dropped if it exists and added again).
+-- /chat's threads gain room columns (project_id, mode, parent_thread_id, participants_json, and chat_threads_project_mode),
+-- and /chat's messages gain sender_agent_id, idempotency_key and chat_messages_idempotency, all via ADD COLUMN IF NOT EXISTS.
 -- loop.studio_dashboards (spec 0080) holds /studio's dashboard workspaces (pages of widget cards, as JSON of at most
 -- 256 KiB that holds no key), each replaced whole by its last writer, whom updated_by names, or deleted; no trigger
 -- guards it. facts_loader (loop-engine) reads, saves, replaces and deletes them, and facts_reader never reads them (a
 -- person's own dashboards, read only through loop-engine).
--- Every statement from f4f62d08's file is additive on a 374f43ca database (the file c1 ran before this roll): one table
--- with IF NOT EXISTS, and one CHECK constraint dropped if it exists and added again with one more value.
--- tests/test_facts_db_charts.sh applies b60a2655's file and 374f43ca's, adds rows, then this file twice on PostgreSQL 16
--- and checks every row is still there.
+-- Spec 0082: loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets, loop.minted_ids and
+-- loop.synergy_sequences hold multi-agent workspace leases, lease audit events, handoff packets, minted ids and monotonic
+-- counters (mirroring PG_SYNERGY_DDL in src/loop_engine/pg_checkpoint.py). facts_loader reads, inserts, updates and deletes
+-- them (and uses workspace_lease_events_event_id_seq); facts_reader reads all five.
+-- Every statement from 1fbb0fb7's file is additive on an f4f62d08 database (the file c1 ran before this roll): six columns
+-- via ADD COLUMN IF NOT EXISTS, two indexes with IF NOT EXISTS, five tables with IF NOT EXISTS, and one CHECK constraint
+-- dropped if it exists and added again with one more value.
+-- tests/test_facts_db_charts.sh applies b60a2655's, 374f43ca's and f4f62d08's files, adds rows, then this file twice on
+-- PostgreSQL 16 and checks every row is still there.
 -- No table needs an extension: embeddings are JSON text. A cost is NULL when it was not reported.
 
 -- 0x6c6f6f70 is 'loop' in ASCII: the key every migration of this file waits on.
@@ -455,7 +463,7 @@ CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
   name            TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
   kind            TEXT NOT NULL CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu',
                                                'mcp_server', 'git_forge', 'openbao', 'kubernetes', 'paperclip',
-                                               'tailscale', 'cloudflare')),
+                                               'tailscale', 'cloudflare', 'web_feed')),
   endpoint_url    TEXT NOT NULL CHECK (length(endpoint_url) BETWEEN 1 AND 512 AND endpoint_url ~ '^https?://'),
   access_mode     TEXT NOT NULL DEFAULT 'read_only' CHECK (access_mode IN ('read_only', 'approval_gated')),
   secret_ref      TEXT CHECK (secret_ref IS NULL OR secret_ref ~ '^(openbao|env):[A-Za-z0-9/_.-]{1,128}$'),
@@ -470,12 +478,12 @@ CREATE TABLE IF NOT EXISTS loop.workbench_connectors (
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- Spec 0049: the secret store (OpenBao), a Kubernetes cluster's API, a Paperclip instance and the Tailscale API are
--- kinds too, and spec 0078 Cloudflare's API; a database
+-- kinds too, spec 0078 Cloudflare's API, and web_feed (RSS/Atom/JSON Feed); a database
 -- made before them has the old CHECK, replaced with the same text each time.
 ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_kind_check;
 ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_kind_check
   CHECK (kind IN ('proxmox', 'grafana', 'opnsense', 'keycloak', 'obsidian', 'azure_tofu', 'mcp_server', 'git_forge',
-                  'openbao', 'kubernetes', 'paperclip', 'tailscale', 'cloudflare'));
+                  'openbao', 'kubernetes', 'paperclip', 'tailscale', 'cloudflare', 'web_feed'));
 -- Spec 0045: the column's own shape takes vault: too. Replaced with the same text each time.
 ALTER TABLE loop.workbench_connectors DROP CONSTRAINT IF EXISTS workbench_connectors_secret_ref_check;
 ALTER TABLE loop.workbench_connectors ADD CONSTRAINT workbench_connectors_secret_ref_check
@@ -614,7 +622,13 @@ CREATE TABLE IF NOT EXISTS loop.chat_threads (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE loop.chat_threads
+  ADD COLUMN IF NOT EXISTS project_id        TEXT NOT NULL DEFAULT 'general' CHECK (project_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  ADD COLUMN IF NOT EXISTS mode              TEXT NOT NULL DEFAULT 'direct' CHECK (mode IN ('direct', 'room')),
+  ADD COLUMN IF NOT EXISTS parent_thread_id  TEXT CHECK (parent_thread_id IS NULL OR parent_thread_id ~ '^ct-[0-9a-f]{8,64}$'),
+  ADD COLUMN IF NOT EXISTS participants_json TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(participants_json::jsonb) = 'array');
 CREATE INDEX IF NOT EXISTS chat_threads_agent ON loop.chat_threads (agent_id, archived, updated_at);
+CREATE INDEX IF NOT EXISTS chat_threads_project_mode ON loop.chat_threads (project_id, mode, archived, updated_at);
 
 CREATE TABLE IF NOT EXISTS loop.chat_messages (
   message_id    TEXT PRIMARY KEY CHECK (message_id ~ '^cm-[0-9a-f]{8,64}$'),
@@ -634,6 +648,11 @@ CREATE TABLE IF NOT EXISTS loop.chat_messages (
   UNIQUE (thread_id, seq),
   CHECK (status = 'ok' OR role = 'system')
 );
+ALTER TABLE loop.chat_messages
+  ADD COLUMN IF NOT EXISTS sender_agent_id TEXT CHECK (sender_agent_id IS NULL OR sender_agent_id ~ '^[A-Za-z0-9@][A-Za-z0-9._:@-]{0,63}$'),
+  ADD COLUMN IF NOT EXISTS idempotency_key TEXT CHECK (idempotency_key IS NULL OR idempotency_key ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$');
+CREATE UNIQUE INDEX IF NOT EXISTS chat_messages_idempotency ON loop.chat_messages (thread_id, idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
 
 -- Spec 0044: the subscription meta-harness's pull queue. A worker off the cluster (an agent box) registers the harnesses
 -- it can run through acpx (claude-acpx, codex-acpx, gemini-acpx) and heartbeats; it polls for a job, which is claimed in
@@ -865,6 +884,80 @@ CREATE TABLE IF NOT EXISTS loop.studio_dashboards (
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Spec 0082: multi-agent synergy store (src/loop_engine/synergy.py, mirrored from PG_SYNERGY_DDL in
+-- src/loop_engine/pg_checkpoint.py). Holds workspace leases with monotonic fencing tokens, lease lifecycle events,
+-- structured handoff packets, minted ids (note_id, spec_id, decision_id) and synergy sequences.
+CREATE TABLE IF NOT EXISTS loop.workspace_leases (
+  lease_id        TEXT PRIMARY KEY CHECK (lease_id ~ '^ls-[0-9a-f]{16}$'),
+  fencing_token   BIGINT NOT NULL UNIQUE CHECK (fencing_token >= 1),
+  task_id         TEXT,
+  run_id          TEXT,
+  holder_actor    TEXT NOT NULL CHECK (length(holder_actor) BETWEEN 1 AND 128),
+  host_label      TEXT NOT NULL CHECK (length(host_label) BETWEEN 1 AND 64),
+  repo            TEXT NOT NULL CHECK (length(repo) BETWEEN 1 AND 201),
+  branch          TEXT NOT NULL CHECK (length(branch) BETWEEN 1 AND 200),
+  worktree_id     TEXT,
+  path_globs_json TEXT NOT NULL,
+  mode            TEXT NOT NULL CHECK (mode IN ('exclusive_write', 'read_verify')),
+  ttl_seconds     INTEGER NOT NULL CHECK (ttl_seconds BETWEEN 300 AND 7200),
+  force_reason    TEXT,
+  expires_at      TIMESTAMPTZ NOT NULL,
+  heartbeat_at    TIMESTAMPTZ NOT NULL,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (NOT (mode = 'exclusive_write' AND branch IN ('main', 'master')))
+);
+CREATE INDEX IF NOT EXISTS workspace_leases_repo_branch_idx ON loop.workspace_leases (repo, branch);
+CREATE INDEX IF NOT EXISTS workspace_leases_expires_idx ON loop.workspace_leases (expires_at);
+
+CREATE TABLE IF NOT EXISTS loop.workspace_lease_events (
+  event_id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  kind        TEXT NOT NULL CHECK (kind IN ('acquired', 'heartbeat', 'downgraded', 'released', 'reclaimed',
+                                            'collision_override')),
+  lease_id    TEXT NOT NULL,
+  actor       TEXT NOT NULL,
+  detail_json TEXT NOT NULL DEFAULT '{}',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS workspace_lease_events_lease_idx ON loop.workspace_lease_events (lease_id, event_id);
+
+CREATE TABLE IF NOT EXISTS loop.handoff_packets (
+  handoff_id           TEXT PRIMARY KEY CHECK (handoff_id ~ '^hp-[0-9a-f]{16}$'),
+  task_id              TEXT NOT NULL,
+  task_version         BIGINT,
+  thread_id            TEXT,
+  from_actor           TEXT NOT NULL,
+  to_agent             TEXT NOT NULL,
+  repo                 TEXT NOT NULL,
+  branch               TEXT NOT NULL,
+  base_sha             TEXT NOT NULL CHECK (base_sha ~ '^[0-9a-f]{40}$'),
+  head_sha             TEXT NOT NULL CHECK (head_sha ~ '^[0-9a-f]{40}$'),
+  changed_files_json   TEXT NOT NULL DEFAULT '[]',
+  diff_sha256          TEXT NOT NULL CHECK (diff_sha256 ~ '^[0-9a-f]{64}$'),
+  check_command        TEXT NOT NULL,
+  check_receipt_sha256 TEXT CHECK (check_receipt_sha256 IS NULL OR check_receipt_sha256 ~ '^[0-9a-f]{64}$'),
+  next_action          TEXT NOT NULL CHECK (next_action IN ('build', 'verify', 'approve', 'merge')),
+  summary_md           TEXT NOT NULL DEFAULT '' CHECK (length(summary_md) <= 4000),
+  lease_id             TEXT,
+  created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS handoff_packets_task_idx ON loop.handoff_packets (task_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS handoff_packets_agent_idx ON loop.handoff_packets (to_agent, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.minted_ids (
+  namespace  TEXT NOT NULL CHECK (namespace IN ('note_id', 'spec_id', 'decision_id')),
+  scope      TEXT NOT NULL DEFAULT '',
+  minted_id  TEXT NOT NULL,
+  actor      TEXT NOT NULL,
+  task_id    TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (namespace, scope, minted_id)
+);
+
+CREATE TABLE IF NOT EXISTS loop.synergy_sequences (
+  name  TEXT PRIMARY KEY,
+  value BIGINT NOT NULL
+);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -1050,11 +1143,13 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- workbench's agents, providers and models (spec 0035), its connectors and plugins (spec 0042), the ontology
 -- projection (spec 0045, DELETE so a sync drops a kind or predicate the source no longer has), the scheduled
 -- triggers (spec 0047, DELETE so an admin removes one), the skill sources (spec 0049, DELETE likewise) and the box
--- templates (spec 0050, DELETE likewise) and the studio dashboards (spec 0080, DELETE so a person removes one). No role
--- here gets TRUNCATE, DELETE on anything but the five workbench tables, the three ontology tables, the scheduled
--- triggers, the skill sources, the box templates and the studio dashboards, or UPDATE on anything but those, runs, the
--- steer inbox, tasks, chat threads, the harness queue's workers and jobs, box executions, effects, runs' messages,
--- ontology versions and connector approvals; the triggers above narrow each UPDATE further.
+-- templates (spec 0050, DELETE likewise), the studio dashboards (spec 0080, DELETE so a person removes one) and the five
+-- synergy tables (spec 0082: workspace_leases, workspace_lease_events, handoff_packets, minted_ids, synergy_sequences;
+-- facts_reader reads all five, facts_loader reads, inserts, updates and deletes them and uses workspace_lease_events_event_id_seq).
+-- No role here gets TRUNCATE, DELETE on anything but the five workbench tables, the three ontology tables, the scheduled
+-- triggers, the skill sources, the box templates, the studio dashboards and the five synergy tables, or UPDATE on anything
+-- but those, runs, the steer inbox, tasks, chat threads, the harness queue's workers and jobs, box executions, effects,
+-- runs' messages, ontology versions and connector approvals; the triggers above narrow each UPDATE further.
 DO $$
 DECLARE
   who TEXT;
@@ -1103,6 +1198,9 @@ GRANT SELECT, INSERT, UPDATE ON loop.agent_messages, loop.ontology_versions TO f
 GRANT SELECT, INSERT ON loop.ontology_history TO facts_loader;
 GRANT SELECT, INSERT, UPDATE ON loop.connector_approvals TO facts_loader;
 GRANT SELECT, INSERT, UPDATE, DELETE ON loop.studio_dashboards TO facts_loader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets,
+  loop.minted_ids, loop.synergy_sequences TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.ontology_history_seq_seq TO facts_loader;
+GRANT USAGE, SELECT ON SEQUENCE loop.workspace_lease_events_event_id_seq TO facts_loader;
