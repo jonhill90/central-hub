@@ -140,11 +140,15 @@ liveBoxes:
   tty: k8s
 
 # The Paperclip adapter (app spec 0059, serve's LOOP_ENGINE_PAPERCLIP_ENABLED), on since the owner's go (spec 0020). A real
-# boolean. true (with confirmed) gives serve LOOP_ENGINE_PAPERCLIP_ENABLED=1 and nothing else: the paperclip connector's
-# actions run like any connector's, and a call to the VPS answers egress_not_allowed until vpsEgress below is on.
-# false: no variable, and every Paperclip action answers paperclip_disabled.
+# boolean. true (with confirmed) gives serve LOOP_ENGINE_PAPERCLIP_ENABLED=1: the paperclip connector's actions run like any
+# connector's, and a call to the VPS answers egress_not_allowed until vpsEgress below is on. Optional companyId (default "",
+# never a live UUID in this public repo, D-0013), when non-empty with enabled true, also gives serve
+# LOOP_ENGINE_PAPERCLIP_COMPANY_ID (1 to 64 letters, digits, '_' or '-', matching paperclip.py's ID pattern) so
+# /workbench/paperclip/tasks and VpsFleetStrip default to that company without a query parameter.
+# false: no Paperclip variables, and every Paperclip action answers paperclip_disabled.
 paperclip:
   enabled: true
+  companyId: ""
 
 # The VPS egress proxy (apps/vps-egress, D-0046 rule 16): serve's one-way path to the VPS's Paperclip over the tailnet. false
 # here (a real boolean): nothing renders for it, and a call to the VPS answers egress_not_allowed, as on a cluster with no

@@ -12,7 +12,7 @@ workerToken.enabled a real boolean, and true only with a secretName that is a Ku
 Secrets, a plain secretKey, a plain store, key and property, and a key and property that are not the API token's or the
 database password's; liveBoxes.enabled a real boolean, and true only with a namespace that is a Kubernetes name and not
 the release's own, default or a kube- one, and an image pinned by digest; liveBoxes.boxTokens a real boolean and liveBoxes.tty
-off or k8s, each on only with liveBoxes.enabled true; paperclip.enabled a real boolean; scheduler.enabled a real boolean, and true only with a tickSeconds from 1 to 3600;
+off or k8s, each on only with liveBoxes.enabled true; paperclip.enabled a real boolean and paperclip.companyId a string (empty or a Paperclip company id); scheduler.enabled a real boolean, and true only with a tickSeconds from 1 to 3600;
 vpsEgress.enabled a real boolean, and true only with a host that is a DNS name and not an IP, a proxy namespace and name that are
 Kubernetes names, a port from 1 to 65535 and a proxyURL of http://<name>.<namespace>.svc.cluster.local:<port>;
 localLlm.enabled a real boolean, and true only with the zone from the root Application, a host that is one DNS label, an IPv4 /32
@@ -210,8 +210,15 @@ and an activeDeadlineSeconds from 1 to 86400.
 {{- if and (eq $lb.tty "k8s") (not $lb.enabled) }}
 {{- fail "liveBoxes.tty k8s needs liveBoxes.enabled true: the terminal is a live box's pod exec" }}
 {{- end }}
-{{- if not (kindIs "bool" $v.paperclip.enabled) }}
+{{- $pc := $v.paperclip }}
+{{- if not (kindIs "bool" $pc.enabled) }}
 {{- fail "paperclip.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
+{{- if not (kindIs "string" $pc.companyId) }}
+{{- fail "paperclip.companyId must be a string (empty or a Paperclip company id)" }}
+{{- end }}
+{{- if and (ne $pc.companyId "") (not (regexMatch "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" $pc.companyId)) }}
+{{- fail "paperclip.companyId must be a Paperclip company id (1 to 64 letters, digits, '_' or '-')" }}
 {{- end }}
 {{- $ve := $v.vpsEgress }}
 {{- if not (kindIs "bool" $ve.enabled) }}
