@@ -148,6 +148,9 @@ services:
       HOME: /home/node
       OPENCLAW_NO_AUTO_UPDATE: "1"
       DO_NOT_TRACK: "1"
+      # Cap main-thread V8 old-space to 1024 MiB inside the 3 GiB container so V8 GCs before
+      # main heap + 15+ worker threads breach the 2.4 GiB (80%) memory pressure threshold.
+      NODE_OPTIONS: "--max-old-space-size=1024"
 
   hermes:
     <<: *app
