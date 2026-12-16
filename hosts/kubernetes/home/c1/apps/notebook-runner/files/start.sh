@@ -22,8 +22,9 @@ wait_for_token() {
 # wait_for_token end
 export HOME=/runner/home
 export RUNNER_TOOL_CACHE=/runner/toolcache
+export DOTNET_BUNDLE_EXTRACT_BASE_DIR=/runner/dotnet-bundle
 export ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/start/job-completed.sh
-mkdir -p "$HOME" /runner/app /runner/toolcache
+mkdir -p "$HOME" /runner/app /runner/toolcache /runner/dotnet-bundle
 cd /runner/app
 if [[ $(cat .pin 2>/dev/null) != "$RUNNER_VERSION" ]]; then
   echo "notebook-runner: unpacking actions/runner $RUNNER_VERSION"

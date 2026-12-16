@@ -66,19 +66,36 @@ else
 fi
 if grep -q 'no registration token in the store' "$s"; then bad "start.sh still exits when the token is missing"; else ok "start.sh no longer exits when the token is missing"; fi
 grep -q 'export RUNNER_TOOL_CACHE=/runner/toolcache' "$s" && ok "start.sh puts toolcache on /runner PVC" || bad "start.sh missing RUNNER_TOOL_CACHE"
+grep -q 'export DOTNET_BUNDLE_EXTRACT_BASE_DIR=/runner/dotnet-bundle' "$s" && ok "start.sh puts .NET bundle extract on /runner PVC" || bad "start.sh missing DOTNET_BUNDLE_EXTRACT_BASE_DIR"
 grep -q 'export ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/start/job-completed.sh' "$s" && ok "start.sh wires post-job /tmp cleanup hook" || bad "start.sh missing ACTIONS_RUNNER_HOOK_JOB_COMPLETED"
 hook=$chart/files/job-completed.sh
 bash -n "$hook" && ok "job-completed.sh parses" || bad "job-completed.sh syntax"
-td=$(mktemp -d); outside=$(mktemp -d); trap 'chmod -R u+rwX "$td" "$outside" 2>/dev/null || true; rm -rf "$fn" "$tokf" "$td" "$outside"' EXIT
-mkdir -p "$td/.net/bundle" "$td/ro-dir/sub"
-touch "$td/clr-debug-pipe-1" "$td/dotnet-diagnostic-1" "$td/CoreFxPipe_abc" "$td/stale-file" "$td/ro-dir/sub/mod.go" "$outside/keep"
+td=$(mktemp -d); outside=$(mktemp -d); ro_parent=$(mktemp -d)
+trap 'chmod -R u+rwX "$td" "$outside" "$ro_parent" 2>/dev/null || true; rm -rf "$fn" "$tokf" "$td" "$outside" "$ro_parent"' EXIT
+mkdir -p "$td/ro-dir/sub" "$td/dotnet-garbage" "$td/.net-fake"
+mkfifo "$td/clr-debug-pipe-1"
+python3 -I -c 'import socket, sys
+for p in sys.argv[1:]:
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(p)
+' "$td/dotnet-diagnostic-1" "$td/CoreFxPipe_abc"
+touch "$td/stale-file" "$td/dotnet-garbage/big.bin" "$td/clr-debug-pipe-fake" "$td/ro-dir/sub/mod.go" "$outside/keep"
 chmod 0555 "$td/ro-dir/sub" "$td/ro-dir"
 ln -s "$outside" "$td/evil-link"
 TMP_CLEAN_DIR=$td bash "$hook"
-if [[ -e "$td/.net/bundle" && -e "$td/clr-debug-pipe-1" && -e "$td/dotnet-diagnostic-1" && -e "$td/CoreFxPipe_abc" && -e "$outside/keep" && ! -e "$td/stale-file" && ! -e "$td/ro-dir" && ! -L "$td/evil-link" ]]; then
-  ok "job-completed.sh sweeps regular/read-only/symlink entries and keeps .NET pipes and outside targets"
+if [[ -p "$td/clr-debug-pipe-1" && -S "$td/dotnet-diagnostic-1" && -S "$td/CoreFxPipe_abc" && -e "$outside/keep" && ! -e "$td/stale-file" && ! -e "$td/dotnet-garbage" && ! -e "$td/.net-fake" && ! -e "$td/clr-debug-pipe-fake" && ! -e "$td/ro-dir" && ! -L "$td/evil-link" ]]; then
+  ok "job-completed.sh sweeps regular/spoofed/read-only/symlink entries and keeps live .NET IPC sockets/FIFOs and outside targets"
 else
   bad "job-completed.sh cleanup behavior failed"
+fi
+touch "$ro_parent/stuck-file"
+chmod 0555 "$ro_parent"
+fail_rc=0; fail_err=$(TMP_CLEAN_DIR=$ro_parent bash "$hook" 2>&1 >/dev/null) || fail_rc=$?
+chmod 0755 "$ro_parent"
+if [[ "$fail_rc" -ne 0 && "$fail_err" == *"job-completed: failed to remove stuck-file"* ]]; then
+  ok "job-completed.sh surfaces deletion failure with non-zero exit and stderr message"
+else
+  bad "job-completed.sh did not surface deletion failure (rc=$fail_rc err=$fail_err)"
 fi
 if command -v helm > /dev/null; then
   out=$(helm template notebook-runner "$chart" --namespace notebook-runner)
