@@ -328,6 +328,11 @@ OSI_SPDX_HINTS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Unlicense", re.compile(r"\bUnlicense\b")),
 )
 
+EXPLICIT_LICENSE_FIELD_RE = re.compile(
+    r"""^\s*["']?license["']?\s*[:=]\s*["']?([^"'\n]+?)["']?\s*,?\s*$""",
+    re.I,
+)
+
 LICENSE_FILE_NAMES = {
     "license",
     "license.md",
@@ -604,11 +609,19 @@ def scan_text_content(
                 )
 
         # License checks: scan ALL text files for non-OSI / source-available declarations
-        # (including source headers), and extract OSI SPDX hints from license/manifest/README files.
-        if is_license_file or is_manifest_or_readme:
+        # (including source headers). Extract OSI SPDX grants ONLY from dedicated license files
+        # or explicit license metadata fields (never casual prose mentions in a README).
+        if is_license_file:
             for spdx_name, spdx_re in OSI_SPDX_HINTS:
                 if spdx_re.search(line):
                     osi_hints.add(spdx_name)
+        elif is_manifest_or_readme:
+            lic_field = EXPLICIT_LICENSE_FIELD_RE.match(line)
+            if lic_field:
+                lic_val = lic_field.group(1)
+                for spdx_name, spdx_re in OSI_SPDX_HINTS:
+                    if spdx_re.search(lic_val):
+                        osi_hints.add(spdx_name)
 
         for rule_id, pattern, message in NON_OSI_LICENSE_RULES:
             if pattern.search(line):
@@ -747,15 +760,16 @@ def scan_candidate(
 
     raw_name = candidate_path.name or str(candidate_path)
     safe_candidate_name, name_has_secret = redact_secrets_in_string(raw_name)
-    if name_has_secret:
+    _, full_input_path_has_secret = redact_secrets_in_string(str(candidate_path))
+    if name_has_secret or full_input_path_has_secret:
         findings.append(
             Finding(
                 severity="CRITICAL",
                 category="hardcoded_secret",
-                rule_id="SECRET_IN_CANDIDATE_NAME",
+                rule_id="SECRET_IN_CANDIDATE_PATH",
                 path=safe_candidate_name,
                 line=None,
-                message="Candidate path/name contains secret-shaped material (redacted)",
+                message="Candidate path or parent directory contains secret-shaped material (redacted)",
             )
         )
 
@@ -811,15 +825,16 @@ def scan_candidate(
 
     root_real = Path(os.path.realpath(candidate_path))
     safe_root_name, root_name_has_secret = redact_secrets_in_string(root_real.name)
-    if root_name_has_secret and not name_has_secret:
+    _, root_full_has_secret = redact_secrets_in_string(str(root_real))
+    if (root_name_has_secret or root_full_has_secret) and not (name_has_secret or full_input_path_has_secret):
         findings.append(
             Finding(
                 severity="CRITICAL",
                 category="hardcoded_secret",
-                rule_id="SECRET_IN_CANDIDATE_NAME",
+                rule_id="SECRET_IN_CANDIDATE_PATH",
                 path=safe_root_name,
                 line=None,
-                message="Candidate directory/file name contains secret-shaped material (redacted)",
+                message="Resolved candidate path or parent directory contains secret-shaped material (redacted)",
             )
         )
 

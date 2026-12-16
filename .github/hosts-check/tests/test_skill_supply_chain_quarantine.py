@@ -282,11 +282,16 @@ class TestSkillSupplyChainQuarantine(unittest.TestCase):
         self.assertEqual(proc_src.returncode, 2)
         self.assertIn("LICENSE_COMMONS_CLAUSE", {f["rule_id"] for f in json.loads(proc_src.stdout)["findings"]})
 
-        # 3. --require-osi-license blocks license-less candidate, allows MIT candidate
+        # 3. --require-osi-license blocks license-less candidate AND prose-only MIT mention, allows explicit MIT field
         no_lic = self._make_skill_dir("no-license", {"SKILL.md": "# Just text\n"})
         proc_req_fail = run_gate([str(no_lic), "--require-osi-license"])
         self.assertEqual(proc_req_fail.returncode, 2)
         self.assertIn("LICENSE_OSI_MISSING", {f["rule_id"] for f in json.loads(proc_req_fail.stdout)["findings"]})
+
+        prose_only_mit = self._make_skill_dir("prose-mit", {"README.md": "Unlike MIT projects, this has no license grant.\n"})
+        proc_prose_fail = run_gate([str(prose_only_mit), "--require-osi-license"])
+        self.assertEqual(proc_prose_fail.returncode, 2)
+        self.assertIn("LICENSE_OSI_MISSING", {f["rule_id"] for f in json.loads(proc_prose_fail.stdout)["findings"]})
 
         with_lic = self._make_skill_dir("mit-license", {"SKILL.md": "license: MIT\n# Clean\n"})
         proc_req_ok = run_gate([str(with_lic), "--require-osi-license"])
@@ -295,13 +300,24 @@ class TestSkillSupplyChainQuarantine(unittest.TestCase):
         self.assertIn("/root", argv_ok)
         self.assertIn("/run", argv_ok)
 
-        # 4. Secret in filename and in --exec-cmd is blocked AND redacted from receipt
+        # 4. Secret in filename, parent directory path, and --exec-cmd is blocked AND redacted from receipt
         synth_tok = "ghp_" + "ZyXwVuTsRqPoNmLkJiHgFeDcBa654321"
         bad_fname_skill = self._make_skill_dir("fname-secret", {f"leak_{synth_tok}.txt": "ok\n"})
         proc_fn = run_gate([str(bad_fname_skill)])
         self.assertEqual(proc_fn.returncode, 2)
         self.assertNotIn(synth_tok, proc_fn.stdout)
         self.assertIn("SECRET_IN_FILENAME", {f["rule_id"] for f in json.loads(proc_fn.stdout)["findings"]})
+
+        parent_secret_dir = self.tmp_path / f"parent_{synth_tok}" / "clean-skill"
+        parent_secret_dir.mkdir(parents=True)
+        (parent_secret_dir / "SKILL.md").write_text("license: MIT\n# Clean\n", encoding="utf-8")
+        proc_parent = run_gate([str(parent_secret_dir)])
+        self.assertEqual(proc_parent.returncode, 2)
+        self.assertNotIn(synth_tok, proc_parent.stdout)
+        doc_parent = json.loads(proc_parent.stdout)
+        self.assertEqual(doc_parent["sandbox_argv"], [])
+        self.assertIsNone(doc_parent["sandbox_command"])
+        self.assertIn("SECRET_IN_CANDIDATE_PATH", {f["rule_id"] for f in doc_parent["findings"]})
 
         proc_cmd = run_gate([str(with_lic), "--exec-cmd", "/bin/echo", synth_tok])
         self.assertEqual(proc_cmd.returncode, 2)
