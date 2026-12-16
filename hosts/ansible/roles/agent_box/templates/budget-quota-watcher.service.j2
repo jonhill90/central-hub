@@ -1,0 +1,29 @@
+# Managed by the agent_box role (central-hub hosts/ansible).
+# Evaluates OpenRouter, GCP Ultra/credit-pool, and Google Colab monthly usage caps (OPS-02).
+# Writes an auto-pause sentinel file and alerts #alerts at >= 90% or on fail-closed errors.
+[Unit]
+Description=Unified Budget and Quota Kill-Switch Watcher (OPS-02)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User={{ agent_box_keys_user | default('keys') }}
+Group={{ agent_box_keys_user | default('keys') }}
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths={{ agent_box_budget_watcher_state_dir | default('/var/lib/agent-box/budget') }}
+EnvironmentFile=-{{ agent_box_budget_watcher_env_file | default('/etc/agent-keys/budget-watcher.env') }}
+ExecStart=/usr/bin/python3 {{ agent_box_libexec_dir | default('/usr/local/libexec/agent-box') }}/budget-quota-watcher.py \
+  --openrouter-live \
+  --openrouter-limit-usd {{ agent_box_budget_watcher_openrouter_limit_usd | default('5.0') }} \
+  --gcp-receipt {{ agent_box_budget_watcher_gcp_receipt | default('/var/lib/agent-box/budget/gcp-budget-receipt.json') }} \
+  --gcp-ultra-limit-usd {{ agent_box_budget_watcher_gcp_ultra_limit_usd | default('40.0') }} \
+  --gcp-credit-limit-usd {{ agent_box_budget_watcher_gcp_credit_limit_usd | default('340.0') }} \
+  --colab-log {{ agent_box_budget_watcher_colab_log | default('/var/lib/agent-box/budget/colab-usage.jsonl') }} \
+  --colab-limit-minutes {{ agent_box_budget_watcher_colab_limit_minutes | default('1000.0') }} \
+  --sentinel-file {{ agent_box_budget_watcher_sentinel_file | default('/var/lib/agent-box/budget/auto-pause.json') }} \
+  --alert-webhook-url-env BUDGET_ALERT_WEBHOOK_URL \
+  --alert-channel {{ agent_box_budget_watcher_alert_channel | default('#alerts') }}
