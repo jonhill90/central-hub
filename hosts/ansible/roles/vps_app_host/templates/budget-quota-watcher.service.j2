@@ -15,7 +15,7 @@ PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
 ReadWritePaths={{ vps_app_host_budget_watcher_state_dir }}
-EnvironmentFile=-{{ vps_app_host_budget_watcher_env_file }}
+EnvironmentFile={{ vps_app_host_budget_watcher_env_file }}
 ExecStart=/usr/bin/python3 {{ vps_app_host_budget_watcher_path }} \
   --openrouter-live \
   --openrouter-limit-usd {{ vps_app_host_budget_watcher_openrouter_limit_usd }} \

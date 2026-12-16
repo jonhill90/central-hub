@@ -112,6 +112,9 @@ argument_specs:
       vps_app_host_quarantine_gate_src:
         type: path
         description: "Source path of skill-supply-chain-quarantine.py inside the checkout."
+      vps_app_host_skill_intake_path:
+        type: path
+        description: "Destination path for the mandatory OPS-03 skill intake wrapper."
       vps_app_host_openclaw_memory_enabled:
         type: bool
         description: "Render the codified OPS-06 OpenClaw workspace MEMORY.md template."
@@ -120,22 +123,22 @@ argument_specs:
         description: "Destination path for OpenClaw workspace MEMORY.md."
       vps_app_host_openclaw_memory_domain:
         type: str
-        description: "Private base domain rendered into OpenClaw MEMORY.md (example.test default)."
+        description: "Private base domain for OpenClaw MEMORY.md (no default per STD-0004)."
       vps_app_host_openclaw_memory_notebook_repo:
         type: str
-        description: "Read-only authoritative notebook repo name rendered into MEMORY.md."
+        description: "Read-only notebook repo name for MEMORY.md (no default per STD-0004)."
       vps_app_host_openclaw_memory_lab_gateway_ip:
         type: str
-        description: "Lab gateway IP rendered into OpenClaw MEMORY.md (RFC 5737 default)."
+        description: "Lab gateway IP for OpenClaw MEMORY.md (no default per STD-0004)."
       vps_app_host_openclaw_memory_vps_ip:
         type: str
-        description: "VPS tailnet IP rendered into OpenClaw MEMORY.md (RFC 5737 default)."
+        description: "VPS tailnet IP for OpenClaw MEMORY.md (no default per STD-0004)."
       vps_app_host_openclaw_memory_llm_host:
         type: str
-        description: "Local LLM hostname rendered into OpenClaw MEMORY.md."
+        description: "Local LLM hostname for OpenClaw MEMORY.md (no default per STD-0004)."
       vps_app_host_openclaw_memory_llm_ip:
         type: str
-        description: "Local LLM host IP rendered into OpenClaw MEMORY.md (RFC 5737 default)."
+        description: "Local LLM host IP for OpenClaw MEMORY.md (no default per STD-0004)."
       vps_app_host_openclaw_memory_preferred_models:
         type: list
         elements: str

@@ -20,6 +20,27 @@
     quiet: true
   when: vps_app_host_budget_watcher_enabled | bool
 
+- name: Stat root-only budget watcher credentials file
+  ansible.builtin.stat:
+    path: "{{ vps_app_host_budget_watcher_env_file }}"
+  register: vps_app_host_budget_watcher_env_stat
+  when: vps_app_host_budget_watcher_enabled | bool
+
+- name: Refuse starting budget watcher without root-only 0600 credentials file
+  ansible.builtin.assert:
+    that:
+      - vps_app_host_budget_watcher_env_stat.stat.exists
+      - vps_app_host_budget_watcher_env_stat.stat.isreg
+      - vps_app_host_budget_watcher_env_stat.stat.uid == 0
+      - vps_app_host_budget_watcher_env_stat.stat.mode == '0600'
+    fail_msg: >-
+      {{ vps_app_host_budget_watcher_env_file }} must exist as a root-owned 0600 file before
+      enabling budget-quota-watcher.timer
+    quiet: true
+  when:
+    - vps_app_host_budget_watcher_enabled | bool
+    - not ansible_check_mode
+
 - name: Budget watcher state directory, root-owned
   ansible.builtin.file:
     path: "{{ vps_app_host_budget_watcher_state_dir }}"
@@ -68,16 +89,39 @@
     mode: "0755"
   when: vps_app_host_quarantine_gate_enabled | bool
 
-- name: Check OpenClaw workspace MEMORY.md settings when enabled
+- name: Mandatory skill/plugin quarantine intake gate, root-owned (OPS-03)
+  ansible.builtin.copy:
+    src: vps-skill-intake.py
+    dest: "{{ vps_app_host_skill_intake_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: vps_app_host_quarantine_gate_enabled | bool
+
+- name: Check OpenClaw workspace MEMORY.md required private inputs when enabled (STD-0004)
   ansible.builtin.assert:
     that:
       - vps_app_host_openclaw_memory_path | length > 0
-      - vps_app_host_openclaw_memory_domain | length > 0
-      - vps_app_host_openclaw_memory_notebook_repo | length > 0
+      - vps_app_host_openclaw_memory_domain is defined
+      - (vps_app_host_openclaw_memory_domain | string | trim | length) > 0
+      - vps_app_host_openclaw_memory_domain is not match('^(?i)(example\.(test|com|org|net|invalid)|.*\.(test|invalid))$')
+      - vps_app_host_openclaw_memory_notebook_repo is defined
+      - (vps_app_host_openclaw_memory_notebook_repo | string | trim | length) > 0
+      - vps_app_host_openclaw_memory_lab_gateway_ip is defined
+      - (vps_app_host_openclaw_memory_lab_gateway_ip | string | trim | length) > 0
+      - vps_app_host_openclaw_memory_lab_gateway_ip is not match('^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)')
+      - vps_app_host_openclaw_memory_vps_ip is defined
+      - (vps_app_host_openclaw_memory_vps_ip | string | trim | length) > 0
+      - vps_app_host_openclaw_memory_vps_ip is not match('^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)')
+      - vps_app_host_openclaw_memory_llm_host is defined
+      - (vps_app_host_openclaw_memory_llm_host | string | trim | length) > 0
+      - vps_app_host_openclaw_memory_llm_ip is defined
+      - (vps_app_host_openclaw_memory_llm_ip | string | trim | length) > 0
+      - vps_app_host_openclaw_memory_llm_ip is not match('^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)')
       - vps_app_host_openclaw_memory_playbook_notes | length > 0
     fail_msg: >-
-      vps_app_host_openclaw_memory_enabled requires non-empty memory path, domain,
-      notebook repo, and at least one playbook note path
+      vps_app_host_openclaw_memory_enabled requires real private inventory values for domain,
+      notebook_repo, lab_gateway_ip, vps_ip, llm_host, llm_ip, and playbook_notes (STD-0004)
     quiet: true
   when: vps_app_host_openclaw_memory_enabled | bool
 

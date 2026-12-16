@@ -129,15 +129,12 @@ vps_app_host_budget_watcher_alert_channel: "#alerts"
 vps_app_host_quarantine_gate_enabled: false
 vps_app_host_quarantine_gate_path: /usr/local/bin/skill-supply-chain-quarantine.py
 vps_app_host_quarantine_gate_src: "{{ role_path }}/../agent_box/files/skill-supply-chain-quarantine.py"
+vps_app_host_skill_intake_path: /usr/local/bin/vps-skill-intake.py
 
+# OPS-06 OpenClaw workspace MEMORY.md: address/domain/repo inputs intentionally have NO defaults
+# per STD-0004 rules 1-2 and must be supplied from the private inventory when enabled.
 vps_app_host_openclaw_memory_enabled: false
 vps_app_host_openclaw_memory_path: /home/openclaw/data/workspace/MEMORY.md
-vps_app_host_openclaw_memory_domain: example.test
-vps_app_host_openclaw_memory_notebook_repo: owner/agent-notebook
-vps_app_host_openclaw_memory_lab_gateway_ip: 192.0.2.10
-vps_app_host_openclaw_memory_vps_ip: 198.51.100.10
-vps_app_host_openclaw_memory_llm_host: llm.example.test
-vps_app_host_openclaw_memory_llm_ip: 203.0.113.10
 vps_app_host_openclaw_memory_preferred_models:
   - omniroute/local-first
   - omniroute/local-fast

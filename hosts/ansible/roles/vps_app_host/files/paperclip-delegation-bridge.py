@@ -50,6 +50,7 @@ class BridgeConfig:
     timeout_s: int = 20
     allow_non_loopback: bool = False
     enforce_token_mode: bool = True
+    budget_sentinel_path: Path | None = None
 
 
 def _validate_api_url(url: str, allowed_hosts: frozenset[str] = DEFAULT_ALLOWED_API_HOSTS) -> str:
@@ -152,6 +153,11 @@ def load_config(config_path: str | None = None, env: dict[str, str] | None = Non
         raise ValueError("timeout_s must be between 1 and 120")
 
     enforce_token_mode = bool(file_data.get("enforce_token_mode", True))
+    sentinel_raw = (
+        env_map.get("PAPERCLIP_BUDGET_SENTINEL_FILE")
+        or str(file_data.get("budget_sentinel_path") or "")
+    ).strip()
+    budget_sentinel_path = Path(sentinel_raw) if sentinel_raw else None
     return BridgeConfig(
         api_url=api_url,
         company_id=company_id,
@@ -163,7 +169,27 @@ def load_config(config_path: str | None = None, env: dict[str, str] | None = Non
         timeout_s=timeout_s,
         allow_non_loopback=allow_non_loopback,
         enforce_token_mode=enforce_token_mode,
+        budget_sentinel_path=budget_sentinel_path,
     )
+
+
+def _is_budget_paused(sentinel_path: Path | None) -> tuple[bool, str | None]:
+    """Fail-closed OPS-02 auto-pause sentinel check."""
+    if sentinel_path is None:
+        return False, None
+    try:
+        if not sentinel_path.exists():
+            return False, None
+        doc = json.loads(sentinel_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return True, "sentinel_unreadable_fail_closed"
+    if not isinstance(doc, dict):
+        return True, "sentinel_invalid_fail_closed"
+    if bool(doc.get("paused", True)):
+        raw_status = str(doc.get("status") or "KILL_SWITCH").strip()
+        safe_status = raw_status if SAFE_ID_RE.fullmatch(raw_status) else "KILL_SWITCH"
+        return True, safe_status
+    return False, None
 
 
 def _read_bearer_credential(token_path: Path, enforce_mode: bool) -> str:
@@ -194,20 +220,33 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
 
         def do_GET(self) -> None:
             if self.path == "/health":
-                self._send(
-                    200,
-                    {
-                        "status": "ok",
-                        "allowed_agents": len(config.allowed_agents),
-                        "allowed_projects": len(config.allowed_projects),
-                    },
-                )
+                paused, sentinel_status = _is_budget_paused(config.budget_sentinel_path)
+                payload: dict[str, Any] = {
+                    "status": "paused" if paused else "ok",
+                    "allowed_agents": len(config.allowed_agents),
+                    "allowed_projects": len(config.allowed_projects),
+                }
+                if config.budget_sentinel_path is not None:
+                    payload["budget_paused"] = paused
+                if sentinel_status:
+                    payload["sentinel_status"] = sentinel_status
+                self._send(200, payload)
                 return
             self._send(404, {"error": "not_found"})
 
         def do_POST(self) -> None:
             if self.path != "/delegate":
                 self._send(404, {"error": "not_found"})
+                return
+            paused, sentinel_status = _is_budget_paused(config.budget_sentinel_path)
+            if paused:
+                self._send(
+                    503,
+                    {
+                        "error": "budget_kill_switch_active",
+                        "sentinel_status": sentinel_status or "KILL_SWITCH",
+                    },
+                )
                 return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
