@@ -335,20 +335,27 @@ check(r1[0] == 200 and r2[0] == 200 and [x["phase"] for x in c_lines] == ["inten
       "concurrent routine controls serialize cleanly without interleaving intent/outcome", [x["phase"] for x in c_lines])
 srv.shutdown()
 
-# 6b. Restart recovery: pause on srvA, restart fresh srvB (empty memory), resume recovers bridge-paused trigger from JSONL
+# 6b. Restart recovery + full streaming beyond 8 MiB + post-restart pause does not mask prior paused triggers
 state_flags["status"] = "active"
 state_flags["trig_enabled"] = True
 state_flags["trig_pre_disabled"] = False
 restart_audit = t / "restart-audit.jsonl"
+# Seed >8 MiB of valid padding lines so any 8 MiB read cap would truncate the later pause/resume outcomes.
+with open(restart_audit, "wb") as fh:
+    pad_line = b'{"phase":"note","pad":"' + (b"x" * 1000) + b'"}\n'
+    fh.write(pad_line * 8500)
+os.chmod(restart_audit, 0o600)
 srvA, baseA = start_bridge(audit_log_path=restart_audit)
 codeA, bodyA = call(baseA, "POST", f"/routines/{ROUTINE_ALLOWED}/pause", {"callerProfile": "architect", "reason": "pause before restart"})
 srvA.shutdown()
+# Restart fresh srvB, trigger another pause (no enabled triggers left) then resume: prior trigger MUST still recover!
 srvB, baseB = start_bridge(audit_log_path=restart_audit)
+codeB0, _ = call(baseB, "POST", f"/routines/{ROUTINE_ALLOWED}/pause", {"callerProfile": "architect", "reason": "second pause after restart"})
 codeB, bodyB = call(baseB, "POST", f"/routines/{ROUTINE_ALLOWED}/resume", {"callerProfile": "ops", "reason": "resume after restart"})
 srvB.shutdown()
-check(codeA == 200 and codeB == 200 and bodyB["triggersUpdated"] == 1
+check(codeA == 200 and codeB0 == 200 and codeB == 200 and bodyB["triggersUpdated"] == 1
       and state_flags["trig_enabled"] is True and state_flags["trig_pre_disabled"] is False,
-      "resume after bridge restart recovers bridge-paused trigger IDs from audit log without enabling pre-disabled trigger", (bodyA, bodyB, state_flags))
+      "resume after restart streams past 8 MiB and recovers bridge-paused trigger without masking or enabling pre-disabled trigger", (bodyA, bodyB, state_flags))
 
 # 6c. Outcome audit write failure returns HTTP 500 with audited=False (never false-positive 200 audited=True)
 orig_write = bridge._write_all_jsonl
@@ -429,9 +436,9 @@ check("vps_app_host_paperclip_bridge_container is match" in asserts
       and "/home/hermes/data/" in asserts
       and "vps_app_host_paperclip_bridge_config_path is not search" in asserts,
       "ops_bridges.yml validates container name, container paths, mounted config path, and blocks config traversal", asserts)
-cfg_dir_when = str(by["Paperclip delegation bridge config folder"].get("when", []))
-check("vps_app_host_paperclip_bridge_container" in cfg_dir_when,
-      "config folder root:root chown is skipped in container mode to preserve hermes data ownership", cfg_dir_when)
+cfg_dir_when = [str(x).strip() for x in by["Paperclip delegation bridge config folder"].get("when", [])]
+check("vps_app_host_paperclip_bridge_container | default('') | length == 0" in cfg_dir_when,
+      "config folder root:root chown runs ONLY when container mode is empty (preserving hermes data ownership)", cfg_dir_when)
 
 tmpl_src = (role / "templates/paperclip-delegation-bridge.service.j2").read_text()
 if jinja2 is not None:

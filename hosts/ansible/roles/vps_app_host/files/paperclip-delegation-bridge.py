@@ -447,39 +447,45 @@ def _open_audit_fd(audit_path: Path) -> int:
 
 
 def _load_last_paused_triggers_from_fd(audit_fd: int, routine_id: str) -> set[str]:
-    """Read durable pause/resume outcomes directly from the validated audit_fd (zero TOCTOU)."""
-    chunks: list[bytes] = []
+    """Stream durable pause/resume outcomes from the validated audit_fd until EOF (zero truncation, O(1) memory)."""
+    paused: set[str] = set()
     offset = 0
-    while offset < MAX_UPSTREAM_BYTES:
+    buf = b""
+    while True:
         try:
-            chunk = os.pread(audit_fd, min(65536, MAX_UPSTREAM_BYTES - offset), offset)
+            chunk = os.pread(audit_fd, 65536, offset)
         except OSError:
-            return set()
+            return paused
         if not chunk:
             break
-        chunks.append(chunk)
         offset += len(chunk)
-    raw = b"".join(chunks).decode("utf-8", errors="replace")
-    paused: set[str] = set()
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            rec = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(rec, dict) or rec.get("phase") != "outcome" or rec.get("routine_id") != routine_id:
-            continue
-        tids = rec.get("triggers_updated")
-        if not isinstance(tids, list):
-            continue
-        valid_tids = {x for x in tids if isinstance(x, str) and UUID_RE.fullmatch(x)}
-        if rec.get("action") == "pause":
-            paused.update(valid_tids)
-        elif rec.get("action") == "resume":
-            paused.difference_update(valid_tids)
+        buf += chunk
+        while b"\n" in buf:
+            raw_line, buf = buf.split(b"\n", 1)
+            _apply_audit_line(raw_line, routine_id, paused)
+    if buf.strip():
+        _apply_audit_line(buf, routine_id, paused)
     return paused
+
+
+def _apply_audit_line(raw_line: bytes, routine_id: str, paused: set[str]) -> None:
+    line = raw_line.decode("utf-8", errors="replace").strip()
+    if not line:
+        return
+    try:
+        rec = json.loads(line)
+    except json.JSONDecodeError:
+        return
+    if not isinstance(rec, dict) or rec.get("phase") != "outcome" or rec.get("routine_id") != routine_id:
+        return
+    tids = rec.get("triggers_updated")
+    if not isinstance(tids, list):
+        return
+    valid_tids = {x for x in tids if isinstance(x, str) and UUID_RE.fullmatch(x)}
+    if rec.get("action") == "pause":
+        paused.update(valid_tids)
+    elif rec.get("action") == "resume":
+        paused.difference_update(valid_tids)
 
 
 def _write_all_jsonl(fd: int, record: dict[str, Any]) -> None:
@@ -528,7 +534,6 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
     agent_token_map = dict(config.agent_token_files)
     locks_guard = threading.Lock()
     routine_locks: dict[str, threading.Lock] = {}
-    paused_triggers_by_routine: dict[str, set[str]] = {}
 
     def _routine_lock(routine_id: str) -> threading.Lock:
         with locks_guard:
@@ -1168,9 +1173,7 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                         valid_ids = {t["id"] for t in schedule_triggers}
                         target_trigger_ids = [tid for tid in sorted(explicit_trigger_ids) if tid in valid_ids]
                     else:
-                        remembered = set(paused_triggers_by_routine.get(routine_id, set()))
-                        if not remembered:
-                            remembered = _load_last_paused_triggers_from_fd(audit_fd, routine_id)
+                        remembered = _load_last_paused_triggers_from_fd(audit_fd, routine_id)
                         target_trigger_ids = [
                             t["id"] for t in schedule_triggers
                             if t["id"] in remembered and not bool(t.get("enabled"))
@@ -1236,13 +1239,6 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                             triggers_failed.append(tid)
                         except Exception:
                             triggers_failed.append(tid)
-
-                    if action == "pause" and triggers_updated:
-                        paused_triggers_by_routine.setdefault(routine_id, set()).update(triggers_updated)
-                    elif action == "resume" and triggers_updated:
-                        rem = paused_triggers_by_routine.get(routine_id)
-                        if rem is not None:
-                            rem.difference_update(triggers_updated)
 
                     outcome = "partial_failure" if triggers_failed else "ok"
                     try:
