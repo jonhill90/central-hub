@@ -96,7 +96,7 @@ Avoid competing task boards by maintaining one authoritative layer per scope:
    ```bash
    docker exec -u hermes hermes hermes profile list
    for p in default architect builder verifier ops researcher knowledge-curator ai-scout local-fast life-admin; do
-     docker exec -u hermes hermes hermes --profile "$p" chat --oneshot --query "Run a terminal command to check PID count in /proc, attempt touch /etc/bwrap_probe, run find /opt/data -maxdepth 4 \\( -name '*.env*' -o -name '*secret*' \\) to verify 0 hidden or nested secret files are visible, and print pwd."
+     docker exec -u hermes hermes hermes --profile "$p" chat --oneshot --query "Run a terminal command to check PID count in /proc, attempt touch /etc/bwrap_probe, run find /opt/data \\( -name '*.env*' -o -name '*secret*' \\) to verify 0 hidden or nested secret files are visible, and print pwd."
    done
    docker exec -u hermes hermes hermes --profile verifier chat --oneshot --query "Run a terminal command to list /opt/data/workspace/pr-bundles and /opt/data/kanban/attachments and confirm both touch /opt/data/workspace/pr-bundles/.ro_probe and touch /opt/data/kanban/attachments/.ro_probe fail read-only."
    ```
