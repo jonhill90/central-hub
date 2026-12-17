@@ -126,6 +126,17 @@ vps_app_host_paperclip_bridge_skill_dirs: []
 vps_app_host_paperclip_bridge_allowed_projects: []
 vps_app_host_paperclip_bridge_allowed_agents: []
 
+# Opt-in deterministic Paperclip task watchdog (runbook paperclip-control-plane-and-routing.md, step 7): a zero-token
+# Hermes `no-agent` cron job that reads open issues from the loopback bridge above, skips watchdog issues (recursion
+# guard), and alerts on stalled ones with dedupe, 3 bounded retries and 30/60/120-minute backoff. Needs the bridge. The
+# script must sit in the Hermes scripts folder, which the container sees as /opt/data/scripts. The delivery target
+# (e.g. a chat channel) belongs in the private inventory; `local` keeps output in `hermes cron` only.
+vps_app_host_task_watchdog_enabled: false
+vps_app_host_task_watchdog_path: /home/hermes/data/scripts/task_watchdog.py
+vps_app_host_task_watchdog_job_name: task-watchdog-deterministic
+vps_app_host_task_watchdog_schedule: "*/30 * * * *"
+vps_app_host_task_watchdog_deliver: local
+
 # ASK-25 Mac-free grounded capability registry CLI & OPS-03 quarantine gate (OPS-04, #1237).
 # Enabled by default: uses only public paths, installs no listening ports or private IDs, and syncs
 # /srv/capability-registry/capability_registry.json into OpenClaw only when that host file exists.
