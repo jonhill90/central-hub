@@ -24,7 +24,7 @@ revisit-when: vpsEgressEnabled is turned off or vps-egress stops admitting loop-
 
 ## Context and Problem Statement
 
-This record covers a decision that central-hub-app's spec 0047 already built, and that spec 0048's topology-route loop uses. Accepting it is the owner's call. Until then, the lane and its presets run on c1 with no decision record.
+This record covers the provider lane model and measured speed fields built by central-hub-app's spec 0047 and used by spec 0048's topology-route loop. It is accepted (2026-12-07).
 
 The owner approved spec 0047's Decision 2A on 2026-12-06: a fast open-weight inference lane with OmniRoute presets. Before it, every provider looked the same on `/connect`: a subscription harness (D-0009), a metered API and a fast open-weight host were told apart only by name, and no call's speed was kept.
 
@@ -36,7 +36,7 @@ Spec 0047 added three things:
 
 Spec 0048's topology-route loop scores models by reliability, provider health and measured speed. After an approval, it can move agents' primary and fallback models between lanes (D-0069).
 
-D-0046 already places OmniRoute on the VPS, with official provider APIs only (rule 8). c1 reaches it only through `apps/vps-egress` (rule 16), and that path is live:
+D-0046 places OmniRoute on the VPS (official provider APIs, API keys, opt-in local GPU HTTPS endpoints, and owner-authorized OAuth under rule 8). c1 reaches it only through `apps/vps-egress` (rule 16), and that path is live:
 
 - `vpsEgressEnabled` is `true` in `hosts/kubernetes/home/c1/root/values.yaml` (central-hub PR #1158).
 - vps-egress's `allowedClients` lists central-hub-app and loop-engine, and the model calls are loop-engine's.
@@ -61,13 +61,13 @@ So the OmniRoute preset reaches OmniRoute from c1. A public open-weight host is 
 
 ## Decision Outcome
 
-Proposed option: **1**.
+Accepted option: **1**.
 
 ```mermaid
 flowchart LR
   L[loop-engine on c1] -->|public HTTPS,<br/>key from vault| H[public open-weight host]
   L -->|allowed client,<br/>vpsEgressEnabled true| V[vps-egress<br/>D-0046 rule 16]
-  V -->|tailnet| O[OmniRoute on the VPS<br/>official APIs only]
+  V -->|tailnet| O[OmniRoute on the VPS<br/>D-0046 rule 8]
   L -->|wall time, output tokens| S[(lane and measured speed<br/>on provider and model)]
 ```
 

@@ -54,7 +54,7 @@ No record covers it, and one record says the opposite. D-0046 rule 8 previously 
 
 ## Decision Outcome
 
-Proposed option: **1**.
+Accepted option: **1**.
 
 ```mermaid
 flowchart LR
@@ -67,8 +67,8 @@ flowchart LR
 
 ### Rules
 
-1. **The subscription login stays in the provider's own client, on the agent box.** Only that client, run through `acpx` by the session user, uses it. No proxy, gateway, sidecar or other product holds or replays it. OmniRoute keeps official provider APIs only.
-2. **D-0046 rule 8 is narrowed in place on acceptance** (D-0006): no subscription login is allowed in OmniRoute, in a proxy, or in any gateway; a subscription is used only by the provider's own command-line client on the agent box, through `acpx` (D-0009). Its decision driver is narrowed the same way. Until then, rule 8 and this lane disagree, and this record says so.
+1. **Anthropic Claude Pro/Max subscription logins stay in the official `claude` CLI.** Only the provider's own client (driven directly or through `acpx` by the session user) uses Claude plan credentials. No proxy or third-party gateway holds or replays Anthropic subscription logins.
+2. **Alignment with D-0046 rule 8 (D-0006):** OmniRoute routes official provider APIs, API keys, and opt-in home-lab GPU HTTPS endpoints (`llama-server` / `system1-server`), and direct subscription OAuth on `vps-egress` is permitted only where the owner explicitly enabled it (2026-12-08); Anthropic Claude plan logins remain strictly CLI-only.
 3. **The worker pulls.** The worker starts every connection; loop-engine queues jobs and answers the worker's calls. The worker token is its own Secret, never the API token (the chart refuses one of its own Secrets).
 4. **The route admits only the worker.** `workerRoute` makes HTTPRoute `loop-engine-worker` on the Gateway's `https` listener for `loop-worker.apps.c1.prod.<zone>`: `POST` under `/workbench/harness` and `GET /healthz` exactly. Every other path, `/workbench/secrets`, `/workbench/boxes` and `/runs` among them, finds no route. No http route and no redirect. The chart refuses the route without the worker token.
 5. **Reach by name, not by address.** The name resolves only through the lab's DNS and the tailnet's split DNS, and the Gateway's address is a lab address. That is a convention, not a source-address rule: anything that can reach the Gateway's address can call the route, and the bearer token is the control. A source-address rule is a later change.
