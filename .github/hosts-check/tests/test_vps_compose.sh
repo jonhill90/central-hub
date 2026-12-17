@@ -64,8 +64,8 @@ check(all(isinstance(v.get("pids_limit"), int) and v["pids_limit"] > 0 for v in 
 check(all("no-new-privileges:true" in v.get("security_opt", []) and v.get("cap_drop") == ["ALL"] for v in s.values()),
       "every service has no-new-privileges and cap_drop [ALL]")
 added = {n: v["cap_add"] for n, v in s.items() if v.get("cap_add")}
-check(added == {"hermes": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "SYS_ADMIN"]},
-      "only Hermes Agent gets capabilities back: the five init caps plus SYS_ADMIN for bubblewrap", added)
+check(added == {"hermes": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"]},
+      "only Hermes Agent gets capabilities back: the five init caps (no SYS_ADMIN)", added)
 extra_sec = {n: [x for x in v.get("security_opt", []) if x != "no-new-privileges:true"]
              for n, v in s.items() if [x for x in v.get("security_opt", []) if x != "no-new-privileges:true"]}
 check(extra_sec == {"hermes": ["seccomp=unconfined", "systempaths=unconfined"]},

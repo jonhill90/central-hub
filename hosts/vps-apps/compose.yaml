@@ -163,10 +163,11 @@ services:
     # localhost/: a local name, never pulled from a registry. Bump the tag when the base digest or Dockerfile changes.
     image: localhost/vps-apps/hermes:canary-20261210-bwrap
     container_name: hermes
-    # The image's s6-overlay init refuses `user:`. It starts as root, remaps its hermes user to HERMES_UID and
-    # HERMES_GID, and runs the gateway as that user; SYS_ADMIN plus unconfined seccomp/systempaths enable
-    # bubblewrap (bwrap) namespace isolation for Hermes terminal sandboxing while no-new-privileges stays set.
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, SYS_ADMIN]
+    # The image's s6-overlay init refuses `user:`. It starts as root with only the five init caps (no SYS_ADMIN),
+    # remaps its hermes user to HERMES_UID and HERMES_GID, and runs the gateway as that unprivileged user; unconfined
+    # seccomp and systempaths allow unprivileged bubblewrap (bwrap) to create user/PID namespaces and mount /proc
+    # inside the sandbox while no-new-privileges stays set.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
     security_opt:
       - no-new-privileges:true
       - seccomp=unconfined

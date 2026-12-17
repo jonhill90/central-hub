@@ -627,6 +627,10 @@ def make_manifest_secrets(rotate):
         print("vps-apply: manifest secrets: FAIL (secrets.env unreadable or non-regular; refusing to overwrite)",
               file=sys.stderr)
         return ["manifest secrets"]
+    if not manifest_db_chain_safe():
+        print("vps-apply: manifest secrets: FAIL (db directory chain unreadable or symlinked; refusing to proceed)",
+              file=sys.stderr)
+        return ["manifest secrets"]
     if not manifest_durable_keys_valid(old) and (existed or manifest_has_durable_state()):
         print("vps-apply: manifest secrets: FAIL (secrets.env missing, empty, or truncated; refusing to regenerate keys)",
               file=sys.stderr)
@@ -814,6 +818,35 @@ def docker_container_absent(name):
     return "no such object" in err or "no such container" in err
 
 
+def manifest_db_chain_safe():
+    """True only when manifest user resolves, home is a symlink-free real directory (or absent), and db/ (if present)
+    is a symlink-free readable directory."""
+    try:
+        home = app_home(MANIFEST_USER)
+    except KeyError:
+        return False
+    try:
+        home_fd = open_directory_chain(home)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    try:
+        try:
+            db_fd = os.open("db", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=home_fd)
+        except FileNotFoundError:
+            return True
+        try:
+            os.listdir(db_fd)
+            return True
+        finally:
+            os.close(db_fd)
+    except OSError:
+        return False
+    finally:
+        os.close(home_fd)
+
+
 def manifest_has_durable_state():
     """Fail-closed check for prior Manifest deployment. Returns False ONLY with positive evidence of first bootstrap:
     resolved manifest user, readable non-symlink empty/absent DB folder (walking directory chain with O_NOFOLLOW),
@@ -868,6 +901,8 @@ def status():
             names = sorted(read_env(app_home(app) / ".config/vps-apps/secrets.env"))
         except KeyError:
             names = ["no such user"]
+        except OSError:
+            names = ["unreadable"]
         print(f"vps-apply: {app} secrets: {', '.join(names) or 'none'}")
     print(f"vps-apply: runtime: {runtime()}")
     if docker:
@@ -890,16 +925,18 @@ def status():
         if unit in ("manifest-db", "manifest-gateway"):
             mf_sec = manifest_secrets_file()
             existed = mf_sec is not None and (mf_sec.exists() or mf_sec.is_symlink())
+            read_failed = False
             try:
                 mf_env = read_env(mf_sec) if mf_sec is not None else {}
             except OSError:
                 mf_env = {}
-            if not manifest_durable_keys_valid(mf_env):
-                if not existed and not manifest_has_durable_state():
+                read_failed = True
+            if read_failed or not manifest_db_chain_safe() or not manifest_durable_keys_valid(mf_env):
+                if not read_failed and not existed and not manifest_has_durable_state():
                     # First apply creates the manifest user and Compose file before `vps-apply secrets` writes secrets.env.
                     print(f"vps-apply: {unit}: off (no manifest secrets.env yet)")
                 else:
-                    # Fail closed if secrets.env is missing/empty/truncated after bootstrap or state cannot be verified.
+                    # Fail closed if secrets.env is missing/empty/truncated/symlinked or db chain is unsafe.
                     print(f"vps-apply: {unit}: {app_state(app, unit)}")
                     print(f"vps-apply: {unit} proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)")
                 continue

@@ -224,10 +224,17 @@ check(isinstance(r, m.Fail) and str(r) == "proofs: no pass for manifest-db, mani
 host.status += ["manifest-db: off (no manifest secrets.env yet)", "manifest-gateway: off (no manifest secrets.env yet)"]
 r, out = quiet(m.proofs, 0)
 check(r is None, "before first bootstrap (no secrets.env, empty db, and positive off lines), Manifest proofs are not required", out)
-mf_sec.write_text("")
-r, out = quiet(m.proofs, 0)
-check(isinstance(r, m.Fail) and str(r) == "manifest secrets",
-      "empty Manifest secrets.env fails closed on proofs", r)
+pass_status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
+off_status = list(host.status)
+for content, kind in (("", "empty"), ("POSTGRES_PASSWORD=short\nMANIFEST_ENCRYPTION_KEY=short\n", "truncated")):
+    mf_sec.write_text(content)
+    r_off, _ = quiet(m.proofs, 0)
+    host.status = pass_status
+    r_pass, _ = quiet(m.proofs, 0)
+    host.status = off_status
+    check(isinstance(r_off, m.Fail) and str(r_off) == "manifest secrets" and
+          isinstance(r_pass, m.Fail) and str(r_pass) == "manifest secrets",
+          f"{kind} Manifest secrets.env vetoes proofs with both off and passing status", (r_off, r_pass))
 mf_sec.unlink()
 real_pwd = m.pwd
 def no_manifest_pwnam(name):
@@ -235,8 +242,6 @@ def no_manifest_pwnam(name):
         raise KeyError("manifest")
     return real_pwd.getpwnam(name)
 # Invalid local Manifest state must independently veto proofs EVEN WHEN status reports passing Manifest proofs.
-pass_status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
-off_status = list(host.status)
 m.pwd = types.SimpleNamespace(getpwnam=no_manifest_pwnam)
 r_p_off, _ = quiet(m.proofs, 0)
 host.status = pass_status
@@ -274,6 +279,40 @@ check(isinstance(r_sp_off, m.Fail) and str(r_sp_off) == "manifest secrets" and
       isinstance(r_sc, m.Fail) and str(r_sc) == "manifest secrets" and not any("stop" in e for e in host.events),
       "symlinked parent directory (.config) vetoes proofs (even with passing status) and fails closed pre-stop in to_docker()",
       (r_sp_off, r_sp_pass, r_sc))
+# Symlinked vps-apps directory AND symlinked secrets.env file both veto proofs (even with passing status) and pre-stop to_docker().
+sym_va_target = t / "sym-manifest-vps-apps"
+sym_va_target.mkdir()
+(sym_va_target / "secrets.env").write_text(mf_valid_env)
+sh.rmtree(host.home("manifest") / ".config/vps-apps")
+(host.home("manifest") / ".config/vps-apps").symlink_to(sym_va_target, target_is_directory=True)
+host.status = pass_status
+r_va_p, _ = quiet(m.proofs, 0)
+host.status = off_status
+(m.WORK / "runtime").unlink()
+host.events.clear()
+r_va_c, _ = quiet(m.to_docker)
+(m.WORK / "runtime").write_text("docker\n")
+(host.home("manifest") / ".config/vps-apps").unlink()
+(host.home("manifest") / ".config/vps-apps").mkdir(parents=True)
+check(isinstance(r_va_p, m.Fail) and str(r_va_p) == "manifest secrets" and
+      isinstance(r_va_c, m.Fail) and str(r_va_c) == "manifest secrets" and not any("stop" in e for e in host.events),
+      "symlinked vps-apps directory vetoes proofs (even with passing status) and fails closed pre-stop in to_docker()",
+      (r_va_p, r_va_c))
+sym_sec_file = t / "sym-manifest-secrets.env"
+sym_sec_file.write_text(mf_valid_env)
+mf_sec.symlink_to(sym_sec_file)
+host.status = pass_status
+r_sf_p, _ = quiet(m.proofs, 0)
+host.status = off_status
+(m.WORK / "runtime").unlink()
+host.events.clear()
+r_sf_c, _ = quiet(m.to_docker)
+(m.WORK / "runtime").write_text("docker\n")
+mf_sec.unlink()
+check(isinstance(r_sf_p, m.Fail) and str(r_sf_p) == "manifest secrets" and
+      isinstance(r_sf_c, m.Fail) and str(r_sf_c) == "manifest secrets" and not any("stop" in e for e in host.events),
+      "symlinked secrets.env file vetoes proofs (even with passing status) and fails closed pre-stop in to_docker()",
+      (r_sf_p, r_sf_c))
 # Symlinked db/ directory WITH valid 64-hex secrets.env must still veto proofs (even with passing status) and pre-stop to_docker().
 sym_db_target = t / "sym-manifest-db"
 sym_db_target.mkdir()
@@ -511,6 +550,22 @@ sh.rmtree(ghome / ".config")
 (ghome / ".config").symlink_to(sym_gt, target_is_directory=True)
 r_sym = run_gate("absent")
 check(r_sym.returncode != 0, "Ansible Manifest gate rejects symlinked parent directory (.config)", r_sym.returncode)
+(ghome / ".config").unlink()
+(ghome / ".config").mkdir()
+sym_gva = gt / "sym-vps-apps"
+sym_gva.mkdir()
+(sym_gva / "secrets.env").write_text(mf_valid_env)
+(ghome / ".config/vps-apps").symlink_to(sym_gva, target_is_directory=True)
+r_sym_va = run_gate("exists")
+(ghome / ".config/vps-apps").unlink()
+(ghome / ".config/vps-apps").mkdir()
+check(r_sym_va.returncode != 0, "Ansible Manifest gate rejects symlinked vps-apps directory", r_sym_va.returncode)
+sym_gsec = gt / "sym-secrets.env"
+sym_gsec.write_text(mf_valid_env)
+(ghome / ".config/vps-apps/secrets.env").symlink_to(sym_gsec)
+r_sym_sec = run_gate("exists")
+(ghome / ".config/vps-apps/secrets.env").unlink()
+check(r_sym_sec.returncode != 0, "Ansible Manifest gate rejects symlinked secrets.env file", r_sym_sec.returncode)
 valkey.close()
 sys.exit(fail)
 P

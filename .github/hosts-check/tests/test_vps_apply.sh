@@ -927,6 +927,68 @@ if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomple
         c_norm == 1 and "manifest secrets failed" in t_norm and c_rot == 1 and "manifest secrets failed" in t_rot:
     ok("missing manifest Unix account under Docker fails closed in status, secrets, and secrets rotate")
 else: bad(f"missing manifest user handling: c_norm={c_norm} c_rot={c_rot} lines={lines!r}")
+# Symlinked Manifest .config, vps-apps, secrets.env, and db/ (even with valid 64-hex secrets) fail closed cleanly without traceback.
+import shutil as sh_mf
+mf_valid_hex = f"POSTGRES_PASSWORD={'a' * 64}\nMANIFEST_ENCRYPTION_KEY={'b' * 64}\n"
+sym_root = t / "mf-symlinks"
+(sym_root / "cfg/vps-apps").mkdir(parents=True)
+(sym_root / "cfg/vps-apps/secrets.env").write_text(mf_valid_hex)
+(sym_root / "va").mkdir()
+(sym_root / "va/secrets.env").write_text(mf_valid_hex)
+(sym_root / "sec.env").write_text(mf_valid_hex)
+(sym_root / "db").mkdir()
+# 1) symlinked .config (both populated and empty target)
+sh_mf.rmtree(homes["manifest"] / ".config")
+(homes["manifest"] / ".config").symlink_to(sym_root / "cfg", target_is_directory=True)
+st_cfg = docker_status()
+c1, t1 = secrets_exit(False)
+c2, t2 = secrets_exit(True)
+(homes["manifest"] / ".config").unlink()
+(homes["manifest"] / ".config/vps-apps").mkdir(parents=True)
+if "vps-apply: manifest secrets: unreadable" in st_cfg and \
+        "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in st_cfg and \
+        c1 == 1 and "manifest secrets failed" in t1 and c2 == 1 and "manifest secrets failed" in t2:
+    ok("symlinked Manifest .config fails closed cleanly in status (no traceback), secrets, and secrets rotate")
+else: bad(f"symlinked manifest .config: c1={c1} c2={c2} st={st_cfg!r}")
+# 2) symlinked vps-apps
+sh_mf.rmtree(homes["manifest"] / ".config/vps-apps")
+(homes["manifest"] / ".config/vps-apps").symlink_to(sym_root / "va", target_is_directory=True)
+st_va = docker_status()
+c1, t1 = secrets_exit(False)
+c2, t2 = secrets_exit(True)
+(homes["manifest"] / ".config/vps-apps").unlink()
+(homes["manifest"] / ".config/vps-apps").mkdir(parents=True)
+if "vps-apply: manifest secrets: unreadable" in st_va and \
+        "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in st_va and \
+        c1 == 1 and "manifest secrets failed" in t1 and c2 == 1 and "manifest secrets failed" in t2:
+    ok("symlinked Manifest vps-apps directory fails closed cleanly in status, secrets, and secrets rotate")
+else: bad(f"symlinked manifest vps-apps: c1={c1} c2={c2} st={st_va!r}")
+# 3) symlinked secrets.env
+mf_file.symlink_to(sym_root / "sec.env")
+st_sf = docker_status()
+c1, t1 = secrets_exit(False)
+c2, t2 = secrets_exit(True)
+mf_file.unlink()
+if "vps-apply: manifest secrets: unreadable" in st_sf and \
+        "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in st_sf and \
+        c1 == 1 and "manifest secrets failed" in t1 and c2 == 1 and "manifest secrets failed" in t2:
+    ok("symlinked Manifest secrets.env fails closed cleanly in status, secrets, and secrets rotate")
+else: bad(f"symlinked manifest secrets.env: c1={c1} c2={c2} st={st_sf!r}")
+# 4) symlinked db/ even with valid 64-hex secrets.env
+mf_file.write_text(mf_valid_hex)
+sh_mf.rmtree(mf_db_dir)
+mf_db_dir.symlink_to(sym_root / "db", target_is_directory=True)
+st_db = docker_status()
+c1, t1 = secrets_exit(False)
+c2, t2 = secrets_exit(True)
+mf_db_dir.unlink()
+mf_db_dir.mkdir()
+mf_file.unlink()
+if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in st_db and \
+        "vps-apply: manifest-gateway proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in st_db and \
+        c1 == 1 and "manifest secrets failed" in t1 and c2 == 1 and "manifest secrets failed" in t2:
+    ok("symlinked Manifest db/ with valid secrets.env fails closed cleanly in status, secrets, and secrets rotate")
+else: bad(f"symlinked manifest db/: c1={c1} c2={c2} st={st_db!r}")
 lines = docker_status()
 if "vps-apply: manifest-db: off (no manifest secrets.env yet)" in lines and \
         "vps-apply: manifest-gateway: off (no manifest secrets.env yet)" in lines and \
