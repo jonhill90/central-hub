@@ -212,7 +212,7 @@ check(r.returncode == 0 and doc["plugins"]["entries"]["bubblewrap"]["settings"][
 doc["plugins"]["entries"]["bubblewrap"]["settings"].update(
     home_allow=["workspace", "notes"],
     binds=[{"src": "/opt/data/workspace", "readonly": False}, {"src": "/opt/data/workspace/sub"},
-           {"src": "/opt/data//workspace"}, {"src": "/opt/data/workspace2", "readonly": True},
+           {"src": "/opt/data//workspace"}, {"src": "//opt/data/workspace"}, {"src": "/opt/data/workspace2", "readonly": True},
            {"src": "/opt/data/shared", "readonly": True}])
 cfg.write_text(yaml.safe_dump(doc))
 r, calls = run()
@@ -258,6 +258,18 @@ check(m.hermes_sandbox_proof(data) == "FAIL (3/4 profiles; architect: plugin)", 
 (outside / "plugins/bubblewrap").unlink()
 (arch / "plugins").unlink()
 real_plugins.rename(arch / "plugins")
+
+# A named profiles/default folder must never masquerade as the root profile.
+pdef = data / "profiles/default"
+pdef.mkdir()
+(pdef / "config.yaml").write_text(good)
+r, calls = run()
+check(r.returncode != 0 and "collides with the root profile" in r.stderr,
+      "a named profiles/default folder is refused by the task", r.stderr)
+check(m.hermes_sandbox_proof(data) == "FAIL (4/5 profiles; profiles/default: plugin)",
+      "and fails the proof without its own plugin link", m.hermes_sandbox_proof(data))
+(pdef / "config.yaml").unlink()
+pdef.rmdir()
 
 (arch / "plugins/bubblewrap").unlink()
 (arch / "plugins/bubblewrap").symlink_to(outside)

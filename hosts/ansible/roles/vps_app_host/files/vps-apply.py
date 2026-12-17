@@ -1114,7 +1114,7 @@ def hermes_sandbox_proof(data=None):
             fds.append(open_directory_chain(data))
         except (OSError, ValueError):
             return "FAIL (no data folder, or a symlink in its path)"
-        homes, bad, total = [("default", fds[-1])], [], 1
+        homes, bad, total = [("default", fds[-1], True)], [], 1
         named = opendir("profiles", fds[0])
         if named == "symlink":
             return "FAIL (the profiles folder is a symlink or not a folder)"
@@ -1123,43 +1123,44 @@ def hermes_sandbox_proof(data=None):
                 bad.append(f"{name}: symlink")
                 total += 1
             elif isinstance(home := opendir(name, named), int):
-                homes.append((name, home))
+                homes.append((name, home, False))
                 total += 1
         shared = opendir("plugins", fds[0])
         shared_ok = isinstance(shared, int) and isinstance(opendir("bubblewrap", shared), int)
-        for name, home in homes:
+        for name, home, is_root in homes:
+            label = name if is_root else (f"profiles/{name}" if name == "default" else name)
             try:
                 fd = os.open("config.yaml", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=home)
             except FileNotFoundError:
-                bad.append(f"{name}: no config")
+                bad.append(f"{label}: no config")
                 continue
             except OSError:
-                bad.append(f"{name}: config symlink")
+                bad.append(f"{label}: config symlink")
                 continue
             with os.fdopen(fd, encoding="utf-8") as f:
                 if not stat.S_ISREG(os.fstat(fd).st_mode):
-                    bad.append(f"{name}: config symlink")
+                    bad.append(f"{label}: config symlink")
                     continue
                 try:
                     doc = yaml.safe_load(f)
                 except (yaml.YAMLError, UnicodeDecodeError):
                     doc = None
             if not isinstance(doc, dict):
-                bad.append(f"{name}: config")
+                bad.append(f"{label}: config")
                 continue
 
-            plugins = opendir("plugins", home) if name != "default" else shared
+            plugins = shared if is_root else opendir("plugins", home)
             if at(doc, "terminal.backend") != "bubblewrap":
-                bad.append(f"{name}: backend")
+                bad.append(f"{label}: backend")
             elif at(doc, "terminal.cwd") != HERMES_SANDBOX_CWD:
-                bad.append(f"{name}: cwd")
+                bad.append(f"{label}: cwd")
             elif at(doc, "plugins.entries.bubblewrap.settings.home_default_deny") != "all":
-                bad.append(f"{name}: home_default_deny")
+                bad.append(f"{label}: home_default_deny")
             elif at(doc, "plugins.entries.bubblewrap.enabled") is not True:
-                bad.append(f"{name}: plugin enabled")
+                bad.append(f"{label}: plugin enabled")
             elif not shared_ok or not isinstance(plugins, int):
-                bad.append(f"{name}: plugin")
-            elif name != "default":
+                bad.append(f"{label}: plugin")
+            elif not is_root:
                 try:
                     mode = os.stat("bubblewrap", dir_fd=plugins, follow_symlinks=False).st_mode
                     ok = stat.S_ISDIR(mode) or (stat.S_ISLNK(mode) and
@@ -1167,7 +1168,7 @@ def hermes_sandbox_proof(data=None):
                 except OSError:
                     ok = False
                 if not ok:
-                    bad.append(f"{name}: plugin")
+                    bad.append(f"{label}: plugin")
     except OSError:
         return "FAIL (a profile folder changed while it was read)"
     finally:

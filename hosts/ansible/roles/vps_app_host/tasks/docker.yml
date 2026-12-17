@@ -620,7 +620,7 @@
             raise SystemExit("the shared bubblewrap plugin folder plugins/bubblewrap is missing, a symlink or not a folder")
         subprocess.run(["docker", "exec", "hermes", "install", "-d", "-o", "hermes", "-g", "hermes", "-m", "0750", cwd],
                        check=True)
-        homes = [("default", root, default)]
+        homes = [("default", root, default, True)]
         named = subdir("profiles", root, "profiles folder")
         for name in sorted(os.listdir(named)) if named is not None else ():
             m = mode(name, named)
@@ -628,6 +628,8 @@
                 raise SystemExit(f"Hermes profile folder {name} is a symlink; refusing to follow it")
             if m is None or not stat.S_ISDIR(m):
                 continue
+            if name == "default":
+                raise SystemExit("Hermes profile folder default collides with the root profile")
             home = os.open(name, DIR, dir_fd=named)
             doc = config(home, f"profile {name}")
             if doc is None:
@@ -636,15 +638,15 @@
                 os.rmdir(name, dir_fd=named)
                 print(f"changed: removed empty profile folder {name}")
                 continue
-            homes.append((name, home, doc))
-        def hermes(name, *args):
-            argv = ["docker", "exec", "-u", "hermes", "hermes", "hermes"] + ([] if name == "default" else ["-p", name])
+            homes.append((name, home, doc, False))
+        def hermes(name, is_root, *args):
+            argv = ["docker", "exec", "-u", "hermes", "hermes", "hermes"] + ([] if is_root else ["-p", name])
             subprocess.run(argv + list(args), check=True, stdout=subprocess.DEVNULL)
-        def put(name, key, value):
-            hermes(name, "config", "set", key, value if isinstance(value, str) else json.dumps(value))
+        def put(name, is_root, key, value):
+            hermes(name, is_root, "config", "set", key, value if isinstance(value, str) else json.dumps(value))
             print(f"changed: {name} {key}")
-        for name, home, doc in homes:
-            if name != "default":
+        for name, home, doc, is_root in homes:
+            if not is_root:
                 plugins = subdir("plugins", home, f"profile {name} plugins folder")
                 if plugins is None:
                     os.mkdir("plugins", 0o755, dir_fd=home)
@@ -661,11 +663,11 @@
                     raise SystemExit(f"Hermes profile {name} plugins/bubblewrap is neither the plugin link nor a folder")
             settings = "plugins.entries.bubblewrap.settings"
             if at(doc, "terminal.backend") != "bubblewrap":
-                put(name, "terminal.backend", "bubblewrap")
+                put(name, is_root, "terminal.backend", "bubblewrap")
             if at(doc, "terminal.cwd") != cwd:
-                put(name, "terminal.cwd", cwd)
+                put(name, is_root, "terminal.cwd", cwd)
             if at(doc, f"{settings}.home_default_deny") != "all":
-                put(name, f"{settings}.home_default_deny", "all")
+                put(name, is_root, f"{settings}.home_default_deny", "all")
             allow = at(doc, f"{settings}.home_allow")
             allow = allow if isinstance(allow, list) else ([] if allow is None else [allow])
             binds = at(doc, f"{settings}.binds")
@@ -674,24 +676,24 @@
                 raw = b.get("src") if isinstance(b, dict) else (b if isinstance(b, str) else None)
                 if not isinstance(raw, str) or not raw:
                     return False
-                p = posixpath.normpath(raw)
+                p = posixpath.normpath("/" + raw.lstrip("/")) if raw.startswith("/") else posixpath.normpath(raw)
                 return p == WS or p.startswith(WS + "/")
-            if name in workspace:
+            if (not is_root) and name in workspace:
                 if "workspace" not in allow:
-                    put(name, f"{settings}.home_allow", allow + ["workspace"])
+                    put(name, is_root, f"{settings}.home_allow", allow + ["workspace"])
                 if {"src": WS, "readonly": False} not in binds:
-                    put(name, f"{settings}.binds", [b for b in binds if not ws(b)] + [{"src": WS, "readonly": False}])
+                    put(name, is_root, f"{settings}.binds", [b for b in binds if not ws(b)] + [{"src": WS, "readonly": False}])
             else:
                 if at(doc, f"{settings}.home_allow") not in (None, []):
-                    put(name, f"{settings}.home_allow", [])
+                    put(name, is_root, f"{settings}.home_allow", [])
                 if any(ws(b) for b in binds):
-                    put(name, f"{settings}.binds", [b for b in binds if not ws(b)])
+                    put(name, is_root, f"{settings}.binds", [b for b in binds if not ws(b)])
             enabled = at(doc, "plugins.enabled")
             if not (isinstance(enabled, list) and "bubblewrap" in enabled):
-                hermes(name, "plugins", "enable", "bubblewrap")
+                hermes(name, is_root, "plugins", "enable", "bubblewrap")
                 print(f"changed: {name} enabled the bubblewrap plugin")
             if at(doc, "plugins.entries.bubblewrap.enabled") is not True:
-                put(name, "plugins.entries.bubblewrap.enabled", "true")
+                put(name, is_root, "plugins.entries.bubblewrap.enabled", "true")
       - "{{ ansible_facts.getent_passwd['hermes'][4] }}/data"
       - "{{ vps_app_host_hermes_sandbox_cwd }}"
       - "{{ vps_app_host_hermes_workspace_profiles | to_json }}"
