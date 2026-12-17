@@ -109,6 +109,16 @@ Additional specialists and projects reporting to `Orchestrator`: `Hermes Verifie
    why: the sweep needs no model. It reads `GET /issues?status=in_progress,blocked,todo&limit=100` from the loopback bridge, never writes to Paperclip, and never counts an issue titled `Task Watchdog`, `Stalled Subtree`, `[WATCHDOG]` or `Watchdog review`, so it cannot spend tokens or make watchdog work about watchdog work. An `in_progress` or `todo` issue unchanged for 120 minutes is alerted once, again after 30 and 60 minutes (at most 3 alerts), and goes `terminal_failed` when the 120-minute backoff after the third passes. It then stays quiet until the issue changes. A `blocked` issue is listed, not alerted. State lives in `/opt/data/task-watchdog/state.json` (`0600`, opened with `O_NOFOLLOW | O_NONBLOCK`, `S_ISREG` checked, replaced atomically) beside a non-blocking `flock` lock, so two runs never overlap.
    expect: `--json` prints `"status": "ok"` and `"llm_tokens": 0`, exit `0`; the cron job's mode is `no-agent`; the text output is empty when nothing is new.
 
+8. **Supervise the loopback bridge and inspect visibility or pause routines safely.** When `vps_app_host_paperclip_bridge_container` is set (for example `hermes`), `paperclip-delegation-bridge.service` runs `docker exec -u hermes <container> ...` with `Restart=always` so container restarts automatically restore `127.0.0.1:8649`. Read-only diagnostics (`GET /agents`, `GET /routines`, `GET /issues/<uuid>/runs`, `GET /visibility`) strip secrets and free-form error text; `POST /routines/<uuid>/pause` and `/resume` remain fail-closed unless the routine UUID is listed in `vps_app_host_paperclip_bridge_allowed_routine_controls`, the routine assignee has an entry in `agent_token_files`, and `vps_app_host_paperclip_bridge_audit_log_path` points to a regular `0600` file for intent-and-outcome JSONL logging.
+
+   ```bash
+   systemctl is-active paperclip-delegation-bridge.service
+   docker exec hermes curl -fsS http://127.0.0.1:8649/visibility
+   ```
+
+   why: an unsupervised process inside the `hermes` container dies on container restart and silently blinds the watchdog and specialists. Scoped read-only diagnostics and audited allowlisted routine controls let Architect and Ops triage and contain failing automations without exposing `PAPERCLIP_API_KEY` or opening Caddy.
+   expect: `paperclip-delegation-bridge.service` stays `active` after `docker restart hermes`, and `/visibility` returns `200` with `agents_by_status`, `open_issues_by_status`, and `routines`.
+
 ## If it fails
 
 - **Delegation bridge fails to spawn child issues:** verify `paperclip-delegation-bridge.py` is listening on `127.0.0.1:8649` inside the `hermes` container and confirm `paperclip-api:3100/api/health` answers `200` over `paperclip-hermes`. Never copy the `0600` API key into `/var/tmp/hermes-sandbox-work`.

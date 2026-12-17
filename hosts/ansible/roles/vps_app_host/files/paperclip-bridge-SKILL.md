@@ -59,8 +59,9 @@ description: Zero-secret localhost Paperclip bridge (http://127.0.0.1:8649) for 
    curl -fsS http://127.0.0.1:8649/visibility
    ```
 
-   - `/agents` never returns `adapterConfig`, `apiKey`, or URLs.
-   - `/visibility` returns a single JSON summary of `agents_by_status`, `open_issues_by_status`, `in_progress_issues`, `blocked_issues`, `routines`, and `agents`.
+   - `/agents` never returns `adapterConfig`, `apiKey`, URLs, or free-form error strings (`hasErrorReason` boolean only).
+   - `/issues/<ISSUE_UUID>/runs` filters strictly to matching `contextSnapshot.issueId`, omits raw `contextSnapshot` and free-form `error` strings (`errorCode` + `hasError` only).
+   - `/visibility` returns a single JSON summary of `agents_by_status`, `open_issues_by_status` (counted across all returned open issues with `issues_total`/`issues_returned`/`issues_truncated` and `covered_statuses`), `in_progress_issues`, `blocked_issues`, `routines`, and `agents`.
 
 7. **Audited routine pause/resume (only for routines explicitly allowlisted in bridge config):**
 
@@ -70,7 +71,8 @@ description: Zero-secret localhost Paperclip bridge (http://127.0.0.1:8649) for 
      -d '{"callerProfile":"architect","reason":"Pausing failing watchdog routine during incident remediation."}'
    ```
 
-   - Requires both `callerProfile` and `reason` and writes an append-only `0600` JSONL audit entry.
+   - Requires `callerProfile`, `reason`, an explicit per-assignee token entry in `agent_token_files`, and a configured `0600` regular-file `audit_log_path` (fails closed otherwise).
+   - Serializes per routine, records durable `intent` before mutation and `outcome` after mutation on the same file descriptor, pauses only currently enabled schedule triggers, and resumes only bridge-paused (or explicitly requested) schedule triggers.
    - Unlisted routine UUIDs fail closed with HTTP `403`.
 
 ## Hard Boundaries
