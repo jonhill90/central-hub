@@ -125,6 +125,11 @@ vps_app_host_paperclip_bridge_agent_token_files: {}
 vps_app_host_paperclip_bridge_skill_dirs: []
 vps_app_host_paperclip_bridge_allowed_projects: []
 vps_app_host_paperclip_bridge_allowed_agents: []
+vps_app_host_paperclip_bridge_allowed_routine_controls: []
+vps_app_host_paperclip_bridge_audit_log_path: ""
+vps_app_host_paperclip_bridge_container: ""
+vps_app_host_paperclip_bridge_container_script_path: /opt/data/scripts/paperclip-delegation-bridge.py
+vps_app_host_paperclip_bridge_container_config_path: /opt/data/paperclip-delegation-bridge.json
 
 # Opt-in deterministic Paperclip task watchdog (runbook paperclip-control-plane-and-routing.md, step 7): a zero-token
 # Hermes `no-agent` cron job that reads open issues from the loopback bridge above, skips watchdog issues (recursion

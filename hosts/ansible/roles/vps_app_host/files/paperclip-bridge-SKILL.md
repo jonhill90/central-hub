@@ -50,6 +50,29 @@ description: Zero-secret localhost Paperclip bridge (http://127.0.0.1:8649) for 
      -d '{"parentId":"<PARENT_UUID>","projectId":"<PROJECT_UUID>","assigneeAgentId":"<AGENT_UUID>","title":"...","description":"..."}'
    ```
 
+6. **Inspect company agents, routines, issue runs, and live work visibility (read-only, secrets stripped):**
+
+   ```bash
+   curl -fsS http://127.0.0.1:8649/agents
+   curl -fsS http://127.0.0.1:8649/routines
+   curl -fsS "http://127.0.0.1:8649/issues/<ISSUE_UUID>/runs"
+   curl -fsS http://127.0.0.1:8649/visibility
+   ```
+
+   - `/agents` never returns `adapterConfig`, `apiKey`, or URLs.
+   - `/visibility` returns a single JSON summary of `agents_by_status`, `open_issues_by_status`, `in_progress_issues`, `blocked_issues`, `routines`, and `agents`.
+
+7. **Audited routine pause/resume (only for routines explicitly allowlisted in bridge config):**
+
+   ```bash
+   curl -fsS -X POST "http://127.0.0.1:8649/routines/<ROUTINE_UUID>/pause" \
+     -H "Content-Type: application/json" \
+     -d '{"callerProfile":"architect","reason":"Pausing failing watchdog routine during incident remediation."}'
+   ```
+
+   - Requires both `callerProfile` and `reason` and writes an append-only `0600` JSONL audit entry.
+   - Unlisted routine UUIDs fail closed with HTTP `403`.
+
 ## Hard Boundaries
 
 - Never call `http://paperclip-api:3100/api/issues*` directly with missing credentials (it returns `401`/`404`). Use `http://127.0.0.1:8649`.
