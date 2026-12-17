@@ -1462,7 +1462,7 @@ def status():
     for app, unit in units:
         if unit == "caddy" and (caddy_path is None or not caddy_path.is_file()):
             # The role leaves Caddy stopped until the owner's private values are on the host (the spec).
-            caddy_label = caddy_path if sops_on else "/etc/vps-apps/caddy.env"
+            caddy_label = "/run/vps-apps/secrets/caddy.env" if sops_on else "/etc/vps-apps/caddy.env"
             print(f"vps-apply: caddy: off (no {caddy_label} yet)")
             continue
         if unit in ("manifest-db", "manifest-gateway"):
