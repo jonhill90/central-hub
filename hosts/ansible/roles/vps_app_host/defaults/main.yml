@@ -5,7 +5,7 @@
 # logins are narrowed (D-0046 rule 4, S5).
 
 # AlmaLinux 10 appstream packages (D-0046 evidence, finding 6). Node 24 comes with OpenClaw's own change.
-vps_app_host_packages: [podman, catatonit, valkey, git-core, ansible-core, sudo]
+vps_app_host_packages: [podman, catatonit, valkey, git-core, ansible-core, python3-pyyaml, sudo]
 
 # One user per app. Normal users, not system users, so useradd gives each its subordinate IDs for rootless
 # Podman (login.defs SUB_UID_COUNT). No password, no login shell.
@@ -98,6 +98,12 @@ vps_app_host_context_sync_interval: 15min
 
 vps_app_host_rex_bridge_enabled: false
 vps_app_host_rex_bridge_path: /usr/local/bin/rex-chat-bridge.py
+
+# Every Hermes profile runs its terminal in bubblewrap with this shared working folder (made in the container); only
+# the profiles named here see /opt/data/workspace, read-write, to run worktree-pr.sh (runbook
+# hermes-orchestration-and-sandboxes.md).
+vps_app_host_hermes_sandbox_cwd: /var/tmp/hermes-sandbox-work
+vps_app_host_hermes_workspace_profiles: [builder]
 
 # Opt-in Paperclip localhost delegation bridge (#1233): remains false by default per D-0013 / STD-0004 because
 # ops_bridges.yml asserts non-empty private Paperclip UUIDs. Enable in private inventory with:

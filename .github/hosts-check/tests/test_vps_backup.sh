@@ -200,17 +200,21 @@ mf_sec = host.home("manifest") / ".config/vps-apps/secrets.env"
 mf_sec.parent.mkdir(parents=True, exist_ok=True)
 mf_valid_env = f"POSTGRES_PASSWORD={'a' * 64}\nMANIFEST_ENCRYPTION_KEY={'b' * 64}\n"
 mf_sec.write_text(mf_valid_env)
-host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway", "caddy")]
+host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "hermes sandbox", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway", "caddy")]
 r, out = quiet(m.proofs, 0)
 check(r is None and "caddy" in out and "manifest-gateway" in out, "proofs passes when every app's proof, Manifest and Caddy under Docker, passed", out)
-for label, status in (("missing", [x for x in host.status if not x.startswith("hermes")]),
+for label, status in (("missing", [x for x in host.status if not x.startswith("hermes proof")]),
                       ("failed", [x.replace("hermes proof: pass", "hermes proof: FAIL") for x in host.status]),
+                      ("missing Hermes sandbox", [x for x in host.status if not x.startswith("hermes sandbox")]),
+                      ("failed Hermes sandbox", [x.replace("hermes sandbox proof: pass", "hermes sandbox proof: FAIL")
+                                                 for x in host.status]),
                       ("missing Manifest", [x for x in host.status if not x.startswith("manifest-gateway")]),
                       ("missing Caddy", host.status[:-1])):
     keep, host.status = host.status, status
     r, out = quiet(m.proofs, 0)
     host.status = keep
-    who = "caddy" if "Caddy" in label else ("manifest-gateway" if "Manifest" in label else "hermes")
+    who = ("caddy" if "Caddy" in label else "manifest-gateway" if "Manifest" in label else
+           "hermes sandbox" if "sandbox" in label else "hermes")
     check(isinstance(r, m.Fail) and str(r) == f"proofs: no pass for {who}", f"proofs fails on a {label} proof", r)
 m.CADDY_ENV.unlink()
 host.status = host.status[:-1]
@@ -224,7 +228,7 @@ check(isinstance(r, m.Fail) and str(r) == "proofs: no pass for manifest-db, mani
 host.status += ["manifest-db: off (no manifest secrets.env yet)", "manifest-gateway: off (no manifest secrets.env yet)"]
 r, out = quiet(m.proofs, 0)
 check(r is None, "before first bootstrap (no secrets.env, empty db, and positive off lines), Manifest proofs are not required", out)
-pass_status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
+pass_status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "hermes sandbox", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
 off_status = list(host.status)
 for content, kind in (("", "empty"), ("POSTGRES_PASSWORD=short\nMANIFEST_ENCRYPTION_KEY=short\n", "truncated")):
     mf_sec.write_text(content)
@@ -439,7 +443,7 @@ check(isinstance(r, m.Fail) and str(r) == "manifest secrets" and m.runtime() == 
       "cutover fails closed after starting Docker (before runtime flip or compose up) when docker inspect fails",
       (r, m.runtime(), host.events[-6:]))
 mf_sec.write_text(mf_valid_env)
-host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
+host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "hermes sandbox", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
 host.calls.clear()
 r, out = quiet(m.to_docker)
 up_full = next((c for c in host.calls if c == [*m.COMPOSE, "up", "-d"]), None)

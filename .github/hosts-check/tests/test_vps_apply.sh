@@ -1029,7 +1029,7 @@ for app, text in {"omniroute": "REDIS_URL=redis://:pw@127.0.0.1:6379\n", "opencl
         (units / f"{unit}.container").write_text("[Container]\n")
 host.volume("paperclip-data").mkdir(parents=True)
 (host.volume("paperclip-data") / "uploads.bin").write_bytes(b"paperclip files")
-host.status = [f"{n} proof: pass" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
+host.status = [f"{n} proof: pass" for n in ("valkey", "omniroute", "openclaw", "hermes", "hermes sandbox", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
 writers = ("paperclip", "openclaw", "hermes", "omniroute")
 
 # Each restore and the final backup leave a mark in the event log; after the final backup the host's dump.rdb is
