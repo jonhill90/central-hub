@@ -139,7 +139,11 @@
     name: paperclip-delegation-bridge.service
     enabled: true
     state: >-
-      {{ 'restarted' if (vps_app_host_paperclip_bridge_script is changed or vps_app_host_paperclip_bridge_config is changed or vps_app_host_paperclip_bridge_unit is changed) else 'started' }}
+      {{ 'restarted' if (
+        vps_app_host_paperclip_bridge_script is changed
+        or vps_app_host_paperclip_bridge_config is changed
+        or vps_app_host_paperclip_bridge_unit is changed
+      ) else 'started' }}
     daemon_reload: "{{ vps_app_host_paperclip_bridge_unit is changed }}"
   when:
     - vps_app_host_paperclip_bridge_enabled | bool
