@@ -2,13 +2,13 @@
 title: Operate Hermes Agent orchestration and sandboxes on the VPS
 status: tested
 kind: manual
-trigger: after Hermes Agent is installed on the VPS apps host, or before changing sandbox backends, profile distributions, delegation routes, MoA presets, recall plugins, or worktree PR handoff
+trigger: after Hermes Agent is installed on the VPS apps host, or before changing sandbox backends, profile inventories, model routing, Kanban vs Paperclip task ownership, recall plugins, graph queries, automation schedules, or disaster-recovery procedures
 runner: the owner, or an agent lane following D-0046
-outcome: Hermes Agent runs 11 profiles (default Coordinator + 9 specialists + sandbox-auditor control), with bubblewrap@1.5.5 terminal.backend, home_default_deny=all and the shared sandbox cwd held in all 11 profiles by the vps_app_host role (vps-apply status prints it as hermes sandbox proof), fail-closed central_hub_guard.sh PreToolUse shell hooks, grounded-recall semantic embeddings, memory-wiki/hermes-security/write-gate strict-FOSS plugins, Discord/Matrix profile_routes, skill bundles, named projects, Kanban, and 4 active crons
+outcome: Hermes Agent runs 10 active least-privilege profiles (default Coordinator + 9 specialists; synthetic sandbox-auditor retired), with bubblewrap@1.5.5 home_default_deny=all and terminal.backend=bubblewrap verified on 10/10 profiles, fail-closed central_hub_guard.sh PreToolUse shell hooks, per-profile 0600 API_SERVER_KEY isolation on /p/<profile>, api_server kanban toolset enabled on 5 core engineering profiles, calibrated grounded-recall abstention plus zero-token supersession-aware Interoperable Context graph queries, automated repo mirror sync, and documented disaster recovery independent of Hermes
 needs: the VPS apps host and Hermes Agent setup runbooks active on Docker Compose; D-0046 accepted; Tailscale SSH access to <vps-host>
 private-values: [vps-name, vps-domain]
-files: [hosts/vps-apps/compose.yaml, hosts/vps-apps/caddy/apps.caddy, hosts/ansible/roles/vps_app_host/files/vps-apply.py, hosts/ansible/roles/vps_app_host/tasks/docker.yml, docs/decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md, docs/runbooks/set-up-hermes-agent-on-the-vps.md]
-last-tested: 2026-12-17, live verification on the VPS apps host (11/11 profiles on terminal.backend bubblewrap with 0 secret files visible in a live turn each, self-engineering loop default -> delegate_task -> builder -> worktree-pr.sh bundle with SHA-256 verified, grounded-recall semantic used 6/6 at the plugin's 1500 ms timeout cap, 11-profile fleet, bubblewrap@1.5.5 home_default_deny=all hardening 105->4 entries, grounded-recall semantic:used 5x speedup, fail-closed central_hub_guard.sh hook 10/10, memory-wiki 1.1.4 + hermes-security + write-gate, S0/S1/S2 skill ablation, default vs cmi context engine, live delegate_task + Kanban + 4 crons)
+files: [hosts/vps-apps/compose.yaml, hosts/vps-apps/caddy/apps.caddy, hosts/ansible/roles/vps_app_host/files/vps-apply.py, hosts/ansible/roles/vps_app_host/files/query-interoperable-context.py, hosts/ansible/roles/vps_app_host/files/interoperable-context-SKILL.md, hosts/ansible/roles/vps_app_host/files/autonomous-engineering-workflow-SKILL.md, docs/decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md, docs/runbooks/set-up-hermes-agent-on-the-vps.md]
+last-tested: 2026-12-17, live acceptance verification on the VPS apps host (10/10 profile security parity with 0 regressions, 7/7 isolated /p/<profile> API_SERVER_KEY routing, api_server kanban enabled on 5 core profiles, calibrated grounded-recall 3/3 abstention + zero-token interoperable-context graph query, Desktop-initiated Kanban autonomous workflow + SIGKILL recovery + bounded retry circuit breaker, and cross-harness handoff)
 superseded-by:
 ---
 
@@ -20,77 +20,119 @@ superseded-by:
 
 ```mermaid
 flowchart LR
-  Caddy["Tailnet-only Caddy<br/>https://hermes.&lt;zone&gt;"] -->|edge-hermes :9119 / :8642| Gateway["Hermes Gateway + Memory Wiki UI<br/>11 Profiles / Python 3.14 / canary-v1.0.0"]
-  Gateway -->|terminal.backend=bubblewrap| Bwrap["bubblewrap@1.5.5 (home_default_deny=all)<br/>PID ns + RO rootfs<br/>held in all 11 profiles by the role"]
-  Gateway -->|pre_tool_call fail-closed| Guard["central_hub_guard.sh + security-guidance<br/>10/10 block proof (~32 ms)"]
-  Gateway -->|profile_routes + Kanban| Deleg["9 Specialist Profiles<br/>architect / builder / ops / researcher / verifier<br/>knowledge-curator / ai-scout / local-fast / life-admin"]
-  Gateway -->|/moa central-hub| MoA["Cross-family MoA<br/>fanout + aggregator"]
-  Gateway -->|holographic + grounded-recall semantic:used| Vault["Synced Vault &amp; Curated Skills<br/>S1 4-skill tier (-22.9% input tok vs bloated)"]
+  Clients["Hermes Desktop / Mobile / Paperclip"] -->|HTTPS /gateway + /p/&lt;profile&gt; 0600 keys| Gateway["Hermes Gateway + API Server (:8642)<br/>10 Active Profiles / Python 3.14"]
+  Gateway -->|terminal.backend=bubblewrap| Bwrap["bubblewrap@1.5.5 (home_default_deny=all)<br/>10/10 profiles, PID ns + RO rootfs"]
+  Gateway -->|pre_tool_call fail-closed| Guard["central_hub_guard.sh + security-guidance<br/>0600 secrets isolated outside bwrap"]
+  Gateway -->|api_server kanban + kanban.db| Kanban["Hermes Native Kanban<br/>architect -&gt; builder -&gt; verifier -&gt; ops"]
+  Gateway -->|loopback 127.0.0.1:8649| Bridge["paperclip-delegation-bridge.service<br/>visibility, runs, audited pause/resume"]
+  Gateway -->|grounded-recall + query.py| Knowledge["Agent Notebook + Interoperable Context Graph<br/>supersession-aware, calibrated abstention"]
   Gateway -->|worktree-pr.sh| Bundle["SHA-256 Git Bundle<br/>pulled by lab handoff script"]
 ```
 
-## Measured operating profile
+## Active agent inventory and responsibilities (10 profiles)
 
-| Capability | Pinned component / setting | Measured behavior |
+The temporary synthetic `sandbox-auditor` test profile was retired to `/home/hermes/data/backups/retired-sandbox-auditor-20261217`. All `10` active profiles enforce `terminal.backend: bubblewrap`, `home_default_deny: all`, `central_hub_guard.sh` (`fail_closed: true`), and `0600` per-profile `.env` files, with zero routes on exhausted `google-ai-ultra` or `gemini-4-carbon`:
+
+| Profile | Role & responsibility | Primary model (auxiliary / fallback) | `max_turns` | `api_server` `kanban` | Key sandbox binds (`home_default_deny: all`) |
+| --- | --- | --- | --- | --- | --- |
+| `default` | Coordinator & Paperclip `Orchestrator` | `openai-codex/gpt-6-sol` (`grok-4.7` / `deepseek-v4.1-flash-1214`) | `24` | enabled (`15` tools) | `rw` `kanban/workspaces`; `ro` `repos`, `worktrees`, `pr-bundles`, `attachments`, `interoperable-context` |
+| `architect` | Scope, diagnostics, Kanban task creation, audited routine pause/resume | `openai-codex/gpt-6-sol` (`grok-4.7` / `deepseek-v4.1-flash-1214`) | `20` | enabled (`15` tools) | `rw` `kanban/workspaces`; `ro` `repos`, `worktrees`, `pr-bundles`, `attachments`, `interoperable-context` |
+| `builder` | Isolated code/config edits, tests, SHA-256 worktree PR bundles | `xai-oauth/grok-4.7` (`grok-4.7` / `deepseek-v4.1-flash-1214`) | `30` | enabled (`15` tools) | `rw` `workspace`, `kanban/workspaces`; `ro` `interoperable-context` |
+| `verifier` | Independent cross-family diff/bundle verification & `TASK-WATCHDOG` sweeps | `openai-codex/gpt-6-sol` (`grok-4.7` / `deepseek-v4.1-flash-1214`) | `24` | enabled (`15` tools) | `rw` `kanban/workspaces`; `ro` `repos`, `worktrees`, `pr-bundles`, `attachments`, `interoperable-context` |
+| `ops` | Service diagnostics, visibility checks, recovery verification | `openai-codex/gpt-6-sol` (`grok-4.7` / `deepseek-v4.1-flash-1214`) | `20` | enabled (`15` tools) | `rw` `kanban/workspaces`; `ro` `repos`, `worktrees`, `pr-bundles`, `attachments`, `interoperable-context` |
+| `researcher` | External/vault synthesis & weekly capability sweeps | `openai-codex/gpt-6-sol` (`grok-4.7` / `deepseek-v4.1-flash-1214`) | `16` | disabled | `ro` `interoperable-context` |
+| `knowledge-curator` | Vault & memory hygiene audits | `openai-codex/gpt-6-sol` (`grok-4.7` / `deepseek-v4.1-flash-1214`) | `16` | disabled | `ro` `interoperable-context` |
+| `ai-scout` | FOSS model and release radar | `openai-codex/gpt-6-sol` (`grok-4.7` / `deepseek-v4.1-flash-1214`) | `16` | disabled | `ro` `interoperable-context` |
+| `local-fast` | Low-latency local/open-weight utility lane | `omniroute/auto/fast` (`grok-4.7` / `deepseek-v4.1-flash-1214`) | `12` | disabled | `ro` `interoperable-context` |
+| `life-admin` | Personal non-engineering assistance | `openai-codex/gpt-6-sol` (`grok-4.7` / `deepseek-v4.1-flash-1214`) | `12` | disabled | `ro` `interoperable-context` |
+
+Cross-family separation is enforced between implementation (`builder` on `xai-oauth/grok-4.7`) and independent review (`verifier` on `openai-codex/gpt-6-sol`). Each Paperclip specialist calls its own `/p/<profile>` route on `:8642` with a distinct on-host `0600` `API_SERVER_KEY`, isolating session history into `/opt/data/profiles/<profile>/state.db` instead of bleeding into `default/state.db`.
+
+## Authoritative task lifecycle (Kanban vs Paperclip)
+
+Avoid competing task boards by maintaining one authoritative layer per scope:
+
+| Scope | Authoritative store | Why it owns this layer | Export / recovery path |
+| --- | --- | --- | --- |
+| Intra-Hermes engineering (`architect -> builder -> verifier -> ops`) | Hermes native Kanban (`/opt/data/kanban.db`) | Survives Desktop chat exit, surfaces in Desktop Kanban UI, enforces `max_retries=2` circuit breaker, recovers crashed workers automatically, and dispatches cross-family `builder -> verifier` reviews without Postgres/API-key overhead | Standard SQLite export (`sqlite3 /home/hermes/data/kanban.db .dump` or JSON query) plus workspace receipts in `/home/hermes/data/kanban/workspaces/` |
+| Cross-harness company governance (Hermes + OpenClaw agents, budgets, scheduled audits) | Paperclip (`paperclip-db` Postgres + `127.0.0.1:8649` bridge) | Shared multi-harness org hierarchy (`12` agents), `13/13` budget policies, Discord routing, and scheduled `TASK-WATCHDOG` subtree verification summaries | `paperclip-cliphub-sync.timer` 6-hour JSON exports under `/opt/paperclip/cliphub/` |
+| Stalled-issue alerting (zero LLM tokens) | Deterministic cron `task-watchdog-deterministic` (`/opt/data/scripts/task_watchdog.py`) | Runs `:00/:30` with `0` model tokens, deduplicates alerts, enforces `168h` retention for active and `terminal_failed` entries, and never triggers recursive watchdog issues | Plain Python script in `hosts/ansible/roles/vps_app_host/files/task-watchdog.py` + `0600` state file `/home/hermes/data/task-watchdog/state.json` |
+
+## Memory, RAG, and Interoperable Context architecture
+
+| Layer | Mount / store | Calibration & contract |
 | --- | --- | --- |
-| Terminal sandbox | `bubblewrap@1.5.5` (`bwrap 0.12.0`), `terminal.backend: bubblewrap`, `terminal.cwd: /var/tmp/hermes-sandbox-work`, `home_default_deny: all` and the plugin enabled in all 11 profiles, held by the role task "Hold every Hermes profile in the bubblewrap sandbox" | A profile does not inherit `terminal.backend` from `default`: on 2026-12-17 only `default` and `builder` set it, and `builder` without it had seen `9` secret file names. After the role's settings went onto all 11, a live turn in each profile showed `PID_COUNT=5`, read-only `/etc`, `0` secret file names among the visible files (`86` under `/opt/data` for a named profile, which sees only `.local`, `installs` and `profiles`; `0` for `default`) and the cwd `/var/tmp/hermes-sandbox-work`, without `privileged: true`. The cwd must exist in the container: without it, `bwrap` silently starts in `/var/tmp` |
-| Specialist fleet (`11` profiles) | `default` Coordinator + `architect`, `builder`, `ops`, `researcher`, `verifier`, `knowledge-curator`, `ai-scout`, `local-fast` (`auto/fast` `0.75 s`), `life-admin`, `sandbox-auditor@1.0.0` | All `11` profiles running under s6 supervision with `.no-bundled-skills`, tailored `USER.md`/`SOUL.md`, `0600` per-profile `.env` (`OPENAI_API_KEY` scoped for `build_profile_secret_scope()`), `4` skill bundles, and `3` named projects |
-| Fail-closed shell hook & security | `/opt/data/hooks/central_hub_guard.sh` (`fail_closed: true`, allowlisted on all 10 working profiles) + `security-guidance` + `hermes-security` + `write-gate` | `central_hub_guard.sh` passed `10/10` (`~32 ms`, exit `2` blocking `.env`, `secrets.env`, SSH keys, `rm -rf /`, `hill90-app` PRs); `hermes security audit` scanned `158` components with `0` findings; `hermes approvals test` hardline-denied `rm -rf /` (`exit 3`) |
-| Role delegation, Kanban & channels | `advanced-delegation@1.2.1` (`profile_routes` for all 9 specialists), `gateway.profile_routes` (7 Discord + Matrix rooms), `4` active crons, `/moa central-hub` | Live `delegate_task` (`default -> verifier`, `10.5 s`), live Kanban auto-dispatch (`done`), `hermes cron doctor: 0 issues`, and `memory-wiki 1.1.4` (MIT, `5` FastAPI dashboard routes, `0` extra tools/prompt bloat) |
-| Skills & context-engine ablation | Curated `S1` (`4` skills) + `context.engine: default` (keep `cmi` off for short `<=10`-call turns) | Live ablation: `S1` (`3/3` skill-grounded, `85.5k` input tok, `100.9 s`) beat `S0` (`1/3`, `315.3k` tok) and matched `S2` with `51` skills (`3/3`) at lower cost (`S2` used `+29.6%` input tok and took `+37.5%` longer); `cmi v1.12.4` (MIT) added `+6` tools (`+7.9 KB`), folded `0` tokens on 3-turn sessions, and cost `+25.2%` tokens / `+56.2%` latency |
-| Recall & memory stack | `holographic` (bi-temporal SQLite) + `grounded-recall@1.0.2` (`semantic_timeout_ms: 1500`, `time_budget_ms: 2500`, `semantic_candidates: 8`) | Named profiles require per-profile `0600` `.env` `OPENAI_API_KEY` for `semantic: used`. The plugin clamps `semantic_timeout_ms` to `50`–`1500` and caps one turn's recall at `3 s` (its `grounded_recall/config.py` limits and `core.py` `HARD_CAP_S`), so `1500` is the highest setting that takes effect: a `4000` setting is silently cut to `1500`. On 2026-12-17 the audit logs held `163` semantic `used`, `169` `fallback` and `205` worker timeouts with no recall at all (the last at 03:38 UTC), so semantic search served `30%` of recalls. The embedding endpoint itself answered `15/15` calls in `373`–`458 ms` when idle, but only `6/15` within `15 s` while other turns ran, and the `12` recalls in that busy window all fell back, so fallbacks come from a contended endpoint, which a longer timeout would not fix. Six live recall turns in a quiet period after the sandbox change were all `semantic: used` (`539`–`642 ms`, `0` fallbacks, `0` timeouts). Pair with calibrated abstention gating and `skill_view` canonical playbook reads |
-| Memory bake-off (`M0`–`M7`, 2026-12-17) | Eight live configurations on one model, five tasks (recall, overwrite, distractor, vault synthesis, abstention), one run each | Built-in `MEMORY.md` (`M1`) scored `4/5` with the fewest tokens of the top group (`15,064`) and the lowest latency (`8.7 s` mean); `holographic`, `chronicle`, `birkin-mnemosyne` and the full hybrid also scored `4/5` at `2.6x`–`6.0x` the tokens; only semantic `grounded-recall` passed vault synthesis (`3/5` overall), and it fell back from semantic to lexical on `7/9` turns under its `1.5 s` cap; no memory scored `1/5` |
-| Per-role calibration (2026-12-17) | One role-specific prompt with fixed string checks per specialist, `9` Hermes and `8` OpenClaw | `16/17` after fixes (first run `15/17`); the one remaining failure was Hermes `builder`, whose sandbox probe exposed the unset `terminal.backend` above; the backend is now set and `builder`'s live sandbox probe shows `0` secret file names, but the calibration set has not been run again |
-| Non-interactive CLI | `hermes --usage-file ... chat --query-file ... --oneshot --format stream-json` | Reliable automation; parse final `result.text` and `result.tokens` rather than concatenating raw stream chunks |
-| Worktree PR handoff | `/opt/data/workspace/bin/worktree-pr.sh` + local read-only mirror; only `builder` sees `/opt/data/workspace` in its sandbox (`home_allow: [workspace]` plus a read-write bind) | Emits SHA-256 checksummed `git bundle`, `git format-patch`, and `pr-manifest.json` with zero GitHub write token on the VPS (`D-0046` rule 3). Live self-engineering loop on 2026-12-17: one `default` turn called `delegate_task` to `builder` (a `subagent` session in `state.db`), which ran `create`, a commit, `test` (exit `0`) and `bundle`; `sha256sum -c SHA256SUMS` and `git bundle verify` passed. `--in <dir>` does not move the sandbox cwd, so a profile without the bind cannot reach the workspace |
-| Skills and voice | `/opt/data/skills/` + Caddy `/gateway` route on port `8642` | Serves authenticated mobile and voice sessions behind `100.64.0.0/10` |
+| `grounded-recall` plugin | Reads synced `agent-notebook` authoritative folders + `/opt/data/knowledge/interoperable-context` | Enforces dual relevance floors (`MIN_LEXICAL_SCORE=1.75`, `MIN_SEMANTIC_SCORE=0.48`), gates session search on non-empty primary hits, and returns silent `None` (`0` chars injected) on irrelevant or trivial queries instead of polluting context |
+| Interoperable Context graph (`interoperable-context.org/v1`) | Read-only `/opt/data/knowledge/interoperable-context/interoperable-context.json` + `/opt/data/knowledge/interoperable-context/query.py` (`0555`) | Zero-token, supersession-aware multi-hop CLI (`hosts/ansible/roles/vps_app_host/files/query-interoperable-context.py`, exposed via `interoperable-context` `SKILL.md` on `10/10` profiles). Excludes `supersedes`/`superseded_by`/`replaces` and `status: "superseded"` entries, preserves `source_store`/`evidence_ref`/`graph_sha256`, and returns `"abstained": true` when no match clears the relevance floor |
+| `holographic` + built-in `MEMORY.md` | Per-profile SQLite + `MEMORY.md` | Fast episodic recall inside a profile; never treated as canonical truth over `central-hub` or `agent-notebook` |
+| Reusable operational skills | `/opt/data/skills/autonomous-engineering-workflow/SKILL.md` + `/opt/data/skills/interoperable-context/SKILL.md` | Replaces ad-hoc prompts with version-controlled procedures in `hosts/ansible/roles/vps_app_host/files/` |
+
+## Background schedules and automation inventory
+
+| Automation | Host / runtime | Cadence | Owner / scope |
+| --- | --- | --- | --- |
+| `paperclip-delegation-bridge.service` | Host systemd (`docker exec -u hermes hermes`) | Always-on (`Restart=always`) | Loopback `127.0.0.1:8649` Paperclip bridge (`/visibility`, `/agents`, `/routines`, `/issues/<uuid>/runs`, audited `/routines/<uuid>/pause\|resume`) |
+| `hermes-repo-mirror-sync.timer` | Host systemd (`User=hermes`) | Every `15` min (`*:0/15`) | Clean-tree fast-forward of read-only `/home/hermes/data/workspace/repos/{central-hub,central-hub-app}` mirrors (zero push credentials) |
+| `agent-notebook-sync.timer` | Host systemd | Periodic | Mirrors authoritative `agent-notebook` notes into `/home/hermes/data/knowledge/agent-notebook/` and skill `references/` |
+| `interoperable-context-sync.timer` | Host systemd | Periodic | Refreshes `/srv/interoperable-context/interoperable-context.json` and read-only Hermes mount (preserves `0555` `query.py`) |
+| `paperclip-cliphub-sync.timer` | Host systemd | Every `6` hours | Exports Paperclip org, routines, and issues to `/opt/paperclip/cliphub/` (`recovery_ready: true`, secret-scanned) |
+| `task-watchdog-deterministic` | Hermes `no-agent` cron | `:00,:30` hourly | Runs `python3 -I /opt/data/scripts/task_watchdog.py --json` (`0` LLM tokens) |
+| Paperclip `TASK-WATCHDOG` | Paperclip routine (`skip_if_active`) | `:15,:45` hourly | Routed to `Hermes Verifier` (`/p/verifier`, `verifier/state.db`) for periodic subtree verification summaries |
 
 ## Before you start
 
 - [Set up Hermes Agent on the VPS](set-up-hermes-agent-on-the-vps.md) is active and `vps-apply status` reports `hermes: active` with `hermes proof: pass`.
 - The Hermes container image includes `/usr/bin/bwrap` (`bubblewrap 0.12.0`) and `/usr/bin/prlimit`, and Compose sets `security_opt: [no-new-privileges:true, seccomp=unconfined, systempaths=unconfined]` without `privileged: true`.
 - **Exception note (`D-0013` rule 3):** Enabling `seccomp=unconfined` and `systempaths=unconfined` departs from the default Docker container profile so unprivileged `bwrap` can create user and PID namespaces inside the container. Compensating controls: `privileged: true` remains off, `no-new-privileges:true` stays enforced, host ports remain unpublished, `browser`/`code_execution`/`computer_use` stay disabled, and the VPS holds zero lab admin credentials and reaches the lab only through opt-in, `/32`-pinned, zero-trust narrow-port grants (`tcp:443` to local GPU inference and to c1's Gateway, plus optional `:53` Split DNS), with OpenBao `8200`, SSH, Proxmox, the Kubernetes API and broad LAN access denied (`D-0046` rule 3).
-- Never route any profile, delegation route, or MoA preset to `gemini-4-carbon`.
+- Never run container test commands as `root` when touching `/opt/data/` state files (always pass `docker exec -u hermes hermes ...` so state files stay `hermes:hermes` `0600`).
+- Never route any profile, fallback, delegation route, or MoA preset to `gemini-4-carbon` or exhausted `google-ai-ultra`.
 
 ## Steps
 
-1. **Verify the `bubblewrap@1.5.5` sandbox boundary.** Run a live Hermes terminal probe inside the container to confirm namespace, rootfs, and `HERMES_HOME` isolation.
-   why: D-0046 rule 9 requires a live sandbox proof before keeping `terminal` enabled on the VPS.
-   expect: `vps-apply status` prints `hermes sandbox proof: pass (11/11 profiles: terminal.backend bubblewrap, home_default_deny all)` (a profile does not inherit the backend from `default`; the role writes it into each one with Hermes's own `config set`), `PID_COUNT` is small (2 to 5 inside the fresh PID namespace), `touch /etc/bwrap_probe` fails with `Read-only file system`, no secret file is visible under `/opt/data` (a named profile shows only `.local`, `installs` and `profiles`, and `builder` also `workspace`; the default profile shows nothing), and the working directory is `/var/tmp/hermes-sandbox-work`. Run the probe as the `hermes` user, one profile at a time, and keep secret file patterns out of the command text: `central_hub_guard.sh` blocks a command that names them.
+1. **Verify `10/10` profile security parity and `bubblewrap@1.5.5` isolation.** Confirm every active profile sets `terminal.backend: bubblewrap`, `home_default_deny: all`, fail-closed `central_hub_guard.sh`, and `0600` `.env`, and run a live probe inside the container.
+   why: `D-0046` rule 9 requires live proof that `terminal` cannot read host or sibling-profile secrets; profiles do not inherit `terminal.backend` from `default`.
+   expect: `10` active profiles report `0` security regressions, `PID_COUNT` is `2–5`, `/etc` is read-only, `0` `.env` or secret files appear inside `bwrap`, and `verifier` can read `/opt/data/workspace/pr-bundles` and `/opt/data/kanban/attachments` without write access.
 
    ```bash
-   sudo vps-apply status | grep 'hermes sandbox proof'
-   docker exec -u hermes hermes hermes -p <profile> chat --oneshot --format stream-json --query "Run a terminal command to check PID count in /proc, attempt touch /etc/bwrap_probe, list the file names under /opt/data, and print pwd."
+   docker exec -u hermes hermes hermes profile list
+   for p in default architect builder verifier ops researcher knowledge-curator ai-scout local-fast life-admin; do
+     docker exec -u hermes hermes hermes --profile "$p" chat --oneshot --query "Run a terminal command to check PID count in /proc, attempt touch /etc/bwrap_probe, run find /opt/data \\( -name '*.env*' -o -name '*secret*' \\) to verify 0 hidden or nested secret files are visible, and print pwd."
+   done
+   docker exec -u hermes hermes hermes --profile verifier chat --oneshot --query "Run a terminal command to list /opt/data/workspace/pr-bundles and /opt/data/kanban/attachments and confirm both touch /opt/data/workspace/pr-bundles/.ro_probe and touch /opt/data/kanban/attachments/.ro_probe fail read-only."
    ```
 
-2. **Manage profile distributions (`sandbox-auditor`) and `advanced-delegation`.** Inspect installed profiles and delegation routes after any model or role update.
-   why: separating `builder`, `verifier`, `researcher`, `architect`, `ops`, and `sandbox-auditor` prevents homogeneous single-model failure modes.
-   expect: `hermes profile list` shows `sandbox-auditor`, and `hermes delegation config --show` lists `profile_routes` with all nine specialist routes active.
+2. **Verify `api_server` Kanban enablement and per-profile `/p/<profile>` key isolation.** Query `/v1/toolsets` on the five core profiles (`default`, `architect`, `builder`, `verifier`, `ops`) and confirm cross-profile `API_SERVER_KEY` requests fail with `401`.
+   why: Desktop and Paperclip clients connect through `api_server` (`:8642`); if `kanban` is omitted from `platform_toolsets.api_server`, Desktop agents cannot create durable background tasks, and shared keys collapse specialist sessions into `default/state.db`.
+   expect: `kanban` reports `enabled: true` (`15` tools) on all `5` core profiles, own-profile requests return `200`, and cross-profile keys return `401`.
+
+3. **Verify zero-token Interoperable Context graph queries and `grounded-recall` abstention.** Run `query.py` against `/opt/data/knowledge/interoperable-context/interoperable-context.json` on one known architecture question and one irrelevant question.
+   why: a populated graph proves nothing unless agents query it with supersession filtering and abstain cleanly instead of injecting irrelevant chunks.
+   expect: the relevant query returns `abstained: false` with `source_store`, `evidence_ref`, and `graph_sha256` (zero superseded V1 entries), and the irrelevant query returns `abstained: true` with empty lists.
 
    ```bash
-   docker exec hermes hermes profile list
-   docker exec hermes hermes profile info sandbox-auditor
-   docker exec hermes hermes delegation config --show
+   docker exec -u hermes hermes python3 -I /opt/data/knowledge/interoperable-context/query.py "What reverse proxy does d-0046 select on the VPS?" --hops 2 --limit 8
+   docker exec -u hermes hermes python3 -I /opt/data/knowledge/interoperable-context/query.py "What is on the Tokyo office cafeteria menu?" --hops 2 --limit 8
    ```
 
-3. **Verify the `/moa` synthesis preset.** Confirm the `central-hub` Mixture-of-Agents preset fans out across distinct model families before using `/moa` for architecture reviews.
-   why: cross-family fanout catches single-family blind spots while keeping final synthesis concise.
-   expect: `hermes moa list` displays `central-hub` with distinct reference models and an active non-carbon aggregator.
+4. **Check live work visibility across Kanban and Paperclip.** Inspect running, blocked, and completed work without adding another monitoring service.
+   why: operators need one reliable view of who owns active work, when it last heartbeated, what is blocked, and where evidence artifacts live.
+   expect: `hermes kanban list` shows intra-Hermes cards with assignee/status/runs, and `GET http://127.0.0.1:8649/visibility` returns `200` with `agents_by_status`, `open_issues_by_status`, `in_progress_issues`, `blocked_issues`, and `routines`.
 
    ```bash
-   docker exec hermes hermes moa list
+   docker exec -u hermes hermes hermes kanban list
+   docker exec -u hermes hermes curl -fsS http://127.0.0.1:8649/visibility
    ```
 
-4. **Guard against the `grounded-recall` and `holographic` `0/8` abstention trap.** Treat both plugins as fast recall candidates rather than sole sources of truth, and read canonical synced playbook notes through `skill_view` (`references/2026121602192705.md`) rather than attempting to open `/opt/data/knowledge/agent-notebook` inside the `bubblewrap` sandbox (which intentionally masks `HERMES_HOME` `/opt/data`).
-   why: head-to-head recall testing measured `8/8` positive recall for both plugins (`2.35 ms` p50 on `holographic`, `384.3 ms` on `grounded-recall`) but `0/8` adversarial abstention, and `grounded-recall` leaked superseded V1 values on `5/8` update cases. Syncing authoritative playbook references into `/opt/data/skills/<skill>/references/` via `agent-notebook-sync.service` lets Hermes read the exact canonical file outside `bubblewrap` without weakening `/opt/data` isolation.
-   expect: answers to unknown or superseded queries abstain cleanly instead of returning low-relevance chunks, `skill_view` returns the synced canonical playbook verbatim, and `ls -A /opt/data` inside `bubblewrap` shows no secret file and no `knowledge` folder.
+5. **Produce and hand off verified worktree PR bundles without placing GitHub write tokens on the VPS.** Let `builder` create a scoped worktree via `/opt/data/workspace/bin/worktree-pr.sh`, run deterministic checks, emit a SHA-256 bundle in `/opt/data/workspace/pr-bundles/`, let `verifier` independently inspect the worktree and bundle, and run `handoff-pr-bundle.sh` from an authenticated lab workstation.
+   why: `D-0046` rule 3 keeps the VPS free of GitHub write credentials; SHA-256 bundles preserve reproducible independent review and lab-side CI verification.
+   expect: `worktree-pr.sh` writes `<repo>.bundle`, `<repo>.patch`, `pr-manifest.json`, and `SHA256SUMS`; `verifier` confirms checksums and tests before `kanban_complete`; `handoff-pr-bundle.sh --mode verify` passes on the lab side.
 
-5. **Run non-interactive automation with safe CLI flags.** Always pass top-level `--usage-file <path>` before `chat`, followed by `--query-file` (or stdin) with `--oneshot --format stream-json`, and parse the final `result` record.
-   why: `--usage-file` is a top-level `hermes` option, and concatenating incremental `stream-json` chunks caused syntax truncation and missing token telemetry during multi-trial benchmarks; reading the final `result.text` and `result.tokens` fields eliminated truncation.
-   expect: exit code `0`, complete JSON result record, and non-zero token usage written to the `--usage-file` path.
+6. **Run non-interactive CLI automation with safe flags.** Pass top-level `--usage-file <path>` before `chat`, use `--query-file` with `--oneshot --format stream-json`, and parse the final `result` record.
+   why: concatenating incremental stream chunks truncates structured outputs and drops token usage telemetry.
+   expect: exit `0`, complete JSON `result` object, and token accounting written to `--usage-file`.
 
    ```bash
-   docker exec -i hermes hermes \
+   docker exec -i -u hermes hermes hermes \
      --usage-file /tmp/usage.json \
      chat \
      --query-file /tmp/prompt.txt \
@@ -98,31 +140,40 @@ flowchart LR
      --format stream-json
    ```
 
-6. **Produce a verified worktree PR bundle without placing GitHub write tokens on the VPS.** Create a scoped git worktree from the local read-only mirror, run repo checks, emit a SHA-256 bundle with `worktree-pr.sh`, and pull/verify/push from an authenticated lab workstation.
-   why: `D-0046` rule 3 keeps the VPS free of GitHub write credentials; checksummed bundles preserve full reviewability and reproducible re-testing on the lab side.
-   expect: `worktree-pr.sh` writes `<bundle-id>.bundle`, `*.patch`, `pr-manifest.json`, and `SHA256SUMS`, and the lab handoff script verifies every checksum and re-runs repo tests before opening the PR.
+## Deployment, rollback, and disaster recovery (if Hermes is unavailable)
 
-7. **Sync skills, playbook references, and mobile/voice gateway profiles.** Keep `/opt/data/skills/` readable by `hermes:hermes` (including the `central-hub-orchestration` skill pointer and auto-synced read-only `references/` playbook mirror populated by `agent-notebook-sync.service`) and confirm `/gateway/health` over tailnet HTTPS after any skill or profile update.
-   why: mobile and voice clients share the container's `/opt/data/skills/` directory and authenticated `/gateway` route on port `8642`.
-   expect: `GET https://hermes.<zone>/gateway/health` returns `200` over the tailnet, while unauthenticated `GET /gateway/v1/capabilities` rejects with `401`.
+- **Deployment:** Commit scripts, skills, and Ansible changes to `central-hub`, pass CI and independent cross-family review, merge to `main`, and deploy via `vps-apply` / Ansible or documented host sync (keeping `0600` secrets strictly on-host).
+- **Rollback:** Restore prior profile configs from `/home/hermes/data/backups/`, restart `hermes` (`docker compose restart hermes`), and confirm `systemctl is-active paperclip-delegation-bridge.service` stays `active` (container-exec supervision auto-restarts the bridge after container restarts).
+- **Disaster recovery if Hermes is completely unavailable (proven exit path):**
+  1. **Knowledge survives Hermes:** Query `/srv/interoperable-context/interoperable-context.json` directly from the host or another harness using `python3 -I hosts/ansible/roles/vps_app_host/files/query-interoperable-context.py "<query>" --graph /srv/interoperable-context/interoperable-context.json` (zero Hermes dependency) and read canonical Git repos (`central-hub`, `central-hub-app`, `agent-notebook`).
+  2. **Task state survives Hermes and Paperclip:** Export Kanban cards directly from `/home/hermes/data/kanban.db` with standard `sqlite3` (`SELECT id, status, assignee, title, summary FROM tasks;`) and recover Paperclip org/routines/issues from `/opt/paperclip/cliphub/` (`paperclip-cliphub-sync.timer` snapshots).
+  3. **Skills and models stay portable:** Every operational skill uses plain YAML-frontmatter Markdown (`SKILL.md`), and any model or harness (Codex CLI, Claude Code, OpenClaw, or another agent) can resume work from `central-hub` runbooks, `agent-notebook` handoff notes, and `/home/hermes/data/workspace/pr-bundles/` without private Hermes memory.
+
+## Known defects and unresolved limitations
+
+- **Read-only workspace artifact binds live on VPS ahead of `tasks/docker.yml` template update:** The least-privilege read-only binds for `/opt/data/workspace/repos`, `/opt/data/workspace/worktrees`, `/opt/data/workspace/pr-bundles`, `/opt/data/kanban/attachments`, and `/opt/data/knowledge/interoperable-context` on `default`, `architect`, `verifier`, and `ops` are configured live on `<vps-host>`; do not re-run `tasks/docker.yml` profile bind rewriting until the Ansible template is updated to preserve read-only binds separately from `builder`'s read-write workspace bind.
+- **Hermes Kanban `kanban_create` API omits explicit `max_retries` parameter:** Tasks created via `api_server` inherit the board default (`max_retries=2`, which is verified to stop at `2/2` `gave_up`), so callers cannot override per-task retry limits via tool arguments until upstream adds the field.
+- **Container `python3 -I` lacks `PyYAML` compared to `/opt/hermes/.venv/bin/python3`:** Repo tests that invoke `python3 -I` with `import yaml` (for example `test_vps_task_watchdog.sh`) require either running via `/opt/hermes/.venv/bin/python3` or lab-side CI/handoff execution unless `PyYAML` is installed in the container system Python.
+- **Docker image `venv` out-of-sync warning:** `hermes` CLI prints a non-fatal warning (`venv: out of sync with uv.lock`) until the custom Docker image artifact is rebuilt.
+- **OpenClaw `OpenClaw Auditor` Paperclip agent status is `error`:** Observed in `/visibility` (`lastHeartbeatAt: 2026-12-17T04:06:34Z`); scoped to the follow-on OpenClaw remediation phase rather than Hermes.
 
 ## If it fails
 
-- **`hermes sandbox proof` fails:** it parses each profile's `config.yaml` as YAML and names each profile and what it lacks at its exact key (`backend` for `terminal.backend`, `cwd` for `terminal.cwd`, `home_default_deny` for `plugins.entries.bubblewrap.settings.home_default_deny`, `plugin enabled` for `plugins.entries.bubblewrap.enabled`, `plugin`, `config` for a `config.yaml` that is not a YAML mapping, `no config` for a profile folder with no `config.yaml`, and `symlink` or `config symlink` for a symlinked profile folder or `config.yaml`); a value under any other section does not count. Run the `vps_app_host` role for that stage: its task "Hold every Hermes profile in the bubblewrap sandbox" sets the missing values with `hermes config set`, links the plugin with the relative link `../../../plugins/bubblewrap` (an absolute `/opt/data/...` link resolves only inside the container), clears `home_allow` and removes any `/opt/data/workspace` bind on every profile not in `vps_app_host_hermes_workspace_profiles`, removes an empty profile folder, and stops on a profile folder that has files but no `config.yaml`. The task runs as root on a folder the `hermes` user writes, so it also stops, changing nothing through the link, on a symlinked data, `profiles`, profile or `plugins` folder or `config.yaml`: replace the symlink with a real folder or file and run the role again. Under Docker, `vps-backup proofs` (and so a runtime switch) waits for `hermes sandbox proof: pass` too.
-- **The sandbox starts in `/var/tmp` instead of `/var/tmp/hermes-sandbox-work`:** the folder is missing from the container, which loses it when Compose makes the container again. The same role task makes it again.
-- **Sandbox probe fails (`bwrap` permission error or any secret file visible under `/opt/data`):** immediately add `terminal` back to `agent.disabled_toolsets` in `~hermes/data/config.yaml`, restart `hermes`, and verify `security_opt` in `hosts/vps-apps/compose.yaml` before re-enabling.
-- **Delegation or `/moa` returns provider errors:** check [Route LLM traffic across Manifest, OmniRoute, and guardrails](llm-routing-manifest-omniroute-and-guardrails.md) to verify OmniRoute health and official-CLI auth state without printing tokens.
-- **Stale recall answer appears:** trigger `systemctl start agent-notebook-sync.service` on `<vps-host>`, confirm the updated note timestamp under `/home/hermes/data/knowledge/agent-notebook/`, and bypass `grounded-recall` for superseded records.
+- **Sandbox probe fails (`bwrap` permission error or any secret file visible under `/opt/data`):** immediately add `terminal` back to `agent.disabled_toolsets` in `/home/hermes/data/config.yaml` and affected profile configs, restart `hermes`, and verify `security_opt` in `hosts/vps-apps/compose.yaml` before re-enabling.
+- **Bridge unreachable on `127.0.0.1:8649` after `hermes` restart:** check `systemctl status paperclip-delegation-bridge.service` and `journalctl -u paperclip-delegation-bridge.service -n 50`; if an older unsupervised process still holds `:8649` inside the container, terminate that PID as `hermes` and restart the systemd unit.
+- **`task-watchdog-deterministic` reports `Permission denied` on `/opt/data/task-watchdog/state.json`:** verify ownership (`chown -R hermes:hermes /home/hermes/data/task-watchdog`) and re-run with `docker exec -u hermes hermes python3 -I /opt/data/scripts/task_watchdog.py --json`.
+- **Stale repo mirror or stale recall answer:** run `systemctl start hermes-repo-mirror-sync.service agent-notebook-sync.service interoperable-context-sync.service` on `<vps-host>` and verify HEAD commit and `graph_generated_at`.
 
 ## Afterwards
 
-- Record sandbox, delegation, or CLI verification outputs in the relevant task evidence JSON or notebook note without pasting secrets or private host values.
-- Keep `set-up-hermes-agent-on-the-vps.md` and this runbook updated in place whenever image pins, sandbox flags, or gateway ports change (`D-0006`).
+- Record acceptance or remediation receipts in `agent-notebook` (`01-notes/01h-handbook/`) without pasting secrets or private host values.
+- Keep `set-up-hermes-agent-on-the-vps.md`, `paperclip-control-plane-and-routing.md`, and this runbook updated in place whenever profiles, sandbox binds, bridge endpoints, or automation schedules change (`D-0006`).
 
 ## Related
 
 - [Set up Hermes Agent on the VPS](set-up-hermes-agent-on-the-vps.md)
 - [Operate OpenClaw orchestration and knowledge on the VPS](openclaw-orchestration-and-knowledge.md)
 - [Operate Paperclip control plane and specialist routing](paperclip-control-plane-and-routing.md)
+- [Hand off VPS agent PR bundles](hand-off-vps-agent-pr-bundles.md)
 - [Route LLM traffic across Manifest, OmniRoute, and guardrails](llm-routing-manifest-omniroute-and-guardrails.md)
 - [D-0046: VPS apps in Docker Compose behind tailnet-only Caddy](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md)
