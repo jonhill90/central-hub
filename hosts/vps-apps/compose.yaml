@@ -1,8 +1,9 @@
 # The VPS apps (D-0046, docs/specs/0011-vps-docker-compose-caddy.md): ten containers in one Docker Compose
 # project. Config only: no secret, host name, domain or address. Role vps_app_host copies this file to
 # /opt/vps-apps/compose.yaml and writes /opt/vps-apps/.env with this host's own values (each app user's uid, gid and
-# home folder, the tailnet IPv4 address). Every image is pinned by digest and pulled, except Caddy's, the one image
-# built on the VPS (from caddy/Dockerfile, both stages pinned by digest).
+# home folder, the tailnet IPv4 address). Every pulled image is pinned by digest; only Caddy (caddy/Dockerfile,
+# both stages pinned by digest) and Hermes Agent (hermes/Dockerfile, upstream base pinned by digest plus bubblewrap)
+# are built locally on the VPS under localhost/ names.
 #
 # Each app's container runs as its own Linux user's uid and gid (D-0046 rule 2), with its data in a folder that user
 # owns, and reads the same secrets file `vps-apply secrets` writes. Four ports are published off loopback, each on
@@ -155,12 +156,21 @@ services:
   hermes:
     <<: *app
     # Version canary.20261210T022429Z-v1.0.0, built 2026-12-10 (D-0046; explicit STD-0003 soak waiver for
-    # Google AI Ultra 3rd-party harness support). Browser tools stay off (rule 1).
-    image: docker.io/nousresearch/hermes-agent@sha256:b735b4abb1ea87e88c343ea7dbcfab854cff09adee0dd1650eb3a39410eb2bae
+    # Google AI Ultra 3rd-party harness support). Built here from hermes/Dockerfile to add bubblewrap (bwrap)
+    # on top of the digest-pinned upstream image (ASK-07). Browser tools stay off (rule 1).
+    # Host network so apt-get can reach Debian mirrors when DOCKER-USER ends in DROP.
+    build: {context: ./hermes, network: host}
+    # localhost/: a local name, never pulled from a registry. Bump the tag when the base digest or Dockerfile changes.
+    image: localhost/vps-apps/hermes:canary-20261210-bwrap
     container_name: hermes
     # The image's s6-overlay init refuses `user:`. It starts as root, remaps its hermes user to HERMES_UID and
-    # HERMES_GID, and runs the gateway as that user, so it keeps only the capabilities that step needs.
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    # HERMES_GID, and runs the gateway as that user; SYS_ADMIN plus unconfined seccomp/systempaths enable
+    # bubblewrap (bwrap) namespace isolation for Hermes terminal sandboxing while no-new-privileges stays set.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, SYS_ADMIN]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=unconfined
+      - systempaths=unconfined
     command: ["gateway", "run", "--replace"]
     # D-0046 rule 1: 4 GiB.
     mem_limit: 4g
@@ -275,7 +285,9 @@ services:
       manifest-db: {aliases: [manifest-db-internal]}
     # A folder the manifest user owns, so the image's entrypoint runs initdb as that user with no chown.
     volumes: ["${MANIFEST_HOME:?}/db:/var/lib/postgresql/data"]
-    env_file: ["${MANIFEST_HOME:?}/.config/vps-apps/secrets.env"]
+    # Optional here so `docker compose config` passes on first apply before `vps-apply secrets` writes Manifest's
+    # 0600 secrets file; tasks/docker.yml keeps Manifest stopped until that file exists.
+    env_file: [{path: "${MANIFEST_HOME:?}/.config/vps-apps/secrets.env", required: false}]
     environment:
       POSTGRES_USER: manifest
       POSTGRES_DB: manifest
@@ -307,7 +319,9 @@ services:
       edge-manifest: {aliases: [manifest-edge]}
     # Loopback only for vps-apply's proof and owner SSH tunnel; HTTPS arrives through tailnet-only Caddy.
     ports: ["127.0.0.1:2099:2099"]
-    env_file: ["${MANIFEST_HOME:?}/.config/vps-apps/secrets.env"]
+    # Optional here so `docker compose config` passes on first apply before `vps-apply secrets` writes Manifest's
+    # 0600 secrets file; tasks/docker.yml keeps Manifest stopped until that file exists.
+    env_file: [{path: "${MANIFEST_HOME:?}/.config/vps-apps/secrets.env", required: false}]
     environment:
       NODE_ENV: production
       PORT: "2099"

@@ -129,6 +129,7 @@
   loop:
     - "{{ vps_app_host_compose_dir }}"
     - "{{ vps_app_host_compose_dir }}/caddy"
+    - "{{ vps_app_host_compose_dir }}/hermes"
 
 - name: The Compose project's files from hosts/vps-apps/
   ansible.builtin.copy:
@@ -137,7 +138,7 @@
     owner: root
     group: root
     mode: "0644"
-  loop: [compose.yaml, valkey.conf, caddy/Dockerfile, caddy/Caddyfile, caddy/apps.caddy]
+  loop: [compose.yaml, valkey.conf, caddy/Dockerfile, caddy/Caddyfile, caddy/apps.caddy, hermes/Dockerfile]
 
 # Each container runs as its app user's uid and gid with its data in a folder that user owns (D-0046 rule 2).
 - name: Each app's data folder, and Paperclip's database folder
@@ -170,6 +171,11 @@
   ansible.builtin.stat:
     path: "{{ vps_app_host_caddy_env }}"
   register: vps_app_host_caddy_env_file
+
+- name: Look for Manifest's secrets file
+  ansible.builtin.stat:
+    path: "{{ vps_app_host_manifest_dir }}/.config/vps-apps/secrets.env"
+  register: vps_app_host_manifest_secrets_file
 
 # Read only the non-secret VPS_DOMAIN line (never the token) so Paperclip accepts its HTTPS hostname behind Caddy.
 - name: Read VPS_DOMAIN from Caddy's env file when present
@@ -273,13 +279,24 @@
   changed_when: true
   when: vps_app_host_hermes_foreign.stdout | default('') | length > 0
 
-# Compose makes again any container whose settings or env_file values changed, and builds Caddy's image when its tag
-# is missing. Caddy's profile is named only once its private file exists.
+# Compose makes again any container whose settings or env_file values changed, and builds Caddy's and Hermes's
+# images when their tags are missing. Caddy's profile is named only once its private file exists. On first apply
+# before `vps-apply secrets` creates Manifest's 0600 secrets file, skip starting manifest-db and manifest-gateway
+# when manifest-db expects PostgreSQL credentials so PostgreSQL does not fail on a missing POSTGRES_PASSWORD.
 - name: Bring the project up
+  vars:
+    vps_app_host_manifest_db_env: >-
+      {{ (vps_app_host_compose_config.stdout | from_json).services.get('manifest-db', {}).get('environment', {}) | default({}) }}
+    vps_app_host_manifest_needs_secrets: >-
+      {{ ('POSTGRES_USER' in vps_app_host_manifest_db_env) and not (vps_app_host_manifest_secrets_file.stat.exists | default(false)) }}
+    vps_app_host_up_services: >-
+      {{ ['valkey', 'omniroute', 'openclaw', 'hermes', 'paperclip-db', 'paperclip']
+         + (['matrix', 'caddy'] if vps_app_host_caddy_env_file.stat.exists else []) }}
   ansible.builtin.command:
     argv: "{{ ['docker', 'compose', '--project-directory', vps_app_host_compose_dir]
               + (['--profile', 'edge'] if vps_app_host_caddy_env_file.stat.exists else [])
-              + ['up', '-d', '--wait', '--remove-orphans'] }}"
+              + ['up', '-d', '--wait', '--remove-orphans']
+              + (vps_app_host_up_services if (vps_app_host_manifest_needs_secrets | bool) else []) }}"
   register: vps_app_host_up
   changed_when: "'Recreated' in vps_app_host_up.stderr or 'Created' in vps_app_host_up.stderr or 'Started' in vps_app_host_up.stderr"
 

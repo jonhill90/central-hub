@@ -841,6 +841,13 @@ lines = docker_status()
 if "vps-apply: caddy: off (no /etc/vps-apps/caddy.env yet)" in lines and "caddy proof" not in lines:
     ok("until the owner's private file exists, status shows Caddy off and runs no Caddy proof")
 else: bad(f"docker status without caddy.env: {lines!r}")
+mf_file.unlink()
+lines = docker_status()
+if "vps-apply: manifest-db: off (no manifest secrets.env yet)" in lines and \
+        "vps-apply: manifest-gateway: off (no manifest secrets.env yet)" in lines and \
+        "manifest-db proof" not in lines and "manifest-gateway proof" not in lines:
+    ok("until Manifest's secrets.env exists, status shows Manifest off and runs no Manifest proof")
+else: bad(f"docker status without manifest secrets.env: {lines!r}")
 tls_srv.close()
 srv.shutdown()
 srv.server_close()

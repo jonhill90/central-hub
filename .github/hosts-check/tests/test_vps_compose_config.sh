@@ -47,6 +47,13 @@ if render "$t/plain.json" "$t/stub/env" "$apps/compose.yaml"; then
   else bad "without profile edge: $(count "$t/plain.json") services"; fi
   checker "$t/plain.json" omniroute:20128,openclaw:18789,paperclip:3100 >"$t/plain.check" || { cat "$t/plain.check"; fail=1; }
 else bad "compose.yaml does not render: $(cat "$t/plain.json.err")"; fi
+rm -f "$t/stub/home/manifest/.config/vps-apps/secrets.env"
+if render "$t/no-manifest-sec.json" "$t/stub/env" "$apps/compose.yaml" -- --profile edge; then
+  if [ ! -s "$t/no-manifest-sec.json.err" ] && [ "$(count "$t/no-manifest-sec.json")" = 10 ]; then
+    ok "compose.yaml renders with profile edge before Manifest's secrets.env exists (first-apply bootstrap safe)"
+  else bad "render without manifest secrets.env warned or wrong count: $(cat "$t/no-manifest-sec.json.err")"; fi
+else bad "compose.yaml failed without manifest secrets.env: $(cat "$t/no-manifest-sec.json.err")"; fi
+: > "$t/stub/home/manifest/.config/vps-apps/secrets.env"
 
 # 2
 missing=()

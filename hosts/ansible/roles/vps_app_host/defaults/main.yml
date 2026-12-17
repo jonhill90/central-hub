@@ -99,6 +99,14 @@ vps_app_host_context_sync_interval: 15min
 vps_app_host_rex_bridge_enabled: false
 vps_app_host_rex_bridge_path: /usr/local/bin/rex-chat-bridge.py
 
+# Opt-in Paperclip localhost delegation bridge (#1233): remains false by default per D-0013 / STD-0004 because
+# ops_bridges.yml asserts non-empty private Paperclip UUIDs. Enable in private inventory with:
+#   vps_app_host_paperclip_bridge_enabled: true
+#   vps_app_host_paperclip_bridge_company_id: "<company-uuid>"
+#   vps_app_host_paperclip_bridge_allowed_projects: ["<project-uuid>", ...]
+#   vps_app_host_paperclip_bridge_allowed_agents: ["<agent-uuid>", ...]
+#   vps_app_host_paperclip_bridge_agent_token_files: {"<agent-uuid>": "/opt/data/<token-file>"}
+#   vps_app_host_paperclip_bridge_skill_dirs: ["/home/hermes/data/skills/paperclip-bridge", ...]
 vps_app_host_paperclip_bridge_enabled: false
 vps_app_host_paperclip_bridge_path: /home/hermes/data/scripts/paperclip-delegation-bridge.py
 vps_app_host_paperclip_bridge_config_path: /etc/vps-apps/paperclip-delegation-bridge.json
@@ -112,8 +120,10 @@ vps_app_host_paperclip_bridge_skill_dirs: []
 vps_app_host_paperclip_bridge_allowed_projects: []
 vps_app_host_paperclip_bridge_allowed_agents: []
 
-# Opt-in ASK-25 Mac-free grounded capability registry CLI & bubblewrap-safe skill (OPS-04).
-vps_app_host_capability_prober_enabled: false
+# ASK-25 Mac-free grounded capability registry CLI & OPS-03 quarantine gate (OPS-04, #1237).
+# Enabled by default: uses only public paths, installs no listening ports or private IDs, and syncs
+# /srv/capability-registry/capability_registry.json into OpenClaw only when that host file exists.
+vps_app_host_capability_prober_enabled: true
 vps_app_host_capability_prober_path: /usr/local/bin/capability-prober
 vps_app_host_capability_prober_registry_dir: /srv/capability-registry
 vps_app_host_capability_prober_registry_path: /srv/capability-registry/capability_registry.json

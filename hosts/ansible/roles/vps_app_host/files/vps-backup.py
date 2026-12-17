@@ -354,11 +354,21 @@ def quadlet(app, *args):
     return run(as_user(app, ["systemctl", "--user", *args]), f"{app} {args[0]}", timeout=300)
 
 
+def manifest_secrets_present():
+    """True once `vps-apply secrets` has written Manifest's 0600 secrets file on this host."""
+    try:
+        return (home("manifest") / ".config/vps-apps/secrets.env").is_file()
+    except KeyError:
+        return False
+
+
 def required_proofs():
-    """Every proof the running runtime must show: one per app, Manifest under Docker, and Caddy once its file exists."""
+    """Every proof the running runtime must show: one per app, Manifest once its secrets exist under Docker, and
+    Caddy once its file exists."""
     names = ["valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"]
     if runtime() == "docker":
-        names += ["manifest-db", "manifest-gateway"]
+        if manifest_secrets_present():
+            names += ["manifest-db", "manifest-gateway"]
         if CADDY_ENV.is_file():
             names.append("caddy")
     return names

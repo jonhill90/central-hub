@@ -196,6 +196,9 @@ files["paperclip"].write_text(pc_before.replace("@127.0.0.1:5432/", "@paperclip-
 r, out = quiet(m.addresses, "podman")
 check(files["paperclip"].read_text() == pc_before, "addresses podman puts an old @paperclip-db host back on loopback")
 
+mf_sec = host.home("manifest") / ".config/vps-apps/secrets.env"
+mf_sec.parent.mkdir(parents=True, exist_ok=True)
+mf_sec.write_text("POSTGRES_PASSWORD=mf-pw-not-printed\n")
 host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway", "caddy")]
 r, out = quiet(m.proofs, 0)
 check(r is None and "caddy" in out and "manifest-gateway" in out, "proofs passes when every app's proof, Manifest and Caddy under Docker, passed", out)
@@ -212,6 +215,10 @@ m.CADDY_ENV.unlink()
 host.status = host.status[:-1]
 r, out = quiet(m.proofs, 0)
 check(r is None, "with no private file yet, Caddy's proof is not required", out)
+mf_sec.unlink()
+host.status = [x for x in host.status if not x.startswith("manifest-")]
+r, out = quiet(m.proofs, 0)
+check(r is None, "with no Manifest secrets.env yet, Manifest proofs are not required", out)
 
 # A cutover whose final RDB fails its sha256 check: dump.rdb is not replaced and no Valkey (or anything else) starts.
 (m.WORK / "runtime").unlink()

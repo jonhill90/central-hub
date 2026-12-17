@@ -775,6 +775,14 @@ def restart_app(app):
         return None
 
 
+def manifest_secrets_file():
+    """Path to Manifest's 0600 secrets file once the manifest user exists, or None."""
+    try:
+        return app_home(MANIFEST_USER) / ".config/vps-apps/secrets.env"
+    except KeyError:
+        return None
+
+
 def status():
     last = None
     if SUMMARY.is_file():
@@ -812,6 +820,12 @@ def status():
             # The role leaves Caddy stopped until the owner's private values are on the host (the spec).
             print("vps-apply: caddy: off (no /etc/vps-apps/caddy.env yet)")
             continue
+        if unit in ("manifest-db", "manifest-gateway"):
+            mf_sec = manifest_secrets_file()
+            if mf_sec is None or not mf_sec.is_file():
+                # First apply creates the manifest user and Compose file before `vps-apply secrets` writes secrets.env.
+                print(f"vps-apply: {unit}: off (no manifest secrets.env yet)")
+                continue
         state = app_state(app, unit)
         print(f"vps-apply: {unit}: {state}")
         if state == "active":

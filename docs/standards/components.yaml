@@ -762,7 +762,7 @@ components:
     checked: 2026-11-30
   - name: Hermes Agent
     kind: software
-    used-for: the Hermes Agent on the VPS apps host, one Quadlet unit under user hermes, no published port (D-0046)
+    used-for: the Hermes Agent on the VPS apps host, built on the VPS from hosts/vps-apps/hermes/Dockerfile (adding bubblewrap on top of the digest-pinned upstream image), no published port (D-0046)
     licence: MIT
     licence-source: https://github.com/NousResearch/hermes-agent/blob/main/LICENSE
     paid-edition: none used; Nous Portal is a paid subscription that bundles hosted tools, and the agent also runs with the user's own keys, so D-0046 uses no Portal (evidence, finding 2)
@@ -770,7 +770,18 @@ components:
     verdict: pass
     sources:
       - image:docker.io/nousresearch/hermes-agent
-    checked: 2026-11-18
+    checked: 2026-12-17
+  - name: Bubblewrap
+    kind: software
+    used-for: unprivileged Linux namespace sandboxing (bwrap) inside the VPS Hermes Agent container (hosts/vps-apps/hermes/Dockerfile, D-0046)
+    licence: LGPL-2.0-or-later
+    licence-source: https://raw.githubusercontent.com/containers/bubblewrap/main/COPYING
+    paid-edition: none found; community Linux sandboxing tool under containers/ with no paid edition
+    paid-edition-source: https://github.com/containers/bubblewrap
+    verdict: pass
+    sources: []
+    not-detected: installed via apt-get from Debian's package repository inside hosts/vps-apps/hermes/Dockerfile; the scanner reads no package names
+    checked: 2026-12-17
   - name: Tuwunel
     kind: software
     used-for: private non-federated Rust Matrix homeserver on the VPS apps host behind tailnet-only Caddy for multi-agent chat rooms (D-0046)
