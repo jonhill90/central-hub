@@ -10,13 +10,13 @@ This page says what the platform is for and how we know it works. It holds no "h
     identity)            │  ─────────────────────────────────────────────────────────────────────  │
                          │  upstream Kubernetes, run from this repo (GitOps)                       │
    apps in their own ──▶ │  ─────────────────────────────────────────────────────────────────────  │
-   repos consume it      │  any site: Proxmox home lab now; VPS and cloud later                    │
+   repos consume it      │  any site: Proxmox home lab + VPS now; cloud sites opt-in (GCP IaC)     │
                          └─────────────────────────── over a private network ──────────────────────┘
 ```
 
 ## Goals
 
-1. **Run upstream Kubernetes on any site,** to learn Kubernetes and prove that knowledge. Today the one cluster, c1, runs its control plane and worker in the home lab on Proxmox, and Argo CD on it installs its apps from this repository. A rented VPS outside the home runs the agent and control-plane apps (OmniRoute, OpenClaw, Hermes Agent and Paperclip) in rootless Podman, with no reach into the lab (D-0046); it is not a Kubernetes worker. Add cloud sites without redesign.
+1. **Run upstream Kubernetes on any site,** to learn Kubernetes and prove that knowledge. Today the one cluster, c1, runs its control plane and worker in the home lab on Proxmox, and Argo CD on it installs its apps from this repository. A rented VPS outside the home runs the agent, model-routing, messaging, and control-plane apps (OmniRoute, Manifest, OpenClaw, Hermes Agent, Paperclip, and Tuwunel Matrix) in Docker Compose behind a tailnet-only Caddy, under a zero-trust narrow-port boundary with zero lab admin credentials or management-plane reach (D-0032, D-0046); it is not a Kubernetes worker. Opt-in cloud foundation modules (`hosts/terraform/gcp/`) keep adding cloud sites possible without redesign.
 2. **Provide shared services** to the apps and agents that use the platform: identity, secrets, storage, data, networking, backup and monitoring.
 3. **The owner understands every piece.** Each one is explained before it is added: purpose, dependencies and how it fails (REQ-0001).
 4. **Every piece can be replaced** without data loss, through portable formats and explicit boundaries. Each decision record names its exit path (REQ-0002, REQ-0011).

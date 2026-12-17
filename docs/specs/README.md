@@ -71,6 +71,8 @@ The agent that writes the code does not edit the acceptance criteria in the same
 
 ## Index
 
+> **Status note (2026-12-16):** Every row below mirrors its spec file's front matter (`spec.schema.json` requires recorded owner approval evidence before `status` moves to `accepted` or `done`). Specs `0011` through `0024` remain `proposed` in front matter pending formal evidence backfill even where their implementation has merged to `main` (including `facts-db`, `vps-egress`, live switches, Starter-Hub extraction, and the Docker Compose + Caddy cutover in #1138). For current live platform truth, read [`docs/architecture.md`](../architecture.md) and [`docs/reference/README.md`](../reference/README.md).
+
 <!-- Kept by hand from each spec's front matter until the index generator covers specs. -->
 | No. | Spec | Status | Date |
 |---|---|---|---|
