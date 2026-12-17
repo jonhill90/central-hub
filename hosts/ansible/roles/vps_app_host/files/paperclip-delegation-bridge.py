@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""Least-privilege localhost delegation and disposition bridge for Paperclip.
+"""Least-privilege localhost delegation, diagnostics, and routine-control bridge for Paperclip.
 
 Reads its API tokens outside agent sandboxes from 0600 files and exposes only
 explicitly allowlisted loopback endpoints:
   - GET  /health
+  - GET  /agents
+  - GET  /routines
+  - GET  /visibility
   - GET  /issues?status=blocked,in_progress,todo&limit=25
   - GET  /issues/<uuid>
+  - GET  /issues/<uuid>/runs
   - POST /issues/<uuid>/disposition
+  - POST /routines/<uuid>/pause   (opt-in allowlist + audited)
+  - POST /routines/<uuid>/resume  (opt-in allowlist + audited)
   - POST /delegate
 
 All identifiers, paths, and endpoints are supplied via JSON config or environment
@@ -16,6 +22,7 @@ variables (no hardcoded private IDs, hostnames, or secrets).
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import hmac
 import ipaddress
 import json
@@ -23,6 +30,7 @@ import os
 import re
 import stat
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -32,16 +40,24 @@ from pathlib import Path
 from typing import Any
 
 MAX_BODY_BYTES = 65536
+MAX_AUDIT_LINE_BYTES = 65536
+MAX_ROUTINE_TRIGGERS = 100
+MAX_UPSTREAM_BYTES = 8 * 1024 * 1024
 MAX_COMMENT_CHARS = 8000
+MAX_REASON_CHARS = 500
+MAX_ERROR_CHARS = 300
 MAX_LIST_LIMIT = 100
 DEFAULT_LIST_LIMIT = 25
 MAX_ISSUE_COMMENTS = 10
+MAX_ISSUE_RUNS = 20
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
 ISSUE_DETAIL_PATH_RE = re.compile(r"^/issues/([^/]+)$")
+ISSUE_RUNS_PATH_RE = re.compile(r"^/issues/([^/]+)/runs$")
 ISSUE_DISPOSITION_PATH_RE = re.compile(r"^/issues/([^/]+)/disposition$")
+ROUTINE_CONTROL_PATH_RE = re.compile(r"^/routines/([^/]+)/(pause|resume)$")
 ALLOWED_LIST_STATUSES = frozenset(
     {"backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"}
 )
@@ -73,6 +89,8 @@ class BridgeConfig:
     enforce_token_mode: bool = True
     budget_sentinel_path: Path | None = None
     agent_token_files: tuple[tuple[str, Path], ...] = ()
+    allowed_routine_controls: frozenset[str] = frozenset()
+    audit_log_path: Path | None = None
 
 
 def _validate_api_url(url: str, allowed_hosts: frozenset[str] = DEFAULT_ALLOWED_API_HOSTS) -> str:
@@ -206,6 +224,16 @@ def load_config(config_path: str | None = None, env: dict[str, str] | None = Non
         or str(file_data.get("budget_sentinel_path") or "")
     ).strip()
     budget_sentinel_path = Path(sentinel_raw) if sentinel_raw else None
+    allowed_routine_controls = _parse_id_list(
+        env_map.get("PAPERCLIP_ALLOWED_ROUTINE_CONTROLS")
+        if "PAPERCLIP_ALLOWED_ROUTINE_CONTROLS" in env_map
+        else file_data.get("allowed_routine_controls", [])
+    )
+    audit_raw = (
+        env_map.get("PAPERCLIP_BRIDGE_AUDIT_LOG")
+        or str(file_data.get("audit_log_path") or "")
+    ).strip()
+    audit_log_path = Path(audit_raw) if audit_raw else None
     return BridgeConfig(
         api_url=api_url,
         company_id=company_id,
@@ -219,6 +247,8 @@ def load_config(config_path: str | None = None, env: dict[str, str] | None = Non
         enforce_token_mode=enforce_token_mode,
         budget_sentinel_path=budget_sentinel_path,
         agent_token_files=agent_token_files,
+        allowed_routine_controls=allowed_routine_controls,
+        audit_log_path=audit_log_path,
     )
 
 
@@ -259,15 +289,35 @@ def _read_bearer_credential(token_path: Path, enforce_mode: bool) -> str:
     return value
 
 
+def _str(value: Any, limit: int = 200) -> str | None:
+    return value[:limit] if isinstance(value, str) else None
+
+
+def _safe_code(value: Any) -> str | None:
+    if isinstance(value, str):
+        stripped = value.strip()
+        if SAFE_ID_RE.fullmatch(stripped):
+            return stripped
+    return None
+
+
+def _int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _num(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
 def _sanitize_issue_summary(item: dict[str, Any]) -> dict[str, Any]:
     return {
-        "id": item.get("id"),
-        "identifier": item.get("identifier"),
-        "status": item.get("status"),
-        "title": item.get("title"),
-        "assigneeAgentId": item.get("assigneeAgentId"),
-        "updatedAt": item.get("updatedAt"),
-        "parentId": item.get("parentId"),
+        "id": _str(item.get("id"), 128),
+        "identifier": _str(item.get("identifier"), 64),
+        "status": _str(item.get("status"), 64),
+        "title": _str(item.get("title"), 240),
+        "assigneeAgentId": _str(item.get("assigneeAgentId"), 128),
+        "updatedAt": _str(item.get("updatedAt"), 64),
+        "parentId": _str(item.get("parentId"), 128),
     }
 
 
@@ -275,12 +325,215 @@ def _sanitize_comment(item: dict[str, Any]) -> dict[str, Any]:
     raw_body = item.get("body")
     body_text = raw_body[:1000] if isinstance(raw_body, str) else ""
     return {
-        "id": item.get("id"),
-        "authorAgentId": item.get("authorAgentId"),
-        "authorUserId": item.get("authorUserId"),
-        "createdAt": item.get("createdAt"),
+        "id": _str(item.get("id"), 128),
+        "authorAgentId": _str(item.get("authorAgentId"), 128),
+        "authorUserId": _str(item.get("authorUserId"), 128),
+        "createdAt": _str(item.get("createdAt"), 64),
         "body": body_text,
     }
+
+
+def _sanitize_agent(item: dict[str, Any]) -> dict[str, Any]:
+    cfg = item.get("adapterConfig")
+    profile = _safe_code(cfg.get("profile")) if isinstance(cfg, dict) else None
+    return {
+        "id": _str(item.get("id"), 128),
+        "name": _str(item.get("name"), 128),
+        "role": _str(item.get("role"), 64),
+        "status": _str(item.get("status"), 64),
+        "adapterType": _str(item.get("adapterType"), 64),
+        "profile": profile,
+        "lastHeartbeatAt": _str(item.get("lastHeartbeatAt"), 64),
+        "hasErrorReason": bool(item.get("errorReason")),
+    }
+
+
+def _sanitize_trigger(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": _str(item.get("id"), 128),
+        "kind": _str(item.get("kind"), 64),
+        "enabled": bool(item.get("enabled")),
+        "cronExpression": _str(item.get("cronExpression"), 128),
+        "timezone": _str(item.get("timezone"), 64),
+        "nextRunAt": _str(item.get("nextRunAt"), 64),
+        "lastFiredAt": _str(item.get("lastFiredAt"), 64),
+    }
+
+
+def _sanitize_routine(item: dict[str, Any]) -> dict[str, Any]:
+    raw_triggers = item.get("triggers")
+    triggers = (
+        [_sanitize_trigger(t) for t in raw_triggers if isinstance(t, dict)]
+        if isinstance(raw_triggers, list)
+        else []
+    )
+    return {
+        "id": _str(item.get("id"), 128),
+        "title": _str(item.get("title"), 240),
+        "status": _str(item.get("status"), 64),
+        "concurrencyPolicy": _str(item.get("concurrencyPolicy"), 64),
+        "assigneeAgentId": _str(item.get("assigneeAgentId"), 128),
+        "updatedAt": _str(item.get("updatedAt"), 64),
+        "triggers": triggers,
+    }
+
+
+def _sanitize_run(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": _str(item.get("id"), 128),
+        "status": _str(item.get("status"), 64),
+        "agentId": _str(item.get("agentId"), 128),
+        "invocationSource": _str(item.get("invocationSource"), 64),
+        "errorCode": _safe_code(item.get("errorCode")),
+        "hasError": bool(item.get("error")),
+        "exitCode": _int(item.get("exitCode")),
+        "startedAt": _str(item.get("startedAt"), 64),
+        "finishedAt": _str(item.get("finishedAt"), 64),
+        "createdAt": _str(item.get("createdAt"), 64),
+        "inputTokens": _int(item.get("inputTokens")),
+        "outputTokens": _int(item.get("outputTokens")),
+        "costUsd": _num(item.get("costUsd")),
+    }
+
+
+def _open_audit_fd(audit_path: Path) -> int:
+    """Open audit_path with component-by-component O_NOFOLLOW traversal, returning a retained fd.
+
+    Verifies the target is a regular file (S_ISREG), not hard-linked (st_nlink == 1),
+    owned by the effective UID, and locked to mode 0600.
+    """
+    if not audit_path.is_absolute():
+        raise PermissionError("audit_log_path must be an absolute path")
+    parts = [p for p in audit_path.parts if p != os.sep]
+    if not parts or any(p in ("", ".", "..") for p in parts):
+        raise PermissionError("audit_log_path contains invalid path segments")
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    cur_fd = os.open(os.sep, dir_flags)
+    try:
+        parents, leaf = parts[:-1], parts[-1]
+        for idx, part in enumerate(parents):
+            try:
+                nxt = os.open(part, dir_flags, dir_fd=cur_fd)
+            except FileNotFoundError:
+                if idx == len(parents) - 1:
+                    os.mkdir(part, 0o700, dir_fd=cur_fd)
+                    nxt = os.open(part, dir_flags, dir_fd=cur_fd)
+                else:
+                    raise
+            os.close(cur_fd)
+            cur_fd = nxt
+        file_flags = (
+            os.O_RDWR
+            | os.O_CREAT
+            | os.O_APPEND
+            | os.O_NOFOLLOW
+            | os.O_NONBLOCK
+            | getattr(os, "O_CLOEXEC", 0)
+        )
+        fd = os.open(leaf, file_flags, 0o600, dir_fd=cur_fd)
+    finally:
+        os.close(cur_fd)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise PermissionError("audit_log_path must be a regular file")
+        if st.st_nlink != 1:
+            raise PermissionError("audit_log_path must not be hard-linked")
+        if st.st_uid != os.geteuid():
+            raise PermissionError("audit_log_path must be owned by bridge user")
+        os.fchmod(fd, 0o600)
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def _load_last_paused_triggers_from_fd(
+    audit_fd: int, routine_id: str, known_trigger_ids: set[str]
+) -> set[str]:
+    """Stream durable pause/resume outcomes from audit_fd until EOF with strict <= MAX_AUDIT_LINE_BYTES buffer.
+
+    Raises OSError on read failure (caller fails closed before mutating).
+    Any single line exceeding MAX_AUDIT_LINE_BYTES is discarded until the next newline without ever
+    growing buf past MAX_AUDIT_LINE_BYTES.
+    """
+    paused: set[str] = set()
+    offset = 0
+    buf = b""
+    discard_until_nl = False
+    while True:
+        chunk = os.pread(audit_fd, 32768, offset)
+        if not chunk:
+            break
+        offset += len(chunk)
+        pos = 0
+        chunk_len = len(chunk)
+        while pos < chunk_len:
+            if discard_until_nl:
+                nl = chunk.find(b"\n", pos)
+                if nl < 0:
+                    pos = chunk_len
+                    break
+                pos = nl + 1
+                discard_until_nl = False
+                continue
+            nl = chunk.find(b"\n", pos)
+            if nl >= 0:
+                seg_len = nl - pos
+                if len(buf) + seg_len <= MAX_AUDIT_LINE_BYTES:
+                    raw_line = buf + chunk[pos:nl]
+                    buf = b""
+                    _apply_audit_line(raw_line, routine_id, known_trigger_ids, paused)
+                else:
+                    buf = b""
+                pos = nl + 1
+            else:
+                rem_len = chunk_len - pos
+                if len(buf) + rem_len <= MAX_AUDIT_LINE_BYTES:
+                    buf += chunk[pos:]
+                else:
+                    buf = b""
+                    discard_until_nl = True
+                pos = chunk_len
+    if not discard_until_nl and buf.strip():
+        _apply_audit_line(buf, routine_id, known_trigger_ids, paused)
+    return paused
+
+
+def _apply_audit_line(
+    raw_line: bytes, routine_id: str, known_trigger_ids: set[str], paused: set[str]
+) -> None:
+    line = raw_line.decode("utf-8", errors="replace").strip()
+    if not line:
+        return
+    try:
+        rec = json.loads(line)
+    except json.JSONDecodeError:
+        return
+    if not isinstance(rec, dict) or rec.get("phase") != "outcome" or rec.get("routine_id") != routine_id:
+        return
+    tids = rec.get("triggers_updated")
+    if not isinstance(tids, list):
+        return
+    valid_tids = {x for x in tids if isinstance(x, str) and x in known_trigger_ids}
+    if rec.get("action") == "pause":
+        paused.update(valid_tids)
+    elif rec.get("action") == "resume":
+        paused.difference_update(valid_tids)
+
+
+def _write_all_jsonl(fd: int, record: dict[str, Any]) -> None:
+    """Write a complete JSONL line (<= MAX_AUDIT_LINE_BYTES) to a retained audit descriptor."""
+    payload = (json.dumps(record, sort_keys=True) + "\n").encode("utf-8")
+    if len(payload) > MAX_AUDIT_LINE_BYTES:
+        raise ValueError("audit_record_exceeds_max_line_bytes")
+    view = memoryview(payload)
+    while view:
+        written = os.write(fd, view)
+        if written <= 0:
+            raise OSError("short_write_on_audit_log")
+        view = view[written:]
+    os.fsync(fd)
 
 
 def _upstream_json_request(
@@ -306,12 +559,25 @@ def _upstream_json_request(
     )
     opener = urllib.request.build_opener(_NoRedirectHandler())
     with opener.open(req, timeout=config.timeout_s) as resp:
-        raw = resp.read().decode("utf-8")
+        raw_bytes = resp.read(MAX_UPSTREAM_BYTES + 1)
+        if len(raw_bytes) > MAX_UPSTREAM_BYTES:
+            raise ValueError("upstream_response_too_large")
+        raw = raw_bytes.decode("utf-8")
         return resp.status, json.loads(raw) if raw else {}
 
 
 def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
     agent_token_map = dict(config.agent_token_files)
+    locks_guard = threading.Lock()
+    routine_locks: dict[str, threading.Lock] = {}
+
+    def _routine_lock(routine_id: str) -> threading.Lock:
+        with locks_guard:
+            lock = routine_locks.get(routine_id)
+            if lock is None:
+                lock = threading.Lock()
+                routine_locks[routine_id] = lock
+            return lock
 
     class DelegationHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
@@ -691,6 +957,415 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 },
             )
 
+        def _handle_list_agents(self) -> None:
+            try:
+                credential = _read_bearer_credential(config.token_file, config.enforce_token_mode)
+            except (OSError, PermissionError, ValueError):
+                self._send(500, {"error": "credential_unavailable"})
+                return
+            try:
+                code, body = _upstream_json_request(
+                    config,
+                    "GET",
+                    f"/api/companies/{config.company_id}/agents",
+                    credential,
+                )
+            except urllib.error.HTTPError as err:
+                self._send_upstream_error(err)
+                return
+            except Exception:
+                self._send(502, {"error": "upstream_unreachable"})
+                return
+            if not isinstance(body, list):
+                self._send(502, {"error": "invalid_upstream_response"})
+                return
+            agents = [_sanitize_agent(a) for a in body if isinstance(a, dict)]
+            self._send(code, {"agents": agents, "count": len(agents)})
+
+        def _handle_list_routines(self) -> None:
+            try:
+                credential = _read_bearer_credential(config.token_file, config.enforce_token_mode)
+            except (OSError, PermissionError, ValueError):
+                self._send(500, {"error": "credential_unavailable"})
+                return
+            try:
+                code, body = _upstream_json_request(
+                    config,
+                    "GET",
+                    f"/api/companies/{config.company_id}/routines",
+                    credential,
+                )
+            except urllib.error.HTTPError as err:
+                self._send_upstream_error(err)
+                return
+            except Exception:
+                self._send(502, {"error": "upstream_unreachable"})
+                return
+            if not isinstance(body, list):
+                self._send(502, {"error": "invalid_upstream_response"})
+                return
+            routines = [_sanitize_routine(r) for r in body if isinstance(r, dict)]
+            self._send(code, {"routines": routines, "count": len(routines)})
+
+        def _handle_get_issue_runs(self, issue_id: str) -> None:
+            if not UUID_RE.fullmatch(issue_id):
+                self._send(400, {"error": "invalid_issue_id"})
+                return
+            try:
+                credential = _read_bearer_credential(config.token_file, config.enforce_token_mode)
+            except (OSError, PermissionError, ValueError):
+                self._send(500, {"error": "credential_unavailable"})
+                return
+            try:
+                _, issue = _upstream_json_request(
+                    config,
+                    "GET",
+                    f"/api/issues/{issue_id}",
+                    credential,
+                )
+            except urllib.error.HTTPError as err:
+                self._send_upstream_error(err)
+                return
+            except Exception:
+                self._send(502, {"error": "upstream_unreachable"})
+                return
+            if not isinstance(issue, dict) or issue.get("companyId") != config.company_id:
+                self._send(404, {"error": "issue_not_found"})
+                return
+            try:
+                code, raw_runs = _upstream_json_request(
+                    config,
+                    "GET",
+                    f"/api/companies/{config.company_id}/heartbeat-runs?issueId={issue_id}",
+                    credential,
+                )
+            except urllib.error.HTTPError as err:
+                self._send_upstream_error(err)
+                return
+            except Exception:
+                self._send(502, {"error": "upstream_unreachable"})
+                return
+            if not isinstance(raw_runs, list):
+                self._send(502, {"error": "invalid_upstream_response"})
+                return
+            matched = []
+            for r in raw_runs:
+                if not isinstance(r, dict):
+                    continue
+                snap = r.get("contextSnapshot")
+                if isinstance(snap, dict) and snap.get("issueId") == issue_id:
+                    matched.append(_sanitize_run(r))
+                    if len(matched) >= MAX_ISSUE_RUNS:
+                        break
+            self._send(code, {"issueId": issue_id, "runs": matched, "count": len(matched)})
+
+        def _handle_visibility(self) -> None:
+            try:
+                credential = _read_bearer_credential(config.token_file, config.enforce_token_mode)
+            except (OSError, PermissionError, ValueError):
+                self._send(500, {"error": "credential_unavailable"})
+                return
+            try:
+                _, raw_agents = _upstream_json_request(
+                    config, "GET", f"/api/companies/{config.company_id}/agents", credential
+                )
+                _, raw_issues = _upstream_json_request(
+                    config,
+                    "GET",
+                    f"/api/companies/{config.company_id}/issues?status=in_progress%2Cblocked%2Ctodo",
+                    credential,
+                )
+                _, raw_routines = _upstream_json_request(
+                    config, "GET", f"/api/companies/{config.company_id}/routines", credential
+                )
+            except urllib.error.HTTPError as err:
+                self._send_upstream_error(err)
+                return
+            except Exception:
+                self._send(502, {"error": "upstream_unreachable"})
+                return
+            if not (isinstance(raw_agents, list) and isinstance(raw_issues, list) and isinstance(raw_routines, list)):
+                self._send(502, {"error": "invalid_upstream_response"})
+                return
+            agents = [_sanitize_agent(a) for a in raw_agents if isinstance(a, dict)]
+            all_issues = [_sanitize_issue_summary(i) for i in raw_issues if isinstance(i, dict)]
+            issues_total = len(all_issues)
+            issues = all_issues[:MAX_LIST_LIMIT]
+            routines = [_sanitize_routine(r) for r in raw_routines if isinstance(r, dict)]
+            agents_by_status: dict[str, int] = {}
+            for a in agents:
+                st = str(a.get("status") or "unknown")
+                agents_by_status[st] = agents_by_status.get(st, 0) + 1
+            issues_by_status: dict[str, int] = {}
+            for i in all_issues:
+                st = str(i.get("status") or "unknown")
+                issues_by_status[st] = issues_by_status.get(st, 0) + 1
+            self._send(
+                200,
+                {
+                    "agents_by_status": agents_by_status,
+                    "covered_statuses": ["in_progress", "blocked", "todo"],
+                    "issues_total": issues_total,
+                    "issues_returned": len(issues),
+                    "issues_truncated": issues_total > len(issues),
+                    "open_issues_by_status": issues_by_status,
+                    "in_progress_issues": [i for i in issues if i.get("status") == "in_progress"],
+                    "blocked_issues": [i for i in issues if i.get("status") == "blocked"],
+                    "todo_issues": [i for i in issues if i.get("status") == "todo"],
+                    "routines": routines,
+                    "agents": agents,
+                },
+            )
+
+        def _handle_routine_control(self, routine_id: str, action: str) -> None:
+            if not UUID_RE.fullmatch(routine_id):
+                self._send(400, {"error": "invalid_routine_id"})
+                return
+            if routine_id not in config.allowed_routine_controls:
+                self._send(403, {"error": "routine_control_not_allowed"})
+                return
+            if config.audit_log_path is None:
+                self._send(500, {"error": "audit_log_required"})
+                return
+            req_data = self._read_json_body()
+            if req_data is None:
+                return
+            raw_reason = req_data.get("reason")
+            if not isinstance(raw_reason, str) or not raw_reason.strip():
+                self._send(400, {"error": "reason_required"})
+                return
+            reason = raw_reason.strip()[:MAX_REASON_CHARS]
+            raw_caller = req_data.get("callerProfile")
+            if not isinstance(raw_caller, str) or not SAFE_ID_RE.fullmatch(raw_caller.strip()):
+                self._send(400, {"error": "caller_profile_required"})
+                return
+            caller_profile = raw_caller.strip()
+            explicit_trigger_ids: set[str] | None = None
+            if "triggerIds" in req_data and req_data["triggerIds"] is not None:
+                raw_tids = req_data["triggerIds"]
+                if not isinstance(raw_tids, list) or not all(
+                    isinstance(x, str) and UUID_RE.fullmatch(x.strip()) for x in raw_tids
+                ):
+                    self._send(400, {"error": "invalid_trigger_ids"})
+                    return
+                explicit_trigger_ids = {x.strip() for x in raw_tids}
+
+            try:
+                read_credential = _read_bearer_credential(config.token_file, config.enforce_token_mode)
+            except (OSError, PermissionError, ValueError):
+                self._send(500, {"error": "credential_unavailable"})
+                return
+
+            with _routine_lock(routine_id):
+                try:
+                    _, routine = _upstream_json_request(
+                        config, "GET", f"/api/routines/{routine_id}", read_credential
+                    )
+                except urllib.error.HTTPError as err:
+                    self._send_upstream_error(err)
+                    return
+                except Exception:
+                    self._send(502, {"error": "upstream_unreachable"})
+                    return
+                if not isinstance(routine, dict) or routine.get("companyId") != config.company_id:
+                    self._send(404, {"error": "routine_not_found"})
+                    return
+
+                assignee_id = routine.get("assigneeAgentId")
+                if not isinstance(assignee_id, str) or not assignee_id.strip():
+                    self._send(403, {"error": "assignee_not_allowed"})
+                    return
+                assignee_id = assignee_id.strip()
+                if not agent_token_map or assignee_id not in agent_token_map:
+                    self._send(403, {"error": "assignee_token_required"})
+                    return
+                write_token_path = agent_token_map[assignee_id]
+                try:
+                    write_credential = _read_bearer_credential(write_token_path, config.enforce_token_mode)
+                except (OSError, PermissionError, ValueError):
+                    self._send(500, {"error": "credential_unavailable"})
+                    return
+
+                try:
+                    audit_fd = _open_audit_fd(config.audit_log_path)
+                except (OSError, PermissionError):
+                    self._send(500, {"error": "audit_log_unavailable"})
+                    return
+
+                target_status = "paused" if action == "pause" else "active"
+                target_enabled = action == "resume"
+                raw_triggers = routine.get("triggers")
+                schedule_triggers = [
+                    t for t in (raw_triggers if isinstance(raw_triggers, list) else [])
+                    if isinstance(t, dict)
+                    and t.get("kind") == "schedule"
+                    and isinstance(t.get("id"), str)
+                    and UUID_RE.fullmatch(t["id"])
+                ]
+                if len(schedule_triggers) > MAX_ROUTINE_TRIGGERS:
+                    os.close(audit_fd)
+                    self._send(422, {"error": "too_many_routine_triggers", "audited": False})
+                    return
+                if action == "pause":
+                    target_trigger_ids = [t["id"] for t in schedule_triggers if bool(t.get("enabled"))]
+                else:
+                    valid_ids = {t["id"] for t in schedule_triggers}
+                    if explicit_trigger_ids is not None:
+                        target_trigger_ids = [tid for tid in sorted(explicit_trigger_ids) if tid in valid_ids]
+                    else:
+                        try:
+                            remembered = _load_last_paused_triggers_from_fd(audit_fd, routine_id, valid_ids)
+                        except OSError:
+                            os.close(audit_fd)
+                            self._send(500, {"error": "audit_log_read_failed", "audited": False})
+                            return
+                        target_trigger_ids = [
+                            t["id"] for t in schedule_triggers
+                            if t["id"] in remembered and not bool(t.get("enabled"))
+                        ]
+
+                routine_patched = False
+                triggers_updated: list[str] = []
+                triggers_failed: list[str] = []
+                outcome = "failed"
+                outcome_written = False
+                try:
+                    # Record durable intent on the retained fd BEFORE mutating upstream.
+                    try:
+                        _write_all_jsonl(
+                            audit_fd,
+                            {
+                                "phase": "intent",
+                                "ts": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "action": action,
+                                "routine_id": routine_id,
+                                "caller_profile": caller_profile,
+                                "reason": reason,
+                                "target_status": target_status,
+                                "planned_trigger_ids": target_trigger_ids,
+                            },
+                        )
+                    except (OSError, ValueError):
+                        outcome_written = True
+                        self._send(500, {"error": "audit_log_write_failed", "audited": False})
+                        return
+
+                    try:
+                        code, patched = _upstream_json_request(
+                            config,
+                            "PATCH",
+                            f"/api/routines/{routine_id}",
+                            write_credential,
+                            payload={"status": target_status},
+                        )
+                    except urllib.error.HTTPError as err:
+                        self._send_upstream_error(err)
+                        return
+                    except Exception:
+                        self._send(502, {"error": "upstream_unreachable"})
+                        return
+                    if not isinstance(patched, dict):
+                        self._send(502, {"error": "invalid_upstream_response"})
+                        return
+                    routine_patched = True
+
+                    for tid in target_trigger_ids:
+                        try:
+                            _upstream_json_request(
+                                config,
+                                "PATCH",
+                                f"/api/routine-triggers/{tid}",
+                                write_credential,
+                                payload={"enabled": target_enabled},
+                            )
+                            triggers_updated.append(tid)
+                        except urllib.error.HTTPError as err:
+                            err.close()
+                            triggers_failed.append(tid)
+                        except Exception:
+                            triggers_failed.append(tid)
+
+                    outcome = "partial_failure" if triggers_failed else "ok"
+                    try:
+                        _write_all_jsonl(
+                            audit_fd,
+                            {
+                                "phase": "outcome",
+                                "ts": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "action": action,
+                                "routine_id": routine_id,
+                                "caller_profile": caller_profile,
+                                "outcome": outcome,
+                                "routine_patched": routine_patched,
+                                "triggers_updated": triggers_updated,
+                                "triggers_failed": triggers_failed,
+                            },
+                        )
+                        outcome_written = True
+                    except (OSError, ValueError):
+                        outcome_written = True
+                        self._send(
+                            500,
+                            {
+                                "error": "audit_outcome_write_failed",
+                                "id": _str(patched.get("id"), 128),
+                                "status": _str(patched.get("status"), 64),
+                                "routinePatched": True,
+                                "triggersUpdated": len(triggers_updated),
+                                "triggersFailed": len(triggers_failed),
+                                "audited": False,
+                            },
+                        )
+                        return
+
+                    if triggers_failed:
+                        self._send(
+                            502,
+                            {
+                                "error": "partial_mutation_failed",
+                                "id": _str(patched.get("id"), 128),
+                                "status": _str(patched.get("status"), 64),
+                                "routinePatched": True,
+                                "triggersUpdated": len(triggers_updated),
+                                "triggersFailed": len(triggers_failed),
+                                "audited": True,
+                            },
+                        )
+                        return
+
+                    self._send(
+                        code,
+                        {
+                            "id": _str(patched.get("id"), 128),
+                            "status": _str(patched.get("status"), 64),
+                            "concurrencyPolicy": _str(patched.get("concurrencyPolicy"), 64),
+                            "triggersUpdated": len(triggers_updated),
+                            "audited": True,
+                        },
+                    )
+                finally:
+                    try:
+                        if not outcome_written:
+                            try:
+                                _write_all_jsonl(
+                                    audit_fd,
+                                    {
+                                        "phase": "outcome",
+                                        "ts": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                        "action": action,
+                                        "routine_id": routine_id,
+                                        "caller_profile": caller_profile,
+                                        "outcome": outcome,
+                                        "routine_patched": routine_patched,
+                                        "triggers_updated": triggers_updated,
+                                        "triggers_failed": triggers_failed,
+                                    },
+                                )
+                            except (OSError, ValueError):
+                                pass
+                    finally:
+                        os.close(audit_fd)
+
         def do_GET(self) -> None:
             parsed = urllib.parse.urlsplit(self.path)
             if parsed.path == "/health":
@@ -700,14 +1375,29 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                     "allowed_agents": len(config.allowed_agents),
                     "allowed_projects": len(config.allowed_projects),
                 }
+                if config.allowed_routine_controls:
+                    payload["allowed_routine_controls"] = len(config.allowed_routine_controls)
                 if config.budget_sentinel_path is not None:
                     payload["budget_paused"] = paused
                 if sentinel_status:
                     payload["sentinel_status"] = sentinel_status
                 self._send(200, payload)
                 return
+            if parsed.path == "/agents":
+                self._handle_list_agents()
+                return
+            if parsed.path == "/routines":
+                self._handle_list_routines()
+                return
+            if parsed.path == "/visibility":
+                self._handle_visibility()
+                return
             if parsed.path == "/issues":
                 self._handle_list_issues(parsed.query)
+                return
+            runs_match = ISSUE_RUNS_PATH_RE.fullmatch(parsed.path)
+            if runs_match:
+                self._handle_get_issue_runs(runs_match.group(1))
                 return
             match = ISSUE_DETAIL_PATH_RE.fullmatch(parsed.path)
             if match:
@@ -723,6 +1413,10 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
             match = ISSUE_DISPOSITION_PATH_RE.fullmatch(parsed.path)
             if match:
                 self._handle_disposition(match.group(1))
+                return
+            routine_match = ROUTINE_CONTROL_PATH_RE.fullmatch(parsed.path)
+            if routine_match:
+                self._handle_routine_control(routine_match.group(1), routine_match.group(2))
                 return
             self._send(404, {"error": "not_found"})
 

@@ -66,9 +66,21 @@
       - vps_app_host_paperclip_bridge_allowed_projects | length > 0
       - vps_app_host_paperclip_bridge_allowed_agents | length > 0
       - vps_app_host_paperclip_bridge_host in ['127.0.0.1', '::1', 'localhost']
+      - >-
+        (vps_app_host_paperclip_bridge_container | length == 0)
+        or (
+          vps_app_host_paperclip_bridge_container is match('^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$')
+          and vps_app_host_paperclip_bridge_container_script_path is match('^/[A-Za-z0-9._/-]+$')
+          and vps_app_host_paperclip_bridge_container_script_path is not search('\\.\\.')
+          and vps_app_host_paperclip_bridge_container_config_path is match('^/[A-Za-z0-9._/-]+$')
+          and vps_app_host_paperclip_bridge_container_config_path is not search('\\.\\.')
+          and vps_app_host_paperclip_bridge_config_path is match('^/home/hermes/data/[A-Za-z0-9._/-]+$')
+          and vps_app_host_paperclip_bridge_config_path is not search('\\.\\.')
+        )
     fail_msg: >-
       vps_app_host_paperclip_bridge_enabled requires company_id, non-empty allowed_projects and
-      allowed_agents, and a loopback bind host
+      allowed_agents, a loopback bind host, and (when container mode is set) a safe container name,
+      safe container paths without traversal or systemd specifiers, and a config path under /home/hermes/data/
     quiet: true
   when: vps_app_host_paperclip_bridge_enabled | bool
 
@@ -98,7 +110,9 @@
     owner: root
     group: root
     mode: "0755"
-  when: vps_app_host_paperclip_bridge_enabled | bool
+  when:
+    - vps_app_host_paperclip_bridge_enabled | bool
+    - vps_app_host_paperclip_bridge_container | default('') | length == 0
 
 - name: Paperclip delegation bridge configuration (no secrets)
   ansible.builtin.template:
@@ -125,7 +139,11 @@
     name: paperclip-delegation-bridge.service
     enabled: true
     state: >-
-      {{ 'restarted' if (vps_app_host_paperclip_bridge_script is changed or vps_app_host_paperclip_bridge_config is changed) else 'started' }}
+      {{ 'restarted' if (
+        vps_app_host_paperclip_bridge_script is changed
+        or vps_app_host_paperclip_bridge_config is changed
+        or vps_app_host_paperclip_bridge_unit is changed
+      ) else 'started' }}
     daemon_reload: "{{ vps_app_host_paperclip_bridge_unit is changed }}"
   when:
     - vps_app_host_paperclip_bridge_enabled | bool

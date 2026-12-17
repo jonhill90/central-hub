@@ -175,6 +175,7 @@ check_ansible() {
   suite bash "$here/tests/test_vps_apply.sh"
   suite bash "$here/tests/test_vps_sops_secrets.sh"
   suite bash "$here/tests/test_vps_hermes_sandbox.sh"
+  suite bash "$here/tests/test_vps_paperclip_bridge.sh"
   suite bash "$here/tests/test_vps_task_watchdog.sh"
   suite bash "$here/tests/test_vps_backup.sh"
   suite bash "$here/tests/test_vps_compose.sh"

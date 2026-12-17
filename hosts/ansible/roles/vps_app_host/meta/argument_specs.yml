@@ -72,6 +72,22 @@ argument_specs:
         type: list
         elements: str
         description: "Allowlisted Paperclip specialist agent IDs for delegation."
+      vps_app_host_paperclip_bridge_allowed_routine_controls:
+        type: list
+        elements: str
+        description: "Opt-in allowlist of Paperclip routine UUIDs permitted for audited pause/resume via the loopback bridge."
+      vps_app_host_paperclip_bridge_audit_log_path:
+        type: str
+        description: "Optional append-only 0600 JSONL audit log path for routine control actions."
+      vps_app_host_paperclip_bridge_container:
+        type: str
+        description: "Optional Docker container name (e.g. hermes) inside whose network namespace systemd supervises the bridge."
+      vps_app_host_paperclip_bridge_container_script_path:
+        type: path
+        description: "Script path inside the container when vps_app_host_paperclip_bridge_container is set."
+      vps_app_host_paperclip_bridge_container_config_path:
+        type: path
+        description: "Config JSON path inside the container when vps_app_host_paperclip_bridge_container is set."
       vps_app_host_task_watchdog_enabled:
         type: bool
         description: "Install the deterministic zero-token task-watchdog.py and register its no-agent Hermes cron job."
