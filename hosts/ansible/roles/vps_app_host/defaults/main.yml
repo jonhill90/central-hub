@@ -5,7 +5,7 @@
 # logins are narrowed (D-0046 rule 4, S5).
 
 # AlmaLinux 10 appstream packages (D-0046 evidence, finding 6). Node 24 comes with OpenClaw's own change.
-vps_app_host_packages: [podman, catatonit, valkey, git-core, ansible-core, sudo]
+vps_app_host_packages: [podman, catatonit, valkey, git-core, ansible-core, python3-pyyaml, sudo]
 
 # One user per app. Normal users, not system users, so useradd gives each its subordinate IDs for rootless
 # Podman (login.defs SUB_UID_COUNT). No password, no login shell.

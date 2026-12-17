@@ -554,10 +554,14 @@
 # A Hermes profile does not inherit terminal.backend from the default profile, so each one (data/ and every
 # data/profiles/<name>/) gets the bubblewrap backend, the shared sandbox cwd, home_default_deny: all and the plugin
 # enabled, written by Hermes's own `config set` and `plugins enable` (runbook hermes-orchestration-and-sandboxes.md).
-# A named profile links the shared plugin relatively, so the link resolves on the host and in the container. Only
-# the profiles in vps_app_host_hermes_workspace_profiles see /opt/data/workspace (worktree-pr.sh), through
-# home_allow and a read-write bind. A profile folder that is empty (a left-over bench folder) is removed; one with
-# files but no config.yaml fails the task. vps-apply status prints the result as `hermes sandbox proof`.
+# Each config.yaml is parsed as YAML and every value is checked at its own key. A named profile links the shared
+# plugin relatively, so the link resolves on the host and in the container. Only the profiles in
+# vps_app_host_hermes_workspace_profiles see /opt/data/workspace (worktree-pr.sh), through home_allow and a
+# read-write bind; every other profile has any home_allow cleared and any /opt/data/workspace bind removed. This runs
+# as root on a folder the hermes user writes, so it opens every folder and config.yaml without following a symlink
+# and stops on a symlinked data, profiles, profile or plugins folder or config.yaml; the plugin link is the only
+# symlink it makes or keeps. A profile folder that is empty (a left-over bench folder) is removed; one with files
+# but no config.yaml fails the task. vps-apply status prints the result as `hermes sandbox proof`.
 - name: Hold every Hermes profile in the bubblewrap sandbox
   ansible.builtin.command:
     argv:
@@ -565,58 +569,129 @@
       - -I
       - -c
       - |
-        import json, os, pathlib, re, subprocess, sys
-        data, cwd, workspace = pathlib.Path(sys.argv[1]), sys.argv[2], set(json.loads(sys.argv[3]))
-        if not (data / "config.yaml").is_file():
+        import json, os, posixpath, stat, subprocess, sys
+        import yaml
+        data, cwd, workspace = sys.argv[1], sys.argv[2], set(json.loads(sys.argv[3]))
+        WS, LINK = "/opt/data/workspace", "../../../plugins/bubblewrap"
+        DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        def mode(name, fd):
+            try:
+                return os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+            except FileNotFoundError:
+                return None
+        def subdir(name, fd, label):
+            m = mode(name, fd)
+            if m is not None and not stat.S_ISDIR(m):
+                raise SystemExit(f"Hermes {label} is a symlink or not a folder; refusing to follow it")
+            return None if m is None else os.open(name, DIR, dir_fd=fd)
+        def config(fd, label):
+            m = mode("config.yaml", fd)
+            if m is None:
+                return None
+            if not stat.S_ISREG(m):
+                raise SystemExit(f"Hermes {label} config.yaml is a symlink or not a file; refusing to follow it")
+            cfd = os.open("config.yaml", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+            with os.fdopen(cfd, encoding="utf-8") as f:
+                if not stat.S_ISREG(os.fstat(cfd).st_mode):
+                    raise SystemExit(f"Hermes {label} config.yaml is a symlink or not a file; refusing to follow it")
+                doc = yaml.safe_load(f) or {}
+            if not isinstance(doc, dict):
+                raise SystemExit(f"Hermes {label} config.yaml is not a mapping")
+            return doc
+        def at(doc, key):
+            for k in key.split("."):
+                doc = doc.get(k) if isinstance(doc, dict) else None
+            return doc
+        try:
+            fd = os.open("/", DIR)
+            for part in data.strip("/").split("/"):
+                fd, old = os.open(part, DIR, dir_fd=fd), fd
+                os.close(old)
+        except FileNotFoundError:
             sys.exit(0)
-        owner = data.stat()
+        except OSError:
+            raise SystemExit("Hermes data folder path has a symlink or a non-folder; refusing to follow it")
+        root, owner = fd, os.fstat(fd)
+        default = config(root, "default profile")
+        if default is None:
+            sys.exit(0)
+        shared = subdir("plugins", root, "plugins folder")
+        if shared is None or not stat.S_ISDIR(mode("bubblewrap", shared) or 0):
+            raise SystemExit("the shared bubblewrap plugin folder plugins/bubblewrap is missing, a symlink or not a folder")
         subprocess.run(["docker", "exec", "hermes", "install", "-d", "-o", "hermes", "-g", "hermes", "-m", "0750", cwd],
                        check=True)
-        homes = [("default", data)]
-        for d in sorted((data / "profiles").iterdir() if (data / "profiles").is_dir() else ()):
-            if not d.is_dir() or d.is_symlink():
+        homes = [("default", root, default)]
+        named = subdir("profiles", root, "profiles folder")
+        for name in sorted(os.listdir(named)) if named is not None else ():
+            m = mode(name, named)
+            if m is not None and stat.S_ISLNK(m):
+                raise SystemExit(f"Hermes profile folder {name} is a symlink; refusing to follow it")
+            if m is None or not stat.S_ISDIR(m):
                 continue
-            if not (d / "config.yaml").is_file():
-                if any(d.iterdir()):
-                    raise SystemExit(f"Hermes profile folder {d.name} has files but no config.yaml")
-                d.rmdir()
-                print(f"changed: removed empty profile folder {d.name}")
+            home = os.open(name, DIR, dir_fd=named)
+            doc = config(home, f"profile {name}")
+            if doc is None:
+                if os.listdir(home):
+                    raise SystemExit(f"Hermes profile folder {name} has files but no config.yaml")
+                os.rmdir(name, dir_fd=named)
+                print(f"changed: removed empty profile folder {name}")
                 continue
-            homes.append((d.name, d))
+            homes.append((name, home, doc))
         def hermes(name, *args):
             argv = ["docker", "exec", "-u", "hermes", "hermes", "hermes"] + ([] if name == "default" else ["-p", name])
             subprocess.run(argv + list(args), check=True, stdout=subprocess.DEVNULL)
-        for name, home in homes:
-            link = home / "plugins" / "bubblewrap"
-            if name != "default" and not link.is_dir():
-                link.parent.mkdir(exist_ok=True)
-                os.chown(link.parent, owner.st_uid, owner.st_gid)
-                if link.is_symlink():
-                    link.unlink()
-                link.symlink_to("../../../plugins/bubblewrap")
-                os.lchown(link, owner.st_uid, owner.st_gid)
-                print(f"changed: linked the bubblewrap plugin into {name}")
-            text = (home / "config.yaml").read_text(encoding="utf-8") + "\n"
-            block = re.search(r"^terminal:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)*)", text, re.M)
-            block = block.group(1) if block else ""
-            want = {"terminal.backend": ("bubblewrap", r"^[ \t]+backend:[ \t]*bubblewrap[ \t]*$", block),
-                    "terminal.cwd": (cwd, rf"^[ \t]+cwd:[ \t]*{re.escape(cwd)}[ \t]*$", block),
-                    "plugins.entries.bubblewrap.settings.home_default_deny":
-                        ("all", r"^[ \t]+home_default_deny:[ \t]*all[ \t]*$", text)}
+        def put(name, key, value):
+            hermes(name, "config", "set", key, value if isinstance(value, str) else json.dumps(value))
+            print(f"changed: {name} {key}")
+        for name, home, doc in homes:
+            if name != "default":
+                plugins = subdir("plugins", home, f"profile {name} plugins folder")
+                if plugins is None:
+                    os.mkdir("plugins", 0o755, dir_fd=home)
+                    plugins = os.open("plugins", DIR, dir_fd=home)
+                    os.fchown(plugins, owner.st_uid, owner.st_gid)
+                m = mode("bubblewrap", plugins)
+                if m is None or (stat.S_ISLNK(m) and os.readlink("bubblewrap", dir_fd=plugins) != LINK):
+                    if m is not None:
+                        os.unlink("bubblewrap", dir_fd=plugins)
+                    os.symlink(LINK, "bubblewrap", dir_fd=plugins)
+                    os.chown("bubblewrap", owner.st_uid, owner.st_gid, dir_fd=plugins, follow_symlinks=False)
+                    print(f"changed: linked the bubblewrap plugin into {name}")
+                elif not (stat.S_ISLNK(m) or stat.S_ISDIR(m)):
+                    raise SystemExit(f"Hermes profile {name} plugins/bubblewrap is neither the plugin link nor a folder")
+            settings = "plugins.entries.bubblewrap.settings"
+            if at(doc, "terminal.backend") != "bubblewrap":
+                put(name, "terminal.backend", "bubblewrap")
+            if at(doc, "terminal.cwd") != cwd:
+                put(name, "terminal.cwd", cwd)
+            if at(doc, f"{settings}.home_default_deny") != "all":
+                put(name, f"{settings}.home_default_deny", "all")
+            allow = at(doc, f"{settings}.home_allow")
+            allow = allow if isinstance(allow, list) else ([] if allow is None else [allow])
+            binds = at(doc, f"{settings}.binds")
+            binds = binds if isinstance(binds, list) else ([] if binds is None else [binds])
+            def ws(b):
+                raw = b.get("src") if isinstance(b, dict) else (b if isinstance(b, str) else None)
+                if not isinstance(raw, str) or not raw:
+                    return False
+                p = posixpath.normpath(raw)
+                return p == WS or p.startswith(WS + "/")
             if name in workspace:
-                want["plugins.entries.bubblewrap.settings.home_allow"] = (
-                    '["workspace"]', r"^[ \t]+-[ \t]*workspace[ \t]*$", text)
-                want["plugins.entries.bubblewrap.settings.binds"] = (
-                    '[{"src": "/opt/data/workspace", "readonly": false}]',
-                    r"^[ \t]+-?[ \t]*src:[ \t]*/opt/data/workspace[ \t]*$", text)
-            for key, (value, pattern, where) in want.items():
-                if not re.search(pattern, where, re.M):
-                    hermes(name, "config", "set", key, value)
-                    print(f"changed: {name} {key}")
-            if not re.search(r"^[ \t]+-[ \t]*bubblewrap[ \t]*$", text, re.M):
+                if "workspace" not in allow:
+                    put(name, f"{settings}.home_allow", allow + ["workspace"])
+                if {"src": WS, "readonly": False} not in binds:
+                    put(name, f"{settings}.binds", [b for b in binds if not ws(b)] + [{"src": WS, "readonly": False}])
+            else:
+                if at(doc, f"{settings}.home_allow") not in (None, []):
+                    put(name, f"{settings}.home_allow", [])
+                if any(ws(b) for b in binds):
+                    put(name, f"{settings}.binds", [b for b in binds if not ws(b)])
+            enabled = at(doc, "plugins.enabled")
+            if not (isinstance(enabled, list) and "bubblewrap" in enabled):
                 hermes(name, "plugins", "enable", "bubblewrap")
-                hermes(name, "config", "set", "plugins.entries.bubblewrap.enabled", "true")
                 print(f"changed: {name} enabled the bubblewrap plugin")
+            if at(doc, "plugins.entries.bubblewrap.enabled") is not True:
+                put(name, "plugins.entries.bubblewrap.enabled", "true")
       - "{{ ansible_facts.getent_passwd['hermes'][4] }}/data"
       - "{{ vps_app_host_hermes_sandbox_cwd }}"
       - "{{ vps_app_host_hermes_workspace_profiles | to_json }}"

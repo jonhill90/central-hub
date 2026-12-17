@@ -135,7 +135,10 @@ HERMES_STATE = "data/gateway_state.json"
 # hermes-orchestration-and-sandboxes.md, step 1). The role's "Hold every Hermes profile in the bubblewrap sandbox" task
 # writes it; this proof reads it back.
 HERMES_DATA = "data"
-HERMES_TERMINAL = re.compile(r"^terminal:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)*)", re.M)
+# The role's vps_app_host_hermes_sandbox_cwd default; the proof wants each profile's terminal.cwd to be exactly this.
+HERMES_SANDBOX_CWD = "/var/tmp/hermes-sandbox-work"
+# The only symlink the sandbox allows: a named profile's plugins/bubblewrap, pointing at data/plugins/bubblewrap.
+HERMES_PLUGIN_LINK = "../../../plugins/bubblewrap"
 USAGE = "usage: vps-apply host <40-hex commit> | secrets [rotate] | status"
 
 
@@ -186,8 +189,8 @@ TASK_NAME = re.compile(r"""^\s*(?:-\s+)?name:[ \t]*(?:"([^"\n]+)"|'([^'\n]+)'|([
 BACKUP_FAIL = re.compile(r"vps-backup: FAIL: ([^\"\\\n]+)")
 # Every label vps-backup.py's Fail carries (its `run()` labels and its own raises); keep in step with it.
 BACKUP_WRITERS = ("paperclip", "openclaw", "hermes", "omniroute")
-BACKUP_PROOFS = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db",
-                 "manifest-gateway", "caddy")
+BACKUP_PROOFS = ("valkey", "omniroute", "openclaw", "hermes", "hermes sandbox", "paperclip-db", "paperclip",
+                 "manifest-db", "manifest-gateway", "caddy")
 BACKUP_FAIL_LABELS = frozenset({
     "valkey auth", "valkey lastsave", "valkey bgsave", "valkey info", "valkey password", "valkey bgsave not finished",
     "row counts", "row counts differ", "podman volume", "pg_dump", "pg_restore --list", "pg_restore", "pg_isready",
@@ -1075,30 +1078,104 @@ def hermes_proof(path=None, started=None):
 
 
 def hermes_sandbox_proof(data=None):
-    """Every Hermes profile holds its terminal in bubblewrap: a top-level terminal block whose backend is bubblewrap,
-    the bubblewrap plugin's home_default_deny set to all, and the plugin present in the profile's plugins folder (a
-    named profile links the shared copy relatively, so the link resolves here on the host as in the container). A
-    profile folder with no config.yaml (a left-over bench folder) fails too. Prints profile names only, never a value."""
+    """Every Hermes profile holds its terminal in bubblewrap. Its config.yaml, parsed as YAML, has terminal.backend
+    bubblewrap, terminal.cwd the shared sandbox cwd, plugins.entries.bubblewrap.enabled true and
+    plugins.entries.bubblewrap.settings.home_default_deny all, each at its own key, and the plugin is in the profile's
+    plugins folder (a named profile links the shared copy with the relative link HERMES_PLUGIN_LINK, so the link
+    resolves here on the host as in the container). The hermes user writes this folder, so nothing is followed
+    through a symlink: a symlinked data, profiles, profile or plugins folder or config.yaml fails, as does a profile
+    folder with no config.yaml (a left-over bench folder). Prints profile names only, never a value."""
+    try:
+        import yaml
+    except ImportError:
+        return "FAIL (no PyYAML to read the profiles' config.yaml)"
     data = Path(data) if data else app_home("hermes") / HERMES_DATA
-    named = data / "profiles"
-    homes = [("default", data)] + sorted((d.name, d) for d in (named.iterdir() if named.is_dir() else ()) if d.is_dir())
-    bad = []
-    for name, home in homes:
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fds = []
+
+    def opendir(name, fd):
+        """A real folder's fd, None if absent, or "symlink" for a symlink or a non-folder."""
         try:
-            text = (home / "config.yaml").read_text(encoding="utf-8")
-        except OSError:
-            bad.append(f"{name}: no config")
-            continue
-        block = HERMES_TERMINAL.search(text + "\n")
-        if not (block and re.search(r"^[ \t]+backend:[ \t]*bubblewrap[ \t]*$", block.group(1), re.M)):
-            bad.append(f"{name}: backend")
-        elif not re.search(r"^[ \t]+home_default_deny:[ \t]*all[ \t]*$", text, re.M):
-            bad.append(f"{name}: home_default_deny")
-        elif not (home / "plugins/bubblewrap").is_dir():
-            bad.append(f"{name}: plugin")
+            mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISDIR(mode):
+            return "symlink"
+        fds.append(os.open(name, dir_flags, dir_fd=fd))
+        return fds[-1]
+
+    def at(doc, key):
+        for k in key.split("."):
+            doc = doc.get(k) if isinstance(doc, dict) else None
+        return doc
+
+    try:
+        try:
+            fds.append(open_directory_chain(data))
+        except (OSError, ValueError):
+            return "FAIL (no data folder, or a symlink in its path)"
+        homes, bad, total = [("default", fds[-1])], [], 1
+        named = opendir("profiles", fds[0])
+        if named == "symlink":
+            return "FAIL (the profiles folder is a symlink or not a folder)"
+        for name in sorted(os.listdir(named)) if isinstance(named, int) else ():
+            if stat.S_ISLNK(os.stat(name, dir_fd=named, follow_symlinks=False).st_mode):
+                bad.append(f"{name}: symlink")
+                total += 1
+            elif isinstance(home := opendir(name, named), int):
+                homes.append((name, home))
+                total += 1
+        shared = opendir("plugins", fds[0])
+        shared_ok = isinstance(shared, int) and isinstance(opendir("bubblewrap", shared), int)
+        for name, home in homes:
+            try:
+                fd = os.open("config.yaml", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=home)
+            except FileNotFoundError:
+                bad.append(f"{name}: no config")
+                continue
+            except OSError:
+                bad.append(f"{name}: config symlink")
+                continue
+            with os.fdopen(fd, encoding="utf-8") as f:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    bad.append(f"{name}: config symlink")
+                    continue
+                try:
+                    doc = yaml.safe_load(f)
+                except (yaml.YAMLError, UnicodeDecodeError):
+                    doc = None
+            if not isinstance(doc, dict):
+                bad.append(f"{name}: config")
+                continue
+
+            plugins = opendir("plugins", home) if name != "default" else shared
+            if at(doc, "terminal.backend") != "bubblewrap":
+                bad.append(f"{name}: backend")
+            elif at(doc, "terminal.cwd") != HERMES_SANDBOX_CWD:
+                bad.append(f"{name}: cwd")
+            elif at(doc, "plugins.entries.bubblewrap.settings.home_default_deny") != "all":
+                bad.append(f"{name}: home_default_deny")
+            elif at(doc, "plugins.entries.bubblewrap.enabled") is not True:
+                bad.append(f"{name}: plugin enabled")
+            elif not shared_ok or not isinstance(plugins, int):
+                bad.append(f"{name}: plugin")
+            elif name != "default":
+                try:
+                    mode = os.stat("bubblewrap", dir_fd=plugins, follow_symlinks=False).st_mode
+                    ok = stat.S_ISDIR(mode) or (stat.S_ISLNK(mode) and
+                                                os.readlink("bubblewrap", dir_fd=plugins) == HERMES_PLUGIN_LINK)
+                except OSError:
+                    ok = False
+                if not ok:
+                    bad.append(f"{name}: plugin")
+    except OSError:
+        return "FAIL (a profile folder changed while it was read)"
+    finally:
+        for fd in fds:
+            os.close(fd)
     if not bad:
-        return f"pass ({len(homes)}/{len(homes)} profiles: terminal.backend bubblewrap, home_default_deny all)"
-    return f"FAIL ({len(homes) - len(bad)}/{len(homes)} profiles; {', '.join(bad)})"
+        return f"pass ({total}/{total} profiles: terminal.backend bubblewrap, home_default_deny all)"
+    return f"FAIL ({total - len(bad)}/{total} profiles; {', '.join(bad)})"
 
 
 def compose_env(name):

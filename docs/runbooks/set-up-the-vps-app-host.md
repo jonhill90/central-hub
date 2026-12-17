@@ -18,7 +18,7 @@ superseded-by:
 
 ## What it builds
 
-- **Packages** from AlmaLinux 10's own repositories: Podman, catatonit, Valkey, git and ansible-core.
+- **Packages** from AlmaLinux 10's own repositories: Podman, catatonit, Valkey, git, ansible-core and PyYAML (python3-pyyaml, which the Hermes sandbox task and proof parse `config.yaml` with).
 - **One Linux user per app**: `omniroute`, `openclaw`, `hermes` and `paperclip` (D-0046 rule 15). Each has no password and no login shell, subordinate IDs for rootless Podman, and linger, so its own services run with no one signed in.
 - **User `deploy`**, the box's only way in after the narrowing. Its sudo allows `/usr/local/sbin/vps-apply` with the first arguments `host`, `secrets`, `secrets rotate` and `status`, and nothing else.
 - **`vps-apply`**, which lets the VPS apply this role to itself from reviewed `main`, as the agent box does. `vps-apply host <commit>` refuses a commit that is not on `main`. When the playbook fails, its line names the task it stopped at (`at TASK [...]`), only if that title is a static task `name:` in the checked-out `hosts/ansible`, and, if `vps-backup` failed, its failure label, only if it is one of that tool's fixed labels; nothing else from the run's log is printed. Whatever `vps-apply` and `vps-backup` run as an app user runs under `env -i` with only `PATH` and that user's own `HOME`, `USER`, `LOGNAME` and `XDG_RUNTIME_DIR`, from `/`: no variable of the caller's reaches it, and rootless Podman fails on the root-only `/var/lib/vps-apply` the apply starts in.

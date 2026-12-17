@@ -10,8 +10,8 @@ run `backup` from their own login too.
                                BGSAVE, the apps' data and secrets files as tar files, and manifest.json
   vps-backup check-recent      exit 0 only if a `backup` (not a switch's final one) from the last six hours passed
   vps-backup addresses <rt>    write runtime <rt>'s addresses into the apps' secrets files and first-start configs
-  vps-backup proofs            exit 0 only once `vps-apply status` shows a passed proof for every app (and Caddy
-                               under Docker once its private file exists), waiting up to three minutes
+  vps-backup proofs            exit 0 only once `vps-apply status` shows a passed proof for every app (and, under
+                               Docker, `hermes sandbox` and Caddy once its private file exists), waiting up to three minutes
   vps-backup switch <rt>       the cutover (docker) or the rollback (podman): stop the writers, take the final
                                backup, restore Valkey, PostgreSQL and Paperclip's data from it before any writer
                                starts, then start the writers and run every proof
@@ -467,10 +467,12 @@ def manifest_expected(status_lines=None):
 
 
 def required_proofs(status_lines=None):
-    """Every proof the running runtime must show: one per app, Manifest once bootstrapped under Docker, and
-    Caddy once its file exists."""
+    """Every proof the running runtime must show: one per app, and under Docker every Hermes profile held in its
+    bubblewrap sandbox (the role's sandbox task runs only there), Manifest once bootstrapped, and Caddy once its
+    file exists."""
     names = ["valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"]
     if runtime() == "docker":
+        names.insert(names.index("hermes") + 1, "hermes sandbox")
         if manifest_expected(status_lines):
             names += ["manifest-db", "manifest-gateway"]
         if CADDY_ENV.is_file():
