@@ -774,7 +774,7 @@ components:
   - name: Bubblewrap
     kind: software
     used-for: unprivileged Linux namespace sandboxing (bwrap) inside the VPS Hermes Agent container (hosts/vps-apps/hermes/Dockerfile, D-0046)
-    licence: LGPL-2.0-or-later
+    licence: LGPL-2.1
     licence-source: https://raw.githubusercontent.com/containers/bubblewrap/main/COPYING
     paid-edition: none found; community Linux sandboxing tool under containers/ with no paid edition
     paid-edition-source: https://github.com/containers/bubblewrap

@@ -238,10 +238,21 @@ m.backup = real_backup
 host.calls.clear()
 r, out = quiet(m.to_docker)
 owner = ["chown", "-R", "hermes:hermes", str(host.home("hermes") / "data")]
-up = next((i for i, c in enumerate(host.calls) if c[-2:] == ["up", "-d"]), None)
-check(r is None and m.runtime() == "docker" and owner in host.calls and up is not None and host.calls.index(owner) < up,
-      "the cutover hands Hermes's data folder, left owned by a Podman subuid, to the hermes user before the project starts",
-      (r, host.calls[-12:]))
+up_call = next((c for c in host.calls if c[:6] == [*m.COMPOSE, "up", "-d"] and "--wait" not in c), None)
+check(r is None and m.runtime() == "docker" and owner in host.calls and up_call is not None and
+      host.calls.index(owner) < host.calls.index(up_call) and
+      up_call == [*m.COMPOSE, "up", "-d", "valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"],
+      "the cutover hands Hermes's data folder to the hermes user before the project starts and skips Manifest without secrets",
+      (r, up_call, host.calls[-12:]))
+(m.WORK / "runtime").unlink()
+mf_sec.write_text("POSTGRES_PASSWORD=mf-pw-not-printed\n")
+host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
+host.calls.clear()
+r, out = quiet(m.to_docker)
+up_full = next((c for c in host.calls if c == [*m.COMPOSE, "up", "-d"]), None)
+check(r is None and m.runtime() == "docker" and up_full == [*m.COMPOSE, "up", "-d"],
+      "the cutover starts the full Compose project (including Manifest) once Manifest's secrets.env exists",
+      (r, up_full, host.calls[-12:]))
 (m.WORK / "runtime").write_text("docker\n")
 
 host.euid = 1000

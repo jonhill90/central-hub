@@ -939,9 +939,10 @@ check(r is None and all(first(ev, f"systemctl --user stop {w}.service") < b for 
 check(b < first(ev, "systemctl disable --now valkey") < rv < at(ev, lambda e: e.endswith("up -d --wait valkey")) and
       (m.VALKEY_DATA / "dump.rdb").read_bytes() == (finals[-1] / "valkey.rdb").read_bytes(),
       "the cutover restores the final backup's RDB after the host Valkey stops and before the valkey container starts", ev)
-check(rv < first(ev, "restore_pg") < first(ev, "restore_paperclip_data") < at(ev, lambda e: e.endswith("/opt/vps-apps up -d")) and
+check(rv < first(ev, "restore_pg") < first(ev, "restore_paperclip_data") <
+      at(ev, lambda e: e.endswith("/opt/vps-apps up -d valkey omniroute openclaw hermes paperclip-db paperclip")) and
       at(ev, lambda e: e.endswith("up -d --wait paperclip-db")) < first(ev, "restore_pg"),
-      "it restores PostgreSQL into a fresh paperclip-db and Paperclip's data before any writer's container starts", ev)
+      "it restores PostgreSQL into a fresh paperclip-db and Paperclip's data before any writer's container starts (skipping Manifest when its secrets.env is absent)", ev)
 check(m.runtime() == "docker" and "@valkey:6379" in secrets_text() and "127.0.0.1" not in secrets_text() and
       not list(host.home("paperclip").glob(".config/containers/systemd/*.container")) and
       ev[-1] == f"{m.VPS_APPLY} status" and "proofs: pass" in out,

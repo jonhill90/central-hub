@@ -418,7 +418,13 @@ def to_docker():
     # hermes user, and its entrypoint skips its own chown when the folder itself is already that user's.
     run(["chown", "-R", "hermes:hermes", str(home("hermes") / "data")], "hermes data owner")
     set_runtime("docker")
-    compose("up", "-d")
+    if manifest_secrets_present():
+        compose("up", "-d")
+    else:
+        svcs = ["valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"]
+        if CADDY_ENV.is_file():
+            svcs += ["matrix", "caddy"]
+        compose("up", "-d", *svcs)
     for app in (*DATA_APPS, "paperclip"):
         for unit in (home(app) / ".config/containers/systemd").glob("*.container"):
             unit.unlink()
