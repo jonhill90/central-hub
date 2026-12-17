@@ -371,6 +371,30 @@ bridge._write_all_jsonl = orig_write
 check(codeC == 500 and bodyC.get("error") == "audit_outcome_write_failed" and bodyC.get("audited") is False and bodyC.get("routinePatched") is True,
       "outcome write failure returns HTTP 500 audit_outcome_write_failed with audited=False", (codeC, bodyC))
 
+# 6d. Oversized audit line (>64 KiB) is bounded/skipped and OSError on replay fails closed (500) before mutation
+big_audit = t / "big-line-audit.jsonl"
+with open(big_audit, "wb") as fh:
+    fh.write(b'{"phase":"junk","blob":"' + (b"z" * 100000) + b'"}\n')
+os.chmod(big_audit, 0o600)
+state_flags["status"] = "active"
+state_flags["trig_enabled"] = True
+srvD, baseD = start_bridge(audit_log_path=big_audit)
+cD1, _ = call(baseD, "POST", f"/routines/{ROUTINE_ALLOWED}/pause", {"callerProfile": "architect", "reason": "after oversized line"})
+cD2, bD2 = call(baseD, "POST", f"/routines/{ROUTINE_ALLOWED}/resume", {"callerProfile": "ops", "reason": "resume after oversized line"})
+check(cD1 == 200 and cD2 == 200 and bD2["triggersUpdated"] == 1,
+      "oversized audit line (>64 KiB) is bounded/skipped while valid later outcomes still replay", (cD1, cD2, bD2))
+
+orig_pread = os.pread
+def fail_pread(fd, n, off):
+    raise OSError("simulated_read_error")
+os.pread = fail_pread
+before_p = len(patches)
+cD3, bD3 = call(baseD, "POST", f"/routines/{ROUTINE_ALLOWED}/resume", {"callerProfile": "ops", "reason": "replay io error"})
+os.pread = orig_pread
+srvD.shutdown()
+check(cD3 == 500 and bD3.get("error") == "audit_log_read_failed" and len(patches) == before_p,
+      "OSError during audit replay fails closed (500 audit_log_read_failed) before mutation", (cD3, bD3))
+
 # 7. Empty agent_token_files fails closed (403) — never falls back to default orchestrator credential
 s_notok, b_notok = start_bridge(agent_token_files=())
 before_p = len(patches)
@@ -437,8 +461,11 @@ check("vps_app_host_paperclip_bridge_container is match" in asserts
       and "vps_app_host_paperclip_bridge_config_path is not search" in asserts,
       "ops_bridges.yml validates container name, container paths, mounted config path, and blocks config traversal", asserts)
 cfg_dir_when = [str(x).strip() for x in by["Paperclip delegation bridge config folder"].get("when", [])]
-check("vps_app_host_paperclip_bridge_container | default('') | length == 0" in cfg_dir_when,
-      "config folder root:root chown runs ONLY when container mode is empty (preserving hermes data ownership)", cfg_dir_when)
+check(cfg_dir_when == [
+          "vps_app_host_paperclip_bridge_enabled | bool",
+          "vps_app_host_paperclip_bridge_container | default('') | length == 0",
+      ],
+      "config folder root:root chown when-clause matches exact two-element list", cfg_dir_when)
 
 tmpl_src = (role / "templates/paperclip-delegation-bridge.service.j2").read_text()
 if jinja2 is not None:

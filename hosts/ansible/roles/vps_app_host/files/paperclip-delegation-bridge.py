@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 MAX_BODY_BYTES = 65536
+MAX_AUDIT_LINE_BYTES = 65536
 MAX_UPSTREAM_BYTES = 8 * 1024 * 1024
 MAX_COMMENT_CHARS = 8000
 MAX_REASON_CHARS = 500
@@ -446,29 +447,45 @@ def _open_audit_fd(audit_path: Path) -> int:
         raise
 
 
-def _load_last_paused_triggers_from_fd(audit_fd: int, routine_id: str) -> set[str]:
-    """Stream durable pause/resume outcomes from the validated audit_fd until EOF (zero truncation, O(1) memory)."""
+def _load_last_paused_triggers_from_fd(
+    audit_fd: int, routine_id: str, known_trigger_ids: set[str]
+) -> set[str]:
+    """Stream durable pause/resume outcomes from audit_fd until EOF with bounded memory.
+
+    Raises OSError on read failure (caller fails closed before mutating).
+    Any single line exceeding MAX_AUDIT_LINE_BYTES is discarded until the next newline.
+    """
     paused: set[str] = set()
     offset = 0
     buf = b""
+    discard_until_nl = False
     while True:
-        try:
-            chunk = os.pread(audit_fd, 65536, offset)
-        except OSError:
-            return paused
+        chunk = os.pread(audit_fd, 65536, offset)
         if not chunk:
             break
         offset += len(chunk)
+        if discard_until_nl:
+            nl = chunk.find(b"\n")
+            if nl < 0:
+                continue
+            chunk = chunk[nl + 1:]
+            discard_until_nl = False
         buf += chunk
         while b"\n" in buf:
             raw_line, buf = buf.split(b"\n", 1)
-            _apply_audit_line(raw_line, routine_id, paused)
-    if buf.strip():
-        _apply_audit_line(buf, routine_id, paused)
+            if len(raw_line) <= MAX_AUDIT_LINE_BYTES:
+                _apply_audit_line(raw_line, routine_id, known_trigger_ids, paused)
+        if len(buf) > MAX_AUDIT_LINE_BYTES:
+            buf = b""
+            discard_until_nl = True
+    if not discard_until_nl and buf.strip() and len(buf) <= MAX_AUDIT_LINE_BYTES:
+        _apply_audit_line(buf, routine_id, known_trigger_ids, paused)
     return paused
 
 
-def _apply_audit_line(raw_line: bytes, routine_id: str, paused: set[str]) -> None:
+def _apply_audit_line(
+    raw_line: bytes, routine_id: str, known_trigger_ids: set[str], paused: set[str]
+) -> None:
     line = raw_line.decode("utf-8", errors="replace").strip()
     if not line:
         return
@@ -481,7 +498,7 @@ def _apply_audit_line(raw_line: bytes, routine_id: str, paused: set[str]) -> Non
     tids = rec.get("triggers_updated")
     if not isinstance(tids, list):
         return
-    valid_tids = {x for x in tids if isinstance(x, str) and UUID_RE.fullmatch(x)}
+    valid_tids = {x for x in tids if isinstance(x, str) and x in known_trigger_ids}
     if rec.get("action") == "pause":
         paused.update(valid_tids)
     elif rec.get("action") == "resume":
@@ -1169,11 +1186,16 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 if action == "pause":
                     target_trigger_ids = [t["id"] for t in schedule_triggers if bool(t.get("enabled"))]
                 else:
+                    valid_ids = {t["id"] for t in schedule_triggers}
                     if explicit_trigger_ids is not None:
-                        valid_ids = {t["id"] for t in schedule_triggers}
                         target_trigger_ids = [tid for tid in sorted(explicit_trigger_ids) if tid in valid_ids]
                     else:
-                        remembered = _load_last_paused_triggers_from_fd(audit_fd, routine_id)
+                        try:
+                            remembered = _load_last_paused_triggers_from_fd(audit_fd, routine_id, valid_ids)
+                        except OSError:
+                            os.close(audit_fd)
+                            self._send(500, {"error": "audit_log_read_failed", "audited": False})
+                            return
                         target_trigger_ids = [
                             t["id"] for t in schedule_triggers
                             if t["id"] in remembered and not bool(t.get("enabled"))
