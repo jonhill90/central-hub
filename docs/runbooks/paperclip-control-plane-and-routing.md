@@ -4,17 +4,17 @@ status: tested
 kind: manual
 trigger: after Paperclip is installed on the VPS apps host, or before changing agent org hierarchy, localhost delegation bridge, channel execution defaults, scheduled routines, or governance controls
 runner: the owner, or an agent lane following D-0046
-outcome: Paperclip coordinates all 9 live agents under Orchestrator, delegates across 8 Discord channel execution_defaults via the allowlisted localhost bridge, runs TASK-WATCHDOG and weekly audits, enforces CLIPHUB/MCP-ACCESS/UNTRUSTED-PR governance, and accounts for openclaw_gateway telemetry caveats
+outcome: Paperclip coordinates all 12 live agents under Orchestrator across 12 projects, 5 goals, 8 Discord channel execution_defaults, and 5 active routines via the allowlisted localhost bridge and OpenClaw claimedApiKeyPath auth, enforces 13/13 budget policies and CLIPHUB/MCP-ACCESS/UNTRUSTED-PR governance, and accounts for openclaw_gateway telemetry caveats
 needs: the VPS apps host runbook active with paperclip, paperclip-db, hermes, and openclaw healthy; D-0046 accepted; Tailscale SSH access to <vps-host>
 private-values: [vps-name, vps-domain]
 files: [hosts/vps-apps/compose.yaml, hosts/vps-apps/caddy/apps.caddy, hosts/ansible/roles/vps_app_host/files/vps-apply.py, docs/decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md, docs/runbooks/set-up-the-vps-app-host.md]
-last-tested: 2026-12-16, live verification on the VPS apps host (9-agent org hierarchy, 127.0.0.1:8649 delegation bridge end-to-end across #vps-apps and #infra-c1, 8/8 execution_defaults schema validation, TASK-WATCHDOG, CLIPHUB, MCP-ACCESS-GOVERNANCE, UNTRUSTED-PR-REVIEW, and Paperclip DB run audit)
+last-tested: 2026-12-17, live verification on the VPS apps host (12-agent org hierarchy with 8 Hermes + 4 OpenClaw specialists, 12/12 allowlisted 127.0.0.1:8649 delegation bridge, OpenClaw claimedApiKeyPath auth, 12 projects, 5 goals, 5 active routines, 13/13 budget policies, cross-harness HIL-90/91/93/96 + TASK-WATCHDOG HIL-95 proof)
 superseded-by:
 ---
 
 # Operate Paperclip control plane and specialist routing
 
-**Status:** tested. Verified live on the VPS apps host on 2026-12-16 under [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md) and [D-0026](../decisions/0026-tell-documentation-from-knowledge.md). Base container deployment stays in [Set up the VPS apps host](set-up-the-vps-app-host.md).
+**Status:** tested. Verified live on the VPS apps host on 2026-12-17 under [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md) and [D-0026](../decisions/0026-tell-documentation-from-knowledge.md). Base container deployment stays in [Set up the VPS apps host](set-up-the-vps-app-host.md).
 
 ## Architecture at a glance
 
@@ -22,16 +22,16 @@ superseded-by:
 flowchart TD
   Discord["Chat Channels (8 rooms)<br/>execution_defaults validated 8/8"] --> Paperclip["Paperclip Control Plane<br/>paperclip-api:3100 + Postgres"]
   Paperclip --> Orch["Orchestrator<br/>hermes_gateway (Org Root)"]
-  Orch -->|zero-secret CLI -> 127.0.0.1:8649| Bridge["Allowlisted Delegation Bridge<br/>8 agents + 8 projects, token outside bwrap"]
+  Orch -->|zero-secret CLI -> 127.0.0.1:8649| Bridge["Allowlisted Delegation Bridge<br/>12 agents + 12 projects, 0600 tokens outside bwrap"]
   Bridge --> Paperclip
-  Paperclip --> HermesTeam["4 Hermes Specialists<br/>Architect / Ops / Researcher / Verifier"]
-  Paperclip --> OpenClawTeam["4 OpenClaw Specialists<br/>Auditor / Builder / Planner / Reviewer"]
-  Paperclip --> Gov["Governance & Routines<br/>TASK-WATCHDOG / CLIPHUB / MCP-ACCESS / UNTRUSTED-PR"]
+  Paperclip --> HermesTeam["7 Hermes Specialists<br/>Architect / Builder / Ops / Researcher / Verifier / Knowledge Curator / AI Scout"]
+  Paperclip --> OpenClawTeam["4 OpenClaw Specialists (claimedApiKeyPath)<br/>Auditor / Builder / Planner / Reviewer"]
+  Paperclip --> Gov["Governance, Policies & 5 Routines<br/>13/13 Budget Policies / TASK-WATCHDOG / ASK-25 / AI Radar / Vault Hygiene"]
 ```
 
-## 9-agent organization hierarchy and channel routing
+## 12-agent organization hierarchy and channel routing
 
-Zero dead `claude_local` agents remain in the active VPS org chart; all eight specialists report to `Orchestrator`:
+Zero dead `claude_local` agents remain in the active VPS org chart; all eleven specialists report to `Orchestrator` with hardened least-privilege `permissions = {}` and `13/13` active budget policies (`1` company + `12` agents, `$0.01` hard-stop on unapproved billed spend while `unpriced_usage_policy = allow` keeps `$0` local/subscription runs unblocked):
 
 | Channel | Project | Lead specialist | Adapter type | Workspace mode |
 | --- | --- | --- | --- | --- |
@@ -44,7 +44,7 @@ Zero dead `claude_local` agents remain in the active VPS org chart; all eight sp
 | `#research` | Research | `Hermes Researcher` | `hermes_gateway` | `task_directory` |
 | `#tasks` | Tasks & Planning | `OpenClaw Planner` | `openclaw_gateway` | `task_directory` |
 
-Additional review and verification specialists reporting to `Orchestrator`: `Hermes Verifier` (`hermes_gateway`, owns `TASK-WATCHDOG` sweeps) and `OpenClaw Reviewer` (`openclaw_gateway`, owns code and diff review).
+Additional specialists and projects reporting to `Orchestrator`: `Hermes Verifier` (`hermes_gateway`, owns `TASK-WATCHDOG` sweeps), `Hermes Builder` (`hermes_gateway`, project `Hermes & OpenClaw Lab`), `Hermes Knowledge Curator` (`hermes_gateway`, project `Knowledge & Vault`), `Hermes AI Scout` (`hermes_gateway`, project `AI Ecosystem & Models`), `OpenClaw Reviewer` (`openclaw_gateway`, owns code and diff review), and project `VPS & Infra Ops` (`12` projects total linked to `5` company/team goals).
 
 ## Before you start
 
@@ -54,21 +54,21 @@ Additional review and verification specialists reporting to `Orchestrator`: `Her
 
 ## Steps
 
-1. **Verify the 9-agent org hierarchy and zero `claude_local` agents.** Query Paperclip's local API or Postgres read-only check to confirm all nine agents map to live `hermes_gateway` or `openclaw_gateway` runtimes.
-   why: stale `claude_local` rows silently fail on a container host that holds no local Claude CLI binary.
-   expect: 5 `hermes_gateway` agents (`Orchestrator`, `Hermes Architect`, `Hermes Ops`, `Hermes Researcher`, `Hermes Verifier`), 4 `openclaw_gateway` agents (`OpenClaw Auditor`, `OpenClaw Builder`, `OpenClaw Planner`, `OpenClaw Reviewer`), and `0` `claude_local` agents.
+1. **Verify the 12-agent org hierarchy, least-privilege permissions, and zero `claude_local` agents.** Query Paperclip's local API or Postgres read-only check to confirm all twelve agents map to live `hermes_gateway` or `openclaw_gateway` runtimes with `permissions = {}` on all eleven specialists.
+   why: stale `claude_local` rows silently fail on a container host that holds no local Claude CLI binary, and default `canCreateAgents: true` on newly registered specialists should be stripped to least privilege.
+   expect: 8 `hermes_gateway` agents (`Orchestrator`, `Hermes Architect`, `Hermes Builder`, `Hermes Ops`, `Hermes Researcher`, `Hermes Verifier`, `Hermes Knowledge Curator`, `Hermes AI Scout`), 4 `openclaw_gateway` agents (`OpenClaw Auditor`, `OpenClaw Builder`, `OpenClaw Planner`, `OpenClaw Reviewer` with per-agent `0600` `claimedApiKeyPath`), and `0` `claude_local` agents.
 
-2. **Verify the `Orchestrator` and `Hermes Verifier` localhost Paperclip bridge (`127.0.0.1:8649`).** Confirm the bridge listens only on loopback inside the `hermes` container, enforces the strict 8-agent and 8-project delegation allowlist, serves read-only `GET /issues` and `GET /issues/<uuid>` summaries, and accepts only allowlisted dispositions (`done`, `blocked`, `in_review`) on `POST /issues/<uuid>/disposition`.
-   why: isolating `0600` Paperclip agent API keys outside the `bubblewrap` sandbox (`HERMES_HOME_ENTRIES=0`) lets `Orchestrator` delegate child issues and `Hermes Verifier` complete `TASK-WATCHDOG` sweeps via `paperclip-bridge` (`SKILL.md`) without exposing `PAPERCLIP_API_KEY` to sandboxed tools.
-   expect: `paperclip-delegation-bridge.py` binds `127.0.0.1:8649`, rejects unlisted agent/project UUIDs and disallowed disposition statuses, and completes live `TASK-WATCHDOG` runs to `done` with zero `HTTP 401` errors or `issue_disposition_repair` escalations.
+2. **Verify the `127.0.0.1:8649` Hermes localhost Paperclip bridge and OpenClaw `claimedApiKeyPath` parity.** Confirm the bridge listens only on loopback inside the `hermes` container, enforces the strict `12`-agent and `12`-project allowlist (`8` per-agent `0600` token files outside `bubblewrap`), serves read-only `GET /issues` and `GET /issues/<uuid>` summaries, and accepts only allowlisted dispositions (`done`, `blocked`, `in_review`) on `POST /issues/<uuid>/disposition`; confirm all 4 OpenClaw specialists hold `0600` `claimedApiKeyPath` files pointing at `http://paperclip-api:3100`.
+   why: isolating `0600` Paperclip agent API keys outside the `bubblewrap` sandbox (`0` secret files visible inside it; this holds only for profiles whose `terminal.backend` is `bubblewrap`, so check that setting in the Hermes runbook first) lets Hermes specialists delegate and disposition issues via `paperclip-bridge` (`SKILL.md`) without exposing `PAPERCLIP_API_KEY` to sandboxed tools, while `claimedApiKeyPath` lets OpenClaw specialists authenticate and close assigned issues directly (`32–38 s` end-to-end).
+   expect: `paperclip-delegation-bridge.py --check-config` returns `ok: true`, `GET /health` reports `allowed_agents: 12` and `allowed_projects: 12`, and cross-harness parent-to-child runs (`Orchestrator` -> Hermes specialist + OpenClaw specialist + `Hermes Verifier`) complete to `done` with zero `HTTP 401` errors or `issue_disposition_repair` escalations.
 
 3. **Validate all 8 channel `execution_defaults`.** Run Paperclip's strict schema check (`resolveChatExecutionDefaults()` and `chatExecutionDefaultsSchema.strict()`) whenever a channel mapping or project ID changes.
    why: silent schema drift drops channel routing back to default fallback behavior.
    expect: `8/8` channel mappings pass strict validation and the Discord connector reports `status: active` (`Connected`).
 
-4. **Check active routines (`TASK-WATCHDOG` and weekly audit).** Confirm both scheduled routines are active and firing on cadence.
-   why: `TASK-WATCHDOG` (`*/30 * * * *`, `Hermes Verifier`) catches stalled issue subtrees automatically, while the weekly audit (`0 8 * * 1`, `Orchestrator`) checks control-plane drift.
-   expect: both routines show `status: active` and recent `routine_runs` linked to live `heartbeat_runs`.
+4. **Check all 5 active routines and `13/13` budget policies.** Confirm every scheduled routine holds a valid `next_run_at` timestamp and active cadence.
+   why: `TASK-WATCHDOG` (`*/30 * * * *`, `Hermes Verifier`) catches stalled issue subtrees automatically, `Central Hub Weekly Control-Plane Audit` (`0 8 * * 1`, `Orchestrator`) checks control-plane drift, `ASK-25 Weekly Capability Registry & Skill Quarantine Sweep` (`0 9 * * 0`, `Hermes Researcher`) refreshes grounded capabilities, `AI Ecosystem & Model Radar` (`0 7 * * *`, `Hermes AI Scout`) tracks FOSS model releases, and `Vault & Memory Hygiene Audit` (`0 10 * * 0`, `Hermes Knowledge Curator`) checks vault freshness.
+   expect: all `5` routines show `status: active` with populated `next_run_at`, recent `routine_runs` link to live `heartbeat_runs`, and `13/13` `budget_policies` report `0` open `budget_incidents`.
 
 5. **Audit governance controls (`CLIPHUB`, `MCP-ACCESS-GOVERNANCE`, `UNTRUSTED-PR-REVIEW`).** Check all three governance layers on `<vps-host>`.
    why: governance controls keep company state backed up, block unapproved MCP write tools, and isolate untrusted external PR reviews.
