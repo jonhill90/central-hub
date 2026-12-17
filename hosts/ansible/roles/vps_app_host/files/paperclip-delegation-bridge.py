@@ -41,6 +41,7 @@ from typing import Any
 
 MAX_BODY_BYTES = 65536
 MAX_AUDIT_LINE_BYTES = 65536
+MAX_ROUTINE_TRIGGERS = 100
 MAX_UPSTREAM_BYTES = 8 * 1024 * 1024
 MAX_COMMENT_CHARS = 8000
 MAX_REASON_CHARS = 500
@@ -450,35 +451,51 @@ def _open_audit_fd(audit_path: Path) -> int:
 def _load_last_paused_triggers_from_fd(
     audit_fd: int, routine_id: str, known_trigger_ids: set[str]
 ) -> set[str]:
-    """Stream durable pause/resume outcomes from audit_fd until EOF with bounded memory.
+    """Stream durable pause/resume outcomes from audit_fd until EOF with strict <= MAX_AUDIT_LINE_BYTES buffer.
 
     Raises OSError on read failure (caller fails closed before mutating).
-    Any single line exceeding MAX_AUDIT_LINE_BYTES is discarded until the next newline.
+    Any single line exceeding MAX_AUDIT_LINE_BYTES is discarded until the next newline without ever
+    growing buf past MAX_AUDIT_LINE_BYTES.
     """
     paused: set[str] = set()
     offset = 0
     buf = b""
     discard_until_nl = False
     while True:
-        chunk = os.pread(audit_fd, 65536, offset)
+        chunk = os.pread(audit_fd, 32768, offset)
         if not chunk:
             break
         offset += len(chunk)
-        if discard_until_nl:
-            nl = chunk.find(b"\n")
-            if nl < 0:
+        pos = 0
+        chunk_len = len(chunk)
+        while pos < chunk_len:
+            if discard_until_nl:
+                nl = chunk.find(b"\n", pos)
+                if nl < 0:
+                    pos = chunk_len
+                    break
+                pos = nl + 1
+                discard_until_nl = False
                 continue
-            chunk = chunk[nl + 1:]
-            discard_until_nl = False
-        buf += chunk
-        while b"\n" in buf:
-            raw_line, buf = buf.split(b"\n", 1)
-            if len(raw_line) <= MAX_AUDIT_LINE_BYTES:
-                _apply_audit_line(raw_line, routine_id, known_trigger_ids, paused)
-        if len(buf) > MAX_AUDIT_LINE_BYTES:
-            buf = b""
-            discard_until_nl = True
-    if not discard_until_nl and buf.strip() and len(buf) <= MAX_AUDIT_LINE_BYTES:
+            nl = chunk.find(b"\n", pos)
+            if nl >= 0:
+                seg_len = nl - pos
+                if len(buf) + seg_len <= MAX_AUDIT_LINE_BYTES:
+                    raw_line = buf + chunk[pos:nl]
+                    buf = b""
+                    _apply_audit_line(raw_line, routine_id, known_trigger_ids, paused)
+                else:
+                    buf = b""
+                pos = nl + 1
+            else:
+                rem_len = chunk_len - pos
+                if len(buf) + rem_len <= MAX_AUDIT_LINE_BYTES:
+                    buf += chunk[pos:]
+                else:
+                    buf = b""
+                    discard_until_nl = True
+                pos = chunk_len
+    if not discard_until_nl and buf.strip():
         _apply_audit_line(buf, routine_id, known_trigger_ids, paused)
     return paused
 
@@ -506,8 +523,10 @@ def _apply_audit_line(
 
 
 def _write_all_jsonl(fd: int, record: dict[str, Any]) -> None:
-    """Write a complete JSONL line to a retained audit descriptor, handling short writes."""
+    """Write a complete JSONL line (<= MAX_AUDIT_LINE_BYTES) to a retained audit descriptor."""
     payload = (json.dumps(record, sort_keys=True) + "\n").encode("utf-8")
+    if len(payload) > MAX_AUDIT_LINE_BYTES:
+        raise ValueError("audit_record_exceeds_max_line_bytes")
     view = memoryview(payload)
     while view:
         written = os.write(fd, view)
@@ -1183,6 +1202,10 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                     and isinstance(t.get("id"), str)
                     and UUID_RE.fullmatch(t["id"])
                 ]
+                if len(schedule_triggers) > MAX_ROUTINE_TRIGGERS:
+                    os.close(audit_fd)
+                    self._send(422, {"error": "too_many_routine_triggers", "audited": False})
+                    return
                 if action == "pause":
                     target_trigger_ids = [t["id"] for t in schedule_triggers if bool(t.get("enabled"))]
                 else:
@@ -1222,7 +1245,7 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                                 "planned_trigger_ids": target_trigger_ids,
                             },
                         )
-                    except OSError:
+                    except (OSError, ValueError):
                         outcome_written = True
                         self._send(500, {"error": "audit_log_write_failed", "audited": False})
                         return
@@ -1279,7 +1302,7 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                             },
                         )
                         outcome_written = True
-                    except OSError:
+                    except (OSError, ValueError):
                         outcome_written = True
                         self._send(
                             500,

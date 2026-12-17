@@ -371,18 +371,28 @@ bridge._write_all_jsonl = orig_write
 check(codeC == 500 and bodyC.get("error") == "audit_outcome_write_failed" and bodyC.get("audited") is False and bodyC.get("routinePatched") is True,
       "outcome write failure returns HTTP 500 audit_outcome_write_failed with audited=False", (codeC, bodyC))
 
-# 6d. Oversized audit line (>64 KiB) is bounded/skipped and OSError on replay fails closed (500) before mutation
+# 6d. Oversized MATCHING outcome line (>64 KiB) is bounded/discarded (never enables TRIGGER_PRE_DISABLED)
+# while valid later outcomes still replay; OSError on replay fails closed (500) before mutation.
 big_audit = t / "big-line-audit.jsonl"
+oversized_matching = json.dumps({
+    "phase": "outcome",
+    "action": "pause",
+    "routine_id": ROUTINE_ALLOWED,
+    "triggers_updated": [TRIGGER_PRE_DISABLED],
+    "pad": "z" * 70000,
+}).encode("utf-8") + b"\n"
 with open(big_audit, "wb") as fh:
-    fh.write(b'{"phase":"junk","blob":"' + (b"z" * 100000) + b'"}\n')
+    fh.write(oversized_matching)
 os.chmod(big_audit, 0o600)
 state_flags["status"] = "active"
 state_flags["trig_enabled"] = True
+state_flags["trig_pre_disabled"] = False
 srvD, baseD = start_bridge(audit_log_path=big_audit)
 cD1, _ = call(baseD, "POST", f"/routines/{ROUTINE_ALLOWED}/pause", {"callerProfile": "architect", "reason": "after oversized line"})
 cD2, bD2 = call(baseD, "POST", f"/routines/{ROUTINE_ALLOWED}/resume", {"callerProfile": "ops", "reason": "resume after oversized line"})
-check(cD1 == 200 and cD2 == 200 and bD2["triggersUpdated"] == 1,
-      "oversized audit line (>64 KiB) is bounded/skipped while valid later outcomes still replay", (cD1, cD2, bD2))
+check(cD1 == 200 and cD2 == 200 and bD2["triggersUpdated"] == 1
+      and state_flags["trig_enabled"] is True and state_flags["trig_pre_disabled"] is False,
+      "oversized matching outcome (>64 KiB) is discarded (pre-disabled trigger stays off) while valid later outcomes replay", (cD1, cD2, bD2, state_flags))
 
 orig_pread = os.pread
 def fail_pread(fd, n, off):
