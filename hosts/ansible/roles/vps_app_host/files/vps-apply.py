@@ -763,29 +763,60 @@ def sops_legacy_target(target):
 
 
 def sops_export_legacy(cfg=None, *, chown_files=True):
-    """Decrypt each present SOPS+age file back to its legacy 0600/0640 path for clean rollback off SOPS mode."""
+    """Decrypt each present SOPS+age file back to its legacy 0600/0640 path for clean rollback off SOPS mode.
+    Fails closed if any target has a live tmpfs file without matching encrypted ciphertext, so rollback never wipes
+    the only remaining runtime copy."""
     cfg = cfg or sops_settings()
     if cfg is None:
         print("vps-apply: sops export-legacy: exported none (SOPS mode not active)")
         return []
+    tmpfs_fd = None
+    sops_fd = None
     try:
-        sops_fd = open_directory_chain(cfg["sops_dir"])
-    except FileNotFoundError:
-        print("vps-apply: sops export-legacy: exported none")
-        return []
-    exported = []
-    try:
-        for target, (enc_name, _rt_name, in_type, enc_type, *_rest) in SOPS_TARGETS.items():
+        try:
+            tmpfs_fd = open_directory_chain(cfg["tmpfs_dir"])
+        except FileNotFoundError:
+            tmpfs_fd = None
+
+        def tmpfs_has(rt_name):
+            if tmpfs_fd is None:
+                return False
+            try:
+                os.lstat(rt_name, dir_fd=tmpfs_fd)
+                return True
+            except FileNotFoundError:
+                return False
+
+        try:
+            sops_fd = open_directory_chain(cfg["sops_dir"])
+        except FileNotFoundError:
+            for target, (_enc_name, rt_name, *_rest) in SOPS_TARGETS.items():
+                if tmpfs_has(rt_name):
+                    raise RuntimeError(
+                        f"sops export-legacy: missing ciphertext for active tmpfs target {target}; aborting before wipe"
+                    ) from None
+            print("vps-apply: sops export-legacy: exported none")
+            return []
+
+        to_export = []
+        for target, (enc_name, rt_name, in_type, enc_type, *_rest) in SOPS_TARGETS.items():
             try:
                 st = os.lstat(enc_name, dir_fd=sops_fd)
             except FileNotFoundError:
+                if tmpfs_has(rt_name):
+                    raise RuntimeError(
+                        f"sops export-legacy: missing ciphertext for active tmpfs target {target}; aborting before wipe"
+                    ) from None
                 continue
             if not stat.S_ISREG(st.st_mode):
                 raise OSError(f"encrypted secret {enc_name} is a symlink or non-regular file")
             dest = sops_legacy_target(target)
             if dest is None:
                 raise OSError(f"legacy user missing for encrypted secret target {target}")
-            legacy_path, leg_owner, leg_group, leg_mode = dest
+            to_export.append((target, enc_name, in_type, enc_type, dest))
+
+        exported = []
+        for target, enc_name, in_type, enc_type, (legacy_path, leg_owner, leg_group, leg_mode) in to_export:
             ciphertext = read_regular_bytes(cfg["sops_dir"] / enc_name)
             plaintext = sops_decrypt_bytes(
                 ciphertext,
@@ -804,7 +835,10 @@ def sops_export_legacy(cfg=None, *, chown_files=True):
             write_secret_bytes(legacy_path, plaintext, eff_owner, eff_group, leg_mode)
             exported.append(target)
     finally:
-        os.close(sops_fd)
+        if sops_fd is not None:
+            os.close(sops_fd)
+        if tmpfs_fd is not None:
+            os.close(tmpfs_fd)
     print(f"vps-apply: sops export-legacy: exported {', '.join(exported) or 'none'}")
     return exported
 

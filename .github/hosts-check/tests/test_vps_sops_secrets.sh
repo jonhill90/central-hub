@@ -502,6 +502,22 @@ sym_tmpfs_target.unlink()
 sym_mf.unlink()
 trunc_mf.unlink()
 
+# Missing ciphertext for an active tmpfs target must abort fail-closed BEFORE wipe so durable keys are never lost.
+mf_enc = sops_dir / "manifest.sops.env"
+mf_enc_bak = t / "manifest.sops.env.bak"
+os.replace(mf_enc, mf_enc_bak)
+missing_cipher_failed = False
+try:
+    m.sops_export_legacy(chown_files=False)
+except RuntimeError as exc:
+    missing_cipher_failed = "missing ciphertext for active tmpfs target manifest" in str(exc)
+mf_tmpfs_untouched = (tmpfs_dir / "manifest.env").read_text(encoding="utf-8") == sample_secrets["manifest"][1]
+no_partial_legacy = all(not lp.exists() for lp, _ in sample_secrets.values())
+os.replace(mf_enc_bak, mf_enc)
+check(missing_cipher_failed and mf_tmpfs_untouched and no_partial_legacy,
+      f"{mode_label}: export-legacy aborts fail-closed when manifest ciphertext is missing while tmpfs/manifest.env exists, leaving tmpfs untouched and writing zero partial legacy files",
+      (missing_cipher_failed, mf_tmpfs_untouched, no_partial_legacy))
+
 orig_geteuid2 = os.geteuid
 orig_export = m.sops_export_legacy
 m.os.geteuid = lambda: 0
