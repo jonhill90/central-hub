@@ -148,7 +148,12 @@ def query_graph(graph: dict[str, Any], query: str, *, hops: int = 2, limit: int 
         cid = str(cl.get("id", ""))
         subj = str(cl.get("subject", ""))
         obj = str(cl.get("object", ""))
-        if cid in superseded_ids or subj in superseded_ids or obj in superseded_ids:
+        if (
+            str(cl.get("status", "")).lower() == "superseded"
+            or (cid and cid in superseded_ids)
+            or subj in superseded_ids
+            or obj in superseded_ids
+        ):
             superseded_skipped += 1
             continue
         hay = (

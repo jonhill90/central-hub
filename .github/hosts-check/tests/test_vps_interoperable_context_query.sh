@@ -92,6 +92,14 @@ graph = {
             "source_store": "hermes",
             "evidence_ref": "stale-note",
         },
+        {
+            "subject": "d-0046-v2",
+            "predicate": "legacy_port",
+            "object": "idless-superseded-token",
+            "status": "superseded",
+            "source_store": "hermes",
+            "evidence_ref": "stale-idless",
+        },
     ],
 }
 
@@ -127,6 +135,8 @@ for stale in ("d-0046-v1", "d-0046-replaced", "d-0046-supby", "stale-entity"):
     check(stale not in ent_ids and stale not in edge_nodes, f"superseded entity {stale} excluded from entities and edges")
 for stale_cl in ("cl-v1", "cl-replaced", "cl-supby", "cl-superseded-status"):
     check(stale_cl not in claim_ids, f"superseded claim {stale_cl} excluded")
+rc_idless, idless_res = run_cli("legacy_port idless-superseded-token", "--graph", str(graph_path))
+check(rc_idless == 0 and idless_res["abstained"] is True and not idless_res["claims"], "ID-less claim with status=superseded excluded")
 check(("d-0046-v2", "legacy_link", "malformed-stores") not in edge_keys, "edge with status=superseded excluded")
 cl_v2 = next(c for c in res["claims"] if c["id"] == "cl-v2")
 check(cl_v2["source_store"] == "c1-facts-db" and cl_v2["evidence_ref"] == "docs/decisions/0046#v2", "exact claim provenance preserved")
