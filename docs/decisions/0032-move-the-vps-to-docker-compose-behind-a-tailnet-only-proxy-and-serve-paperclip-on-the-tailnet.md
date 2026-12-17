@@ -24,7 +24,9 @@ revisit-when: the cutover runs or is dropped; Caddy's licence or paid edition ch
 
 ## Context and Problem Statement
 
-D-0046 (accepted) chose option 5 for the VPS: Docker Engine and Docker Compose behind a tailnet-only Caddy, with rootless Podman (option 1) until the cutover runs. Spec [0011](../specs/0011-vps-docker-compose-caddy.md) describes the cutover and is `proposed`; its code (the `docker` runtime of role `vps_app_host`, `vps-backup`, the `DOCKER-USER` guard and Caddy) is merged, with `vps_app_host_runtime: podman` as the default.
+> **Status note (aligned in place under D-0006):** The cutover decided below completed live on 2026-12-09 (`vps_app_host_runtime: docker`, spec 0023); the VPS now runs all ten services in Docker Compose behind Caddy on the tailnet (D-0046), with rootless Podman kept as the rollback runtime (`vps-backup switch podman`). The historical 2026-12-06 pre-cutover observation is preserved below for provenance.
+
+D-0046 (accepted) chose option 5 for the VPS: Docker Engine and Docker Compose behind a tailnet-only Caddy, with rootless Podman (option 1) until the cutover ran. Spec [0011](../specs/0011-vps-docker-compose-caddy.md) describes the cutover and its code (the `docker` runtime of role `vps_app_host`, `vps-backup`, the `DOCKER-USER` guard and Caddy) is merged and live.
 
 A read-only check on 2026-12-06 at 10:06 UTC (`vps-host status` and `vps-host log` through the agent box's wrapper, and one read-only shell as `deploy`, with no `sudo`) found:
 
@@ -123,10 +125,10 @@ flowchart LR
 ### Rules
 
 1. **Catch up first.** `vps-host apply` at current `main`, runtime still `podman`, before anything else. That is an ordinary pipeline step and changes no runtime.
-2. **Rehearse, then back up.** The cutover and the rollback each pass twice on a throwaway AlmaLinux 10 VM (D-0046 rule 12). The cutover's apply then runs `vps-backup backup` on the VPS as its first step, before any change, and stops unless it passes: the dump checked with `pg_restore --list`, Valkey's RDB after a finished BGSAVE, the data and secrets tar files, and a sha256 manifest. The switch still refuses without a backup from the last six hours, and still restores its final backup only after every sha256 and row count matches.
+2. **Back up before switching (optional rehearsal).** Large runtime cutovers may be rehearsed on a throwaway AlmaLinux 10 VM when helpful, but routine VPS config changes do not require a double dev-VM rehearsal (D-0046 rule 12). The cutover's apply runs `vps-backup backup` on the VPS as its first step, before any change, and stops unless it passes: the dump checked with `pg_restore --list`, Valkey's RDB after a finished BGSAVE, the data and secrets tar files, and a sha256 manifest. The switch still refuses without a backup from the last six hours, and still restores its final backup only after every sha256 and row count matches.
 3. **The cutover waits for the owner's typed go.** It changes the VPS's firewall (the `DOCKER-USER` chain), which the approval rule keeps for the owner (`AGENTS.md` rule 1).
 4. **The proxy is Caddy (D-0046).** It listens on the VPS's tailnet address only, admits `100.64.0.0/10` only, and serves one wildcard certificate from Cloudflare's DNS-01 challenge. Traefik was rejected under STD-0006 rule 2 in D-0046.
-5. **Paperclip on the tailnet.** After the cutover, Paperclip gets a route on the proxy and `PAPERCLIP_PUBLIC_URL` names its HTTPS name. This lifts spec 0011's non-goal for Paperclip. No worker takes work from Paperclip until a pull adapter exists (D-0046 rule 14).
+5. **Paperclip on the tailnet.** Paperclip is served behind Caddy on the tailnet with `PAPERCLIP_PUBLIC_URL` naming its HTTPS origin, lifting spec 0011's initial non-goal and orchestrating remote VPS workers under D-0046 rules 14 and 15.
 6. **OpenBao stays off the VPS** (D-0038, D-0046 rule 3).
 7. **D-0046 is tidied in place on acceptance** (D-0006): its filename follows its title (part C32), and rule 16 says what is live. Rule 14 is not tidied here: it was changed on 2026-12-07 so that the `acpx` builders take their work from loop-engine's harness queue (D-0009).
 

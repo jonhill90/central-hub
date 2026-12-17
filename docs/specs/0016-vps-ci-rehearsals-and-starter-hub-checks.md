@@ -39,7 +39,7 @@ The ten parts:
    - `vnet = "prod"` is refused.
 6. **Tailnet draft.** `hosts/vps-apps/compose.tailnet.draft.yaml`, a Compose override marked `DRAFT, NOT ACTIVE`.
    - It publishes Paperclip's 3100 on the tailnet address too, beside OmniRoute's 20128 and OpenClaw's 18789, which `compose.yaml` already publishes there. It sets Paperclip's allowed origin to that address.
-   - It adds no network, host entry, DNS server, capability or mount, so Paperclip and OpenClaw keep no way out and the VPS stays lab-blind (D-0046 rule 3).
+   - It adds no network, host entry, DNS server, capability or mount, preserving D-0046 rule 3's zero-trust narrow-port VPS-to-lab boundary.
    - The role neither copies nor names it, and a test pins both.
    - Turning it on is a later pull request after the owner's go for the cutover and for D-0046 rule 16's follow-up on 3100.
 7. **Proxy comparison.** [VPS proxy: Caddy and Traefik, a draft](../reference/vps-proxy-caddy-vs-traefik-draft.md) compares this repository's Caddy layout with the owner's other VPS stack's Traefik pattern: what each does, the STD-0006 check, the operational differences and the exit path either way. It is marked a draft that awaits the owner's decision under D-0032 rule 4, and changes nothing.

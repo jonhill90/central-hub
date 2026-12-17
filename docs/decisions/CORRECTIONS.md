@@ -6,6 +6,12 @@ It has four parts: decision changes, which the owner accepts by name; ID changes
 
 ## Decision changes
 
+### Accepted with the PR that eliminates internal ADR, runbook, and spec contradictions across D-0046, D-0032, D-0009, and D-0072
+
+The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). Aligns accepted records and VPS specs/runbooks in place so no stale Podman-only, blanket lab-blind, forced double dev-VM rehearsal, unbuilt OpenBao UI provider-key block, Claude-era card-tap wording, public-A-record instruction, or Paperclip no-egress/no-worker claim contradicts the active rules and live Docker Compose stack.
+
+- 2026-12-17 · D-0046 (Context, Decision Drivers, Decision Outcome, rules 2, 4, 6, 14, 15, 17 and 20, Consequences and Confirmation), D-0032 (Context and rules 2 and 5), D-0009 (Decision Outcome and rules 1 and 2), D-0072 (Context and Decision Outcome), `AGENTS.md` rule 2, `docs/specs/0011-vps-docker-compose-caddy.md`, `docs/specs/0016-vps-ci-rehearsals-and-starter-hub-checks.md`, and `docs/runbooks/set-up-the-vps-app-host.md` · removes self-contradictions against live Docker Compose, D-0046 rules 3, 7, 8, 9, 12 and 15, private Tailscale Split DNS (zero public Cloudflare A records), and direct squash-merge discipline · Phase 1 root ADR/rule contradiction cleanup under D-0006
+
 ### Accepted with the PR that codifies Hermes Agent Bubblewrap sandboxing and Manifest first-apply bootstrap
 
 The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). Following the owner's ASK-07 sandbox isolation mandate on the VPS, Hermes Agent's container image is built locally from `hosts/vps-apps/hermes/Dockerfile` with `bubblewrap` (LGPL-2.1) and the namespace settings required to keep Bubblewrap terminal sandboxing working across `vps-apply host` applies.
