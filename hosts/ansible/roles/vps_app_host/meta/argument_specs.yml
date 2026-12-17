@@ -184,3 +184,33 @@ argument_specs:
       vps_app_host_capability_prober_openclaw_registry_path:
         type: path
         description: "Destination path for OpenClaw's read-only capability_registry.json copy."
+      vps_app_host_sops_secrets_enabled:
+        type: bool
+        description: "Encrypt VPS app secrets at rest with SOPS+age and decrypt into a RAM-only tmpfs before Docker starts."
+      vps_app_host_sops_version:
+        type: str
+        description: "Pinned SOPS release version installed when SOPS tmpfs secrets are enabled (STD-0003, STD-0006)."
+      vps_app_host_sops_sha256:
+        type: str
+        description: "SHA-256 digest of the pinned linux/amd64 SOPS binary."
+      vps_app_host_sops_age_version:
+        type: str
+        description: "Pinned age release version installed when SOPS tmpfs secrets are enabled (STD-0003, STD-0006)."
+      vps_app_host_sops_age_sha256:
+        type: str
+        description: "SHA-256 digest of the pinned linux/amd64 age release tarball."
+      vps_app_host_sops_bin_dir:
+        type: path
+        description: "Root-owned directory holding the pinned sops, age, and age-keygen binaries."
+      vps_app_host_sops_dir:
+        type: path
+        description: "Root-owned 0700 directory storing SOPS+age encrypted VPS secret files at rest."
+      vps_app_host_sops_age_key_file:
+        type: path
+        description: "Root-owned 0600 age private identity file generated on-host for decrypting VPS secrets."
+      vps_app_host_sops_tmpfs_dir:
+        type: path
+        description: "RAM-only tmpfs mountpoint holding decrypted 0600/0640 runtime secrets for Docker Compose."
+      vps_app_host_sops_tmpfs_size:
+        type: str
+        description: "Size cap for the RAM-only tmpfs mount holding decrypted VPS secrets (e.g. 16M)."

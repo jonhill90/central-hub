@@ -169,7 +169,7 @@
 
 - name: Look for the owner's private file Caddy needs
   ansible.builtin.stat:
-    path: "{{ vps_app_host_caddy_env }}"
+    path: "{{ (vps_app_host_sops_tmpfs_dir ~ '/caddy.env') if (vps_app_host_sops_secrets_enabled | bool) else vps_app_host_caddy_env }}"
   register: vps_app_host_caddy_env_file
 
 # Read only the non-secret VPS_DOMAIN line (never the token) so Paperclip accepts its HTTPS hostname behind Caddy.
@@ -177,15 +177,30 @@
   ansible.builtin.command:
     argv:
       - python3
+      - -I
       - -c
       - |
-        import re, sys
-        for line in open(sys.argv[1], encoding="utf-8"):
-            m = re.match(r"^\s*VPS_DOMAIN\s*=\s*([A-Za-z0-9.-]+)\s*$", line)
-            if m:
-                print(m.group(1))
-                break
-      - "{{ vps_app_host_caddy_env }}"
+        import os, pathlib, re, stat, sys
+        p = pathlib.Path(sys.argv[1])
+        dflags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = os.open("/", dflags)
+        try:
+            for part in p.parent.parts[1:]:
+                nfd = os.open(part, dflags, dir_fd=fd)
+                os.close(fd)
+                fd = nfd
+            ffd = os.open(p.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+            with os.fdopen(ffd, "r", encoding="utf-8") as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise SystemExit("caddy env file is not a regular file")
+                for line in f:
+                    m = re.match(r"^\s*VPS_DOMAIN\s*=\s*([A-Za-z0-9.-]+)\s*$", line)
+                    if m:
+                        print(m.group(1))
+                        break
+        finally:
+            os.close(fd)
+      - "{{ (vps_app_host_sops_tmpfs_dir ~ '/caddy.env') if (vps_app_host_sops_secrets_enabled | bool) else vps_app_host_caddy_env }}"
   register: vps_app_host_vps_domain_cmd
   changed_when: false
   no_log: true
@@ -227,6 +242,15 @@
       {{ app | upper }}_GID={{ vps_app_host_pw[app][2] }}
       {{ app | upper }}_HOME={{ vps_app_host_pw[app][4] }}
       {% endfor %}
+      {% if vps_app_host_sops_secrets_enabled | bool %}
+      VALKEY_SECRET_CONF={{ vps_app_host_sops_tmpfs_dir }}/valkey.conf
+      CADDY_ENV_FILE={{ vps_app_host_sops_tmpfs_dir }}/caddy.env
+      OMNIROUTE_SECRETS_FILE={{ vps_app_host_sops_tmpfs_dir }}/omniroute.env
+      OPENCLAW_SECRETS_FILE={{ vps_app_host_sops_tmpfs_dir }}/openclaw.env
+      HERMES_SECRETS_FILE={{ vps_app_host_sops_tmpfs_dir }}/hermes.env
+      PAPERCLIP_SECRETS_FILE={{ vps_app_host_sops_tmpfs_dir }}/paperclip.env
+      MANIFEST_SECRETS_FILE={{ vps_app_host_sops_tmpfs_dir }}/manifest.env
+      {% endif %}
 
 - name: Check every service's memory cap equals its swap cap
   ansible.builtin.command: docker compose --project-directory {{ vps_app_host_compose_dir }} --profile edge config --format json
@@ -314,41 +338,69 @@
                     db_nonempty = bool(os.listdir(dfd))
                 finally:
                     os.close(dfd)
-            cur = hfd
-            try:
-                for part in (".config", "vps-apps"):
+            sec_override = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else None
+            if sec_override is not None:
+                try:
+                    sfd = open_chain(sec_override.parent)
+                except FileNotFoundError:
+                    sfd = None
+                if sfd is not None:
                     try:
-                        nxt = os.open(part, flags, dir_fd=cur)
-                    except FileNotFoundError:
+                        try:
+                            os.lstat(sec_override.name, dir_fd=sfd)
+                            exists = True
+                        except FileNotFoundError:
+                            exists = False
+                        if exists:
+                            fd = os.open(sec_override.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=sfd)
+                            with os.fdopen(fd, "r", encoding="utf-8") as f:
+                                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                                    raise SystemExit("manifest secrets.env is not a regular file")
+                                env = dict(line.split("=", 1) for line in f.read().splitlines()
+                                           if "=" in line and not line.startswith("#"))
+                            if hex64.fullmatch(env.get("POSTGRES_PASSWORD", "")) and \
+                                    hex64.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", "")):
+                                print("ready")
+                                sys.exit(0)
+                            raise SystemExit("manifest secrets.env is empty or has incomplete durable keys")
+                    finally:
+                        os.close(sfd)
+            else:
+                cur = hfd
+                try:
+                    for part in (".config", "vps-apps"):
+                        try:
+                            nxt = os.open(part, flags, dir_fd=cur)
+                        except FileNotFoundError:
+                            if cur != hfd:
+                                os.close(cur)
+                                cur = hfd
+                            cur = None
+                            break
                         if cur != hfd:
                             os.close(cur)
-                            cur = hfd
-                        cur = None
-                        break
-                    if cur != hfd:
+                        cur = nxt
+                    if cur is not None:
+                        try:
+                            os.lstat("secrets.env", dir_fd=cur)
+                            exists = True
+                        except FileNotFoundError:
+                            exists = False
+                        if exists:
+                            fd = os.open("secrets.env", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=cur)
+                            with os.fdopen(fd, "r", encoding="utf-8") as f:
+                                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                                    raise SystemExit("manifest secrets.env is not a regular file")
+                                env = dict(line.split("=", 1) for line in f.read().splitlines()
+                                           if "=" in line and not line.startswith("#"))
+                            if hex64.fullmatch(env.get("POSTGRES_PASSWORD", "")) and \
+                                    hex64.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", "")):
+                                print("ready")
+                                sys.exit(0)
+                            raise SystemExit("manifest secrets.env is empty or has incomplete durable keys")
+                finally:
+                    if cur is not None and cur != hfd:
                         os.close(cur)
-                    cur = nxt
-                if cur is not None:
-                    try:
-                        os.lstat("secrets.env", dir_fd=cur)
-                        exists = True
-                    except FileNotFoundError:
-                        exists = False
-                    if exists:
-                        fd = os.open("secrets.env", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=cur)
-                        with os.fdopen(fd, "r", encoding="utf-8") as f:
-                            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                                raise SystemExit("manifest secrets.env is not a regular file")
-                            env = dict(line.split("=", 1) for line in f.read().splitlines()
-                                       if "=" in line and not line.startswith("#"))
-                        if hex64.fullmatch(env.get("POSTGRES_PASSWORD", "")) and \
-                                hex64.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", "")):
-                            print("ready")
-                            sys.exit(0)
-                        raise SystemExit("manifest secrets.env is empty or has incomplete durable keys")
-            finally:
-                if cur is not None and cur != hfd:
-                    os.close(cur)
             if db_nonempty:
                 raise SystemExit("manifest secrets.env is missing after db initialization")
         finally:
@@ -363,6 +415,7 @@
                 raise SystemExit(f"docker inspect failed for {name}")
         print("bootstrap")
       - "{{ vps_app_host_manifest_dir }}"
+      - "{{ (vps_app_host_sops_tmpfs_dir ~ '/manifest.env') if (vps_app_host_sops_secrets_enabled | bool) else '' }}"
   register: vps_app_host_manifest_gate
   changed_when: false
   no_log: true

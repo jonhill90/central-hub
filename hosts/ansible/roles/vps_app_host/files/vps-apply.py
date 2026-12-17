@@ -128,6 +128,26 @@ COMPOSE_ENV = Path("/opt/vps-apps/.env")
 CONTAINERS = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db",
               "manifest-gateway", "caddy")
 CADDY_ENV = Path("/etc/vps-apps/caddy.env")
+# Opt-in SOPS + age at-rest -> RAM-only tmpfs secrets (D-0038 rule 10, D-0046 rules 4 and 7).
+SOPS_CONFIG = Path("/etc/vps-apps/sops-secrets.json")
+SOPS_DIR = Path("/etc/vps-apps/secrets")
+SOPS_AGE_KEY = Path("/etc/vps-apps/age-key.txt")
+SOPS_TMPFS_DIR = Path("/run/vps-apps/secrets")
+SOPS_TMPFS_SIZE = "16M"
+SOPS_BIN = Path("/usr/local/libexec/vps-apps/sops")
+AGE_KEYGEN_BIN = Path("/usr/local/libexec/vps-apps/age-keygen")
+AGE_RECIPIENT_RE = re.compile(r"^age1[0-9a-z]{58}$")
+# target -> (encrypted file in SOPS_DIR, decrypted file in SOPS_TMPFS_DIR, sops input_type, sops encrypted type,
+#            runtime owner, runtime group, runtime mode)
+SOPS_TARGETS = {
+    "valkey": ("valkey.sops.json", "valkey.conf", "binary", "json", "root", "valkey", 0o640),
+    "omniroute": ("omniroute.sops.env", "omniroute.env", "dotenv", "dotenv", "root", "root", 0o600),
+    "openclaw": ("openclaw.sops.env", "openclaw.env", "dotenv", "dotenv", "root", "root", 0o600),
+    "hermes": ("hermes.sops.env", "hermes.env", "dotenv", "dotenv", "root", "root", 0o600),
+    "paperclip": ("paperclip.sops.env", "paperclip.env", "dotenv", "dotenv", "root", "root", 0o600),
+    "manifest": ("manifest.sops.env", "manifest.env", "dotenv", "dotenv", "root", "root", 0o600),
+    "caddy": ("caddy.sops.env", "caddy.env", "dotenv", "dotenv", "root", "root", 0o600),
+}
 # Hermes Agent v0.23.1 writes its gateway's state here, in its data folder (gateway/status.py, gateway_state.json).
 HERMES_STATE = "data/gateway_state.json"
 # Each Hermes profile (the default one in data/, each named one in data/profiles/<name>/) needs its own bubblewrap
@@ -139,7 +159,7 @@ HERMES_DATA = "data"
 HERMES_SANDBOX_CWD = "/var/tmp/hermes-sandbox-work"
 # The only symlink the sandbox allows: a named profile's plugins/bubblewrap, pointing at data/plugins/bubblewrap.
 HERMES_PLUGIN_LINK = "../../../plugins/bubblewrap"
-USAGE = "usage: vps-apply host <40-hex commit> | secrets [rotate] | status"
+USAGE = "usage: vps-apply host <40-hex commit> | secrets [rotate|decrypt|migrate|export-legacy|wipe-tmpfs] | status"
 
 
 def die(msg, code=1):
@@ -310,7 +330,8 @@ def ensure_owned_directory(path, owner, group, mode=0o700):
             pass
         fd = os.open(path.name, flags, dir_fd=parent_fd)
         try:
-            os.fchown(fd, pwd.getpwnam(owner).pw_uid, grp.getgrnam(group).gr_gid)
+            if owner is not None and group is not None:
+                os.fchown(fd, pwd.getpwnam(owner).pw_uid, grp.getgrnam(group).gr_gid)
             os.fchmod(fd, mode)
             os.fsync(fd)
         finally:
@@ -319,16 +340,48 @@ def ensure_owned_directory(path, owner, group, mode=0o700):
         os.close(parent_fd)
 
 
-def write_secret_file(path, text, owner, group, mode):
-    """Atomically replace a secret without following app-controlled directory or temp-file symlinks."""
+def read_regular_file_checked(path, *, require_single_link=False):
+    """Read a regular file without following symlinks and return (bytes, (st_dev, st_ino)).
+    When require_single_link is True, refuses hard-linked files (st_nlink != 1)."""
+    parent_fd = open_directory_chain(path.parent)
+    try:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError("path is not a regular file")
+            if require_single_link and st.st_nlink != 1:
+                raise OSError("refusing hard-linked secret file")
+            return f.read(), (st.st_dev, st.st_ino)
+    finally:
+        os.close(parent_fd)
+
+
+def read_regular_bytes(path):
+    """Read a regular file without following a symlink in any directory component or in the final name."""
+    return read_regular_file_checked(path)[0]
+
+
+def read_regular_text(path):
+    return read_regular_bytes(path).decode("utf-8")
+
+
+def write_secret_bytes(path, data, owner, group, mode):
+    """Atomically replace a secret file without following directory, temp-file, or target symlinks."""
     parent_fd = open_directory_chain(path.parent)
     temp_name = None
     fd = None
     try:
+        try:
+            existing = os.lstat(path.name, dir_fd=parent_fd)
+            if not stat.S_ISREG(existing.st_mode):
+                raise OSError("secret target path is a symlink or non-regular file")
+        except FileNotFoundError:
+            pass
         for _ in range(8):
             candidate = f".{path.name}.{secrets.token_hex(16)}.new"
             try:
-                fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_NONBLOCK,
                              0o600, dir_fd=parent_fd)
                 temp_name = candidate
                 break
@@ -337,12 +390,21 @@ def write_secret_file(path, text, owner, group, mode):
         if fd is None or temp_name is None:
             raise FileExistsError("could not allocate a private secret temp file")
         try:
-            with os.fdopen(fd, "w") as f:
-                os.fchown(f.fileno(), pwd.getpwnam(owner).pw_uid, grp.getgrnam(group).gr_gid)
+            with os.fdopen(fd, "wb") as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise OSError("secret temp path is not a regular file")
+                if owner is not None and group is not None:
+                    os.fchown(f.fileno(), pwd.getpwnam(owner).pw_uid, grp.getgrnam(group).gr_gid)
                 os.fchmod(f.fileno(), mode)
-                f.write(text)
+                f.write(data)
                 f.flush()
                 os.fsync(f.fileno())
+            try:
+                existing = os.lstat(path.name, dir_fd=parent_fd)
+                if not stat.S_ISREG(existing.st_mode):
+                    raise OSError("secret target path is a symlink or non-regular file")
+            except FileNotFoundError:
+                pass
             os.replace(temp_name, path.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
             os.fsync(parent_fd)
         except Exception:
@@ -353,6 +415,459 @@ def write_secret_file(path, text, owner, group, mode):
             raise
     finally:
         os.close(parent_fd)
+
+
+def write_secret_file(path, text, owner, group, mode):
+    """Atomically replace a secret without following app-controlled directory or temp-file symlinks."""
+    write_secret_bytes(path, text.encode("utf-8"), owner, group, mode)
+
+
+def shred_and_remove_file(path, *, expected_identity=None):
+    """Overwrite and unlink a single-link regular plaintext secret file without following symlinks.
+    When expected_identity=(st_dev, st_ino) is provided, refuses if the target inode changed."""
+    try:
+        parent_fd = open_directory_chain(path.parent)
+    except FileNotFoundError:
+        return False
+    try:
+        try:
+            st = os.lstat(path.name, dir_fd=parent_fd)
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("refusing to shred non-regular file or symlink")
+        if st.st_nlink != 1:
+            raise OSError("refusing to shred hard-linked file")
+        if expected_identity is not None and (st.st_dev, st.st_ino) != expected_identity:
+            raise OSError("refusing to shred file whose inode identity changed")
+        fd = os.open(path.name, os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+        try:
+            fst = os.fstat(fd)
+            if not stat.S_ISREG(fst.st_mode):
+                raise OSError("refusing to shred non-regular file")
+            if fst.st_nlink != 1:
+                raise OSError("refusing to shred hard-linked file")
+            ident = (fst.st_dev, fst.st_ino)
+            if ident != (st.st_dev, st.st_ino) or (expected_identity is not None and ident != expected_identity):
+                raise OSError("refusing to shred file whose inode identity changed")
+            size = max(fst.st_size, 0)
+            if size > 0:
+                os.lseek(fd, 0, os.SEEK_SET)
+                os.write(fd, os.urandom(size))
+                os.fsync(fd)
+                os.lseek(fd, 0, os.SEEK_SET)
+                os.write(fd, b"\x00" * size)
+                os.fsync(fd)
+            os.ftruncate(fd, 0)
+            os.fsync(fd)
+            cur = os.lstat(path.name, dir_fd=parent_fd)
+            if not stat.S_ISREG(cur.st_mode) or cur.st_nlink != 1 or (cur.st_dev, cur.st_ino) != ident:
+                raise OSError("refusing to unlink replaced file")
+            os.unlink(path.name, dir_fd=parent_fd)
+            os.fsync(parent_fd)
+        finally:
+            os.close(fd)
+        return True
+    finally:
+        os.close(parent_fd)
+
+
+def sops_settings():
+    """Return SOPS tmpfs settings dict when enabled, or None when absent/disabled. Fails closed on symlinks."""
+    if not os.path.lexists(SOPS_CONFIG.parent) and not os.path.lexists(SOPS_CONFIG):
+        return None
+    try:
+        raw = read_regular_bytes(SOPS_CONFIG)
+    except FileNotFoundError:
+        return None
+    doc = json.loads(raw.decode("utf-8"))
+    if not isinstance(doc, dict) or doc.get("enabled") is not True:
+        return None
+    return {
+        "sops_bin": Path(doc.get("sops_bin", str(SOPS_BIN))),
+        "age_keygen_bin": Path(doc.get("age_keygen_bin", str(AGE_KEYGEN_BIN))),
+        "sops_dir": Path(doc.get("sops_dir", str(SOPS_DIR))),
+        "age_key_file": Path(doc.get("age_key_file", str(SOPS_AGE_KEY))),
+        "tmpfs_dir": Path(doc.get("tmpfs_dir", str(SOPS_TMPFS_DIR))),
+        "tmpfs_size": str(doc.get("tmpfs_size", SOPS_TMPFS_SIZE)),
+    }
+
+
+def sops_mode_enabled():
+    return sops_settings() is not None
+
+
+def read_age_secret_key(age_key_path):
+    """Read the age private identity line via symlink-free O_NOFOLLOW|O_NONBLOCK + S_ISREG. Never logs it."""
+    raw = read_regular_bytes(Path(age_key_path)).decode("utf-8")
+    for line in raw.splitlines():
+        line = line.strip()
+        if line.startswith("AGE-SECRET-KEY-1"):
+            return line
+    raise OSError("age key file contains no AGE-SECRET-KEY-1 identity")
+
+
+def age_recipient_from_key(age_key_path=None, age_keygen_bin=None):
+    """Derive the public age1... recipient by piping the symlink-checked key file to age-keygen -y on stdin."""
+    key_bytes = read_regular_bytes(Path(age_key_path or SOPS_AGE_KEY))
+    cmd = [str(age_keygen_bin or AGE_KEYGEN_BIN), "-y"]
+    r = subprocess.run(cmd, input=key_bytes, capture_output=True, env={"PATH": USER_PATH}, timeout=30)
+    if r.returncode != 0:
+        raise RuntimeError("age-keygen failed to derive public recipient")
+    recipient = r.stdout.decode("utf-8").strip()
+    if not AGE_RECIPIENT_RE.fullmatch(recipient):
+        raise RuntimeError("age-keygen returned an invalid recipient")
+    return recipient
+
+
+def sops_encrypt_bytes(plaintext, recipient, *, sops_bin=None, input_type="dotenv", output_type="dotenv"):
+    """Encrypt plaintext bytes with SOPS+age via /dev/stdin so SOPS never opens secret paths on disk."""
+    if not AGE_RECIPIENT_RE.fullmatch(recipient):
+        raise ValueError("invalid age recipient")
+    cmd = [
+        str(sops_bin or SOPS_BIN),
+        "--encrypt",
+        "--age", recipient,
+        "--input-type", input_type,
+        "--output-type", output_type,
+        "/dev/stdin",
+    ]
+    r = subprocess.run(cmd, input=plaintext, capture_output=True, env={"PATH": USER_PATH}, timeout=60)
+    if r.returncode != 0 or not r.stdout:
+        raise RuntimeError("sops encrypt failed")
+    return r.stdout
+
+
+def sops_decrypt_bytes(ciphertext, *, age_key_path=None, sops_bin=None, input_type="dotenv", output_type="dotenv"):
+    """Decrypt SOPS+age ciphertext bytes via /dev/stdin with SOPS_AGE_KEY passed in child env only."""
+    secret_key = read_age_secret_key(age_key_path or SOPS_AGE_KEY)
+    cmd = [
+        str(sops_bin or SOPS_BIN),
+        "--decrypt",
+        "--input-type", input_type,
+        "--output-type", output_type,
+        "/dev/stdin",
+    ]
+    env = {"PATH": USER_PATH, "SOPS_AGE_KEY": secret_key}
+    r = subprocess.run(cmd, input=ciphertext, capture_output=True, env=env, timeout=60)
+    if r.returncode != 0:
+        raise RuntimeError("sops decrypt failed")
+    return r.stdout
+
+
+def sops_encrypt_to_file(plaintext, enc_path, *, age_key_path=None, sops_bin=None, age_keygen_bin=None,
+                         input_type="dotenv", output_type="dotenv", owner="root", group="root"):
+    """Encrypt plaintext bytes and atomically write 0600 ciphertext to enc_path without following symlinks."""
+    recipient = age_recipient_from_key(age_key_path=age_key_path, age_keygen_bin=age_keygen_bin)
+    ciphertext = sops_encrypt_bytes(plaintext, recipient, sops_bin=sops_bin,
+                                    input_type=input_type, output_type=output_type)
+    write_secret_bytes(Path(enc_path), ciphertext, owner, group, 0o600)
+    return ciphertext
+
+
+def sops_decrypt_file_to_tmpfs(enc_path, tmpfs_path, *, age_key_path=None, sops_bin=None,
+                               input_type="dotenv", output_type="dotenv", owner="root", group="root", mode=0o600):
+    """Read symlink-checked encrypted file, decrypt with SOPS+age, and write atomically into tmpfs_path."""
+    ciphertext = read_regular_bytes(Path(enc_path))
+    plaintext = sops_decrypt_bytes(ciphertext, age_key_path=age_key_path, sops_bin=sops_bin,
+                                   input_type=input_type, output_type=output_type)
+    write_secret_bytes(Path(tmpfs_path), plaintext, owner, group, mode)
+    return plaintext
+
+
+def is_tmpfs_mount(path):
+    """True when `path` is mounted as tmpfs according to /proc/mounts."""
+    mounts = Path("/proc/mounts")
+    if not mounts.is_file():
+        return False
+    target = str(Path(path))
+    for line in mounts.read_text(encoding="utf-8", errors="replace").splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[1] == target and parts[2] == "tmpfs":
+            return True
+    return False
+
+
+def ensure_tmpfs_mounted(tmpfs_dir, size="16M", *, owner="root", group="root"):
+    """Ensure tmpfs_dir exists without symlinks and is mounted as RAM-only tmpfs on Linux."""
+    tmpfs_dir = Path(tmpfs_dir)
+    if not re.fullmatch(r"[0-9]+[KMG]", size):
+        raise ValueError("invalid tmpfs size")
+    ensure_owned_directory(tmpfs_dir.parent, owner, group, 0o700)
+    ensure_owned_directory(tmpfs_dir, owner, group, 0o700)
+    if sys.platform.startswith("linux") and not is_tmpfs_mount(tmpfs_dir):
+        opts = f"size={size},mode=0700,uid=0,gid=0,noexec,nosuid,nodev"
+        subprocess.run(["mount", "-t", "tmpfs", "-o", opts, "tmpfs", str(tmpfs_dir)], check=True)
+        if not is_tmpfs_mount(tmpfs_dir):
+            raise RuntimeError("tmpfs mount verification failed")
+
+
+def sops_legacy_path(target):
+    if target == "valkey":
+        return VALKEY_SECRET
+    if target == "caddy":
+        return CADDY_ENV
+    try:
+        return app_home(target) / ".config/vps-apps/secrets.env"
+    except KeyError:
+        return None
+
+
+def active_secret_path(target):
+    """Runtime secret file path: tmpfs file when SOPS mode is enabled, else legacy on-disk path."""
+    cfg = sops_settings()
+    if cfg is not None:
+        return cfg["tmpfs_dir"] / SOPS_TARGETS[target][1]
+    return sops_legacy_path(target)
+
+
+def save_target_secret(target, text, legacy_path, legacy_owner, legacy_group, legacy_mode):
+    """Write a secret: SOPS+age encrypted at rest + RAM-only tmpfs when enabled, else legacy on-disk 0600/0640."""
+    cfg = sops_settings()
+    if cfg is None:
+        write_secret_file(legacy_path, text, legacy_owner, legacy_group, legacy_mode)
+        return
+    enc_name, rt_name, in_type, enc_type, rt_owner, rt_group, rt_mode = SOPS_TARGETS[target]
+    raw = text.encode("utf-8")
+    ensure_owned_directory(cfg["sops_dir"], "root", "root", 0o700)
+    ensure_tmpfs_mounted(cfg["tmpfs_dir"], cfg["tmpfs_size"])
+    sops_encrypt_to_file(
+        raw, cfg["sops_dir"] / enc_name,
+        age_key_path=cfg["age_key_file"], sops_bin=cfg["sops_bin"], age_keygen_bin=cfg["age_keygen_bin"],
+        input_type=in_type, output_type=enc_type, owner="root", group="root",
+    )
+    write_secret_bytes(cfg["tmpfs_dir"] / rt_name, raw, rt_owner, rt_group, rt_mode)
+
+
+def sops_decrypt_all(cfg=None, *, mount_tmpfs=True, chown_files=True):
+    """Decrypt every present SOPS+age secret file into RAM-only tmpfs. Fails closed on symlinks or decrypt errors."""
+    cfg = cfg or sops_settings()
+    if cfg is None:
+        die("SOPS tmpfs secrets mode is not enabled (/etc/vps-apps/sops-secrets.json missing)")
+    if mount_tmpfs:
+        ensure_tmpfs_mounted(cfg["tmpfs_dir"], cfg["tmpfs_size"])
+    sops_fd = open_directory_chain(cfg["sops_dir"])
+    decrypted = []
+    try:
+        for target, (enc_name, rt_name, in_type, enc_type, rt_owner, rt_group, rt_mode) in SOPS_TARGETS.items():
+            try:
+                st = os.lstat(enc_name, dir_fd=sops_fd)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(f"encrypted secret {enc_name} is a symlink or non-regular file")
+            sops_decrypt_file_to_tmpfs(
+                cfg["sops_dir"] / enc_name,
+                cfg["tmpfs_dir"] / rt_name,
+                age_key_path=cfg["age_key_file"],
+                sops_bin=cfg["sops_bin"],
+                input_type=enc_type,
+                output_type=in_type,
+                owner=(rt_owner if chown_files else None),
+                group=(rt_group if chown_files else None),
+                mode=rt_mode,
+            )
+            decrypted.append(target)
+    finally:
+        os.close(sops_fd)
+    print(f"vps-apply: sops decrypt: decrypted {', '.join(decrypted) or 'none'}")
+    return decrypted
+
+
+def sops_migrate_all(cfg=None, *, mount_tmpfs=True, chown_files=True):
+    """Encrypt legacy plaintext VPS secrets with SOPS+age, verify round-trip decryption, populate tmpfs, then shred."""
+    cfg = cfg or sops_settings()
+    if cfg is None:
+        die("SOPS tmpfs secrets mode is not enabled (/etc/vps-apps/sops-secrets.json missing)")
+    if mount_tmpfs:
+        ensure_tmpfs_mounted(cfg["tmpfs_dir"], cfg["tmpfs_size"])
+    migrated, decrypted = [], []
+    for target, (enc_name, rt_name, in_type, enc_type, rt_owner, rt_group, rt_mode) in SOPS_TARGETS.items():
+        legacy = sops_legacy_path(target)
+        enc_path = cfg["sops_dir"] / enc_name
+        rt_path = cfg["tmpfs_dir"] / rt_name
+        legacy_exists = False
+        if legacy is not None:
+            try:
+                lfd = open_directory_chain(legacy.parent)
+            except FileNotFoundError:
+                lfd = None
+            if lfd is not None:
+                try:
+                    try:
+                        lst = os.lstat(legacy.name, dir_fd=lfd)
+                        if not stat.S_ISREG(lst.st_mode):
+                            raise OSError(f"legacy secret for {target} is a symlink or non-regular file")
+                        if lst.st_nlink != 1:
+                            raise OSError(f"legacy secret for {target} is hard-linked; refusing migration")
+                        legacy_exists = True
+                    except FileNotFoundError:
+                        legacy_exists = False
+                finally:
+                    os.close(lfd)
+        if legacy_exists:
+            plain, orig_identity = read_regular_file_checked(legacy, require_single_link=True)
+            sops_encrypt_to_file(
+                plain, enc_path,
+                age_key_path=cfg["age_key_file"], sops_bin=cfg["sops_bin"], age_keygen_bin=cfg["age_keygen_bin"],
+                input_type=in_type, output_type=enc_type,
+                owner=("root" if chown_files else None), group=("root" if chown_files else None),
+            )
+            verified = sops_decrypt_file_to_tmpfs(
+                enc_path, rt_path,
+                age_key_path=cfg["age_key_file"], sops_bin=cfg["sops_bin"],
+                input_type=enc_type, output_type=in_type,
+                owner=(rt_owner if chown_files else None), group=(rt_group if chown_files else None),
+                mode=rt_mode,
+            )
+            if verified != plain:
+                raise RuntimeError(f"SOPS round-trip verification mismatch for {target}; legacy plaintext kept")
+            shred_and_remove_file(legacy, expected_identity=orig_identity)
+            migrated.append(target)
+        else:
+            sfd = open_directory_chain(cfg["sops_dir"])
+            try:
+                try:
+                    est = os.lstat(enc_name, dir_fd=sfd)
+                    enc_exists = True
+                except FileNotFoundError:
+                    enc_exists = False
+                    est = None
+            finally:
+                os.close(sfd)
+            if enc_exists:
+                if not stat.S_ISREG(est.st_mode):
+                    raise OSError(f"encrypted secret {enc_name} is a symlink or non-regular file")
+                sops_decrypt_file_to_tmpfs(
+                    enc_path, rt_path,
+                    age_key_path=cfg["age_key_file"], sops_bin=cfg["sops_bin"],
+                    input_type=enc_type, output_type=in_type,
+                    owner=(rt_owner if chown_files else None), group=(rt_group if chown_files else None),
+                    mode=rt_mode,
+                )
+                decrypted.append(target)
+    print(f"vps-apply: sops migrate: migrated {', '.join(migrated) or 'none'}; decrypted {', '.join(decrypted) or 'none'}")
+    return migrated, decrypted
+
+
+def sops_legacy_target(target):
+    """Return (legacy_path, owner, group, mode) for target, or None if app user is absent."""
+    if target == "valkey":
+        return VALKEY_SECRET, "root", "valkey", 0o640
+    if target == "caddy":
+        return CADDY_ENV, "root", "root", 0o600
+    try:
+        return app_home(target) / ".config/vps-apps/secrets.env", target, target, 0o600
+    except KeyError:
+        return None
+
+
+def sops_export_legacy(cfg=None, *, chown_files=True):
+    """Decrypt each present SOPS+age file back to its legacy 0600/0640 path for clean rollback off SOPS mode.
+    Fails closed if any target has a live tmpfs file without matching encrypted ciphertext, so rollback never wipes
+    the only remaining runtime copy."""
+    cfg = cfg or sops_settings()
+    if cfg is None:
+        print("vps-apply: sops export-legacy: exported none (SOPS mode not active)")
+        return []
+    tmpfs_fd = None
+    sops_fd = None
+    try:
+        try:
+            tmpfs_fd = open_directory_chain(cfg["tmpfs_dir"])
+        except FileNotFoundError:
+            tmpfs_fd = None
+
+        def tmpfs_has(rt_name):
+            if tmpfs_fd is None:
+                return False
+            try:
+                os.lstat(rt_name, dir_fd=tmpfs_fd)
+                return True
+            except FileNotFoundError:
+                return False
+
+        try:
+            sops_fd = open_directory_chain(cfg["sops_dir"])
+        except FileNotFoundError:
+            for target, (_enc_name, rt_name, *_rest) in SOPS_TARGETS.items():
+                if tmpfs_has(rt_name):
+                    raise RuntimeError(
+                        f"sops export-legacy: missing ciphertext for active tmpfs target {target}; aborting before wipe"
+                    ) from None
+            print("vps-apply: sops export-legacy: exported none")
+            return []
+
+        to_export = []
+        for target, (enc_name, rt_name, in_type, enc_type, *_rest) in SOPS_TARGETS.items():
+            try:
+                st = os.lstat(enc_name, dir_fd=sops_fd)
+            except FileNotFoundError:
+                if tmpfs_has(rt_name):
+                    raise RuntimeError(
+                        f"sops export-legacy: missing ciphertext for active tmpfs target {target}; aborting before wipe"
+                    ) from None
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(f"encrypted secret {enc_name} is a symlink or non-regular file")
+            dest = sops_legacy_target(target)
+            if dest is None:
+                raise OSError(f"legacy user missing for encrypted secret target {target}")
+            to_export.append((target, enc_name, in_type, enc_type, dest))
+
+        exported = []
+        for target, enc_name, in_type, enc_type, (legacy_path, leg_owner, leg_group, leg_mode) in to_export:
+            ciphertext = read_regular_bytes(cfg["sops_dir"] / enc_name)
+            plaintext = sops_decrypt_bytes(
+                ciphertext,
+                age_key_path=cfg["age_key_file"],
+                sops_bin=cfg["sops_bin"],
+                input_type=enc_type,
+                output_type=in_type,
+            )
+            eff_owner = leg_owner if chown_files else None
+            eff_group = leg_group if chown_files else None
+            if target not in ("valkey", "caddy"):
+                ensure_owned_directory(legacy_path.parent.parent, eff_owner, eff_group, 0o700)
+                ensure_owned_directory(legacy_path.parent, eff_owner, eff_group, 0o700)
+            elif target == "caddy":
+                ensure_owned_directory(legacy_path.parent, eff_owner, eff_group, 0o700)
+            write_secret_bytes(legacy_path, plaintext, eff_owner, eff_group, leg_mode)
+            exported.append(target)
+    finally:
+        if sops_fd is not None:
+            os.close(sops_fd)
+        if tmpfs_fd is not None:
+            os.close(tmpfs_fd)
+    print(f"vps-apply: sops export-legacy: exported {', '.join(exported) or 'none'}")
+    return exported
+
+
+def sops_wipe_tmpfs(cfg=None):
+    """Remove decrypted runtime secrets from RAM-only tmpfs without following symlinks."""
+    cfg = cfg or sops_settings()
+    if cfg is None:
+        return []
+    try:
+        tfd = open_directory_chain(cfg["tmpfs_dir"])
+    except FileNotFoundError:
+        return []
+    removed = []
+    try:
+        for target, (_, rt_name, *_rest) in SOPS_TARGETS.items():
+            try:
+                st = os.lstat(rt_name, dir_fd=tfd)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(f"tmpfs secret {rt_name} is a symlink or non-regular file")
+            os.unlink(rt_name, dir_fd=tfd)
+            removed.append(target)
+        os.fsync(tfd)
+    finally:
+        os.close(tfd)
+    print(f"vps-apply: sops wipe-tmpfs: removed {', '.join(removed) or 'none'}")
+    return removed
 
 
 def read_env(path):
@@ -421,19 +936,24 @@ def make_secrets(rotate):
         die("a mobile API key on stdin requires the Docker runtime; nothing changed")
     made, kept = [], []
     # Valkey's password, in the file valkey.conf includes; readable by Valkey's group only.
+    valkey_path = active_secret_path("valkey")
     valkey_pw = None
-    if VALKEY_SECRET.is_file() and not rotate:
-        m = re.search(r"^requirepass (\S+)$", VALKEY_SECRET.read_text(), re.M)
-        valkey_pw = m.group(1) if m else None
+    if valkey_path is not None and not rotate:
+        try:
+            m = re.search(r"^requirepass (\S+)$", read_regular_text(valkey_path), re.M)
+            valkey_pw = m.group(1) if m else None
+        except FileNotFoundError:
+            valkey_pw = None
     if valkey_pw:
         kept.append("valkey password")
     else:
         valkey_pw = secrets.token_urlsafe(32)
-        write_secret_file(VALKEY_SECRET, f"requirepass {valkey_pw}\n", "root", "valkey", 0o640)
+        save_target_secret("valkey", f"requirepass {valkey_pw}\n", VALKEY_SECRET, "root", "valkey", 0o640)
         made.append("valkey password")
-    # OmniRoute's own secrets and Valkey's password, in a file only its user reads.
+    # OmniRoute's own secrets and Valkey's password, in a file only its user reads (or RAM-only tmpfs under SOPS).
     home = Path(pwd.getpwnam(OMNIROUTE_USER).pw_dir)
-    path = home / ".config/vps-apps" / OMNIROUTE_SECRETS
+    legacy_path = home / ".config/vps-apps" / OMNIROUTE_SECRETS
+    path = active_secret_path(OMNIROUTE_USER)
     old = read_env(path)
     have = {} if rotate else old
     want = {}
@@ -455,9 +975,11 @@ def make_secrets(rotate):
             made.append(name)
     # Only these names are written: an older file's VPS_* names are dropped.
     if want != old:
-        ensure_owned_directory(home / ".config", OMNIROUTE_USER, OMNIROUTE_USER)
-        ensure_owned_directory(path.parent, OMNIROUTE_USER, OMNIROUTE_USER)
-        write_secret_file(path, "".join(f"{k}={v}\n" for k, v in want.items()), OMNIROUTE_USER, OMNIROUTE_USER, 0o600)
+        if not sops_mode_enabled():
+            ensure_owned_directory(home / ".config", OMNIROUTE_USER, OMNIROUTE_USER)
+            ensure_owned_directory(legacy_path.parent, OMNIROUTE_USER, OMNIROUTE_USER)
+        save_target_secret(OMNIROUTE_USER, "".join(f"{k}={v}\n" for k, v in want.items()),
+                           legacy_path, OMNIROUTE_USER, OMNIROUTE_USER, 0o600)
     if "valkey password" in made and runtime() == "docker":
         subprocess.run([*COMPOSE, "restart", "valkey"], check=True, capture_output=True)
     elif "valkey password" in made:
@@ -495,10 +1017,11 @@ def make_app_secrets(rotate, omniroute_restarted, mobile_api_key=None):
     plans, need_mint = {}, []
     docker = runtime() == "docker"
     for app, names in APP_NAMES.items():
-        path = app_home(app) / ".config/vps-apps/secrets.env"
+        legacy_path = app_home(app) / ".config/vps-apps/secrets.env"
+        path = active_secret_path(app)
         old = read_env(path)
         have = {} if rotate else old
-        plans[app] = (path, old, have)
+        plans[app] = (legacy_path, old, have)
         if not have.get(names[0]):
             need_mint.append(app)
     minted, failed = {}, []
@@ -549,9 +1072,10 @@ def make_app_secrets(rotate, omniroute_restarted, mobile_api_key=None):
         # A supplied key always runs Compose up: this also recovers missing/inactive Hermes after failed recreation.
         force_hermes_up = app == "hermes" and mobile_api_key is not None
         if want != old:
-            ensure_owned_directory(home / ".config", app, app)
-            ensure_owned_directory(path.parent, app, app)
-            write_secret_file(path, "".join(f"{k}={v}\n" for k, v in want.items()), app, app, 0o600)
+            if not sops_mode_enabled():
+                ensure_owned_directory(home / ".config", app, app)
+                ensure_owned_directory(path.parent, app, app)
+            save_target_secret(app, "".join(f"{k}={v}\n" for k, v in want.items()), path, app, app, 0o600)
         # First-start config only: an existing file is the owner's or the app's own, never overwritten.
         conf_name, conf_text = APP_CONFIGS[app]
         conf = home / "data" / conf_name
@@ -580,7 +1104,8 @@ def make_paperclip_secrets(rotate):
     except KeyError:
         print(f"vps-apply: secrets: skipped {PAPERCLIP_USER} (no such user yet; run host first)")
         return []
-    path = home / ".config/vps-apps/secrets.env"
+    legacy_path = home / ".config/vps-apps/secrets.env"
+    path = active_secret_path(PAPERCLIP_USER)
     old = read_env(path)
     have = {} if rotate else old
     # Kept even on `rotate`: PostgreSQL sets its password from POSTGRES_PASSWORD only when its data folder is empty,
@@ -595,9 +1120,11 @@ def make_paperclip_secrets(rotate):
     made = [k for k in PAPERCLIP_NAMES if old.get(k) != want[k]]
     kept = [k for k in PAPERCLIP_NAMES if k not in made]
     if want != old:
-        ensure_owned_directory(home / ".config", PAPERCLIP_USER, PAPERCLIP_USER)
-        ensure_owned_directory(path.parent, PAPERCLIP_USER, PAPERCLIP_USER)
-        write_secret_file(path, "".join(f"{k}={v}\n" for k, v in want.items()), PAPERCLIP_USER, PAPERCLIP_USER, 0o600)
+        if not sops_mode_enabled():
+            ensure_owned_directory(home / ".config", PAPERCLIP_USER, PAPERCLIP_USER)
+            ensure_owned_directory(legacy_path.parent, PAPERCLIP_USER, PAPERCLIP_USER)
+        save_target_secret(PAPERCLIP_USER, "".join(f"{k}={v}\n" for k, v in want.items()),
+                           legacy_path, PAPERCLIP_USER, PAPERCLIP_USER, 0o600)
     print(f"vps-apply: paperclip secrets: made {', '.join(made) or 'none'}; kept {', '.join(kept) or 'none'}")
     failed = []
     # A running Paperclip reads its secrets at start only. Its database's password never changes here, so the
@@ -628,7 +1155,8 @@ def make_manifest_secrets(rotate):
     except KeyError:
         print(f"vps-apply: manifest secrets: FAIL ({MANIFEST_USER} user missing under docker)", file=sys.stderr)
         return ["manifest secrets"]
-    path = home / ".config/vps-apps/secrets.env"
+    legacy_path = home / ".config/vps-apps/secrets.env"
+    path = active_secret_path(MANIFEST_USER)
     existed = path.exists() or path.is_symlink()
     try:
         old = read_env(path)
@@ -657,9 +1185,11 @@ def make_manifest_secrets(rotate):
     made = [k for k in MANIFEST_NAMES if old.get(k) != want[k]]
     kept = [k for k in MANIFEST_NAMES if k not in made]
     if want != old:
-        ensure_owned_directory(home / ".config", MANIFEST_USER, MANIFEST_USER)
-        ensure_owned_directory(path.parent, MANIFEST_USER, MANIFEST_USER)
-        write_secret_file(path, "".join(f"{k}={v}\n" for k, v in want.items()), MANIFEST_USER, MANIFEST_USER, 0o600)
+        if not sops_mode_enabled():
+            ensure_owned_directory(home / ".config", MANIFEST_USER, MANIFEST_USER)
+            ensure_owned_directory(legacy_path.parent, MANIFEST_USER, MANIFEST_USER)
+        save_target_secret(MANIFEST_USER, "".join(f"{k}={v}\n" for k, v in want.items()),
+                           legacy_path, MANIFEST_USER, MANIFEST_USER, 0o600)
     print(f"vps-apply: manifest secrets: made {', '.join(made) or 'none'}; kept {', '.join(kept) or 'none'}")
     failed = []
     if want != old and app_state("manifest-gateway") == "active":
@@ -724,7 +1254,7 @@ def omniroute_login(base=None):
     """Sign in to OmniRoute's management API with the INITIAL_PASSWORD in OmniRoute's own secrets file; return an
     opener that holds the session cookie. The password is read here and goes nowhere but the login request."""
     base = base or OMNIROUTE_URL
-    env = read_env(app_home(OMNIROUTE_USER) / ".config/vps-apps" / OMNIROUTE_SECRETS)
+    env = read_env(active_secret_path(OMNIROUTE_USER))
     if not env.get("INITIAL_PASSWORD"):
         raise MintError("auth/login", "no INITIAL_PASSWORD")
     jar = http.cookiejar.CookieJar()
@@ -800,11 +1330,8 @@ def restart_app(app):
 
 
 def manifest_secrets_file():
-    """Path to Manifest's 0600 secrets file once the manifest user exists, or None."""
-    try:
-        return app_home(MANIFEST_USER) / ".config/vps-apps/secrets.env"
-    except KeyError:
-        return None
+    """Path to Manifest's 0600 secrets file once the manifest user exists (or tmpfs path under SOPS), or None."""
+    return active_secret_path(MANIFEST_USER)
 
 
 def manifest_durable_keys_valid(env):
@@ -900,14 +1427,19 @@ def status():
             if entry["action"] == "host" and entry["result"] == "ok":
                 last = entry
     print(f"vps-apply: last good host apply: {last['commit'][:12] + ' at ' + last['time'] if last else 'none'}")
-    home = Path(pwd.getpwnam(OMNIROUTE_USER).pw_dir)
-    names = sorted(read_env(home / ".config/vps-apps" / OMNIROUTE_SECRETS))
-    print(f"vps-apply: valkey password file: {'present' if VALKEY_SECRET.is_file() else 'absent'}")
+    sops_on = sops_mode_enabled()
+    if sops_on:
+        print("vps-apply: sops tmpfs secrets: active")
+    valkey_path = active_secret_path("valkey")
+    valkey_present = valkey_path is not None and valkey_path.is_file()
+    names = sorted(read_env(active_secret_path(OMNIROUTE_USER)))
+    print(f"vps-apply: valkey password file: {'present' if valkey_present else 'absent'}")
     print(f"vps-apply: omniroute secrets: {', '.join(names) or 'none'}")
     docker = runtime() == "docker"
     for app in (*APP_NAMES, PAPERCLIP_USER, *((MANIFEST_USER,) if docker else ())):
         try:
-            names = sorted(read_env(app_home(app) / ".config/vps-apps/secrets.env"))
+            sec_path = active_secret_path(app)
+            names = ["no such user"] if sec_path is None else sorted(read_env(sec_path))
         except KeyError:
             names = ["no such user"]
         except OSError:
@@ -919,17 +1451,19 @@ def status():
     else:
         active = subprocess.run(["systemctl", "is-active", "valkey"], capture_output=True, text=True).stdout.strip()
     print(f"vps-apply: valkey: {active}")
-    if active == "active" and VALKEY_SECRET.is_file():
+    if active == "active" and valkey_present:
         print(f"vps-apply: valkey proof: {valkey_proof()}")
     units = [(c, c) for c in CONTAINERS[1:]] if docker else \
         [(app, unit) for app in APPS for unit in APP_UNITS.get(app, (app,))]
     proofs = {OMNIROUTE_USER: omniroute_proof, "openclaw": openclaw_proof, "hermes": hermes_proof,
               "paperclip-db": paperclip_db_proof, PAPERCLIP_USER: paperclip_proof,
               "manifest-db": manifest_db_proof, "manifest-gateway": manifest_gateway_proof, "caddy": caddy_proof}
+    caddy_path = active_secret_path("caddy")
     for app, unit in units:
-        if unit == "caddy" and not CADDY_ENV.is_file():
+        if unit == "caddy" and (caddy_path is None or not caddy_path.is_file()):
             # The role leaves Caddy stopped until the owner's private values are on the host (the spec).
-            print("vps-apply: caddy: off (no /etc/vps-apps/caddy.env yet)")
+            caddy_label = "SOPS tmpfs caddy.env" if sops_on else "/etc/vps-apps/caddy.env"
+            print(f"vps-apply: caddy: off (no {caddy_label} yet)")
             continue
         if unit in ("manifest-db", "manifest-gateway"):
             mf_sec = manifest_secrets_file()
@@ -969,7 +1503,11 @@ def valkey_ask(lines):
 
 def valkey_proof():
     """No password: refused. With the password: PONG. Prints neither the password nor Valkey's answer text."""
-    m = re.search(r"^requirepass (\S+)$", VALKEY_SECRET.read_text(), re.M)
+    try:
+        text = read_regular_text(active_secret_path("valkey"))
+    except OSError:
+        return "FAIL: no password in the file"
+    m = re.search(r"^requirepass (\S+)$", text, re.M)
     if not m:
         return "FAIL: no password in the file"
     try:
@@ -1190,7 +1728,7 @@ def caddy_proof(address=None, domain=None, port=443):
     name under the domain. Neither the address nor the domain is printed."""
     health = docker_inspect("caddy", "{{.State.Health.Status}}") if address is None else "healthy"
     address = address or compose_env("TAILNET_IPV4")
-    domain = domain or read_env(CADDY_ENV).get("VPS_DOMAIN")
+    domain = domain or read_env(active_secret_path("caddy")).get("VPS_DOMAIN")
     if not address or not domain:
         return "FAIL (no tailnet address or domain on this host)"
     ctx = ssl.create_default_context()
@@ -1267,28 +1805,65 @@ def manifest_gateway_proof(base=None):
         f"FAIL (health {int(code)}, healthy: {healthy}; want 200 and True)"
 
 
+def acquire_lock(lock_name):
+    """Acquire an exclusive non-blocking lock file under WORK without following symlinks."""
+    WORK.mkdir(mode=0o700, parents=True, exist_ok=True)
+    parent_fd = open_directory_chain(WORK)
+    try:
+        fd = os.open(lock_name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=parent_fd)
+    finally:
+        os.close(parent_fd)
+    lock = os.fdopen(fd, "w")
+    try:
+        if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+            lock.close()
+            die("lock path is not a regular file")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        die("another vps-apply run is going; try again when it ends")
+    return lock
+
+
 def main(argv):
     if os.geteuid() != 0:
         die("run it through sudo", 2)
     WORK.mkdir(mode=0o700, parents=True, exist_ok=True)
     # `status` only reads, so it takes no lock: vps-backup runs it for its proofs inside a `host` run.
-    if argv != ["status"]:
-        lock = (WORK / "lock").open("w")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            die("another vps-apply run is going; try again when it ends")
-    match argv:
-        case ["host", commit]:
-            host(commit)
-        case ["secrets"]:
-            make_secrets(rotate=False)
-        case ["secrets", "rotate"]:
-            make_secrets(rotate=True)
-        case ["status"]:
-            status()
-        case _:
-            die(USAGE, 2)
+    # `host` and `secrets*` use separate lock files (`host.lock` vs `secrets.lock`) so `vps-apply host` running
+    # Ansible tasks (`vps-apps-secrets.service` / `vps-apply secrets migrate`) never deadlocks against itself
+    # while concurrent `host` runs or concurrent `secrets*` runs stay strictly serialized.
+    lock = None
+    try:
+        match argv:
+            case ["host", commit]:
+                lock = acquire_lock("host.lock")
+                host(commit)
+            case ["secrets"]:
+                lock = acquire_lock("secrets.lock")
+                make_secrets(rotate=False)
+            case ["secrets", "rotate"]:
+                lock = acquire_lock("secrets.lock")
+                make_secrets(rotate=True)
+            case ["secrets", "decrypt"]:
+                lock = acquire_lock("secrets.lock")
+                sops_decrypt_all()
+            case ["secrets", "migrate"]:
+                lock = acquire_lock("secrets.lock")
+                sops_migrate_all()
+            case ["secrets", "export-legacy"]:
+                lock = acquire_lock("secrets.lock")
+                sops_export_legacy()
+            case ["secrets", "wipe-tmpfs"]:
+                lock = acquire_lock("secrets.lock")
+                sops_wipe_tmpfs()
+            case ["status"]:
+                status()
+            case _:
+                die(USAGE, 2)
+    finally:
+        if lock is not None:
+            lock.close()
 
 
 if __name__ == "__main__":

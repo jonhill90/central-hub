@@ -52,7 +52,7 @@ check({"dir /data", "dbfilename dump.rdb", "include /etc/valkey/vps-secret.conf"
       "it keeps dump.rdb in /data, includes the password file and holds no password", conf)
 v = yaml.safe_load((apps / "compose.yaml").read_text())["services"]["valkey"]
 check("./valkey.conf:/etc/valkey/valkey.conf:ro" in v["volumes"] and "/var/lib/valkey:/data" in v["volumes"] and
-      "/etc/valkey/vps-secret.conf:/etc/valkey/vps-secret.conf:ro" in v["volumes"],
+      "${VALKEY_SECRET_CONF:-/etc/valkey/vps-secret.conf}:/etc/valkey/vps-secret.conf:ro" in v["volumes"],
       "the valkey container reads that file, the host's data folder and the password file read-only")
 docker = yaml.safe_load((role / "tasks/docker.yml").read_text())
 copied = [x["loop"] for x in docker if x.get("name") == "The Compose project's files from hosts/vps-apps/"]

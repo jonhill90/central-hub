@@ -172,3 +172,17 @@ vps_app_host_openclaw_memory_fast_open_models:
   - qwen/qwen4-35b-a3b (Apache-2.0)
 vps_app_host_openclaw_memory_playbook_notes:
   - ./agent-notebook/01-notes/01h-handbook/orchestration-playbook.md
+
+# Opt-in zero-plaintext VPS secrets: SOPS (MPL-2.0) + age (BSD-3-Clause) encrypted at rest and decrypted into a
+# RAM-only tmpfs before Docker starts (D-0038 rule 10, D-0046 rules 3, 4 and 7; STD-0003, STD-0006). Default false
+# so existing hosts and CI rehearsals stay unchanged until explicitly enabled. Checksums reuse agent_box's pins.
+vps_app_host_sops_secrets_enabled: false
+vps_app_host_sops_version: 3.13.3
+vps_app_host_sops_sha256: e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b
+vps_app_host_sops_age_version: 1.3.2
+vps_app_host_sops_age_sha256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
+vps_app_host_sops_bin_dir: /usr/local/libexec/vps-apps
+vps_app_host_sops_dir: /etc/vps-apps/secrets
+vps_app_host_sops_age_key_file: /etc/vps-apps/age-key.txt
+vps_app_host_sops_tmpfs_dir: /run/vps-apps/secrets
+vps_app_host_sops_tmpfs_size: 16M
