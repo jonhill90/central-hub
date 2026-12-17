@@ -43,7 +43,11 @@ DEFAULT_BRIDGE_URL = "http://127.0.0.1:8649"
 DEFAULT_STATUSES = ("in_progress", "blocked", "todo")
 STALL_STATUSES = frozenset({"in_progress", "todo"})
 ALLOWED_STATUSES = frozenset({"backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"})
-RECURSION_GUARD_RE = re.compile(r"task\s+watchdog|stalled\s+subtree|\[\s*watchdog\s*\]|watchdog\s+review", re.I)
+RECURSION_GUARD_RE = re.compile(
+    r"(?:task[-_\s]+watchdog|stalled[-_\s]+subtree|\[\s*watchdog\s*\]|watchdog[-_\s]+(?:sweep|review))",
+    re.I,
+)
+TERMINAL_RETENTION_HOURS = 168
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 MAX_STATE_BYTES = 1024 * 1024
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -183,9 +187,16 @@ def _write_state(path: str, state: dict) -> None:
         os.close(dfd)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP redirects so a loopback bridge URL can never be redirected off-host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
 def _fetch_issues(bridge: str, statuses: list[str], limit: int, timeout: float) -> list[dict]:
     query = urllib.parse.urlencode({"status": ",".join(statuses), "limit": str(limit)})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirectHandler())
     try:
         with opener.open(f"{bridge}/issues?{query}", timeout=timeout) as resp:
             if resp.status != 200:
@@ -267,7 +278,7 @@ def sweep(issues: list[dict], state: dict, now: dt.datetime, args: argparse.Name
                 entry["state"] = "terminal_failed"
                 entry["terminal_at"] = _iso(now)
                 action = "terminal_failed"
-        new[issue_id] = entry
+        new[issue_id] = dict(entry, last_seen=_iso(now))
         if action == "suppressed":
             report["suppressed"] += 1
         else:
@@ -280,6 +291,21 @@ def sweep(issues: list[dict], state: dict, now: dt.datetime, args: argparse.Name
             "state": entry["state"],
             "status": status,
         })
+    # Retain terminal_failed entries across truncated/omitted bridge pages (bridge caps at 100 items)
+    # for TERMINAL_RETENTION_HOURS so a single truncated sweep cannot re-trigger alerts for an unchanged issue.
+    retention = dt.timedelta(hours=TERMINAL_RETENTION_HOURS)
+    for issue_id, entry in old.items():
+        if issue_id in new or not isinstance(entry, dict) or entry.get("state") != "terminal_failed":
+            continue
+        stamp = entry.get("last_seen") or entry.get("terminal_at") or entry.get("first_seen")
+        if not isinstance(stamp, str):
+            continue
+        try:
+            seen_at = _utc(stamp)
+        except ValueError:
+            continue
+        if now - seen_at < retention:
+            new[issue_id] = entry
     for key in ("alerted", "blocked", "terminal_failed"):
         report[key].sort()
     report["stalled"].sort(key=lambda row: row["identifier"])

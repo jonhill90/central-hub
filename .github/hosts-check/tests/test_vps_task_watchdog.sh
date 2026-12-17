@@ -32,9 +32,15 @@ def check(cond, msg, detail=""):
 # The stand-in bridge: GET /issues returns whatever issues.json holds and records each query.
 feed = t / "issues.json"
 queries = []
+redirect_mode = [False]
 class Bridge(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         queries.append(self.path)
+        if redirect_mode[0]:
+            self.send_response(302)
+            self.send_header("Location", "http://192.0.2.1/evil")
+            self.end_headers()
+            return
         if not self.path.startswith("/issues?"):
             self.send_response(404); self.end_headers(); return
         body = feed.read_bytes()
@@ -78,13 +84,14 @@ put(issue(1, "in_progress", "Fix the login page", "2026-12-17T08:00:00Z"),
     issue(5, "in_progress", "Fresh work", "2026-12-17T11:30:00Z"),
     issue(6, "todo", "Stalled Subtree audit for HIL-1", "2026-12-16T00:00:00Z"),
     issue(7, "blocked", "Watchdog review for HIL-1", "2026-12-16T00:00:00Z"),
+    issue(8, "in_progress", "TASK-WATCHDOG nightly sweep", "2026-12-16T00:00:00Z"),
     {"id": "not-a-uuid", "title": "x", "status": "todo", "updatedAt": T0})
 
 p, d = run(T0)
 check(p.returncode == 0 and d.get("status") == "ok" and d.get("llm_tokens") == 0,
       "a sweep exits 0 with status ok and 0 LLM tokens", (p.returncode, p.stdout, p.stderr))
-check(d.get("excluded_watchdog") == 4 and d.get("checked") == 3 and d.get("malformed") == 1,
-      "the recursion guard skips every watchdog title (Task Watchdog, Stalled Subtree, [WATCHDOG], Watchdog review)", d)
+check(d.get("excluded_watchdog") == 5 and d.get("checked") == 3 and d.get("malformed") == 1,
+      "the recursion guard skips every watchdog title including hyphenated TASK-WATCHDOG", d)
 check(d.get("alerted") == ["HIL-1"] and d.get("blocked") == ["HIL-4"] and
       [r["identifier"] for r in d.get("stalled", [])] == ["HIL-1"],
       "only the in_progress issue unchanged past 120 minutes alerts; blocked is listed, fresh work is not", d)
@@ -123,13 +130,25 @@ saved = json.loads(sf.read_text())
 check(saved["issues"]["00000000-0000-4000-8000-000000000001"]["state"] == "terminal_failed" and
       saved.get("schema") == "task-watchdog/v1", "terminal_failed is persisted in the state JSON", saved)
 
+# A single truncated/omitted bridge response must NOT clear terminal_failed state.
+put()
+p, d = run("2026-12-18T15:40:00Z")
+saved_after_omit = json.loads(sf.read_text())
+check("00000000-0000-4000-8000-000000000001" in saved_after_omit["issues"] and
+      saved_after_omit["issues"]["00000000-0000-4000-8000-000000000001"]["state"] == "terminal_failed",
+      "terminal_failed survives a single omitted/truncated bridge sweep", saved_after_omit)
+put(issue(1, "in_progress", "Fix the login page", "2026-12-17T08:00:00Z"))
+p, d = run("2026-12-18T15:50:00Z")
+check(d.get("alerted") == [] and d.get("terminal_failed") == [],
+      "re-seeing the same terminal_failed issue after a truncated sweep stays quiet", d)
+
 put(issue(1, "in_progress", "Fix the login page", "2026-12-18T10:00:00Z"))
-p, d = run("2026-12-18T15:30:00Z")
+p, d = run("2026-12-18T16:30:00Z")
 check(d.get("alerted") == ["HIL-1"] and d["stalled"][0]["attempts"] == 1,
       "when the issue moves (new updatedAt) and stalls again, it starts over at 1/3", d)
 put()
-p, d = run("2026-12-18T16:00:00Z")
-check(json.loads(sf.read_text())["issues"] == {}, "an issue that leaves the open list is forgotten", d)
+p, d = run("2026-12-18T17:00:00Z")
+check(json.loads(sf.read_text())["issues"] == {}, "an active (non-terminal) issue that leaves the open list is forgotten", d)
 
 # --dry-run writes nothing; the same input prints the same bytes.
 put(issue(9, "todo", "Old todo", "2026-12-01T00:00:00Z"))
@@ -173,6 +192,11 @@ p, d = run("2026-12-18T16:00:00Z", state=t / "linkdir")
 check(p.returncode == 1, "a symlinked state folder is refused", d)
 
 # Bridge checks.
+redirect_mode[0] = True
+p, d = run("2026-12-18T16:00:00Z")
+redirect_mode[0] = False
+check(p.returncode == 1 and d.get("status") == "error" and "302" in d.get("error", ""),
+      "an HTTP redirect from the bridge is refused without following", d)
 p, _ = run("2026-12-18T16:00:00Z", bridge="http://192.0.2.1:8649")
 check(p.returncode == 2 and "loopback" in p.stderr, "a non-loopback bridge URL is refused", p.stderr)
 p, d = run("2026-12-18T16:00:00Z", bridge="http://127.0.0.1:9")
@@ -208,8 +232,8 @@ reg = by.get("Register the task watchdog as a no-agent Hermes cron job", {})
 argv = reg.get("ansible.builtin.command", {}).get("argv", [])
 check("--no-agent" in argv and argv[argv.index("--script") + 1] == "{{ vps_app_host_task_watchdog_path | basename }}"
       and argv[-1] == "{{ vps_app_host_task_watchdog_schedule }}" and
-      any("not in vps_app_host_task_watchdog_jobs.stdout" in str(c) for c in reg.get("when", [])),
-      "the role registers a no-agent cron job running the script, only when it is not there yet", argv)
+      any("is not search" in str(c) and "regex_escape" in str(c) for c in reg.get("when", [])),
+      "the role registers a no-agent cron job running the script, only when an exact Name line is absent", argv)
 names = [x["name"] for x in tasks]
 check(names.index("Check task watchdog settings when enabled") < names.index(inst.get("name", "")) <
       names.index("Read Hermes's scheduled jobs for the task watchdog") < names.index(reg.get("name", "")),
