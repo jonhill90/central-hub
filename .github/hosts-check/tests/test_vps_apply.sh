@@ -843,10 +843,17 @@ if "vps-apply: caddy: off (no /etc/vps-apps/caddy.env yet)" in lines and "caddy 
 else: bad(f"docker status without caddy.env: {lines!r}")
 mf_file.unlink()
 lines = docker_status()
+if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing after bootstrap)" in lines and \
+        "vps-apply: manifest-gateway proof: FAIL (manifest secrets.env missing after bootstrap)" in lines:
+    ok("missing Manifest secrets.env after containers exist fails closed instead of reporting off")
+else: bad(f"docker status missing manifest secrets after bootstrap: {lines!r}")
+for u in ("manifest-db", "manifest-gateway"):
+    running.pop(u, None)
+lines = docker_status()
 if "vps-apply: manifest-db: off (no manifest secrets.env yet)" in lines and \
         "vps-apply: manifest-gateway: off (no manifest secrets.env yet)" in lines and \
         "manifest-db proof" not in lines and "manifest-gateway proof" not in lines:
-    ok("until Manifest's secrets.env exists, status shows Manifest off and runs no Manifest proof")
+    ok("before first bootstrap (no secrets.env, no containers, no db), status shows Manifest off and runs no Manifest proof")
 else: bad(f"docker status without manifest secrets.env: {lines!r}")
 tls_srv.close()
 srv.shutdown()

@@ -783,6 +783,21 @@ def manifest_secrets_file():
         return None
 
 
+def manifest_bootstrapped():
+    """True once Manifest has secrets, an initialized DB folder, or an existing container (distinguishes first
+    bootstrap from post-deployment secret loss)."""
+    mf_sec = manifest_secrets_file()
+    if mf_sec is not None and mf_sec.is_file():
+        return True
+    if any(app_state(u) != "unknown" for u in ("manifest-db", "manifest-gateway")):
+        return True
+    try:
+        db_dir = app_home(MANIFEST_USER) / "db"
+        return db_dir.is_dir() and any(db_dir.iterdir())
+    except (KeyError, OSError):
+        return False
+
+
 def status():
     last = None
     if SUMMARY.is_file():
@@ -823,8 +838,13 @@ def status():
         if unit in ("manifest-db", "manifest-gateway"):
             mf_sec = manifest_secrets_file()
             if mf_sec is None or not mf_sec.is_file():
-                # First apply creates the manifest user and Compose file before `vps-apply secrets` writes secrets.env.
-                print(f"vps-apply: {unit}: off (no manifest secrets.env yet)")
+                if not manifest_bootstrapped():
+                    # First apply creates the manifest user and Compose file before `vps-apply secrets` writes secrets.env.
+                    print(f"vps-apply: {unit}: off (no manifest secrets.env yet)")
+                else:
+                    # Fail closed if secrets.env disappeared after containers or database state were already created.
+                    print(f"vps-apply: {unit}: {app_state(app, unit)}")
+                    print(f"vps-apply: {unit} proof: FAIL (manifest secrets.env missing after bootstrap)")
                 continue
         state = app_state(app, unit)
         print(f"vps-apply: {unit}: {state}")

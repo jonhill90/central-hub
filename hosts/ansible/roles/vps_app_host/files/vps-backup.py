@@ -362,12 +362,31 @@ def manifest_secrets_present():
         return False
 
 
-def required_proofs():
-    """Every proof the running runtime must show: one per app, Manifest once its secrets exist under Docker, and
+def manifest_expected(status_lines=None):
+    """True once Manifest has secrets, an initialized DB folder, or non-off status lines (so post-bootstrap
+    secret loss fails closed instead of silently exempting Manifest proofs)."""
+    if manifest_secrets_present():
+        return True
+    try:
+        db_dir = home("manifest") / "db"
+        if db_dir.is_dir() and any(db_dir.iterdir()):
+            return True
+    except (KeyError, OSError):
+        pass
+    for line in status_lines or ():
+        for unit in ("manifest-db", "manifest-gateway"):
+            prefix = f"vps-apply: {unit}: "
+            if line.startswith(prefix) and not line.startswith(f"{prefix}off (no manifest secrets.env yet)"):
+                return True
+    return False
+
+
+def required_proofs(status_lines=None):
+    """Every proof the running runtime must show: one per app, Manifest once bootstrapped under Docker, and
     Caddy once its file exists."""
     names = ["valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"]
     if runtime() == "docker":
-        if manifest_secrets_present():
+        if manifest_expected(status_lines):
             names += ["manifest-db", "manifest-gateway"]
         if CADDY_ENV.is_file():
             names.append("caddy")
@@ -380,9 +399,10 @@ def proofs(wait=WAIT):
     deadline = time.monotonic() + wait
     while True:
         out = run([VPS_APPLY, "status"], "status").splitlines()
-        missing = [n for n in required_proofs() if not any(x.startswith(f"vps-apply: {n} proof: pass") for x in out)]
+        req = required_proofs(out)
+        missing = [n for n in req if not any(x.startswith(f"vps-apply: {n} proof: pass") for x in out)]
         if not missing:
-            say(f"proofs: pass ({', '.join(required_proofs())})")
+            say(f"proofs: pass ({', '.join(req)})")
             return
         if time.monotonic() >= deadline:
             raise Fail(f"proofs: no pass for {', '.join(missing)}")

@@ -218,7 +218,14 @@ check(r is None, "with no private file yet, Caddy's proof is not required", out)
 mf_sec.unlink()
 host.status = [x for x in host.status if not x.startswith("manifest-")]
 r, out = quiet(m.proofs, 0)
-check(r is None, "with no Manifest secrets.env yet, Manifest proofs are not required", out)
+check(r is None, "before first bootstrap (no Manifest secrets.env or db), Manifest proofs are not required", out)
+mf_db_marker = host.home("manifest") / "db" / "PG_VERSION"
+mf_db_marker.parent.mkdir(parents=True, exist_ok=True)
+mf_db_marker.write_text("16\n")
+r, out = quiet(m.proofs, 0)
+check(isinstance(r, m.Fail) and str(r) == "proofs: no pass for manifest-db, manifest-gateway",
+      "missing Manifest secrets.env after DB initialization fails closed on proofs", r)
+mf_db_marker.unlink()
 
 # A cutover whose final RDB fails its sha256 check: dump.rdb is not replaced and no Valkey (or anything else) starts.
 (m.WORK / "runtime").unlink()
