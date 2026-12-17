@@ -159,7 +159,7 @@ HERMES_DATA = "data"
 HERMES_SANDBOX_CWD = "/var/tmp/hermes-sandbox-work"
 # The only symlink the sandbox allows: a named profile's plugins/bubblewrap, pointing at data/plugins/bubblewrap.
 HERMES_PLUGIN_LINK = "../../../plugins/bubblewrap"
-USAGE = "usage: vps-apply host <40-hex commit> | secrets [rotate|decrypt|migrate|wipe-tmpfs] | status"
+USAGE = "usage: vps-apply host <40-hex commit> | secrets [rotate|decrypt|migrate|export-legacy|wipe-tmpfs] | status"
 
 
 def die(msg, code=1):
@@ -330,7 +330,8 @@ def ensure_owned_directory(path, owner, group, mode=0o700):
             pass
         fd = os.open(path.name, flags, dir_fd=parent_fd)
         try:
-            os.fchown(fd, pwd.getpwnam(owner).pw_uid, grp.getgrnam(group).gr_gid)
+            if owner is not None and group is not None:
+                os.fchown(fd, pwd.getpwnam(owner).pw_uid, grp.getgrnam(group).gr_gid)
             os.fchmod(fd, mode)
             os.fsync(fd)
         finally:
@@ -747,6 +748,65 @@ def sops_migrate_all(cfg=None, *, mount_tmpfs=True, chown_files=True):
                 decrypted.append(target)
     print(f"vps-apply: sops migrate: migrated {', '.join(migrated) or 'none'}; decrypted {', '.join(decrypted) or 'none'}")
     return migrated, decrypted
+
+
+def sops_legacy_target(target):
+    """Return (legacy_path, owner, group, mode) for target, or None if app user is absent."""
+    if target == "valkey":
+        return VALKEY_SECRET, "root", "valkey", 0o640
+    if target == "caddy":
+        return CADDY_ENV, "root", "root", 0o600
+    try:
+        return app_home(target) / ".config/vps-apps/secrets.env", target, target, 0o600
+    except KeyError:
+        return None
+
+
+def sops_export_legacy(cfg=None, *, chown_files=True):
+    """Decrypt each present SOPS+age file back to its legacy 0600/0640 path for clean rollback off SOPS mode."""
+    cfg = cfg or sops_settings()
+    if cfg is None:
+        print("vps-apply: sops export-legacy: exported none (SOPS mode not active)")
+        return []
+    try:
+        sops_fd = open_directory_chain(cfg["sops_dir"])
+    except FileNotFoundError:
+        print("vps-apply: sops export-legacy: exported none")
+        return []
+    exported = []
+    try:
+        for target, (enc_name, _rt_name, in_type, enc_type, *_rest) in SOPS_TARGETS.items():
+            try:
+                st = os.lstat(enc_name, dir_fd=sops_fd)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(f"encrypted secret {enc_name} is a symlink or non-regular file")
+            dest = sops_legacy_target(target)
+            if dest is None:
+                raise OSError(f"legacy user missing for encrypted secret target {target}")
+            legacy_path, leg_owner, leg_group, leg_mode = dest
+            ciphertext = read_regular_bytes(cfg["sops_dir"] / enc_name)
+            plaintext = sops_decrypt_bytes(
+                ciphertext,
+                age_key_path=cfg["age_key_file"],
+                sops_bin=cfg["sops_bin"],
+                input_type=enc_type,
+                output_type=in_type,
+            )
+            eff_owner = leg_owner if chown_files else None
+            eff_group = leg_group if chown_files else None
+            if target not in ("valkey", "caddy"):
+                ensure_owned_directory(legacy_path.parent.parent, eff_owner, eff_group, 0o700)
+                ensure_owned_directory(legacy_path.parent, eff_owner, eff_group, 0o700)
+            elif target == "caddy":
+                ensure_owned_directory(legacy_path.parent, eff_owner, eff_group, 0o700)
+            write_secret_bytes(legacy_path, plaintext, eff_owner, eff_group, leg_mode)
+            exported.append(target)
+    finally:
+        os.close(sops_fd)
+    print(f"vps-apply: sops export-legacy: exported {', '.join(exported) or 'none'}")
+    return exported
 
 
 def sops_wipe_tmpfs(cfg=None):
@@ -1757,6 +1817,9 @@ def main(argv):
             case ["secrets", "migrate"]:
                 lock = acquire_lock("secrets.lock")
                 sops_migrate_all()
+            case ["secrets", "export-legacy"]:
+                lock = acquire_lock("secrets.lock")
+                sops_export_legacy()
             case ["secrets", "wipe-tmpfs"]:
                 lock = acquire_lock("secrets.lock")
                 sops_wipe_tmpfs()

@@ -472,22 +472,83 @@ check(hl_shred_rejected and hl_intact and hl_migrate_rejected and hl_migrate_int
       "shred and migration refuse hard-linked files (st_nlink != 1) and inode-identity mismatches without data loss",
       (hl_shred_rejected, hl_intact, hl_migrate_rejected, hl_migrate_intact, ino_rejected, ino_intact))
 
-# 8. Clean disable path when vps_app_host_sops_secrets_enabled is false.
+# 8. Clean disable / rollback path when vps_app_host_sops_secrets_enabled is false,
+#    plus full reversible round-trip (migrate -> export-legacy -> wipe-tmpfs -> legacy Manifest gate ready).
 main_tasks = yaml.safe_load((root / "hosts/ansible/roles/vps_app_host/tasks/main.yml").read_text())
 disable_inc = [x for x in main_tasks if x.get("ansible.builtin.include_tasks") == "sops_secrets_disable.yml"]
 disable_tasks = yaml.safe_load((root / "hosts/ansible/roles/vps_app_host/tasks/sops_secrets_disable.yml").read_text())
-has_stat_unit = any((x.get("ansible.builtin.stat") or {}).get("path") == "/etc/systemd/system/vps-apps-secrets.service"
-                    for x in disable_tasks)
-has_stop_unit = any((x.get("ansible.builtin.systemd_service") or {}).get("name") == "vps-apps-secrets.service"
-                    and (x.get("ansible.builtin.systemd_service") or {}).get("enabled") is False
-                    and (x.get("ansible.builtin.systemd_service") or {}).get("state") == "stopped"
-                    for x in disable_tasks)
+task_names = [x.get("name", "") for x in disable_tasks]
+idx_export = next((i for i, x in enumerate(disable_tasks)
+                   if "secrets export-legacy" in str(x.get("ansible.builtin.command", ""))), -1)
+idx_stop = next((i for i, x in enumerate(disable_tasks)
+                 if (x.get("ansible.builtin.systemd_service") or {}).get("name") == "vps-apps-secrets.service"
+                 and (x.get("ansible.builtin.systemd_service") or {}).get("enabled") is False
+                 and (x.get("ansible.builtin.systemd_service") or {}).get("state") == "stopped"), -1)
+idx_rm = next((i for i, x in enumerate(disable_tasks)
+               if (x.get("ansible.builtin.file") or {}).get("path") == "/etc/vps-apps/sops-secrets.json"
+               and (x.get("ansible.builtin.file") or {}).get("state") == "absent"), -1)
 removed_paths = [(x.get("ansible.builtin.file") or {}).get("path")
                  for x in disable_tasks if (x.get("ansible.builtin.file") or {}).get("state") == "absent"]
 check(len(disable_inc) == 1 and "not (vps_app_host_sops_secrets_enabled | bool)" in str(disable_inc[0].get("when"))
-      and has_stat_unit and has_stop_unit and removed_paths == ["/etc/vps-apps/sops-secrets.json"],
-      "disabling SOPS mode stops/disables vps-apps-secrets.service and removes only sops-secrets.json (preserving encrypted backups and age key)",
-      (disable_inc, has_stat_unit, has_stop_unit, removed_paths))
+      and 0 <= idx_export < idx_stop < idx_rm
+      and removed_paths == ["/etc/vps-apps/sops-secrets.json"],
+      "disabling SOPS mode exports legacy secrets BEFORE stopping/disabling vps-apps-secrets.service and removing only sops-secrets.json",
+      (disable_inc, idx_export, idx_stop, idx_rm, removed_paths, task_names))
+
+# Execute reversible rollback round-trip (under active host.lock to also prove zero deadlock on disable apply):
+# symlinked encrypted file check is not active here; remove symlinked decoy from section 4 first.
+sym_enc.unlink()
+sym_tmpfs_target.unlink()
+sym_mf.unlink()
+trunc_mf.unlink()
+
+orig_geteuid2 = os.geteuid
+orig_export = m.sops_export_legacy
+m.os.geteuid = lambda: 0
+m.sops_export_legacy = lambda: orig_export(chown_files=False)
+rb_host_lock = m.acquire_lock("host.lock")
+try:
+    m.main(["secrets", "export-legacy"])
+finally:
+    rb_host_lock.close()
+    m.os.geteuid = orig_geteuid2
+    m.sops_export_legacy = orig_export
+
+m.sops_wipe_tmpfs()
+
+rb_all_restored = True
+rb_modes_ok = True
+rb_enc_preserved = age_key.exists()
+for target, (legacy_path, expected_text) in sample_secrets.items():
+    enc_name = m.SOPS_TARGETS[target][0]
+    want_mode = 0o640 if target == "valkey" else 0o600
+    if not (sops_dir / enc_name).exists():
+        rb_enc_preserved = False
+    if not legacy_path.exists() or legacy_path.read_text(encoding="utf-8") != expected_text:
+        rb_all_restored = False
+    elif stat.S_IMODE(os.lstat(legacy_path).st_mode) != want_mode:
+        rb_modes_ok = False
+
+r_mf_legacy = subprocess.run(
+    [sys.executable, "-I", "-c", gate_code, str(mf_home)],
+    capture_output=True, text=True, env=gate_env,
+)
+# Symlinked legacy destination refuses export-legacy without touching decoy
+legacy_oc = homes["openclaw"] / ".config/vps-apps/secrets.env"
+legacy_oc.unlink()
+legacy_oc.symlink_to(decoy)
+export_sym_rejected = rejects(lambda: orig_export(chown_files=False)) and decoy.read_text() == "DO_NOT_TOUCH=1\n"
+legacy_oc.unlink()
+
+# When sops-secrets.json is absent, export-legacy is a clean no-op
+m.SOPS_CONFIG.unlink()
+export_noop = orig_export(chown_files=False) == []
+
+check(rb_all_restored and rb_modes_ok and rb_enc_preserved
+      and r_mf_legacy.returncode == 0 and r_mf_legacy.stdout.strip() == "ready"
+      and export_sym_rejected and export_noop and not list(tmpfs_dir.iterdir()),
+      f"{mode_label}: reversible rollback (migrate -> export-legacy -> wipe-tmpfs) restores all 7 legacy files (0600/0640), passes legacy Manifest gate, preserves encrypted backups, and rejects symlinks",
+      (rb_all_restored, rb_modes_ok, rb_enc_preserved, r_mf_legacy.returncode, r_mf_legacy.stdout, export_sym_rejected, export_noop))
 
 sys.exit(fail)
 PY
