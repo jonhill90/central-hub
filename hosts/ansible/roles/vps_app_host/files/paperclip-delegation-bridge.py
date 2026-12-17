@@ -421,7 +421,7 @@ def _open_audit_fd(audit_path: Path) -> int:
             os.close(cur_fd)
             cur_fd = nxt
         file_flags = (
-            os.O_WRONLY
+            os.O_RDWR
             | os.O_CREAT
             | os.O_APPEND
             | os.O_NOFOLLOW
@@ -444,6 +444,42 @@ def _open_audit_fd(audit_path: Path) -> int:
     except Exception:
         os.close(fd)
         raise
+
+
+def _load_last_paused_triggers_from_fd(audit_fd: int, routine_id: str) -> set[str]:
+    """Read durable pause/resume outcomes directly from the validated audit_fd (zero TOCTOU)."""
+    chunks: list[bytes] = []
+    offset = 0
+    while offset < MAX_UPSTREAM_BYTES:
+        try:
+            chunk = os.pread(audit_fd, min(65536, MAX_UPSTREAM_BYTES - offset), offset)
+        except OSError:
+            return set()
+        if not chunk:
+            break
+        chunks.append(chunk)
+        offset += len(chunk)
+    raw = b"".join(chunks).decode("utf-8", errors="replace")
+    paused: set[str] = set()
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(rec, dict) or rec.get("phase") != "outcome" or rec.get("routine_id") != routine_id:
+            continue
+        tids = rec.get("triggers_updated")
+        if not isinstance(tids, list):
+            continue
+        valid_tids = {x for x in tids if isinstance(x, str) and UUID_RE.fullmatch(x)}
+        if rec.get("action") == "pause":
+            paused.update(valid_tids)
+        elif rec.get("action") == "resume":
+            paused.difference_update(valid_tids)
+    return paused
 
 
 def _write_all_jsonl(fd: int, record: dict[str, Any]) -> None:
@@ -1034,6 +1070,7 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                     "open_issues_by_status": issues_by_status,
                     "in_progress_issues": [i for i in issues if i.get("status") == "in_progress"],
                     "blocked_issues": [i for i in issues if i.get("status") == "blocked"],
+                    "todo_issues": [i for i in issues if i.get("status") == "todo"],
                     "routines": routines,
                     "agents": agents,
                 },
@@ -1131,7 +1168,9 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                         valid_ids = {t["id"] for t in schedule_triggers}
                         target_trigger_ids = [tid for tid in sorted(explicit_trigger_ids) if tid in valid_ids]
                     else:
-                        remembered = paused_triggers_by_routine.get(routine_id, set())
+                        remembered = set(paused_triggers_by_routine.get(routine_id, set()))
+                        if not remembered:
+                            remembered = _load_last_paused_triggers_from_fd(audit_fd, routine_id)
                         target_trigger_ids = [
                             t["id"] for t in schedule_triggers
                             if t["id"] in remembered and not bool(t.get("enabled"))
@@ -1141,6 +1180,7 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                 triggers_updated: list[str] = []
                 triggers_failed: list[str] = []
                 outcome = "failed"
+                outcome_written = False
                 try:
                     # Record durable intent on the retained fd BEFORE mutating upstream.
                     try:
@@ -1158,7 +1198,8 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                             },
                         )
                     except OSError:
-                        self._send(500, {"error": "audit_log_write_failed"})
+                        outcome_written = True
+                        self._send(500, {"error": "audit_log_write_failed", "audited": False})
                         return
 
                     try:
@@ -1203,34 +1244,7 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                         if rem is not None:
                             rem.difference_update(triggers_updated)
 
-                    if triggers_failed:
-                        outcome = "partial_failure"
-                        self._send(
-                            502,
-                            {
-                                "error": "partial_mutation_failed",
-                                "id": _str(patched.get("id"), 128),
-                                "status": _str(patched.get("status"), 64),
-                                "routinePatched": True,
-                                "triggersUpdated": len(triggers_updated),
-                                "triggersFailed": len(triggers_failed),
-                                "audited": True,
-                            },
-                        )
-                        return
-
-                    outcome = "ok"
-                    self._send(
-                        code,
-                        {
-                            "id": _str(patched.get("id"), 128),
-                            "status": _str(patched.get("status"), 64),
-                            "concurrencyPolicy": _str(patched.get("concurrencyPolicy"), 64),
-                            "triggersUpdated": len(triggers_updated),
-                            "audited": True,
-                        },
-                    )
-                finally:
+                    outcome = "partial_failure" if triggers_failed else "ok"
                     try:
                         _write_all_jsonl(
                             audit_fd,
@@ -1246,10 +1260,68 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                                 "triggers_failed": triggers_failed,
                             },
                         )
+                        outcome_written = True
                     except OSError:
-                        pass
-                    finally:
-                        os.close(audit_fd)
+                        outcome_written = True
+                        self._send(
+                            500,
+                            {
+                                "error": "audit_outcome_write_failed",
+                                "id": _str(patched.get("id"), 128),
+                                "status": _str(patched.get("status"), 64),
+                                "routinePatched": True,
+                                "triggersUpdated": len(triggers_updated),
+                                "triggersFailed": len(triggers_failed),
+                                "audited": False,
+                            },
+                        )
+                        return
+
+                    if triggers_failed:
+                        self._send(
+                            502,
+                            {
+                                "error": "partial_mutation_failed",
+                                "id": _str(patched.get("id"), 128),
+                                "status": _str(patched.get("status"), 64),
+                                "routinePatched": True,
+                                "triggersUpdated": len(triggers_updated),
+                                "triggersFailed": len(triggers_failed),
+                                "audited": True,
+                            },
+                        )
+                        return
+
+                    self._send(
+                        code,
+                        {
+                            "id": _str(patched.get("id"), 128),
+                            "status": _str(patched.get("status"), 64),
+                            "concurrencyPolicy": _str(patched.get("concurrencyPolicy"), 64),
+                            "triggersUpdated": len(triggers_updated),
+                            "audited": True,
+                        },
+                    )
+                finally:
+                    if not outcome_written:
+                        try:
+                            _write_all_jsonl(
+                                audit_fd,
+                                {
+                                    "phase": "outcome",
+                                    "ts": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                    "action": action,
+                                    "routine_id": routine_id,
+                                    "caller_profile": caller_profile,
+                                    "outcome": outcome,
+                                    "routine_patched": routine_patched,
+                                    "triggers_updated": triggers_updated,
+                                    "triggers_failed": triggers_failed,
+                                },
+                            )
+                        except OSError:
+                            pass
+                    os.close(audit_fd)
 
         def do_GET(self) -> None:
             parsed = urllib.parse.urlsplit(self.path)

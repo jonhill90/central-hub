@@ -272,10 +272,12 @@ check(body["count"] == 1 and body["runs"][0]["id"] == "run-match" and body["runs
       "GET /issues/<uuid>/runs filters by issueId and strips raw error text", body)
 
 code, body = call(base, "GET", "/visibility")
-check(body["issues_total"] == 105 and body["issues_returned"] == 100 and body["issues_truncated"] is True
+returned_total = len(body["in_progress_issues"]) + len(body["blocked_issues"]) + len(body["todo_issues"])
+check(body["issues_total"] == 105 and body["issues_returned"] == 100 and returned_total == 100
+      and body["issues_truncated"] is True
       and body["open_issues_by_status"] == {"in_progress": 1, "blocked": 1, "todo": 103}
       and body["covered_statuses"] == ["in_progress", "blocked", "todo"],
-      "GET /visibility computes full open_issues_by_status counts and reports truncation metadata", body)
+      "GET /visibility computes full open_issues_by_status counts, returns todo_issues, and matches issues_returned", body)
 
 # 2. Redirect and oversized response refusal
 state_flags["redirect_next"] = True
@@ -332,6 +334,35 @@ c_lines = [json.loads(x) for x in audit_f.read_text().strip().splitlines()[-4:]]
 check(r1[0] == 200 and r2[0] == 200 and [x["phase"] for x in c_lines] == ["intent", "outcome", "intent", "outcome"],
       "concurrent routine controls serialize cleanly without interleaving intent/outcome", [x["phase"] for x in c_lines])
 srv.shutdown()
+
+# 6b. Restart recovery: pause on srvA, restart fresh srvB (empty memory), resume recovers bridge-paused trigger from JSONL
+state_flags["status"] = "active"
+state_flags["trig_enabled"] = True
+state_flags["trig_pre_disabled"] = False
+restart_audit = t / "restart-audit.jsonl"
+srvA, baseA = start_bridge(audit_log_path=restart_audit)
+codeA, bodyA = call(baseA, "POST", f"/routines/{ROUTINE_ALLOWED}/pause", {"callerProfile": "architect", "reason": "pause before restart"})
+srvA.shutdown()
+srvB, baseB = start_bridge(audit_log_path=restart_audit)
+codeB, bodyB = call(baseB, "POST", f"/routines/{ROUTINE_ALLOWED}/resume", {"callerProfile": "ops", "reason": "resume after restart"})
+srvB.shutdown()
+check(codeA == 200 and codeB == 200 and bodyB["triggersUpdated"] == 1
+      and state_flags["trig_enabled"] is True and state_flags["trig_pre_disabled"] is False,
+      "resume after bridge restart recovers bridge-paused trigger IDs from audit log without enabling pre-disabled trigger", (bodyA, bodyB, state_flags))
+
+# 6c. Outcome audit write failure returns HTTP 500 with audited=False (never false-positive 200 audited=True)
+orig_write = bridge._write_all_jsonl
+def fail_on_outcome(fd, rec):
+    if rec.get("phase") == "outcome":
+        raise OSError("simulated_disk_full")
+    return orig_write(fd, rec)
+bridge._write_all_jsonl = fail_on_outcome
+srvC, baseC = start_bridge(audit_log_path=restart_audit)
+codeC, bodyC = call(baseC, "POST", f"/routines/{ROUTINE_ALLOWED}/pause", {"callerProfile": "architect", "reason": "outcome disk full"})
+srvC.shutdown()
+bridge._write_all_jsonl = orig_write
+check(codeC == 500 and bodyC.get("error") == "audit_outcome_write_failed" and bodyC.get("audited") is False and bodyC.get("routinePatched") is True,
+      "outcome write failure returns HTTP 500 audit_outcome_write_failed with audited=False", (codeC, bodyC))
 
 # 7. Empty agent_token_files fails closed (403) — never falls back to default orchestrator credential
 s_notok, b_notok = start_bridge(agent_token_files=())
@@ -394,8 +425,13 @@ svc_state = str(by["Paperclip delegation bridge service enabled and running"]["a
 check("vps_app_host_paperclip_bridge_unit is changed" in svc_state,
       "unit-only change triggers service restart in ops_bridges.yml", svc_state)
 asserts = str(by["Check Paperclip delegation bridge settings when enabled"]["ansible.builtin.assert"]["that"])
-check("vps_app_host_paperclip_bridge_container is match" in asserts and "/home/hermes/data/" in asserts,
-      "ops_bridges.yml validates container name, container paths, and mounted config path", asserts)
+check("vps_app_host_paperclip_bridge_container is match" in asserts
+      and "/home/hermes/data/" in asserts
+      and "vps_app_host_paperclip_bridge_config_path is not search" in asserts,
+      "ops_bridges.yml validates container name, container paths, mounted config path, and blocks config traversal", asserts)
+cfg_dir_when = str(by["Paperclip delegation bridge config folder"].get("when", []))
+check("vps_app_host_paperclip_bridge_container" in cfg_dir_when,
+      "config folder root:root chown is skipped in container mode to preserve hermes data ownership", cfg_dir_when)
 
 tmpl_src = (role / "templates/paperclip-delegation-bridge.service.j2").read_text()
 if jinja2 is not None:

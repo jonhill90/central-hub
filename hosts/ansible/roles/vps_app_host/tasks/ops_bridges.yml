@@ -75,6 +75,7 @@
           and vps_app_host_paperclip_bridge_container_config_path is match('^/[A-Za-z0-9._/-]+$')
           and vps_app_host_paperclip_bridge_container_config_path is not search('\\.\\.')
           and vps_app_host_paperclip_bridge_config_path is match('^/home/hermes/data/[A-Za-z0-9._/-]+$')
+          and vps_app_host_paperclip_bridge_config_path is not search('\\.\\.')
         )
     fail_msg: >-
       vps_app_host_paperclip_bridge_enabled requires company_id, non-empty allowed_projects and
@@ -109,7 +110,9 @@
     owner: root
     group: root
     mode: "0755"
-  when: vps_app_host_paperclip_bridge_enabled | bool
+  when:
+    - vps_app_host_paperclip_bridge_enabled | bool
+    - vps_app_host_paperclip_bridge_container | default('') | length == 0
 
 - name: Paperclip delegation bridge configuration (no secrets)
   ansible.builtin.template:
