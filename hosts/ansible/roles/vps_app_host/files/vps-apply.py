@@ -617,8 +617,8 @@ def make_manifest_secrets(rotate):
     try:
         home = app_home(MANIFEST_USER)
     except KeyError:
-        print(f"vps-apply: secrets: skipped {MANIFEST_USER} (no such user yet; run host first)")
-        return []
+        print(f"vps-apply: manifest secrets: FAIL ({MANIFEST_USER} user missing under docker)", file=sys.stderr)
+        return ["manifest secrets"]
     path = home / ".config/vps-apps/secrets.env"
     existed = path.exists() or path.is_symlink()
     try:
@@ -816,20 +816,34 @@ def docker_container_absent(name):
 
 def manifest_has_durable_state():
     """Fail-closed check for prior Manifest deployment. Returns False ONLY with positive evidence of first bootstrap:
-    readable empty/absent DB folder AND `docker inspect` positively reporting neither Manifest container exists."""
+    resolved manifest user, readable non-symlink empty/absent DB folder (walking directory chain with O_NOFOLLOW),
+    AND `docker inspect` positively reporting neither Manifest container exists."""
     try:
-        db_dir = app_home(MANIFEST_USER) / "db"
+        home = app_home(MANIFEST_USER)
     except KeyError:
-        db_dir = None
-    if db_dir is not None:
+        return True
+    try:
+        home_fd = open_directory_chain(home)
+    except FileNotFoundError:
+        home_fd = None
+    except OSError:
+        return True
+    if home_fd is not None:
         try:
-            if db_dir.is_symlink():
-                return True
-            if db_dir.exists():
-                if not db_dir.is_dir() or any(db_dir.iterdir()):
-                    return True
+            try:
+                db_fd = os.open("db", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=home_fd)
+            except FileNotFoundError:
+                db_fd = None
+            if db_fd is not None:
+                try:
+                    if os.listdir(db_fd):
+                        return True
+                finally:
+                    os.close(db_fd)
         except OSError:
             return True
+        finally:
+            os.close(home_fd)
     for name in ("manifest-db", "manifest-gateway"):
         if not docker_container_absent(name):
             return True

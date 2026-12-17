@@ -287,29 +287,60 @@
       - -c
       - |
         import os, pathlib, re, stat, subprocess, sys
+        def open_chain(p):
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            fd = os.open("/", flags)
+            try:
+                for part in p.parts[1:]:
+                    nfd = os.open(part, flags, dir_fd=fd)
+                    os.close(fd)
+                    fd = nfd
+                return fd
+            except Exception:
+                os.close(fd)
+                raise
         home = pathlib.Path(sys.argv[1])
         sec = home / ".config" / "vps-apps" / "secrets.env"
         hex64 = re.compile(r"^[0-9a-f]{64}$")
-        if sec.exists() or sec.is_symlink():
-            if sec.is_symlink():
-                raise SystemExit("manifest secrets.env is a symlink")
-            fd = os.open(str(sec), os.O_RDONLY | os.O_NOFOLLOW)
-            with os.fdopen(fd, "r", encoding="utf-8") as f:
-                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                    raise SystemExit("manifest secrets.env is not a regular file")
-                env = dict(line.split("=", 1) for line in f.read().splitlines()
-                           if "=" in line and not line.startswith("#"))
-            if hex64.fullmatch(env.get("POSTGRES_PASSWORD", "")) and \
-                    hex64.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", "")):
-                print("ready")
-                sys.exit(0)
-            raise SystemExit("manifest secrets.env is empty or has incomplete durable keys")
-        db_dir = home / "db"
-        if db_dir.is_symlink():
-            raise SystemExit("manifest db path is a symlink")
-        if db_dir.exists():
-            if not db_dir.is_dir() or any(db_dir.iterdir()):
-                raise SystemExit("manifest secrets.env is missing after db initialization")
+        try:
+            pfd = open_chain(sec.parent)
+        except FileNotFoundError:
+            pfd = None
+        if pfd is not None:
+            try:
+                try:
+                    os.lstat(sec.name, dir_fd=pfd)
+                    exists = True
+                except FileNotFoundError:
+                    exists = False
+                if exists:
+                    fd = os.open(sec.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=pfd)
+                    with os.fdopen(fd, "r", encoding="utf-8") as f:
+                        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                            raise SystemExit("manifest secrets.env is not a regular file")
+                        env = dict(line.split("=", 1) for line in f.read().splitlines()
+                                   if "=" in line and not line.startswith("#"))
+                    if hex64.fullmatch(env.get("POSTGRES_PASSWORD", "")) and \
+                            hex64.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", "")):
+                        print("ready")
+                        sys.exit(0)
+                    raise SystemExit("manifest secrets.env is empty or has incomplete durable keys")
+            finally:
+                os.close(pfd)
+        hfd = open_chain(home)
+        try:
+            try:
+                dfd = os.open("db", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=hfd)
+            except FileNotFoundError:
+                dfd = None
+            if dfd is not None:
+                try:
+                    if os.listdir(dfd):
+                        raise SystemExit("manifest secrets.env is missing after db initialization")
+                finally:
+                    os.close(dfd)
+        finally:
+            os.close(hfd)
         for name in ("manifest-db", "manifest-gateway"):
             r = subprocess.run(["docker", "inspect", "-f", "{" "{.State.Running}" "}", name],
                                capture_output=True, text=True, timeout=30)

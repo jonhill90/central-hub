@@ -164,7 +164,7 @@ class OS:
 
 
 def load(src, t):
-    t = Path(t)
+    t = Path(os.path.realpath(t))
     loader = importlib.machinery.SourceFileLoader("vps_backup", str(src))
     m = importlib.util.module_from_spec(importlib.util.spec_from_loader("vps_backup", loader))
     loader.exec_module(m)

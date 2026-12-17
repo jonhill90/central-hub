@@ -19,9 +19,9 @@ cd "$(dirname "$0")/../../.." || exit 1
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 python3 -I - hosts/ansible/roles/vps_app_host "$t" "$PWD/.github/hosts-check/tests" <<'P'
-import contextlib, io, json, os, stat, sys
+import contextlib, io, json, os, stat, sys, types
 from pathlib import Path
-role, t = Path(sys.argv[1]), Path(sys.argv[2])
+role, t = Path(sys.argv[1]), Path(os.path.realpath(sys.argv[2]))
 sys.path.insert(0, sys.argv[3])
 import yaml
 import vps_backup_stub
@@ -229,6 +229,38 @@ r, out = quiet(m.proofs, 0)
 check(isinstance(r, m.Fail) and str(r) == "proofs: no pass for manifest-db, manifest-gateway",
       "empty Manifest secrets.env fails closed on proofs", r)
 mf_sec.unlink()
+real_pwd = m.pwd
+def no_manifest_pwnam(name):
+    if name == "manifest":
+        raise KeyError("manifest")
+    return real_pwd.getpwnam(name)
+m.pwd = types.SimpleNamespace(getpwnam=no_manifest_pwnam)
+r_p, _ = quiet(m.proofs, 0)
+(m.WORK / "runtime").unlink()
+host.events.clear()
+r_c, _ = quiet(m.to_docker)
+(m.WORK / "runtime").write_text("docker\n")
+m.pwd = real_pwd
+check(isinstance(r_p, m.Fail) and str(r_p) == "proofs: no pass for manifest-db, manifest-gateway" and
+      isinstance(r_c, m.Fail) and str(r_c) == "manifest secrets" and not any("stop" in e for e in host.events),
+      "missing manifest Unix account fails closed in both proofs and pre-stop to_docker()", (r_p, r_c))
+# Symlinked parent directory (.config) fails closed in both proofs and pre-stop to_docker().
+sym_target = t / "sym-manifest-cfg"
+(sym_target / "vps-apps").mkdir(parents=True)
+(sym_target / "vps-apps/secrets.env").write_text(mf_valid_env)
+import shutil as sh
+sh.rmtree(host.home("manifest") / ".config")
+(host.home("manifest") / ".config").symlink_to(sym_target, target_is_directory=True)
+r_sp, _ = quiet(m.proofs, 0)
+(m.WORK / "runtime").unlink()
+host.events.clear()
+r_sc, _ = quiet(m.to_docker)
+(m.WORK / "runtime").write_text("docker\n")
+(host.home("manifest") / ".config").unlink()
+(host.home("manifest") / ".config/vps-apps").mkdir(parents=True)
+check(isinstance(r_sp, m.Fail) and str(r_sp) == "proofs: no pass for manifest-db, manifest-gateway" and
+      isinstance(r_sc, m.Fail) and str(r_sc) == "manifest secrets" and not any("stop" in e for e in host.events),
+      "symlinked parent directory (.config) fails closed in both proofs and pre-stop to_docker()", (r_sp, r_sc))
 mf_db_marker = host.home("manifest") / "db" / "PG_VERSION"
 mf_db_marker.parent.mkdir(parents=True, exist_ok=True)
 mf_db_marker.write_text("16\n")
@@ -427,6 +459,13 @@ for content, kind in (("", "empty"), ("POSTGRES_PASSWORD=short\nMANIFEST_ENCRYPT
 r_ready = run_gate("exists")
 check(r_ready.returncode == 0 and r_ready.stdout.strip() == "ready",
       "Ansible Manifest gate returns ready only when both 64-hex durable keys are valid", (r_ready.returncode, r_ready.stdout))
+sym_gt = gt / "sym-cfg"
+(sym_gt / "vps-apps").mkdir(parents=True)
+(sym_gt / "vps-apps/secrets.env").write_text(mf_valid_env)
+sh.rmtree(ghome / ".config")
+(ghome / ".config").symlink_to(sym_gt, target_is_directory=True)
+r_sym = run_gate("absent")
+check(r_sym.returncode != 0, "Ansible Manifest gate rejects symlinked parent directory (.config)", r_sym.returncode)
 valkey.close()
 sys.exit(fail)
 P

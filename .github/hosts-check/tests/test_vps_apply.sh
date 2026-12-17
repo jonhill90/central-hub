@@ -913,6 +913,20 @@ try:
         else: bad(f"unreadable manifest db dir: c_norm={c_norm} c_rot={c_rot}")
 finally:
     os.chmod(mf_db_dir, 0o700)
+real_pwd = m.pwd
+def no_manifest_pwnam(name):
+    if name == "manifest":
+        raise KeyError("manifest")
+    return real_pwd.getpwnam(name)
+m.pwd = types.SimpleNamespace(getpwnam=no_manifest_pwnam)
+lines = docker_status()
+c_norm, t_norm = secrets_exit(False)
+c_rot, t_rot = secrets_exit(True)
+m.pwd = real_pwd
+if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in lines and \
+        c_norm == 1 and "manifest secrets failed" in t_norm and c_rot == 1 and "manifest secrets failed" in t_rot:
+    ok("missing manifest Unix account under Docker fails closed in status, secrets, and secrets rotate")
+else: bad(f"missing manifest user handling: c_norm={c_norm} c_rot={c_rot} lines={lines!r}")
 lines = docker_status()
 if "vps-apply: manifest-db: off (no manifest secrets.env yet)" in lines and \
         "vps-apply: manifest-gateway: off (no manifest secrets.env yet)" in lines and \

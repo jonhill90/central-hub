@@ -26,6 +26,7 @@ import pwd
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -357,52 +358,102 @@ def quadlet(app, *args):
 MANIFEST_HEX_KEY = re.compile(r"^[0-9a-f]{64}$")
 
 
+def open_directory_chain(path):
+    """Open an absolute directory path without following a symlink in any component."""
+    if not path.is_absolute():
+        raise ValueError("directory path must be absolute")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open("/", flags)
+    try:
+        for component in path.parts[1:]:
+            next_fd = os.open(component, flags, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+
 def manifest_secrets_valid():
-    """True only when Manifest's secrets.env is a regular file containing valid 64-hex durable keys."""
+    """True only when Manifest's secrets.env is a regular file under a symlink-free directory chain containing valid
+    64-hex durable keys."""
     try:
         path = home("manifest") / ".config/vps-apps/secrets.env"
     except KeyError:
         return False
     try:
-        if path.is_symlink() or not path.is_file():
-            return False
-        env = {}
-        for line in path.read_text().splitlines():
-            if "=" in line and not line.startswith("#"):
-                k, v = line.split("=", 1)
-                env[k] = v
+        parent_fd = open_directory_chain(path.parent)
     except OSError:
         return False
+    try:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+        with os.fdopen(fd, "r") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return False
+            env = {}
+            for line in f.read().splitlines():
+                if "=" in line and not line.startswith("#"):
+                    k, v = line.split("=", 1)
+                    env[k] = v
+    except OSError:
+        return False
+    finally:
+        os.close(parent_fd)
     return bool(MANIFEST_HEX_KEY.fullmatch(env.get("POSTGRES_PASSWORD", "")) and
                 MANIFEST_HEX_KEY.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", "")))
 
 
 def manifest_db_initialized_or_unreadable():
-    """Fail-closed check for Manifest DB state: True if /home/manifest/db is non-empty, a symlink, or unreadable."""
+    """Fail-closed check for Manifest DB state: True if manifest user is missing, home/db path has any symlink,
+    /home/manifest/db is non-empty, or unreadable."""
     try:
-        db_dir = home("manifest") / "db"
+        base = home("manifest")
     except KeyError:
-        return False
+        return True
     try:
-        if db_dir.is_symlink():
-            return True
-        if db_dir.exists():
-            return (not db_dir.is_dir()) or any(db_dir.iterdir())
+        base_fd = open_directory_chain(base)
+    except FileNotFoundError:
         return False
     except OSError:
         return True
+    try:
+        try:
+            db_fd = os.open("db", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=base_fd)
+        except FileNotFoundError:
+            return False
+        try:
+            return bool(os.listdir(db_fd))
+        finally:
+            os.close(db_fd)
+    except OSError:
+        return True
+    finally:
+        os.close(base_fd)
 
 
 def manifest_secrets_path_exists():
-    """True if Manifest's secrets.env path exists (even empty, truncated, or a symlink), or on OSError."""
+    """Fail-closed check: True if manifest user is missing, any parent component is a symlink/unreadable, or
+    secrets.env exists (even empty, truncated, or a symlink)."""
     try:
         path = home("manifest") / ".config/vps-apps/secrets.env"
     except KeyError:
-        return False
+        return True
     try:
-        return path.exists() or path.is_symlink()
+        parent_fd = open_directory_chain(path.parent)
+    except FileNotFoundError:
+        return False
     except OSError:
         return True
+    try:
+        os.lstat(path.name, dir_fd=parent_fd)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    finally:
+        os.close(parent_fd)
 
 
 def manifest_expected(status_lines=None):
