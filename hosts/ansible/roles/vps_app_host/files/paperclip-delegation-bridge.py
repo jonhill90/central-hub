@@ -1344,25 +1344,27 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                         },
                     )
                 finally:
-                    if not outcome_written:
-                        try:
-                            _write_all_jsonl(
-                                audit_fd,
-                                {
-                                    "phase": "outcome",
-                                    "ts": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                    "action": action,
-                                    "routine_id": routine_id,
-                                    "caller_profile": caller_profile,
-                                    "outcome": outcome,
-                                    "routine_patched": routine_patched,
-                                    "triggers_updated": triggers_updated,
-                                    "triggers_failed": triggers_failed,
-                                },
-                            )
-                        except OSError:
-                            pass
-                    os.close(audit_fd)
+                    try:
+                        if not outcome_written:
+                            try:
+                                _write_all_jsonl(
+                                    audit_fd,
+                                    {
+                                        "phase": "outcome",
+                                        "ts": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                        "action": action,
+                                        "routine_id": routine_id,
+                                        "caller_profile": caller_profile,
+                                        "outcome": outcome,
+                                        "routine_patched": routine_patched,
+                                        "triggers_updated": triggers_updated,
+                                        "triggers_failed": triggers_failed,
+                                    },
+                                )
+                            except (OSError, ValueError):
+                                pass
+                    finally:
+                        os.close(audit_fd)
 
         def do_GET(self) -> None:
             parsed = urllib.parse.urlsplit(self.path)
