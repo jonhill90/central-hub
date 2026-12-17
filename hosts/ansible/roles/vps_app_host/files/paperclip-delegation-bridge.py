@@ -1374,8 +1374,9 @@ def build_handler(config: BridgeConfig) -> type[BaseHTTPRequestHandler]:
                     "status": "paused" if paused else "ok",
                     "allowed_agents": len(config.allowed_agents),
                     "allowed_projects": len(config.allowed_projects),
-                    "allowed_routine_controls": len(config.allowed_routine_controls),
                 }
+                if config.allowed_routine_controls:
+                    payload["allowed_routine_controls"] = len(config.allowed_routine_controls)
                 if config.budget_sentinel_path is not None:
                     payload["budget_paused"] = paused
                 if sentinel_status:
