@@ -1118,9 +1118,10 @@ def hermes_sandbox_proof(data=None):
         named = opendir("profiles", fds[0])
         if named == "symlink":
             return "FAIL (the profiles folder is a symlink or not a folder)"
+        safe = lambda s: s.encode("unicode_escape").decode("ascii")
         for name in sorted(os.listdir(named)) if isinstance(named, int) else ():
             if stat.S_ISLNK(os.stat(name, dir_fd=named, follow_symlinks=False).st_mode):
-                bad.append(f"{name}: symlink")
+                bad.append(f"{safe(name)}: symlink")
                 total += 1
             elif isinstance(home := opendir(name, named), int):
                 homes.append((name, home, False))
@@ -1128,7 +1129,7 @@ def hermes_sandbox_proof(data=None):
         shared = opendir("plugins", fds[0])
         shared_ok = isinstance(shared, int) and isinstance(opendir("bubblewrap", shared), int)
         for name, home, is_root in homes:
-            label = name if is_root else (f"profiles/{name}" if name == "default" else name)
+            label = name if is_root else safe(f"profiles/{name}" if name == "default" else name)
             try:
                 fd = os.open("config.yaml", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=home)
             except FileNotFoundError:

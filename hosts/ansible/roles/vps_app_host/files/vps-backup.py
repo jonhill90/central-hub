@@ -490,7 +490,10 @@ def proofs(wait=WAIT):
             raise Fail("manifest secrets")
         out = run([VPS_APPLY, "status"], "status").splitlines()
         req = required_proofs(out)
-        missing = [n for n in req if not any(x.startswith(f"vps-apply: {n} proof: pass") for x in out)]
+        def passed(n):
+            lines = [x for x in out if x.startswith(f"vps-apply: {n} proof:")]
+            return len(lines) == 1 and lines[0].startswith(f"vps-apply: {n} proof: pass")
+        missing = [n for n in req if not passed(n)]
         if not missing:
             say(f"proofs: pass ({', '.join(req)})")
             return

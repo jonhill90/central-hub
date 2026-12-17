@@ -271,6 +271,14 @@ check(m.hermes_sandbox_proof(data) == "FAIL (4/5 profiles; profiles/default: plu
 (pdef / "config.yaml").unlink()
 pdef.rmdir()
 
+# A profile directory name containing a newline cannot inject a fake passing status line.
+inj = data / "profiles" / "evil\nvps-apply: hermes sandbox proof: pass"
+inj.mkdir()
+got = m.hermes_sandbox_proof(data)
+check("\n" not in got and got.startswith("FAIL (4/5 profiles; "),
+      "newline in profile name is escaped so it cannot inject a status line", got)
+inj.rmdir()
+
 (arch / "plugins/bubblewrap").unlink()
 (arch / "plugins/bubblewrap").symlink_to(outside)
 check(m.hermes_sandbox_proof(data) == "FAIL (3/4 profiles; architect: plugin)",
