@@ -454,14 +454,54 @@ def empty(path, owner):
     shutil.chown(path, owner, owner)
 
 
+def docker_container_absent(name):
+    """True ONLY when `docker inspect` positively reports the container does not exist. Any existing container,
+    daemon error, timeout, or OS error returns False (fail closed)."""
+    try:
+        r = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", name],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, cwd="/")
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if r.returncode == 0:
+        return False
+    err = (r.stderr.decode(errors="replace") if isinstance(r.stderr, bytes) else (r.stderr or "")).lower()
+    return "no such object" in err or "no such container" in err
+
+
+def docker_daemon_active():
+    """True if systemd reports docker.service active; returns None if systemctl itself cannot be checked."""
+    try:
+        r = subprocess.run(["systemctl", "is-active", "--quiet", "docker"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15, cwd="/")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode == 0:
+        return True
+    # Exit 3 = inactive, 4 = unit not found (fresh Podman host before Docker starts); other codes fail closed.
+    return False if r.returncode in (3, 4) else None
+
+
+def verify_manifest_containers_absent():
+    """Fail closed unless Docker positively confirms neither Manifest container exists."""
+    for name in ("manifest-db", "manifest-gateway"):
+        if not docker_container_absent(name):
+            raise Fail("manifest secrets")
+
+
 def manifest_cutover_mode():
     """Pre-flight Manifest state before stopping any writer in to_docker(). Returns 'ready' when valid 64-hex keys
-    exist, 'bootstrap' when secrets.env is absent and db/ is readable and empty/absent, or raises Fail('manifest secrets')
-    so a broken Manifest state never leaves a half-completed cutover."""
+    exist, 'bootstrap' when secrets.env is absent, db/ is readable and empty/absent, and (whenever Docker is already
+    active or its state is indeterminate) Docker positively confirms neither Manifest container exists; otherwise
+    raises Fail('manifest secrets') so a broken Manifest state never stops writers or leaves a half cutover."""
     if manifest_secrets_valid():
         return "ready"
     if manifest_secrets_path_exists() or manifest_db_initialized_or_unreadable():
         raise Fail("manifest secrets")
+    active = docker_daemon_active()
+    if active is None:
+        raise Fail("manifest secrets")
+    if active:
+        verify_manifest_containers_absent()
     return "bootstrap"
 
 
@@ -474,6 +514,8 @@ def to_docker():
     quadlet("paperclip", "stop", "paperclip-db.service")
     run(["systemctl", "disable", "--now", "valkey"], "valkey stop")
     run(["systemctl", "enable", "--now", "docker"], "docker start")
+    if mf_mode == "bootstrap":
+        verify_manifest_containers_absent()
     run(["systemctl", "enable", "vps-apps-docker-user"], "guard")
     run(["systemctl", "restart", "vps-apps-docker-user"], "guard")
     addresses("docker")

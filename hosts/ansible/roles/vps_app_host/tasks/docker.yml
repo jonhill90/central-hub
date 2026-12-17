@@ -232,6 +232,7 @@
   ansible.builtin.command: docker compose --project-directory {{ vps_app_host_compose_dir }} --profile edge config --format json
   register: vps_app_host_compose_config
   changed_when: false
+  no_log: true
   failed_when: >-
     vps_app_host_compose_config.rc != 0 or
     (vps_app_host_compose_config.stdout | from_json).services.values()

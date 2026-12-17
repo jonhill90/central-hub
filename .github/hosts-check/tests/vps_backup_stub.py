@@ -88,6 +88,9 @@ class Host:
         self.list_ok, self.fail_on, self.euid = True, set(), 0
         self.status = []
         self.volumes = {}
+        self.docker_active = False
+        self.docker_containers = set()
+        self.docker_inspect_error = False
 
     def mark(self, event):
         self.events.append(event)
@@ -133,6 +136,14 @@ class Host:
             self.volume(argv[-1]).mkdir(parents=True, exist_ok=True)
         elif argv[:1] == [self.m.VPS_APPLY] and argv[1:] == ["status"]:
             out = "".join(f"vps-apply: {x}\n" for x in self.status).encode()
+        elif argv[:3] == ["systemctl", "is-active", "--quiet"] and argv[3:] == ["docker"]:
+            return subprocess.CompletedProcess(argv, 0 if self.docker_active else 3, b"" if capture else None, b"")
+        elif argv[:2] == ["docker", "inspect"]:
+            if self.docker_inspect_error:
+                return subprocess.CompletedProcess(argv, 1, b"" if capture else None, b"Cannot connect to the Docker daemon\n")
+            if argv[-1] in self.docker_containers:
+                return subprocess.CompletedProcess(argv, 0, b"true\n" if capture else None, b"")
+            return subprocess.CompletedProcess(argv, 1, b"" if capture else None, f"Error: No such object: {argv[-1]}\n".encode())
         return subprocess.CompletedProcess(argv, 0, out if capture else None, b"")
 
 

@@ -298,6 +298,32 @@ try:
               (r, m.runtime(), host.events))
 finally:
     os.chmod(mf_db_marker.parent, 0o700)
+host.docker_active = True
+host.docker_containers.add("manifest-db")
+host.events.clear()
+r, out = quiet(m.to_docker)
+host.docker_containers.clear()
+check(isinstance(r, m.Fail) and str(r) == "manifest secrets" and m.runtime() == "podman" and
+      not any("stop" in e for e in host.events),
+      "cutover fails closed BEFORE stopping writers when Docker is active and a Manifest container exists without secrets",
+      (r, m.runtime(), host.events))
+host.docker_inspect_error = True
+host.events.clear()
+r, out = quiet(m.to_docker)
+host.docker_inspect_error = False
+host.docker_active = False
+check(isinstance(r, m.Fail) and str(r) == "manifest secrets" and m.runtime() == "podman" and
+      not any("stop" in e for e in host.events),
+      "cutover fails closed BEFORE stopping writers when Docker is active and docker inspect fails",
+      (r, m.runtime(), host.events))
+host.docker_containers.add("manifest-gateway")
+host.events.clear()
+r, out = quiet(m.to_docker)
+host.docker_containers.clear()
+check(isinstance(r, m.Fail) and str(r) == "manifest secrets" and m.runtime() == "podman" and
+      not any("up -d" in e for e in host.events),
+      "cutover fails closed after starting Docker (before runtime flip or compose up) when a pre-existing Manifest container is discovered",
+      (r, m.runtime(), host.events[-6:]))
 mf_sec.write_text(mf_valid_env)
 host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
 host.calls.clear()
