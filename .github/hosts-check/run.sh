@@ -173,6 +173,7 @@ check_ansible() {
   suite bash "$here/tests/test_identity_admin_recover.sh"
   suite bash "$here/tests/test_sudoers_session_args.sh"
   suite bash "$here/tests/test_vps_apply.sh"
+  suite bash "$here/tests/test_vps_hermes_sandbox.sh"
   suite bash "$here/tests/test_vps_backup.sh"
   suite bash "$here/tests/test_vps_compose.sh"
   suite bash "$here/tests/test_vps_caddy.sh"

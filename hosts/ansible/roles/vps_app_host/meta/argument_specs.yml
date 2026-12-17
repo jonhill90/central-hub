@@ -44,6 +44,11 @@ argument_specs:
       vps_app_host_context_sync_interval: {type: str, description: "systemd OnUnitActiveSec interval for the context sync timer."}
       vps_app_host_rex_bridge_enabled: {type: bool, description: "Install the Rex <-> Matrix unified thread bridge script."}
       vps_app_host_rex_bridge_path: {type: path, description: "Where rex-chat-bridge.py is installed."}
+      vps_app_host_hermes_sandbox_cwd: {type: path, description: "Every Hermes profile's bubblewrap working folder (container)."}
+      vps_app_host_hermes_workspace_profiles:
+        type: list
+        elements: str
+        description: "Hermes profiles whose sandbox sees /opt/data/workspace read-write for worktree-pr.sh."
       vps_app_host_paperclip_bridge_enabled: {type: bool, description: "Install and run the least-privilege Paperclip localhost delegation bridge."}
       vps_app_host_paperclip_bridge_path: {type: path, description: "Where paperclip-delegation-bridge.py is installed."}
       vps_app_host_paperclip_bridge_config_path: {type: path, description: "Path to the Paperclip delegation bridge JSON config file (no secrets)."}

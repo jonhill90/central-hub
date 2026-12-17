@@ -99,6 +99,12 @@ vps_app_host_context_sync_interval: 15min
 vps_app_host_rex_bridge_enabled: false
 vps_app_host_rex_bridge_path: /usr/local/bin/rex-chat-bridge.py
 
+# Every Hermes profile runs its terminal in bubblewrap with this shared working folder (made in the container); only
+# the profiles named here see /opt/data/workspace, read-write, to run worktree-pr.sh (runbook
+# hermes-orchestration-and-sandboxes.md).
+vps_app_host_hermes_sandbox_cwd: /var/tmp/hermes-sandbox-work
+vps_app_host_hermes_workspace_profiles: [builder]
+
 # Opt-in Paperclip localhost delegation bridge (#1233): remains false by default per D-0013 / STD-0004 because
 # ops_bridges.yml asserts non-empty private Paperclip UUIDs. Enable in private inventory with:
 #   vps_app_host_paperclip_bridge_enabled: true

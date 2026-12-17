@@ -130,6 +130,12 @@ CONTAINERS = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "pape
 CADDY_ENV = Path("/etc/vps-apps/caddy.env")
 # Hermes Agent v0.23.1 writes its gateway's state here, in its data folder (gateway/status.py, gateway_state.json).
 HERMES_STATE = "data/gateway_state.json"
+# Each Hermes profile (the default one in data/, each named one in data/profiles/<name>/) needs its own bubblewrap
+# terminal backend: a profile does not inherit terminal.backend from the default (runbook
+# hermes-orchestration-and-sandboxes.md, step 1). The role's "Hold every Hermes profile in the bubblewrap sandbox" task
+# writes it; this proof reads it back.
+HERMES_DATA = "data"
+HERMES_TERMINAL = re.compile(r"^terminal:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)*)", re.M)
 USAGE = "usage: vps-apply host <40-hex commit> | secrets [rotate] | status"
 
 
@@ -944,6 +950,8 @@ def status():
         print(f"vps-apply: {unit}: {state}")
         if state == "active":
             print(f"vps-apply: {unit} proof: {proofs[unit]()}")
+            if unit == "hermes":
+                print(f"vps-apply: hermes sandbox proof: {hermes_sandbox_proof()}")
 
 
 def valkey_ask(lines):
@@ -1064,6 +1072,33 @@ def hermes_proof(path=None, started=None):
     if updated and started:
         more += f", age_s: {int((updated - started).total_seconds())}"
     return f"FAIL (gateway running: {state == 'running'}, written since start: {fresh}{more})"
+
+
+def hermes_sandbox_proof(data=None):
+    """Every Hermes profile holds its terminal in bubblewrap: a top-level terminal block whose backend is bubblewrap,
+    the bubblewrap plugin's home_default_deny set to all, and the plugin present in the profile's plugins folder (a
+    named profile links the shared copy relatively, so the link resolves here on the host as in the container). A
+    profile folder with no config.yaml (a left-over bench folder) fails too. Prints profile names only, never a value."""
+    data = Path(data) if data else app_home("hermes") / HERMES_DATA
+    named = data / "profiles"
+    homes = [("default", data)] + sorted((d.name, d) for d in (named.iterdir() if named.is_dir() else ()) if d.is_dir())
+    bad = []
+    for name, home in homes:
+        try:
+            text = (home / "config.yaml").read_text(encoding="utf-8")
+        except OSError:
+            bad.append(f"{name}: no config")
+            continue
+        block = HERMES_TERMINAL.search(text + "\n")
+        if not (block and re.search(r"^[ \t]+backend:[ \t]*bubblewrap[ \t]*$", block.group(1), re.M)):
+            bad.append(f"{name}: backend")
+        elif not re.search(r"^[ \t]+home_default_deny:[ \t]*all[ \t]*$", text, re.M):
+            bad.append(f"{name}: home_default_deny")
+        elif not (home / "plugins/bubblewrap").is_dir():
+            bad.append(f"{name}: plugin")
+    if not bad:
+        return f"pass ({len(homes)}/{len(homes)} profiles: terminal.backend bubblewrap, home_default_deny all)"
+    return f"FAIL ({len(homes) - len(bad)}/{len(homes)} profiles; {', '.join(bad)})"
 
 
 def compose_env(name):

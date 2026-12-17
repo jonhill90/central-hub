@@ -551,6 +551,83 @@
   changed_when: true
   when: "'changed' in (vps_app_host_hermes_webapp.stdout | default(''))"
 
+# A Hermes profile does not inherit terminal.backend from the default profile, so each one (data/ and every
+# data/profiles/<name>/) gets the bubblewrap backend, the shared sandbox cwd, home_default_deny: all and the plugin
+# enabled, written by Hermes's own `config set` and `plugins enable` (runbook hermes-orchestration-and-sandboxes.md).
+# A named profile links the shared plugin relatively, so the link resolves on the host and in the container. Only
+# the profiles in vps_app_host_hermes_workspace_profiles see /opt/data/workspace (worktree-pr.sh), through
+# home_allow and a read-write bind. A profile folder that is empty (a left-over bench folder) is removed; one with
+# files but no config.yaml fails the task. vps-apply status prints the result as `hermes sandbox proof`.
+- name: Hold every Hermes profile in the bubblewrap sandbox
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - -c
+      - |
+        import json, os, pathlib, re, subprocess, sys
+        data, cwd, workspace = pathlib.Path(sys.argv[1]), sys.argv[2], set(json.loads(sys.argv[3]))
+        if not (data / "config.yaml").is_file():
+            sys.exit(0)
+        owner = data.stat()
+        subprocess.run(["docker", "exec", "hermes", "install", "-d", "-o", "hermes", "-g", "hermes", "-m", "0750", cwd],
+                       check=True)
+        homes = [("default", data)]
+        for d in sorted((data / "profiles").iterdir() if (data / "profiles").is_dir() else ()):
+            if not d.is_dir() or d.is_symlink():
+                continue
+            if not (d / "config.yaml").is_file():
+                if any(d.iterdir()):
+                    raise SystemExit(f"Hermes profile folder {d.name} has files but no config.yaml")
+                d.rmdir()
+                print(f"changed: removed empty profile folder {d.name}")
+                continue
+            homes.append((d.name, d))
+        def hermes(name, *args):
+            argv = ["docker", "exec", "-u", "hermes", "hermes", "hermes"] + ([] if name == "default" else ["-p", name])
+            subprocess.run(argv + list(args), check=True, stdout=subprocess.DEVNULL)
+        for name, home in homes:
+            link = home / "plugins" / "bubblewrap"
+            if name != "default" and not link.is_dir():
+                link.parent.mkdir(exist_ok=True)
+                os.chown(link.parent, owner.st_uid, owner.st_gid)
+                if link.is_symlink():
+                    link.unlink()
+                link.symlink_to("../../../plugins/bubblewrap")
+                os.lchown(link, owner.st_uid, owner.st_gid)
+                print(f"changed: linked the bubblewrap plugin into {name}")
+            text = (home / "config.yaml").read_text(encoding="utf-8") + "\n"
+            block = re.search(r"^terminal:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)*)", text, re.M)
+            block = block.group(1) if block else ""
+            want = {"terminal.backend": ("bubblewrap", r"^[ \t]+backend:[ \t]*bubblewrap[ \t]*$", block),
+                    "terminal.cwd": (cwd, rf"^[ \t]+cwd:[ \t]*{re.escape(cwd)}[ \t]*$", block),
+                    "plugins.entries.bubblewrap.settings.home_default_deny":
+                        ("all", r"^[ \t]+home_default_deny:[ \t]*all[ \t]*$", text)}
+            if name in workspace:
+                want["plugins.entries.bubblewrap.settings.home_allow"] = (
+                    '["workspace"]', r"^[ \t]+-[ \t]*workspace[ \t]*$", text)
+                want["plugins.entries.bubblewrap.settings.binds"] = (
+                    '[{"src": "/opt/data/workspace", "readonly": false}]',
+                    r"^[ \t]+-?[ \t]*src:[ \t]*/opt/data/workspace[ \t]*$", text)
+            for key, (value, pattern, where) in want.items():
+                if not re.search(pattern, where, re.M):
+                    hermes(name, "config", "set", key, value)
+                    print(f"changed: {name} {key}")
+            if not re.search(r"^[ \t]+-[ \t]*bubblewrap[ \t]*$", text, re.M):
+                hermes(name, "plugins", "enable", "bubblewrap")
+                hermes(name, "config", "set", "plugins.entries.bubblewrap.enabled", "true")
+                print(f"changed: {name} enabled the bubblewrap plugin")
+      - "{{ ansible_facts.getent_passwd['hermes'][4] }}/data"
+      - "{{ vps_app_host_hermes_sandbox_cwd }}"
+      - "{{ vps_app_host_hermes_workspace_profiles | to_json }}"
+  register: vps_app_host_hermes_sandbox
+  changed_when: "'changed' in (vps_app_host_hermes_sandbox.stdout | default(''))"
+
+- name: Restart Hermes's gateway after a profile's sandbox changed
+  ansible.builtin.command: docker exec hermes /command/s6-svc -r /run/hermes-service/gateway-default
+  changed_when: true
+  when: "'changed' in (vps_app_host_hermes_sandbox.stdout | default(''))"
+
 - name: Remove the build cache after Caddy's build
   ansible.builtin.command: docker builder prune -af
   changed_when: false
