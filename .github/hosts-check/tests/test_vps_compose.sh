@@ -179,11 +179,11 @@ check("ports" not in s["manifest-db"] and set(s["manifest-db"]["networks"]) == {
       (s["manifest-db"].get("ports"), s["manifest-db"].get("networks"), s["manifest-gateway"].get("ports")))
 
 check(c.get("profiles") == ["edge"] and c.get("read_only") is True and
-      c.get("env_file") == [{"path": "/etc/vps-apps/caddy.env", "required": False}],
-      "Caddy runs only under the edge profile, read-only, with its private file optional until the owner places it")
-check(s["manifest-db"].get("env_file") == [{"path": "${MANIFEST_HOME:?}/.config/vps-apps/secrets.env", "required": False}] and
-      s["manifest-gateway"].get("env_file") == [{"path": "${MANIFEST_HOME:?}/.config/vps-apps/secrets.env", "required": False}],
-      "Manifest services mark secrets.env optional so compose config succeeds on first apply before vps-apply secrets",
+      c.get("env_file") == [{"path": "${CADDY_ENV_FILE:-/etc/vps-apps/caddy.env}", "required": False}],
+      "Caddy runs only under the edge profile, read-only, with its private file optional and SOPS-tmpfs overridable")
+check(s["manifest-db"].get("env_file") == [{"path": "${MANIFEST_SECRETS_FILE:-${MANIFEST_HOME:?}/.config/vps-apps/secrets.env}", "required": False}] and
+      s["manifest-gateway"].get("env_file") == [{"path": "${MANIFEST_SECRETS_FILE:-${MANIFEST_HOME:?}/.config/vps-apps/secrets.env}", "required": False}],
+      "Manifest services mark secrets.env optional and SOPS-tmpfs overridable so compose config succeeds on first apply before vps-apply secrets",
       (s["manifest-db"].get("env_file"), s["manifest-gateway"].get("env_file")))
 check(s["valkey"]["volumes"][0] == "./valkey.conf:/etc/valkey/valkey.conf:ro" and
       s["valkey"]["command"] == ["valkey-server", "/etc/valkey/valkey.conf"] and "/var/lib/valkey:/data" in s["valkey"]["volumes"],

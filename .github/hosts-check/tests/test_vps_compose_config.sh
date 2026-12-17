@@ -55,6 +55,40 @@ if render "$t/no-manifest-sec.json" "$t/stub/env" "$apps/compose.yaml" -- --prof
 else bad "compose.yaml failed without manifest secrets.env: $(cat "$t/no-manifest-sec.json.err")"; fi
 : > "$t/stub/home/manifest/.config/vps-apps/secrets.env"
 
+# 1b. SOPS+age RAM-only tmpfs secret path overrides render cleanly with zero warnings and inject tmpfs values.
+mkdir -p "$t/tmpfs"
+printf 'requirepass tmpfs-valkey-stub\n' > "$t/tmpfs/valkey.conf"
+printf 'CF_DNS_API_TOKEN=stub-cf\nVPS_DOMAIN=stub.example\n' > "$t/tmpfs/caddy.env"
+for app in omniroute openclaw hermes paperclip manifest; do
+  printf 'SOPS_TMPFS_MARKER=%s-from-tmpfs\n' "$app" > "$t/tmpfs/${app}.env"
+done
+cp "$t/stub/env" "$t/sops.env"
+cat >> "$t/sops.env" <<EOF
+VALKEY_SECRET_CONF=$t/tmpfs/valkey.conf
+CADDY_ENV_FILE=$t/tmpfs/caddy.env
+OMNIROUTE_SECRETS_FILE=$t/tmpfs/omniroute.env
+OPENCLAW_SECRETS_FILE=$t/tmpfs/openclaw.env
+HERMES_SECRETS_FILE=$t/tmpfs/hermes.env
+PAPERCLIP_SECRETS_FILE=$t/tmpfs/paperclip.env
+MANIFEST_SECRETS_FILE=$t/tmpfs/manifest.env
+EOF
+if render "$t/sops.json" "$t/sops.env" "$apps/compose.yaml" -- --profile edge; then
+  if [ ! -s "$t/sops.json.err" ] && python3 -I - "$t/sops.json" "$t/tmpfs" <<'P'
+import json, sys
+doc = json.load(open(sys.argv[1]))["services"]
+tmpfs = sys.argv[2]
+assert any(v.get("source") == f"{tmpfs}/valkey.conf" and v.get("target") == "/etc/valkey/vps-secret.conf"
+           for v in doc["valkey"]["volumes"]), doc["valkey"]["volumes"]
+for svc, app in (("omniroute", "omniroute"), ("openclaw", "openclaw"), ("hermes", "hermes"),
+                 ("paperclip-db", "paperclip"), ("paperclip", "paperclip"),
+                 ("manifest-db", "manifest"), ("manifest-gateway", "manifest")):
+    assert doc[svc]["environment"].get("SOPS_TMPFS_MARKER") == f"{app}-from-tmpfs", (svc, doc[svc]["environment"])
+assert doc["caddy"]["environment"].get("VPS_DOMAIN") == "stub.example", doc["caddy"]["environment"]
+P
+  then ok "compose.yaml renders SOPS tmpfs secret overrides for every service with zero warnings"
+  else bad "SOPS tmpfs overrides did not render into every service: $(cat "$t/sops.json.err")"; fi
+else bad "compose.yaml failed with SOPS tmpfs overrides: $(cat "$t/sops.json.err")"; fi
+
 # 2
 missing=()
 while IFS='=' read -r key _; do

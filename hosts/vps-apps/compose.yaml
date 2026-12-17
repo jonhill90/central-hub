@@ -74,7 +74,7 @@ services:
     volumes:
       - ./valkey.conf:/etc/valkey/valkey.conf:ro
       # The password file `vps-apply secrets` writes (root:valkey, 0640); valkey.conf includes it.
-      - /etc/valkey/vps-secret.conf:/etc/valkey/vps-secret.conf:ro
+      - "${VALKEY_SECRET_CONF:-/etc/valkey/vps-secret.conf}:/etc/valkey/vps-secret.conf:ro"
       # The host package's data folder, owned by its valkey user. Its dump.rdb is restored from the final backup,
       # sha256-checked, before this container starts (vps-backup restore), as in the rollback the other way.
       - /var/lib/valkey:/data
@@ -108,7 +108,7 @@ services:
     # Loopback for vps-apply's proof, and the tailnet address for D-0046 rule 16's grant from c1.
     ports: ["127.0.0.1:20128:20128", "${TAILNET_IPV4:?}:20128:20128"]
     volumes: ["${OMNIROUTE_HOME:?}/data:/app/data"]
-    env_file: ["${OMNIROUTE_HOME:?}/.config/vps-apps/secrets.env"]
+    env_file: ["${OMNIROUTE_SECRETS_FILE:-${OMNIROUTE_HOME:?}/.config/vps-apps/secrets.env}"]
     environment:
       REQUIRE_API_KEY: "true"
       # Disable OmniRoute's unauthenticated 30s localHealthCheck (/v1/models) probe, which treats HTTP 401
@@ -142,7 +142,7 @@ services:
     # Loopback for vps-apply's proof, and the tailnet address for D-0046 rule 16's grant from c1.
     ports: ["127.0.0.1:18789:18789", "${TAILNET_IPV4:?}:18789:18789"]
     volumes: ["${OPENCLAW_HOME:?}/data:/home/node/.openclaw"]
-    env_file: ["${OPENCLAW_HOME:?}/.config/vps-apps/secrets.env"]
+    env_file: ["${OPENCLAW_SECRETS_FILE:-${OPENCLAW_HOME:?}/.config/vps-apps/secrets.env}"]
     # The image's home belongs to its own uid 1000, so the cache goes on a tmpfs this uid owns.
     tmpfs: ["/home/node/.cache:uid=${OPENCLAW_UID:?},gid=${OPENCLAW_GID:?},mode=0700"]
     environment:
@@ -189,7 +189,7 @@ services:
       paperclip-hermes: {aliases: [hermes-worker]}
       matrix-hermes: {}
     volumes: ["${HERMES_HOME:?}/data:/opt/data"]
-    env_file: ["${HERMES_HOME:?}/.config/vps-apps/secrets.env"]
+    env_file: ["${HERMES_SECRETS_FILE:-${HERMES_HOME:?}/.config/vps-apps/secrets.env}"]
     environment:
       HERMES_UID: "${HERMES_UID:?}"
       HERMES_GID: "${HERMES_GID:?}"
@@ -218,7 +218,7 @@ services:
     ports: ["127.0.0.1:5432:5432"]
     # A folder the paperclip user owns, so the image's entrypoint runs initdb as that user with no chown.
     volumes: ["${PAPERCLIP_HOME:?}/db:/var/lib/postgresql/data"]
-    env_file: ["${PAPERCLIP_HOME:?}/.config/vps-apps/secrets.env"]
+    env_file: ["${PAPERCLIP_SECRETS_FILE:-${PAPERCLIP_HOME:?}/.config/vps-apps/secrets.env}"]
     environment:
       POSTGRES_USER: paperclip
       POSTGRES_DB: paperclip
@@ -254,7 +254,7 @@ services:
     # devices (spec 0023). The tailnet policy, not this file, decides who reaches it.
     ports: ["127.0.0.1:3100:3100", "${TAILNET_IPV4:?}:3100:3100"]
     volumes: ["${PAPERCLIP_HOME:?}/data:/paperclip"]
-    env_file: ["${PAPERCLIP_HOME:?}/.config/vps-apps/secrets.env"]
+    env_file: ["${PAPERCLIP_SECRETS_FILE:-${PAPERCLIP_HOME:?}/.config/vps-apps/secrets.env}"]
     environment:
       PORT: "3100"
       HOST: 0.0.0.0
@@ -288,7 +288,7 @@ services:
     volumes: ["${MANIFEST_HOME:?}/db:/var/lib/postgresql/data"]
     # Optional here so `docker compose config` passes on first apply before `vps-apply secrets` writes Manifest's
     # 0600 secrets file; tasks/docker.yml keeps Manifest stopped until that file exists.
-    env_file: [{path: "${MANIFEST_HOME:?}/.config/vps-apps/secrets.env", required: false}]
+    env_file: [{path: "${MANIFEST_SECRETS_FILE:-${MANIFEST_HOME:?}/.config/vps-apps/secrets.env}", required: false}]
     environment:
       POSTGRES_USER: manifest
       POSTGRES_DB: manifest
@@ -322,7 +322,7 @@ services:
     ports: ["127.0.0.1:2099:2099"]
     # Optional here so `docker compose config` passes on first apply before `vps-apply secrets` writes Manifest's
     # 0600 secrets file; tasks/docker.yml keeps Manifest stopped until that file exists.
-    env_file: [{path: "${MANIFEST_HOME:?}/.config/vps-apps/secrets.env", required: false}]
+    env_file: [{path: "${MANIFEST_SECRETS_FILE:-${MANIFEST_HOME:?}/.config/vps-apps/secrets.env}", required: false}]
     environment:
       NODE_ENV: production
       PORT: "2099"
@@ -398,7 +398,7 @@ services:
     tmpfs: ["/config:uid=${CADDY_UID:?},gid=${CADDY_GID:?},mode=0700"]
     # CF_DNS_API_TOKEN (a token for the one zone, DNS edit) and VPS_DOMAIN: private, root-only, never in git.
     # Optional here so the project loads before the owner places it; the profile keeps Caddy off until then.
-    env_file: [{path: /etc/vps-apps/caddy.env, required: false}]
+    env_file: [{path: "${CADDY_ENV_FILE:-/etc/vps-apps/caddy.env}", required: false}]
     environment:
       ACME_CA_SERVER: "${ACME_CA_SERVER:-https://acme-staging-v02.api.letsencrypt.org/directory}"
     healthcheck:

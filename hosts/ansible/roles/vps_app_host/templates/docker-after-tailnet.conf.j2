@@ -3,6 +3,10 @@
 [Unit]
 After=tailscaled.service
 Wants=tailscaled.service
+{% if vps_app_host_sops_secrets_enabled | bool %}
+After=vps-apps-secrets.service
+Requires=vps-apps-secrets.service
+{% endif %}
 
 [Service]
 ExecStartPre=/bin/sh -c 'until tailscale ip -4 >/dev/null 2>&1; do sleep 2; done'

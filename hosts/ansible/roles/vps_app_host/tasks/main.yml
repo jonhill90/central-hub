@@ -161,6 +161,10 @@
     - vps_app_host_runtime == 'podman'
     - vps_app_host_runtime_now == 'podman'
 
+- name: Install opt-in SOPS+age at-rest secrets and RAM-only tmpfs mount before Docker
+  ansible.builtin.include_tasks: sops_secrets.yml
+  when: vps_app_host_sops_secrets_enabled | bool
+
 - name: Docker Engine, Compose, Caddy and the guard, and the cutover when Podman still runs
   ansible.builtin.include_tasks: docker.yml
   when: vps_app_host_runtime == 'docker'

@@ -192,15 +192,45 @@ px_api() { # method path [form field, for example allow-ksm=0]
   (set -a; . "$keys/proxmox-dev.env"; set +a
     insecure=(); case "${PROXMOX_VE_INSECURE:-}" in true|1) insecure=(-k) ;; esac
     data=(); [[ -z ${3:-} ]] || data=(--data "$3")
-    printf 'header = "Authorization: PVEAPIToken=%s"\n' "$PROXMOX_VE_API_TOKEN" |
-      curl -sS --fail --max-time 30 "${insecure[@]}" "${data[@]}" -K - -X "$1" "${PROXMOX_VE_ENDPOINT%/}/api2/json/$2")
+    rc=0
+    out=$(printf 'header = "Authorization: PVEAPIToken=%s"\n' "$PROXMOX_VE_API_TOKEN" |
+      curl -sS --max-time 30 -w '\n%{http_code}' "${insecure[@]}" "${data[@]}" -K - -X "$1" "${PROXMOX_VE_ENDPOINT%/}/api2/json/$2") || rc=$?
+    if [[ $rc -ne 0 ]]; then
+      echo "desktop: Proxmox API request failed (curl exit $rc) on $1 $2" >&2
+      exit 1
+    fi
+    code=${out##*$'\n'}
+    out=${out%$'\n'*}
+    case $code in
+      2??) printf '%s\n' "$out" ;;
+      401)
+        echo "desktop: HTTP 401: Proxmox rejected agent@pve!dev token in $keys/proxmox-dev.env (verify or rotate the dev API token and re-run the agent_box role)" >&2
+        exit 1
+        ;;
+      403)
+        echo "desktop: HTTP 403: Proxmox denied agent@pve!dev permission for $1 $2 (requires VM.Audit and VM.PowerMgmt)" >&2
+        exit 1
+        ;;
+      *)
+        echo "desktop: HTTP $code from Proxmox API on $1 $2" >&2
+        exit 1
+        ;;
+    esac)
 }
 setting() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$settings" "$1"; }
 
-vm_power() { # status|start
-  local node vmid cur free need
+vm_power() { # status|start|stop
+  local node vmid body cur free need
   node=$(setting proxmox_node_name); vmid=$(setting vm_id)
-  cur=$(px_api GET "nodes/$node/qemu/$vmid/status/current" | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["data"]; print(d["status"], d.get("maxmem",0)//1048576)')
+  body=$(px_api GET "nodes/$node/qemu/$vmid/status/current")
+  cur=$(python3 -I -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)["data"]
+    print(d["status"], d.get("maxmem", 0) // 1048576)
+except (ValueError, KeyError, TypeError):
+    sys.exit("desktop: unexpected Proxmox status response")
+' <<< "$body")
   echo "desktop: VM $vmid is ${cur% *} (memory ${cur#* } MiB)"
   if [[ $1 == stop ]]; then
     [[ ${cur% *} == running ]] || return 0
@@ -209,7 +239,14 @@ vm_power() { # status|start
   fi
   [[ $1 == start && ${cur% *} != running ]] || return 0
   need=$(( ${cur#* } + 512 ))
-  free=$(px_api GET "nodes/$node/status" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["data"]["memory"]["available"]//1048576)')
+  body=$(px_api GET "nodes/$node/status")
+  free=$(python3 -I -c '
+import json, sys
+try:
+    print(json.load(sys.stdin)["data"]["memory"]["available"] // 1048576)
+except (ValueError, KeyError, TypeError):
+    sys.exit("desktop: unexpected Proxmox node memory response")
+' <<< "$body")
   (( free >= need )) || { echo "desktop: not started, the node has $free MiB available and the VM needs $need MiB" >&2; exit 1; }
   px_api POST "nodes/$node/qemu/$vmid/status/start" >/dev/null && echo "desktop: start requested ($free MiB available)"
 }
