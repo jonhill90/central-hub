@@ -339,17 +339,26 @@ def ensure_owned_directory(path, owner, group, mode=0o700):
         os.close(parent_fd)
 
 
-def read_regular_bytes(path):
-    """Read a regular file without following a symlink in any directory component or in the final name."""
+def read_regular_file_checked(path, *, require_single_link=False):
+    """Read a regular file without following symlinks and return (bytes, (st_dev, st_ino)).
+    When require_single_link is True, refuses hard-linked files (st_nlink != 1)."""
     parent_fd = open_directory_chain(path.parent)
     try:
         fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
         with os.fdopen(fd, "rb") as f:
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode):
                 raise OSError("path is not a regular file")
-            return f.read()
+            if require_single_link and st.st_nlink != 1:
+                raise OSError("refusing hard-linked secret file")
+            return f.read(), (st.st_dev, st.st_ino)
     finally:
         os.close(parent_fd)
+
+
+def read_regular_bytes(path):
+    """Read a regular file without following a symlink in any directory component or in the final name."""
+    return read_regular_file_checked(path)[0]
 
 
 def read_regular_text(path):
@@ -412,8 +421,9 @@ def write_secret_file(path, text, owner, group, mode):
     write_secret_bytes(path, text.encode("utf-8"), owner, group, mode)
 
 
-def shred_and_remove_file(path):
-    """Overwrite and unlink a regular plaintext secret file without following any symlink."""
+def shred_and_remove_file(path, *, expected_identity=None):
+    """Overwrite and unlink a single-link regular plaintext secret file without following symlinks.
+    When expected_identity=(st_dev, st_ino) is provided, refuses if the target inode changed."""
     try:
         parent_fd = open_directory_chain(path.parent)
     except FileNotFoundError:
@@ -425,11 +435,20 @@ def shred_and_remove_file(path):
             return False
         if not stat.S_ISREG(st.st_mode):
             raise OSError("refusing to shred non-regular file or symlink")
+        if st.st_nlink != 1:
+            raise OSError("refusing to shred hard-linked file")
+        if expected_identity is not None and (st.st_dev, st.st_ino) != expected_identity:
+            raise OSError("refusing to shred file whose inode identity changed")
         fd = os.open(path.name, os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
         try:
             fst = os.fstat(fd)
             if not stat.S_ISREG(fst.st_mode):
                 raise OSError("refusing to shred non-regular file")
+            if fst.st_nlink != 1:
+                raise OSError("refusing to shred hard-linked file")
+            ident = (fst.st_dev, fst.st_ino)
+            if ident != (st.st_dev, st.st_ino) or (expected_identity is not None and ident != expected_identity):
+                raise OSError("refusing to shred file whose inode identity changed")
             size = max(fst.st_size, 0)
             if size > 0:
                 os.lseek(fd, 0, os.SEEK_SET)
@@ -440,10 +459,13 @@ def shred_and_remove_file(path):
                 os.fsync(fd)
             os.ftruncate(fd, 0)
             os.fsync(fd)
+            cur = os.lstat(path.name, dir_fd=parent_fd)
+            if not stat.S_ISREG(cur.st_mode) or cur.st_nlink != 1 or (cur.st_dev, cur.st_ino) != ident:
+                raise OSError("refusing to unlink replaced file")
+            os.unlink(path.name, dir_fd=parent_fd)
+            os.fsync(parent_fd)
         finally:
             os.close(fd)
-        os.unlink(path.name, dir_fd=parent_fd)
-        os.fsync(parent_fd)
         return True
     finally:
         os.close(parent_fd)
@@ -675,13 +697,15 @@ def sops_migrate_all(cfg=None, *, mount_tmpfs=True, chown_files=True):
                         lst = os.lstat(legacy.name, dir_fd=lfd)
                         if not stat.S_ISREG(lst.st_mode):
                             raise OSError(f"legacy secret for {target} is a symlink or non-regular file")
+                        if lst.st_nlink != 1:
+                            raise OSError(f"legacy secret for {target} is hard-linked; refusing migration")
                         legacy_exists = True
                     except FileNotFoundError:
                         legacy_exists = False
                 finally:
                     os.close(lfd)
         if legacy_exists:
-            plain = read_regular_bytes(legacy)
+            plain, orig_identity = read_regular_file_checked(legacy, require_single_link=True)
             sops_encrypt_to_file(
                 plain, enc_path,
                 age_key_path=cfg["age_key_file"], sops_bin=cfg["sops_bin"], age_keygen_bin=cfg["age_keygen_bin"],
@@ -697,7 +721,7 @@ def sops_migrate_all(cfg=None, *, mount_tmpfs=True, chown_files=True):
             )
             if verified != plain:
                 raise RuntimeError(f"SOPS round-trip verification mismatch for {target}; legacy plaintext kept")
-            shred_and_remove_file(legacy)
+            shred_and_remove_file(legacy, expected_identity=orig_identity)
             migrated.append(target)
         else:
             sfd = open_directory_chain(cfg["sops_dir"])
@@ -1687,34 +1711,62 @@ def manifest_gateway_proof(base=None):
         f"FAIL (health {int(code)}, healthy: {healthy}; want 200 and True)"
 
 
+def acquire_lock(lock_name):
+    """Acquire an exclusive non-blocking lock file under WORK without following symlinks."""
+    WORK.mkdir(mode=0o700, parents=True, exist_ok=True)
+    parent_fd = open_directory_chain(WORK)
+    try:
+        fd = os.open(lock_name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=parent_fd)
+    finally:
+        os.close(parent_fd)
+    lock = os.fdopen(fd, "w")
+    try:
+        if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+            lock.close()
+            die("lock path is not a regular file")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        die("another vps-apply run is going; try again when it ends")
+    return lock
+
+
 def main(argv):
     if os.geteuid() != 0:
         die("run it through sudo", 2)
     WORK.mkdir(mode=0o700, parents=True, exist_ok=True)
     # `status` only reads, so it takes no lock: vps-backup runs it for its proofs inside a `host` run.
-    if argv != ["status"]:
-        lock = (WORK / "lock").open("w")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            die("another vps-apply run is going; try again when it ends")
-    match argv:
-        case ["host", commit]:
-            host(commit)
-        case ["secrets"]:
-            make_secrets(rotate=False)
-        case ["secrets", "rotate"]:
-            make_secrets(rotate=True)
-        case ["secrets", "decrypt"]:
-            sops_decrypt_all()
-        case ["secrets", "migrate"]:
-            sops_migrate_all()
-        case ["secrets", "wipe-tmpfs"]:
-            sops_wipe_tmpfs()
-        case ["status"]:
-            status()
-        case _:
-            die(USAGE, 2)
+    # `host` and `secrets*` use separate lock files (`host.lock` vs `secrets.lock`) so `vps-apply host` running
+    # Ansible tasks (`vps-apps-secrets.service` / `vps-apply secrets migrate`) never deadlocks against itself
+    # while concurrent `host` runs or concurrent `secrets*` runs stay strictly serialized.
+    lock = None
+    try:
+        match argv:
+            case ["host", commit]:
+                lock = acquire_lock("host.lock")
+                host(commit)
+            case ["secrets"]:
+                lock = acquire_lock("secrets.lock")
+                make_secrets(rotate=False)
+            case ["secrets", "rotate"]:
+                lock = acquire_lock("secrets.lock")
+                make_secrets(rotate=True)
+            case ["secrets", "decrypt"]:
+                lock = acquire_lock("secrets.lock")
+                sops_decrypt_all()
+            case ["secrets", "migrate"]:
+                lock = acquire_lock("secrets.lock")
+                sops_migrate_all()
+            case ["secrets", "wipe-tmpfs"]:
+                lock = acquire_lock("secrets.lock")
+                sops_wipe_tmpfs()
+            case ["status"]:
+                status()
+            case _:
+                die(USAGE, 2)
+    finally:
+        if lock is not None:
+            lock.close()
 
 
 if __name__ == "__main__":

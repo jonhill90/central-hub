@@ -165,6 +165,10 @@
   ansible.builtin.include_tasks: sops_secrets.yml
   when: vps_app_host_sops_secrets_enabled | bool
 
+- name: Disable SOPS+age tmpfs service and marker cleanly when SOPS tmpfs mode is off
+  ansible.builtin.include_tasks: sops_secrets_disable.yml
+  when: not (vps_app_host_sops_secrets_enabled | bool)
+
 - name: Docker Engine, Compose, Caddy and the guard, and the cutover when Podman still runs
   ansible.builtin.include_tasks: docker.yml
   when: vps_app_host_runtime == 'docker'

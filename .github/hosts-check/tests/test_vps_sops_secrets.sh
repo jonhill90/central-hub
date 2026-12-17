@@ -399,5 +399,95 @@ r_mf_trunc = subprocess.run(
 check(r_mf_trunc.returncode != 0,
       "Ansible Manifest gate rejects truncated SOPS tmpfs manifest.env", r_mf_trunc.returncode)
 
+# 6. Separate host.lock vs secrets.lock: nested host -> secrets decrypt/migrate never deadlocks,
+#    while concurrent host runs and concurrent secrets runs remain strictly serialized.
+orig_geteuid = os.geteuid
+orig_decrypt = m.sops_decrypt_all
+orig_migrate = m.sops_migrate_all
+m.os.geteuid = lambda: 0
+m.sops_decrypt_all = lambda: orig_decrypt(mount_tmpfs=False, chown_files=False)
+m.sops_migrate_all = lambda: orig_migrate(mount_tmpfs=False, chown_files=False)
+host_lock = m.acquire_lock("host.lock")
+try:
+    nested_ok = True
+    try:
+        m.main(["secrets", "decrypt"])
+        m.main(["secrets", "migrate"])
+    except BaseException:
+        nested_ok = False
+    host_contended = False
+    try:
+        m.acquire_lock("host.lock")
+    except SystemExit:
+        host_contended = True
+finally:
+    host_lock.close()
+    m.os.geteuid = orig_geteuid
+    m.sops_decrypt_all = orig_decrypt
+    m.sops_migrate_all = orig_migrate
+
+sec_lock = m.acquire_lock("secrets.lock")
+try:
+    sec_contended = False
+    try:
+        m.acquire_lock("secrets.lock")
+    except SystemExit:
+        sec_contended = True
+finally:
+    sec_lock.close()
+
+check(nested_ok and host_contended and sec_contended,
+      "separate host.lock and secrets.lock prevent nested host->secrets deadlock while serializing concurrent runs",
+      (nested_ok, host_contended, sec_contended))
+
+# 7. Hard-link refusal and inode-mismatch refusal in shred_and_remove_file and sops_migrate_all.
+hl_orig = t / "hardlink-secret.env"
+hl_twin = t / "hardlink-twin.env"
+hl_orig.write_text("KEEP_HARDLINK=1\n", encoding="utf-8")
+os.link(hl_orig, hl_twin)
+hl_shred_rejected = rejects(lambda: m.shred_and_remove_file(hl_orig))
+hl_intact = hl_orig.exists() and hl_twin.exists() and hl_twin.read_text(encoding="utf-8") == "KEEP_HARDLINK=1\n"
+
+# Also verify sops_migrate_all refuses a hard-linked legacy plaintext secret file
+hl_legacy = homes["omniroute"] / ".config/vps-apps/secrets.env"
+hl_legacy_twin = t / "omniroute-hardlink-twin.env"
+hl_legacy.write_text("API_KEY_SECRET=hardlink-keep\n", encoding="utf-8")
+os.link(hl_legacy, hl_legacy_twin)
+hl_migrate_rejected = rejects(lambda: m.sops_migrate_all(mount_tmpfs=False, chown_files=False))
+hl_migrate_intact = hl_legacy.exists() and hl_legacy_twin.read_text(encoding="utf-8") == "API_KEY_SECRET=hardlink-keep\n"
+hl_legacy.unlink()
+hl_legacy_twin.unlink()
+
+# Inode-mismatch refusal: file replaced with a different inode between read and shred
+ino_path = t / "inode-swap.env"
+ino_path.write_text("ORIGINAL=1\n", encoding="utf-8")
+_raw_bytes, orig_ident = m.read_regular_file_checked(ino_path, require_single_link=True)
+ino_replacement = t / "inode-replacement.env"
+ino_replacement.write_text("REPLACED=2\n", encoding="utf-8")
+os.replace(ino_replacement, ino_path)
+ino_rejected = rejects(lambda: m.shred_and_remove_file(ino_path, expected_identity=orig_ident))
+ino_intact = ino_path.exists() and ino_path.read_text(encoding="utf-8") == "REPLACED=2\n"
+
+check(hl_shred_rejected and hl_intact and hl_migrate_rejected and hl_migrate_intact and ino_rejected and ino_intact,
+      "shred and migration refuse hard-linked files (st_nlink != 1) and inode-identity mismatches without data loss",
+      (hl_shred_rejected, hl_intact, hl_migrate_rejected, hl_migrate_intact, ino_rejected, ino_intact))
+
+# 8. Clean disable path when vps_app_host_sops_secrets_enabled is false.
+main_tasks = yaml.safe_load((root / "hosts/ansible/roles/vps_app_host/tasks/main.yml").read_text())
+disable_inc = [x for x in main_tasks if x.get("ansible.builtin.include_tasks") == "sops_secrets_disable.yml"]
+disable_tasks = yaml.safe_load((root / "hosts/ansible/roles/vps_app_host/tasks/sops_secrets_disable.yml").read_text())
+has_stat_unit = any((x.get("ansible.builtin.stat") or {}).get("path") == "/etc/systemd/system/vps-apps-secrets.service"
+                    for x in disable_tasks)
+has_stop_unit = any((x.get("ansible.builtin.systemd_service") or {}).get("name") == "vps-apps-secrets.service"
+                    and (x.get("ansible.builtin.systemd_service") or {}).get("enabled") is False
+                    and (x.get("ansible.builtin.systemd_service") or {}).get("state") == "stopped"
+                    for x in disable_tasks)
+removed_paths = [(x.get("ansible.builtin.file") or {}).get("path")
+                 for x in disable_tasks if (x.get("ansible.builtin.file") or {}).get("state") == "absent"]
+check(len(disable_inc) == 1 and "not (vps_app_host_sops_secrets_enabled | bool)" in str(disable_inc[0].get("when"))
+      and has_stat_unit and has_stop_unit and removed_paths == ["/etc/vps-apps/sops-secrets.json"],
+      "disabling SOPS mode stops/disables vps-apps-secrets.service and removes only sops-secrets.json (preserving encrypted backups and age key)",
+      (disable_inc, has_stat_unit, has_stop_unit, removed_paths))
+
 sys.exit(fail)
 PY
