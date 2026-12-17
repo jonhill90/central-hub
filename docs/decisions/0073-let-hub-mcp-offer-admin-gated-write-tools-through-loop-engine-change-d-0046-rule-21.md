@@ -28,7 +28,7 @@ This record covers what central-hub-app's specs 0039, 0041 and 0043 built on top
 
 D-0046 rule 21 previously read: "`hub-mcp` stays read-only. It holds no write token and gets no route beyond c1's Gateway with Keycloak sign-in." It has since been updated in place to match this record.
 
-hub-mcp, at `56b6517`, has 37 tools. Twenty-three read. Fourteen change state, and each needs a caller in `HUB_MCP_ADMIN_GROUPS`:
+hub-mcp, at `cb886960`, has 39 tools. Twenty-five read (including ASK-25's `hub_capability_list` and `hub_capability_query`). Fourteen change state, and each needs a caller in `HUB_MCP_ADMIN_GROUPS`:
 
 - `loop_start`, `loop_steer`, `loop_approve` and `loop_resume` (spec 0024);
 - `work_create`, `work_claim`, `work_update`, `work_handoff`, `work_release` and `work_comment` (spec 0039);
@@ -61,7 +61,7 @@ Accepted option: **1** (D-0046 rule 21 is already aligned in place), with option
 
 ```mermaid
 flowchart LR
-  C[MCP client<br/>Keycloak sign-in] -->|c1 Gateway| H[hub-mcp<br/>37 tools]
+  C[MCP client<br/>Keycloak sign-in] -->|c1 Gateway| H[hub-mcp<br/>39 tools]
   H -->|read tools<br/>facts_reader| D[(facts-db<br/>schema loop)]
   H -->|14 write tools<br/>admin groups only<br/>loop-engine API token| L[loop-engine]
   L -->|facts_loader| D

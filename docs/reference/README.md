@@ -10,7 +10,7 @@ Every page here gives its own sources: a file in this repository, a decision rec
 
 ![The Central Hub shared runtime on c1: front ends that hold no state reach central-hub-app and hub-mcp through the Cilium Gateway, sign in at Keycloak, and both call loop-engine; all three keep their data in facts-db, and Argo CD and OpenBao feed them](images/central-hub-runtime.svg)
 
-*The Central Hub shared runtime on c1: the apps the agents and the owner work through, and where they keep their data. How the parts fit is in [architecture.md](../architecture.md).*
+*The Central Hub shared runtime on c1: the apps the agents and the owner work through (`central-hub-app` with `/systems?view=capabilities`, `hub-mcp` with 39 default MCP tools plus opt-in synergy tools, and `loop-engine` with 19 loop definitions), and where they keep their data. How the parts fit is in [architecture.md](../architecture.md).*
 
 ## Where to find a fact: five layers
 
@@ -34,9 +34,9 @@ There is no `docs/plans/` folder: a plan for one change is a spec in [specs/](..
 | [c1 storage and backups](c1-storage-and-backups.md) | The storage words (disk, StorageClass, volume, claim), why c1 uses local-path and not Ceph, and where the copies are |
 | [Keycloak realms](keycloak-realms.md) | One Keycloak per environment, one realm with a client per app, and why there is no staging or management realm |
 | [Argo CD and Ansible](argo-cd-and-ansible.md) | Which part of a c1 build each tool does, in what order, and how an app moves from Ansible to Argo CD |
-| [DNS and Tailscale](dns-and-tailscale.md) | The public zone at Cloudflare with DNS-01 certificates, the lab's own DNS, and Tailscale as the stopgap way in |
-| [Secrets and the VPS](secrets-and-vps.md) | OpenBao inside c1 with a SOPS copy of every secret, and how the VPS apps and Paperclip are laid out |
-| [Live switches and costs on c1](live-switches-and-costs.md) | Every live switch of loop-engine and what feeds it, its value on `main`, what it needs first and who flips it, the switches' dependency graph, and what on c1 can cost money |
+| [DNS and Tailscale](dns-and-tailscale.md) | The public zone at Cloudflare with DNS-01 certificates, the lab's own DNS, Tailscale as the stopgap way in, and the zero-trust narrow-port VPS boundary |
+| [Secrets and the VPS](secrets-and-vps.md) | OpenBao inside c1 with a SOPS copy of every secret, and how the live Docker Compose VPS stack (OmniRoute, Manifest, OpenClaw, Hermes, Paperclip, Tuwunel Matrix, Caddy) and operational bridges/guards (`OPS-02`, `OPS-03`, `OPS-04`, `OPS-06`) are laid out |
+| [Live switches and costs on c1](live-switches-and-costs.md) | Every live switch of loop-engine and what feeds it (including `paperclip.companyId` and opt-in `localLlm` embeddings/System-1), its value on `main`, what it needs first and who flips it, the switches' dependency graph, and what on c1 can cost money |
 | [VPS proxy: Caddy and Traefik, a draft](vps-proxy-caddy-vs-traefik-draft.md) | Draft awaiting the owner's decision: this repository's Caddy layout against the Traefik pattern of the owner's other VPS stack, the STD-0006 check and the exit path either way |
 | [Brand icon provenance](brand-icons-provenance.md) | Where each product mark in the drawings comes from, and its licence |
 
