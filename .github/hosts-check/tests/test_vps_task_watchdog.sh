@@ -13,7 +13,7 @@ cd "$(dirname "$0")/../../.." || exit 1
 t=$(cd "$(mktemp -d)" && pwd -P) || exit 1
 trap 'rm -rf "$t"' EXIT
 python3 -I - hosts/ansible/roles/vps_app_host "$t" <<'P'
-import fcntl, http.server, json, os, stat, subprocess, sys, threading
+import fcntl, http.server, json, os, re, stat, subprocess, sys, threading
 from pathlib import Path
 
 import yaml
@@ -85,13 +85,14 @@ put(issue(1, "in_progress", "Fix the login page", "2026-12-17T08:00:00Z"),
     issue(6, "todo", "Stalled Subtree audit for HIL-1", "2026-12-16T00:00:00Z"),
     issue(7, "blocked", "Watchdog review for HIL-1", "2026-12-16T00:00:00Z"),
     issue(8, "in_progress", "TASK-WATCHDOG nightly sweep", "2026-12-16T00:00:00Z"),
+    issue(9, "todo", "task_watchdog underscore variant", "2026-12-16T00:00:00Z"),
     {"id": "not-a-uuid", "title": "x", "status": "todo", "updatedAt": T0})
 
 p, d = run(T0)
 check(p.returncode == 0 and d.get("status") == "ok" and d.get("llm_tokens") == 0,
       "a sweep exits 0 with status ok and 0 LLM tokens", (p.returncode, p.stdout, p.stderr))
-check(d.get("excluded_watchdog") == 5 and d.get("checked") == 3 and d.get("malformed") == 1,
-      "the recursion guard skips every watchdog title including hyphenated TASK-WATCHDOG", d)
+check(d.get("excluded_watchdog") == 6 and d.get("checked") == 3 and d.get("malformed") == 1,
+      "the recursion guard skips every watchdog title including hyphenated and underscore variants", d)
 check(d.get("alerted") == ["HIL-1"] and d.get("blocked") == ["HIL-4"] and
       [r["identifier"] for r in d.get("stalled", [])] == ["HIL-1"],
       "only the in_progress issue unchanged past 120 minutes alerts; blocked is listed, fresh work is not", d)
@@ -146,9 +147,22 @@ put(issue(1, "in_progress", "Fix the login page", "2026-12-18T10:00:00Z"))
 p, d = run("2026-12-18T16:30:00Z")
 check(d.get("alerted") == ["HIL-1"] and d["stalled"][0]["attempts"] == 1,
       "when the issue moves (new updatedAt) and stalls again, it starts over at 1/3", d)
+# Active retry state must survive omitted/truncated sweeps so bounded retries cannot reset.
 put()
-p, d = run("2026-12-18T17:00:00Z")
-check(json.loads(sf.read_text())["issues"] == {}, "an active (non-terminal) issue that leaves the open list is forgotten", d)
+p, d = run("2026-12-18T16:40:00Z")
+p, d = run("2026-12-18T16:45:00Z")
+saved_mid = json.loads(sf.read_text())
+check("00000000-0000-4000-8000-000000000001" in saved_mid["issues"] and
+      saved_mid["issues"]["00000000-0000-4000-8000-000000000001"]["attempts"] == 1,
+      "active retry budget survives repeated omitted/truncated bridge sweeps", saved_mid)
+put(issue(1, "in_progress", "Fix the login page", "2026-12-18T10:00:00Z"))
+p, d = run("2026-12-18T16:50:00Z")
+check(d.get("alerted") == [] and d["stalled"][0]["attempts"] == 1,
+      "re-seeing the same active issue inside backoff stays suppressed at attempts=1", d)
+# Once omitted past the 168-hour retention window, the old entry expires cleanly.
+put()
+p, d = run("2026-12-25T16:50:00Z")
+check(json.loads(sf.read_text())["issues"] == {}, "an omitted entry expires after the 168-hour retention window", d)
 
 # --dry-run writes nothing; the same input prints the same bytes.
 put(issue(9, "todo", "Old todo", "2026-12-01T00:00:00Z"))
@@ -230,10 +244,20 @@ check(cp.get("src") == "task-watchdog.py" and cp.get("owner") == "hermes" and cp
       "the role installs the script 0750 hermes:hermes when enabled", inst)
 reg = by.get("Register the task watchdog as a no-agent Hermes cron job", {})
 argv = reg.get("ansible.builtin.command", {}).get("argv", [])
+when_list = [str(c) for c in reg.get("when", [])]
+cron_cond = next((c for c in when_list if "is not search" in c), "")
 check("--no-agent" in argv and argv[argv.index("--script") + 1] == "{{ vps_app_host_task_watchdog_path | basename }}"
       and argv[-1] == "{{ vps_app_host_task_watchdog_schedule }}" and
-      any("is not search" in str(c) and "regex_escape" in str(c) for c in reg.get("when", [])),
-      "the role registers a no-agent cron job running the script, only when an exact Name line is absent", argv)
+      "regex_escape" in cron_cond and r"\s" not in cron_cond,
+      "the role registers a no-agent cron job running the script, only when an exact single-line Name is absent", (argv, cron_cond))
+# Behavioral check of the exact regex used in ops_bridges.yml (must not match across newlines or prefix collisions).
+m_pat = re.search(r"is not search\('([^']+)'\s*~\s*\([^)]+\)\s*~\s*'([^']+)'\)", cron_cond)
+pat = (m_pat.group(1) + re.escape("task-watchdog-deterministic") + m_pat.group(2)) if m_pat else ""
+check(bool(pat)
+      and bool(re.search(pat, "    Name:      task-watchdog-deterministic\n"))
+      and not re.search(pat, "    Name:      task-watchdog-deterministic-v2\n")
+      and not re.search(pat, "    Name:\ntask-watchdog-deterministic\n"),
+      "the cron matching regex matches exact single-line Name and rejects prefix collisions and newline crossings", pat)
 names = [x["name"] for x in tasks]
 check(names.index("Check task watchdog settings when enabled") < names.index(inst.get("name", "")) <
       names.index("Read Hermes's scheduled jobs for the task watchdog") < names.index(reg.get("name", "")),

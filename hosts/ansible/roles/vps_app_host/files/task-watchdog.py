@@ -47,7 +47,7 @@ RECURSION_GUARD_RE = re.compile(
     r"(?:task[-_\s]+watchdog|stalled[-_\s]+subtree|\[\s*watchdog\s*\]|watchdog[-_\s]+(?:sweep|review))",
     re.I,
 )
-TERMINAL_RETENTION_HOURS = 168
+STATE_RETENTION_HOURS = 168
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 MAX_STATE_BYTES = 1024 * 1024
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -224,6 +224,7 @@ def sweep(issues: list[dict], state: dict, now: dt.datetime, args: argparse.Name
     backoff = [args.backoff_minutes * (2**i) for i in range(args.max_retries)]
     old = state.get("issues", {})
     new: dict[str, dict] = {}
+    seen_ids: set[str] = set()
     report = {
         "alerted": [],
         "blocked": [],
@@ -251,6 +252,7 @@ def sweep(issues: list[dict], state: dict, now: dt.datetime, args: argparse.Name
             report["excluded_watchdog"] += 1
             continue
         report["checked"] += 1
+        seen_ids.add(issue_id)
         report["open_by_status"][status] = report["open_by_status"].get(status, 0) + 1
         ident = item.get("identifier") if isinstance(item.get("identifier"), str) else issue_id
         if status == "blocked":
@@ -291,11 +293,12 @@ def sweep(issues: list[dict], state: dict, now: dt.datetime, args: argparse.Name
             "state": entry["state"],
             "status": status,
         })
-    # Retain terminal_failed entries across truncated/omitted bridge pages (bridge caps at 100 items)
-    # for TERMINAL_RETENTION_HOURS so a single truncated sweep cannot re-trigger alerts for an unchanged issue.
-    retention = dt.timedelta(hours=TERMINAL_RETENTION_HOURS)
+    # Retain omitted entries (both alerting and terminal_failed) for STATE_RETENTION_HOURS so
+    # truncated bridge pages (bridge caps at 100 items) cannot reset active retry budgets or clear
+    # terminal_failed state. Items present in the current feed as fresh/blocked are dropped (seen_ids).
+    retention = dt.timedelta(hours=STATE_RETENTION_HOURS)
     for issue_id, entry in old.items():
-        if issue_id in new or not isinstance(entry, dict) or entry.get("state") != "terminal_failed":
+        if issue_id in new or issue_id in seen_ids or not isinstance(entry, dict):
             continue
         stamp = entry.get("last_seen") or entry.get("terminal_at") or entry.get("first_seen")
         if not isinstance(stamp, str):

@@ -213,7 +213,7 @@
     - not ansible_check_mode
     - >-
       vps_app_host_task_watchdog_jobs.stdout
-      is not search('(?m)^\s*Name:\s+' ~ (vps_app_host_task_watchdog_job_name | regex_escape) ~ '\s*$')
+      is not search('(?m)^[ \t]*Name:[ \t]+' ~ (vps_app_host_task_watchdog_job_name | regex_escape) ~ '[ \t]*$')
 
 - name: Check capability-prober settings when enabled
   ansible.builtin.assert:
