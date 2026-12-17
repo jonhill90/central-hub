@@ -172,18 +172,6 @@
     path: "{{ vps_app_host_caddy_env }}"
   register: vps_app_host_caddy_env_file
 
-- name: Look for Manifest's secrets file
-  ansible.builtin.stat:
-    path: "{{ vps_app_host_manifest_dir }}/.config/vps-apps/secrets.env"
-  register: vps_app_host_manifest_secrets_file
-
-- name: Check whether Manifest's database folder is already initialized
-  ansible.builtin.find:
-    paths: "{{ vps_app_host_manifest_dir }}/db"
-    file_type: any
-    hidden: true
-  register: vps_app_host_manifest_db_files
-
 # Read only the non-secret VPS_DOMAIN line (never the token) so Paperclip accepts its HTTPS hostname behind Caddy.
 - name: Read VPS_DOMAIN from Caddy's env file when present
   ansible.builtin.command:
@@ -286,30 +274,67 @@
   changed_when: true
   when: vps_app_host_hermes_foreign.stdout | default('') | length > 0
 
-- name: Refuse incomplete Manifest secrets or missing secrets after DB initialization
+# Fail-closed Manifest startup gate: outputs only 'ready' (valid 64-hex POSTGRES_PASSWORD + MANIFEST_ENCRYPTION_KEY
+# in a regular non-symlink secrets.env) or 'bootstrap' (absent secrets.env, readable empty/absent DB dir, AND Docker
+# positively reporting neither Manifest container exists). Fails closed on empty/truncated keys, symlinks, DB data
+# without secrets, or Docker/OS inspection errors. Never prints any secret value.
+- name: Validate Manifest secrets or positive pre-bootstrap state
   vars:
     vps_app_host_manifest_db_env: >-
       {{ (vps_app_host_compose_config.stdout | from_json).services.get('manifest-db', {}).get('environment', {}) | default({}) }}
-  ansible.builtin.assert:
-    that:
-      - >-
-        not ('POSTGRES_USER' in vps_app_host_manifest_db_env) or
-        (vps_app_host_manifest_secrets_file.stat.exists and (vps_app_host_manifest_secrets_file.stat.size | default(0)) > 0) or
-        (not vps_app_host_manifest_secrets_file.stat.exists and (vps_app_host_manifest_db_files.matched | default(0)) == 0)
-    fail_msg: "Manifest secrets.env is empty or missing after {{ vps_app_host_manifest_dir }}/db was initialized"
-    quiet: true
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - -c
+      - |
+        import os, pathlib, re, stat, subprocess, sys
+        home = pathlib.Path(sys.argv[1])
+        sec = home / ".config" / "vps-apps" / "secrets.env"
+        hex64 = re.compile(r"^[0-9a-f]{64}$")
+        if sec.exists() or sec.is_symlink():
+            if sec.is_symlink():
+                raise SystemExit("manifest secrets.env is a symlink")
+            fd = os.open(str(sec), os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "r", encoding="utf-8") as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise SystemExit("manifest secrets.env is not a regular file")
+                env = dict(line.split("=", 1) for line in f.read().splitlines()
+                           if "=" in line and not line.startswith("#"))
+            if hex64.fullmatch(env.get("POSTGRES_PASSWORD", "")) and \
+                    hex64.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", "")):
+                print("ready")
+                sys.exit(0)
+            raise SystemExit("manifest secrets.env is empty or has incomplete durable keys")
+        db_dir = home / "db"
+        if db_dir.is_symlink():
+            raise SystemExit("manifest db path is a symlink")
+        if db_dir.exists():
+            if not db_dir.is_dir() or any(db_dir.iterdir()):
+                raise SystemExit("manifest secrets.env is missing after db initialization")
+        for name in ("manifest-db", "manifest-gateway"):
+            r = subprocess.run(["docker", "inspect", "-f", "{" "{.State.Running}" "}", name],
+                               capture_output=True, text=True, timeout=30)
+            if r.returncode == 0:
+                raise SystemExit(f"manifest secrets.env is missing while container {name} exists")
+            err = (r.stderr or "").lower()
+            if "no such object" not in err and "no such container" not in err:
+                raise SystemExit(f"docker inspect failed for {name}")
+        print("bootstrap")
+      - "{{ vps_app_host_manifest_dir }}"
+  register: vps_app_host_manifest_gate
+  changed_when: false
+  no_log: true
+  when: "'POSTGRES_USER' in vps_app_host_manifest_db_env"
 
 # Compose makes again any container whose settings or env_file values changed, and builds Caddy's and Hermes's
 # images when their tags are missing. Caddy's profile is named only once its private file exists. On true first apply
-# (absent secrets.env and empty DB folder) before `vps-apply secrets` creates Manifest's 0600 secrets file, skip
-# starting manifest-db and manifest-gateway when manifest-db expects PostgreSQL credentials.
+# (gate returned 'bootstrap') before `vps-apply secrets` writes Manifest's 0600 secrets file, skip starting
+# manifest-db and manifest-gateway; otherwise start the full project.
 - name: Bring the project up
   vars:
-    vps_app_host_manifest_db_env: >-
-      {{ (vps_app_host_compose_config.stdout | from_json).services.get('manifest-db', {}).get('environment', {}) | default({}) }}
     vps_app_host_manifest_needs_secrets: >-
-      {{ ('POSTGRES_USER' in vps_app_host_manifest_db_env) and not (vps_app_host_manifest_secrets_file.stat.exists | default(false))
-         and (vps_app_host_manifest_db_files.matched | default(0)) == 0 }}
+      {{ (vps_app_host_manifest_gate.stdout | default('') | trim) == 'bootstrap' }}
     vps_app_host_up_services: >-
       {{ ['valkey', 'omniroute', 'openclaw', 'hermes', 'paperclip-db', 'paperclip']
          + (['matrix', 'caddy'] if vps_app_host_caddy_env_file.stat.exists else []) }}

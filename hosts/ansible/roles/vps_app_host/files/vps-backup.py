@@ -454,8 +454,20 @@ def empty(path, owner):
     shutil.chown(path, owner, owner)
 
 
+def manifest_cutover_mode():
+    """Pre-flight Manifest state before stopping any writer in to_docker(). Returns 'ready' when valid 64-hex keys
+    exist, 'bootstrap' when secrets.env is absent and db/ is readable and empty/absent, or raises Fail('manifest secrets')
+    so a broken Manifest state never leaves a half-completed cutover."""
+    if manifest_secrets_valid():
+        return "ready"
+    if manifest_secrets_path_exists() or manifest_db_initialized_or_unreadable():
+        raise Fail("manifest secrets")
+    return "bootstrap"
+
+
 def to_docker():
     check_recent()
+    mf_mode = manifest_cutover_mode()
     for app in WRITERS:
         quadlet(app, "stop", f"{app}.service")
     final = backup("final")
@@ -475,10 +487,8 @@ def to_docker():
     # hermes user, and its entrypoint skips its own chown when the folder itself is already that user's.
     run(["chown", "-R", "hermes:hermes", str(home("hermes") / "data")], "hermes data owner")
     set_runtime("docker")
-    if manifest_secrets_valid():
+    if mf_mode == "ready":
         compose("up", "-d")
-    elif manifest_secrets_path_exists() or manifest_db_initialized_or_unreadable():
-        raise Fail("manifest secrets")
     else:
         svcs = ["valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"]
         if CADDY_ENV.is_file():

@@ -271,11 +271,33 @@ check(r is None and m.runtime() == "docker" and owner in host.calls and up_call 
       (r, up_call, host.calls[-12:]))
 (m.WORK / "runtime").unlink()
 mf_sec.write_text("POSTGRES_PASSWORD=short\nMANIFEST_ENCRYPTION_KEY=short\n")
+host.events.clear()
 host.calls.clear()
 r, out = quiet(m.to_docker)
-check(isinstance(r, m.Fail) and str(r) == "manifest secrets",
-      "cutover fails closed when Manifest secrets.env exists with truncated keys", r)
-(m.WORK / "runtime").unlink()
+check(isinstance(r, m.Fail) and str(r) == "manifest secrets" and m.runtime() == "podman" and
+      not any("stop" in e for e in host.events),
+      "cutover fails closed BEFORE stopping writers or switching runtime when Manifest secrets.env has truncated keys",
+      (r, m.runtime(), host.events))
+mf_sec.unlink()
+mf_db_marker.write_text("16\n")
+host.events.clear()
+r, out = quiet(m.to_docker)
+check(isinstance(r, m.Fail) and str(r) == "manifest secrets" and m.runtime() == "podman" and
+      not any("stop" in e for e in host.events),
+      "cutover fails closed BEFORE stopping writers when Manifest secrets.env is missing after DB init",
+      (r, m.runtime(), host.events))
+mf_db_marker.unlink()
+os.chmod(mf_db_marker.parent, 0o000)
+try:
+    if os.geteuid() != 0:
+        host.events.clear()
+        r, out = quiet(m.to_docker)
+        check(isinstance(r, m.Fail) and str(r) == "manifest secrets" and m.runtime() == "podman" and
+              not any("stop" in e for e in host.events),
+              "cutover fails closed BEFORE stopping writers when Manifest db/ is unreadable",
+              (r, m.runtime(), host.events))
+finally:
+    os.chmod(mf_db_marker.parent, 0o700)
 mf_sec.write_text(mf_valid_env)
 host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
 host.calls.clear()
@@ -318,6 +340,59 @@ check(find < hand < up < again < prove and docker[find].get("changed_when") is F
       "and only then makes Hermes's container again, before the proofs", names)
 check("{{ vps_app_host_backup_path }} check-recent" not in cmds,
       "no apply waits on an owner-run backup (the switch's own check-recent finds the role's)", cmds)
+# Execute the real Ansible Manifest gate snippet from tasks/docker.yml across every bootstrap and fail-closed case.
+import subprocess as sp
+gate_task = next(x for x in docker if x.get("name") == "Validate Manifest secrets or positive pre-bootstrap state")
+gate_code = gate_task["ansible.builtin.command"]["argv"][3]
+gt = t / "ansible-gate"
+gbin = gt / "bin"
+gbin.mkdir(parents=True)
+gmode = gt / "docker.mode"
+gshim = gbin / "docker"
+gshim.write_text(f"""#!/usr/bin/env python3
+import pathlib, sys
+mode = pathlib.Path({str(gmode)!r}).read_text().strip()
+if mode == "absent":
+    sys.stderr.write("Error: No such object: " + sys.argv[-1] + "\\n"); sys.exit(1)
+if mode == "exists":
+    sys.stdout.write("true\\n"); sys.exit(0)
+sys.stderr.write("Cannot connect to the Docker daemon\\n"); sys.exit(1)
+""")
+gshim.chmod(0o755)
+ghome = gt / "manifest"
+(ghome / ".config/vps-apps").mkdir(parents=True)
+(ghome / "db").mkdir(parents=True)
+def run_gate(mode):
+    gmode.write_text(mode)
+    env = {**os.environ, "PATH": f"{gbin}:{os.environ.get('PATH', '')}"}
+    return sp.run([sys.executable, "-I", "-c", gate_code, str(ghome)], capture_output=True, text=True, env=env)
+r_boot = run_gate("absent")
+check(r_boot.returncode == 0 and r_boot.stdout.strip() == "bootstrap",
+      "Ansible Manifest gate returns bootstrap on absent secrets.env, empty db/, and absent containers", (r_boot.returncode, r_boot.stdout, r_boot.stderr))
+r_cexist = run_gate("exists")
+r_cderr = run_gate("daemon_err")
+check(r_cexist.returncode != 0 and r_cderr.returncode != 0,
+      "Ansible Manifest gate fails closed when containers exist or docker inspect fails without secrets.env",
+      (r_cexist.returncode, r_cderr.returncode))
+(ghome / "db/PG_VERSION").write_text("16\n")
+r_dbinit = run_gate("absent")
+(ghome / "db/PG_VERSION").unlink()
+check(r_dbinit.returncode != 0, "Ansible Manifest gate fails closed when db/ is initialized without secrets.env", r_dbinit.returncode)
+os.chmod(ghome / "db", 0o000)
+try:
+    if os.geteuid() != 0:
+        r_unr = run_gate("absent")
+        check(r_unr.returncode != 0, "Ansible Manifest gate fails closed when db/ is unreadable", r_unr.returncode)
+finally:
+    os.chmod(ghome / "db", 0o700)
+for content, kind in (("", "empty"), ("POSTGRES_PASSWORD=short\nMANIFEST_ENCRYPTION_KEY=short\n", "truncated")):
+    (ghome / ".config/vps-apps/secrets.env").write_text(content)
+    r_bad = run_gate("absent")
+    check(r_bad.returncode != 0, f"Ansible Manifest gate fails closed on {kind} secrets.env", r_bad.returncode)
+(ghome / ".config/vps-apps/secrets.env").write_text(mf_valid_env)
+r_ready = run_gate("exists")
+check(r_ready.returncode == 0 and r_ready.stdout.strip() == "ready",
+      "Ansible Manifest gate returns ready only when both 64-hex durable keys are valid", (r_ready.returncode, r_ready.stdout))
 valkey.close()
 sys.exit(fail)
 P
