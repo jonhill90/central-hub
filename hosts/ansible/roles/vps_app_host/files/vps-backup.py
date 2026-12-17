@@ -375,92 +375,89 @@ def open_directory_chain(path):
         raise
 
 
-def manifest_secrets_valid():
-    """True only when Manifest's secrets.env is a regular file under a symlink-free directory chain containing valid
-    64-hex durable keys."""
-    try:
-        path = home("manifest") / ".config/vps-apps/secrets.env"
-    except KeyError:
-        return False
-    try:
-        parent_fd = open_directory_chain(path.parent)
-    except OSError:
-        return False
-    try:
-        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
-        with os.fdopen(fd, "r") as f:
-            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                return False
-            env = {}
-            for line in f.read().splitlines():
-                if "=" in line and not line.startswith("#"):
-                    k, v = line.split("=", 1)
-                    env[k] = v
-    except OSError:
-        return False
-    finally:
-        os.close(parent_fd)
-    return bool(MANIFEST_HEX_KEY.fullmatch(env.get("POSTGRES_PASSWORD", "")) and
-                MANIFEST_HEX_KEY.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", "")))
-
-
-def manifest_db_initialized_or_unreadable():
-    """Fail-closed check for Manifest DB state: True if manifest user is missing, home/db path has any symlink,
-    /home/manifest/db is non-empty, or unreadable."""
+def manifest_local_state():
+    """Classify local Manifest state fail-closed:
+    - 'ready': manifest user resolves, home and db/ (if present) are symlink-free readable directories, and
+      secrets.env (via symlink-free .config/vps-apps) is a regular file with valid 64-hex durable keys.
+    - 'bootstrap': manifest user resolves, home/db/ (if present) is symlink-free and empty/absent, and secrets.env
+      (plus any existing parent dirs) is symlink-free and absent.
+    - 'invalid': missing manifest account, any symlink/unreadable/non-dir component in home, db/, .config,
+      .config/vps-apps, or secrets.env, empty/truncated keys, or missing secrets.env with non-empty db/."""
     try:
         base = home("manifest")
     except KeyError:
-        return True
+        return "invalid"
     try:
         base_fd = open_directory_chain(base)
     except FileNotFoundError:
-        return False
+        return "bootstrap"
     except OSError:
-        return True
+        return "invalid"
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     try:
+        db_nonempty = False
         try:
-            db_fd = os.open("db", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=base_fd)
+            db_fd = os.open("db", flags, dir_fd=base_fd)
         except FileNotFoundError:
-            return False
+            db_fd = None
+        except OSError:
+            return "invalid"
+        if db_fd is not None:
+            try:
+                db_nonempty = bool(os.listdir(db_fd))
+            except OSError:
+                return "invalid"
+            finally:
+                os.close(db_fd)
+        cur = base_fd
         try:
-            return bool(os.listdir(db_fd))
+            for part in (".config", "vps-apps"):
+                try:
+                    nxt = os.open(part, flags, dir_fd=cur)
+                except FileNotFoundError:
+                    if cur != base_fd:
+                        os.close(cur)
+                        cur = base_fd
+                    return "invalid" if db_nonempty else "bootstrap"
+                except OSError:
+                    return "invalid"
+                if cur != base_fd:
+                    os.close(cur)
+                cur = nxt
+            try:
+                os.lstat("secrets.env", dir_fd=cur)
+            except FileNotFoundError:
+                return "invalid" if db_nonempty else "bootstrap"
+            except OSError:
+                return "invalid"
+            try:
+                fd = os.open("secrets.env", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=cur)
+                with os.fdopen(fd, "r") as f:
+                    if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                        return "invalid"
+                    env = {}
+                    for line in f.read().splitlines():
+                        if "=" in line and not line.startswith("#"):
+                            k, v = line.split("=", 1)
+                            env[k] = v
+            except OSError:
+                return "invalid"
+            if (MANIFEST_HEX_KEY.fullmatch(env.get("POSTGRES_PASSWORD", "")) and
+                    MANIFEST_HEX_KEY.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", ""))):
+                return "ready"
+            return "invalid"
         finally:
-            os.close(db_fd)
-    except OSError:
-        return True
+            if cur != base_fd:
+                os.close(cur)
     finally:
         os.close(base_fd)
 
 
-def manifest_secrets_path_exists():
-    """Fail-closed check: True if manifest user is missing, any parent component is a symlink/unreadable, or
-    secrets.env exists (even empty, truncated, or a symlink)."""
-    try:
-        path = home("manifest") / ".config/vps-apps/secrets.env"
-    except KeyError:
-        return True
-    try:
-        parent_fd = open_directory_chain(path.parent)
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    try:
-        os.lstat(path.name, dir_fd=parent_fd)
-        return True
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    finally:
-        os.close(parent_fd)
-
-
 def manifest_expected(status_lines=None):
     """Fail-closed check for whether Manifest proofs are required. Exempts Manifest ONLY with positive evidence of
-    pre-bootstrap state: absent secrets.env, readable empty/absent DB folder, AND explicit pre-bootstrap `off` lines
-    for both Manifest containers from `vps-apply status`."""
-    if manifest_secrets_path_exists() or manifest_db_initialized_or_unreadable():
+    pre-bootstrap state: manifest_local_state() == 'bootstrap' AND explicit pre-bootstrap `off` lines for both
+    Manifest containers from `vps-apply status`."""
+    if manifest_local_state() != "bootstrap":
         return True
     lines = set(status_lines or ())
     return not (
@@ -482,10 +479,13 @@ def required_proofs(status_lines=None):
 
 
 def proofs(wait=WAIT):
-    """vps-apply status until it shows `<name> proof: pass` for every required proof, or `wait` seconds. A proof
-    that is missing, because its app does not run or its secret is absent, fails like one that says FAIL."""
+    """vps-apply status until it shows `<name> proof: pass` for every required proof, or `wait` seconds. Under Docker,
+    invalid local Manifest state (missing account, symlinked secrets/db chain, truncated secrets, or db without
+    secrets) independently vetoes success even if status reports passing proofs."""
     deadline = time.monotonic() + wait
     while True:
+        if runtime() == "docker" and manifest_local_state() == "invalid":
+            raise Fail("manifest secrets")
         out = run([VPS_APPLY, "status"], "status").splitlines()
         req = required_proofs(out)
         missing = [n for n in req if not any(x.startswith(f"vps-apply: {n} proof: pass") for x in out)]
@@ -540,14 +540,16 @@ def verify_manifest_containers_absent():
 
 
 def manifest_cutover_mode():
-    """Pre-flight Manifest state before stopping any writer in to_docker(). Returns 'ready' when valid 64-hex keys
-    exist, 'bootstrap' when secrets.env is absent, db/ is readable and empty/absent, and (whenever Docker is already
-    active or its state is indeterminate) Docker positively confirms neither Manifest container exists; otherwise
-    raises Fail('manifest secrets') so a broken Manifest state never stops writers or leaves a half cutover."""
-    if manifest_secrets_valid():
-        return "ready"
-    if manifest_secrets_path_exists() or manifest_db_initialized_or_unreadable():
+    """Pre-flight Manifest state before stopping any writer in to_docker(). Returns 'ready' when local state is valid
+    (64-hex keys AND symlink-free readable home/db/secrets chains), 'bootstrap' when secrets.env is absent, db/ is
+    readable and empty/absent, and (whenever Docker is already active or its state is indeterminate) Docker positively
+    confirms neither Manifest container exists; otherwise raises Fail('manifest secrets') so a broken Manifest state
+    never stops writers or leaves a half cutover."""
+    state = manifest_local_state()
+    if state == "invalid":
         raise Fail("manifest secrets")
+    if state == "ready":
+        return "ready"
     active = docker_daemon_active()
     if active is None:
         raise Fail("manifest secrets")

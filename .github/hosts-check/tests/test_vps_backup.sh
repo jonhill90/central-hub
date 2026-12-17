@@ -226,7 +226,7 @@ r, out = quiet(m.proofs, 0)
 check(r is None, "before first bootstrap (no secrets.env, empty db, and positive off lines), Manifest proofs are not required", out)
 mf_sec.write_text("")
 r, out = quiet(m.proofs, 0)
-check(isinstance(r, m.Fail) and str(r) == "proofs: no pass for manifest-db, manifest-gateway",
+check(isinstance(r, m.Fail) and str(r) == "manifest secrets",
       "empty Manifest secrets.env fails closed on proofs", r)
 mf_sec.unlink()
 real_pwd = m.pwd
@@ -234,46 +234,81 @@ def no_manifest_pwnam(name):
     if name == "manifest":
         raise KeyError("manifest")
     return real_pwd.getpwnam(name)
+# Invalid local Manifest state must independently veto proofs EVEN WHEN status reports passing Manifest proofs.
+pass_status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
+off_status = list(host.status)
 m.pwd = types.SimpleNamespace(getpwnam=no_manifest_pwnam)
-r_p, _ = quiet(m.proofs, 0)
+r_p_off, _ = quiet(m.proofs, 0)
+host.status = pass_status
+r_p_pass, _ = quiet(m.proofs, 0)
+host.status = off_status
 (m.WORK / "runtime").unlink()
 host.events.clear()
 r_c, _ = quiet(m.to_docker)
 (m.WORK / "runtime").write_text("docker\n")
 m.pwd = real_pwd
-check(isinstance(r_p, m.Fail) and str(r_p) == "proofs: no pass for manifest-db, manifest-gateway" and
+check(isinstance(r_p_off, m.Fail) and str(r_p_off) == "manifest secrets" and
+      isinstance(r_p_pass, m.Fail) and str(r_p_pass) == "manifest secrets" and
       isinstance(r_c, m.Fail) and str(r_c) == "manifest secrets" and not any("stop" in e for e in host.events),
-      "missing manifest Unix account fails closed in both proofs and pre-stop to_docker()", (r_p, r_c))
-# Symlinked parent directory (.config) fails closed in both proofs and pre-stop to_docker().
+      "missing manifest Unix account vetoes proofs (even with passing status) and fails closed pre-stop in to_docker()",
+      (r_p_off, r_p_pass, r_c))
+# Symlinked parent directory (.config) fails closed in proofs (even with passing status) and pre-stop to_docker().
 sym_target = t / "sym-manifest-cfg"
 (sym_target / "vps-apps").mkdir(parents=True)
 (sym_target / "vps-apps/secrets.env").write_text(mf_valid_env)
 import shutil as sh
 sh.rmtree(host.home("manifest") / ".config")
 (host.home("manifest") / ".config").symlink_to(sym_target, target_is_directory=True)
-r_sp, _ = quiet(m.proofs, 0)
+r_sp_off, _ = quiet(m.proofs, 0)
+host.status = pass_status
+r_sp_pass, _ = quiet(m.proofs, 0)
+host.status = off_status
 (m.WORK / "runtime").unlink()
 host.events.clear()
 r_sc, _ = quiet(m.to_docker)
 (m.WORK / "runtime").write_text("docker\n")
 (host.home("manifest") / ".config").unlink()
 (host.home("manifest") / ".config/vps-apps").mkdir(parents=True)
-check(isinstance(r_sp, m.Fail) and str(r_sp) == "proofs: no pass for manifest-db, manifest-gateway" and
+check(isinstance(r_sp_off, m.Fail) and str(r_sp_off) == "manifest secrets" and
+      isinstance(r_sp_pass, m.Fail) and str(r_sp_pass) == "manifest secrets" and
       isinstance(r_sc, m.Fail) and str(r_sc) == "manifest secrets" and not any("stop" in e for e in host.events),
-      "symlinked parent directory (.config) fails closed in both proofs and pre-stop to_docker()", (r_sp, r_sc))
+      "symlinked parent directory (.config) vetoes proofs (even with passing status) and fails closed pre-stop in to_docker()",
+      (r_sp_off, r_sp_pass, r_sc))
+# Symlinked db/ directory WITH valid 64-hex secrets.env must still veto proofs (even with passing status) and pre-stop to_docker().
+sym_db_target = t / "sym-manifest-db"
+sym_db_target.mkdir()
+mf_sec.write_text(mf_valid_env)
+(host.home("manifest") / "db").symlink_to(sym_db_target, target_is_directory=True)
+host.status = pass_status
+r_db_sym_p, _ = quiet(m.proofs, 0)
+host.status = off_status
+(m.WORK / "runtime").unlink()
+host.events.clear()
+r_db_sym_c, _ = quiet(m.to_docker)
+(m.WORK / "runtime").write_text("docker\n")
+(host.home("manifest") / "db").unlink()
+mf_sec.unlink()
+check(isinstance(r_db_sym_p, m.Fail) and str(r_db_sym_p) == "manifest secrets" and
+      isinstance(r_db_sym_c, m.Fail) and str(r_db_sym_c) == "manifest secrets" and not any("stop" in e for e in host.events),
+      "symlinked db/ directory with valid secrets.env vetoes proofs (even with passing status) and fails closed pre-stop in to_docker()",
+      (r_db_sym_p, r_db_sym_c))
 mf_db_marker = host.home("manifest") / "db" / "PG_VERSION"
 mf_db_marker.parent.mkdir(parents=True, exist_ok=True)
 mf_db_marker.write_text("16\n")
+host.status = pass_status
 r, out = quiet(m.proofs, 0)
-check(isinstance(r, m.Fail) and str(r) == "proofs: no pass for manifest-db, manifest-gateway",
-      "missing Manifest secrets.env after DB initialization fails closed on proofs", r)
+host.status = off_status
+check(isinstance(r, m.Fail) and str(r) == "manifest secrets",
+      "missing Manifest secrets.env after DB initialization vetoes proofs even with passing status", r)
 mf_db_marker.unlink()
 os.chmod(mf_db_marker.parent, 0o000)
 try:
     if os.geteuid() != 0:
+        host.status = pass_status
         r, out = quiet(m.proofs, 0)
-        check(isinstance(r, m.Fail) and str(r) == "proofs: no pass for manifest-db, manifest-gateway",
-              "unreadable Manifest db/ directory fails closed on proofs", r)
+        host.status = off_status
+        check(isinstance(r, m.Fail) and str(r) == "manifest secrets",
+              "unreadable Manifest db/ directory vetoes proofs even with passing status", r)
 finally:
     os.chmod(mf_db_marker.parent, 0o700)
 
@@ -459,6 +494,16 @@ for content, kind in (("", "empty"), ("POSTGRES_PASSWORD=short\nMANIFEST_ENCRYPT
 r_ready = run_gate("exists")
 check(r_ready.returncode == 0 and r_ready.stdout.strip() == "ready",
       "Ansible Manifest gate returns ready only when both 64-hex durable keys are valid", (r_ready.returncode, r_ready.stdout))
+# Symlinked db/ directory with valid 64-hex secrets.env must still be rejected before returning ready.
+sym_gdb = gt / "sym-db"
+sym_gdb.mkdir()
+sh.rmtree(ghome / "db")
+(ghome / "db").symlink_to(sym_gdb, target_is_directory=True)
+r_db_sym = run_gate("exists")
+(ghome / "db").unlink()
+(ghome / "db").mkdir()
+check(r_db_sym.returncode != 0,
+      "Ansible Manifest gate rejects symlinked db/ directory even when secrets.env has valid 64-hex keys", r_db_sym.returncode)
 sym_gt = gt / "sym-cfg"
 (sym_gt / "vps-apps").mkdir(parents=True)
 (sym_gt / "vps-apps/secrets.env").write_text(mf_valid_env)

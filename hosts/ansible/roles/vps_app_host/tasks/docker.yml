@@ -300,45 +300,57 @@
                 os.close(fd)
                 raise
         home = pathlib.Path(sys.argv[1])
-        sec = home / ".config" / "vps-apps" / "secrets.env"
         hex64 = re.compile(r"^[0-9a-f]{64}$")
-        try:
-            pfd = open_chain(sec.parent)
-        except FileNotFoundError:
-            pfd = None
-        if pfd is not None:
-            try:
-                try:
-                    os.lstat(sec.name, dir_fd=pfd)
-                    exists = True
-                except FileNotFoundError:
-                    exists = False
-                if exists:
-                    fd = os.open(sec.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=pfd)
-                    with os.fdopen(fd, "r", encoding="utf-8") as f:
-                        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                            raise SystemExit("manifest secrets.env is not a regular file")
-                        env = dict(line.split("=", 1) for line in f.read().splitlines()
-                                   if "=" in line and not line.startswith("#"))
-                    if hex64.fullmatch(env.get("POSTGRES_PASSWORD", "")) and \
-                            hex64.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", "")):
-                        print("ready")
-                        sys.exit(0)
-                    raise SystemExit("manifest secrets.env is empty or has incomplete durable keys")
-            finally:
-                os.close(pfd)
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         hfd = open_chain(home)
         try:
+            db_nonempty = False
             try:
-                dfd = os.open("db", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=hfd)
+                dfd = os.open("db", flags, dir_fd=hfd)
             except FileNotFoundError:
                 dfd = None
             if dfd is not None:
                 try:
-                    if os.listdir(dfd):
-                        raise SystemExit("manifest secrets.env is missing after db initialization")
+                    db_nonempty = bool(os.listdir(dfd))
                 finally:
                     os.close(dfd)
+            cur = hfd
+            try:
+                for part in (".config", "vps-apps"):
+                    try:
+                        nxt = os.open(part, flags, dir_fd=cur)
+                    except FileNotFoundError:
+                        if cur != hfd:
+                            os.close(cur)
+                            cur = hfd
+                        cur = None
+                        break
+                    if cur != hfd:
+                        os.close(cur)
+                    cur = nxt
+                if cur is not None:
+                    try:
+                        os.lstat("secrets.env", dir_fd=cur)
+                        exists = True
+                    except FileNotFoundError:
+                        exists = False
+                    if exists:
+                        fd = os.open("secrets.env", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=cur)
+                        with os.fdopen(fd, "r", encoding="utf-8") as f:
+                            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                                raise SystemExit("manifest secrets.env is not a regular file")
+                            env = dict(line.split("=", 1) for line in f.read().splitlines()
+                                       if "=" in line and not line.startswith("#"))
+                        if hex64.fullmatch(env.get("POSTGRES_PASSWORD", "")) and \
+                                hex64.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", "")):
+                            print("ready")
+                            sys.exit(0)
+                        raise SystemExit("manifest secrets.env is empty or has incomplete durable keys")
+            finally:
+                if cur is not None and cur != hfd:
+                    os.close(cur)
+            if db_nonempty:
+                raise SystemExit("manifest secrets.env is missing after db initialization")
         finally:
             os.close(hfd)
         for name in ("manifest-db", "manifest-gateway"):
