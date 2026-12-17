@@ -155,6 +155,64 @@
     - vps_app_host_paperclip_bridge_enabled | bool
     - vps_app_host_paperclip_bridge_skill_dirs | length > 0
 
+- name: Check task watchdog settings when enabled
+  ansible.builtin.assert:
+    that:
+      - vps_app_host_paperclip_bridge_enabled | bool
+      - vps_app_host_task_watchdog_path is match('^/home/hermes/data/scripts/[A-Za-z0-9_.-]+[.]py$')
+      - vps_app_host_task_watchdog_job_name is match('^[a-z0-9][a-z0-9-]*$')
+      - vps_app_host_task_watchdog_deliver | length > 0
+    fail_msg: >-
+      vps_app_host_task_watchdog_enabled needs the Paperclip bridge, a .py path in the Hermes scripts folder,
+      a lowercase job name and a delivery target
+    quiet: true
+  when: vps_app_host_task_watchdog_enabled | bool
+
+- name: Deterministic task watchdog script (zero LLM tokens)
+  ansible.builtin.copy:
+    src: task-watchdog.py
+    dest: "{{ vps_app_host_task_watchdog_path }}"
+    owner: hermes
+    group: hermes
+    mode: "0750"
+  when: vps_app_host_task_watchdog_enabled | bool
+
+- name: Read Hermes's scheduled jobs for the task watchdog
+  ansible.builtin.command:
+    argv: [docker, exec, -u, hermes, hermes, hermes, cron, list, --all]
+  register: vps_app_host_task_watchdog_jobs
+  changed_when: false
+  when:
+    - vps_app_host_task_watchdog_enabled | bool
+    - not ansible_check_mode
+
+- name: Register the task watchdog as a no-agent Hermes cron job
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -u
+      - hermes
+      - hermes
+      - hermes
+      - cron
+      - create
+      - --name
+      - "{{ vps_app_host_task_watchdog_job_name }}"
+      - --no-agent
+      - --script
+      - "{{ vps_app_host_task_watchdog_path | basename }}"
+      - --deliver
+      - "{{ vps_app_host_task_watchdog_deliver }}"
+      - --catch-up
+      - "off"
+      - "{{ vps_app_host_task_watchdog_schedule }}"
+  changed_when: true
+  when:
+    - vps_app_host_task_watchdog_enabled | bool
+    - not ansible_check_mode
+    - "('Name:      ' ~ vps_app_host_task_watchdog_job_name) not in vps_app_host_task_watchdog_jobs.stdout"
+
 - name: Check capability-prober settings when enabled
   ansible.builtin.assert:
     that:

@@ -72,6 +72,21 @@ argument_specs:
         type: list
         elements: str
         description: "Allowlisted Paperclip specialist agent IDs for delegation."
+      vps_app_host_task_watchdog_enabled:
+        type: bool
+        description: "Install the deterministic zero-token task-watchdog.py and register its no-agent Hermes cron job."
+      vps_app_host_task_watchdog_path:
+        type: path
+        description: "Where task_watchdog.py is installed: inside the Hermes scripts folder (/opt/data/scripts in the container)."
+      vps_app_host_task_watchdog_job_name:
+        type: str
+        description: "Name of the no-agent Hermes cron job that runs the task watchdog."
+      vps_app_host_task_watchdog_schedule:
+        type: str
+        description: "Cron schedule of the task watchdog job."
+      vps_app_host_task_watchdog_deliver:
+        type: str
+        description: "Hermes cron delivery target for watchdog alerts (local, or a private chat target from inventory)."
       vps_app_host_budget_watcher_enabled:
         type: bool
         description: "Install and schedule the OPS-02 unified budget and quota kill-switch watcher."
