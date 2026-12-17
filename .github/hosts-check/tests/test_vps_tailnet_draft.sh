@@ -59,8 +59,8 @@ check(all(f"${{TAILNET_IPV4:?}}:{p}:{p}" in s[n]["ports"] for n, p in
 
 tasks = (hosts / "ansible/roles/vps_app_host/tasks/docker.yml").read_text()
 m = re.search(r"loop: \[(compose\.yaml[^\]]*)\]", tasks)
-check(m and [x.strip() for x in m.group(1).split(",")] == ["compose.yaml", "valkey.conf", "caddy/Dockerfile", "caddy/Caddyfile", "caddy/apps.caddy"],
-      "the role copies exactly compose.yaml, valkey.conf and Caddy's three files to the VPS",
+check(m and [x.strip() for x in m.group(1).split(",")] == ["compose.yaml", "valkey.conf", "caddy/Dockerfile", "caddy/Caddyfile", "caddy/apps.caddy", "hermes/Dockerfile"],
+      "the role copies exactly compose.yaml, valkey.conf, Caddy's three files and Hermes's Dockerfile to the VPS",
       m.group(1) if m else "copy loop not found")
 check("['docker', 'compose', '--project-directory'" in tasks and "'-f'" not in tasks and "--file" not in tasks,
       "the role's Compose commands pass no -f, so only compose.yaml is read")

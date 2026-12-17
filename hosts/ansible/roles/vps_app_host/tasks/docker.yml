@@ -129,6 +129,7 @@
   loop:
     - "{{ vps_app_host_compose_dir }}"
     - "{{ vps_app_host_compose_dir }}/caddy"
+    - "{{ vps_app_host_compose_dir }}/hermes"
 
 - name: The Compose project's files from hosts/vps-apps/
   ansible.builtin.copy:
@@ -137,7 +138,7 @@
     owner: root
     group: root
     mode: "0644"
-  loop: [compose.yaml, valkey.conf, caddy/Dockerfile, caddy/Caddyfile, caddy/apps.caddy]
+  loop: [compose.yaml, valkey.conf, caddy/Dockerfile, caddy/Caddyfile, caddy/apps.caddy, hermes/Dockerfile]
 
 # Each container runs as its app user's uid and gid with its data in a folder that user owns (D-0046 rule 2).
 - name: Each app's data folder, and Paperclip's database folder
@@ -231,6 +232,7 @@
   ansible.builtin.command: docker compose --project-directory {{ vps_app_host_compose_dir }} --profile edge config --format json
   register: vps_app_host_compose_config
   changed_when: false
+  no_log: true
   failed_when: >-
     vps_app_host_compose_config.rc != 0 or
     (vps_app_host_compose_config.stdout | from_json).services.values()
@@ -273,13 +275,125 @@
   changed_when: true
   when: vps_app_host_hermes_foreign.stdout | default('') | length > 0
 
-# Compose makes again any container whose settings or env_file values changed, and builds Caddy's image when its tag
-# is missing. Caddy's profile is named only once its private file exists.
+# Fail-closed Manifest startup gate: outputs only 'ready' (valid 64-hex POSTGRES_PASSWORD + MANIFEST_ENCRYPTION_KEY
+# in a regular non-symlink secrets.env) or 'bootstrap' (absent secrets.env, readable empty/absent DB dir, AND Docker
+# positively reporting neither Manifest container exists). Fails closed on empty/truncated keys, symlinks, DB data
+# without secrets, or Docker/OS inspection errors. Never prints any secret value.
+- name: Validate Manifest secrets or positive pre-bootstrap state
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - -c
+      - |
+        import os, pathlib, re, stat, subprocess, sys
+        def open_chain(p):
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            fd = os.open("/", flags)
+            try:
+                for part in p.parts[1:]:
+                    nfd = os.open(part, flags, dir_fd=fd)
+                    os.close(fd)
+                    fd = nfd
+                return fd
+            except Exception:
+                os.close(fd)
+                raise
+        home = pathlib.Path(sys.argv[1])
+        hex64 = re.compile(r"^[0-9a-f]{64}$")
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        hfd = open_chain(home)
+        try:
+            db_nonempty = False
+            try:
+                dfd = os.open("db", flags, dir_fd=hfd)
+            except FileNotFoundError:
+                dfd = None
+            if dfd is not None:
+                try:
+                    db_nonempty = bool(os.listdir(dfd))
+                finally:
+                    os.close(dfd)
+            cur = hfd
+            try:
+                for part in (".config", "vps-apps"):
+                    try:
+                        nxt = os.open(part, flags, dir_fd=cur)
+                    except FileNotFoundError:
+                        if cur != hfd:
+                            os.close(cur)
+                            cur = hfd
+                        cur = None
+                        break
+                    if cur != hfd:
+                        os.close(cur)
+                    cur = nxt
+                if cur is not None:
+                    try:
+                        os.lstat("secrets.env", dir_fd=cur)
+                        exists = True
+                    except FileNotFoundError:
+                        exists = False
+                    if exists:
+                        fd = os.open("secrets.env", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=cur)
+                        with os.fdopen(fd, "r", encoding="utf-8") as f:
+                            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                                raise SystemExit("manifest secrets.env is not a regular file")
+                            env = dict(line.split("=", 1) for line in f.read().splitlines()
+                                       if "=" in line and not line.startswith("#"))
+                        if hex64.fullmatch(env.get("POSTGRES_PASSWORD", "")) and \
+                                hex64.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", "")):
+                            print("ready")
+                            sys.exit(0)
+                        raise SystemExit("manifest secrets.env is empty or has incomplete durable keys")
+            finally:
+                if cur is not None and cur != hfd:
+                    os.close(cur)
+            if db_nonempty:
+                raise SystemExit("manifest secrets.env is missing after db initialization")
+        finally:
+            os.close(hfd)
+        for name in ("manifest-db", "manifest-gateway"):
+            r = subprocess.run(["docker", "inspect", "-f", "{" "{.State.Running}" "}", name],
+                               capture_output=True, text=True, timeout=30)
+            if r.returncode == 0:
+                raise SystemExit(f"manifest secrets.env is missing while container {name} exists")
+            err = (r.stderr or "").lower()
+            if "no such object" not in err and "no such container" not in err:
+                raise SystemExit(f"docker inspect failed for {name}")
+        print("bootstrap")
+      - "{{ vps_app_host_manifest_dir }}"
+  register: vps_app_host_manifest_gate
+  changed_when: false
+  no_log: true
+  when: >-
+    vps_app_host_backup_src == 'vps-backup.py' or
+    not ((vps_app_host_compose_config.stdout | from_json).services.get('manifest-db', {}).get('image', '')
+         is match('^docker\\.io/library/busybox:'))
+
+# Compose makes again any container whose settings or env_file values changed, and builds Caddy's and Hermes's
+# images when their tags are missing. Caddy's profile is named only once its private file exists. On true first apply
+# (gate returned 'bootstrap') before `vps-apply secrets` writes Manifest's 0600 secrets file, skip starting
+# manifest-db and manifest-gateway; otherwise require gate=='ready' (or BusyBox rehearsal skip) before full startup.
+- name: Check Manifest gate returned ready or bootstrap
+  ansible.builtin.assert:
+    that: (vps_app_host_manifest_gate.stdout | default('') | trim) in ['ready', 'bootstrap']
+    fail_msg: "Unexpected Manifest startup gate state"
+    quiet: true
+  when: not (vps_app_host_manifest_gate is skipped)
+
 - name: Bring the project up
+  vars:
+    vps_app_host_manifest_needs_secrets: >-
+      {{ (vps_app_host_manifest_gate.stdout | default('') | trim) == 'bootstrap' }}
+    vps_app_host_up_services: >-
+      {{ ['valkey', 'omniroute', 'openclaw', 'hermes', 'paperclip-db', 'paperclip']
+         + (['matrix', 'caddy'] if vps_app_host_caddy_env_file.stat.exists else []) }}
   ansible.builtin.command:
     argv: "{{ ['docker', 'compose', '--project-directory', vps_app_host_compose_dir]
               + (['--profile', 'edge'] if vps_app_host_caddy_env_file.stat.exists else [])
-              + ['up', '-d', '--wait', '--remove-orphans'] }}"
+              + ['up', '-d', '--wait', '--remove-orphans']
+              + (vps_app_host_up_services if (vps_app_host_manifest_needs_secrets | bool) else []) }}"
   register: vps_app_host_up
   changed_when: "'Recreated' in vps_app_host_up.stderr or 'Created' in vps_app_host_up.stderr or 'Started' in vps_app_host_up.stderr"
 

@@ -36,11 +36,21 @@ check({k: v for k, v in hermes["environment"].items() if k.startswith("API_SERVE
 check(doc.get("name") == "vps-apps" and set(s) == names, "project vps-apps has exactly the ten services", sorted(s))
 
 pulled = {n: v["image"] for n, v in s.items() if "build" not in v}
-check(set(pulled) == names - {"caddy"} and all(re.search(r"@sha256:[0-9a-f]{64}$", i) for i in pulled.values()),
+check(set(pulled) == names - {"caddy", "hermes"} and all(re.search(r"@sha256:[0-9a-f]{64}$", i) for i in pulled.values()),
       "every pulled service's image is pinned by digest", pulled)
 c = s["caddy"]
-check(c.get("build", {}).get("context") == "./caddy" and c["image"].startswith("localhost/"),
-      "Caddy is the one built image, under a localhost/ name that is never pulled", c.get("image"))
+h = s["hermes"]
+check(c.get("build", {}).get("context") == "./caddy" and c.get("build", {}).get("network") == "host" and
+      c["image"].startswith("localhost/") and
+      h.get("build", {}).get("context") == "./hermes" and h.get("build", {}).get("network") == "host" and
+      h["image"].startswith("localhost/"),
+      "Caddy and Hermes are the two built images, using host network and localhost/ names that are never pulled",
+      (c.get("build"), c.get("image"), h.get("build"), h.get("image")))
+h_docker = open("hosts/vps-apps/hermes/Dockerfile").read()
+h_froms = re.findall(r"^FROM (\S+)", h_docker, re.M)
+check(len(h_froms) == 1 and re.fullmatch(r"docker\.io/nousresearch/hermes-agent@sha256:[0-9a-f]{64}", h_froms[0]) and
+      "bubblewrap" in h_docker,
+      "hosts/vps-apps/hermes/Dockerfile pins upstream hermes-agent by digest and installs bubblewrap", h_froms)
 
 def mib(v):
     m = re.fullmatch(r"(\d+)([mg])", str(v))
@@ -55,7 +65,11 @@ check(all("no-new-privileges:true" in v.get("security_opt", []) and v.get("cap_d
       "every service has no-new-privileges and cap_drop [ALL]")
 added = {n: v["cap_add"] for n, v in s.items() if v.get("cap_add")}
 check(added == {"hermes": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"]},
-      "only Hermes Agent's init gets capabilities back, the five the spec names", added)
+      "only Hermes Agent gets capabilities back: the five init caps (no SYS_ADMIN)", added)
+extra_sec = {n: [x for x in v.get("security_opt", []) if x != "no-new-privileges:true"]
+             for n, v in s.items() if [x for x in v.get("security_opt", []) if x != "no-new-privileges:true"]}
+check(extra_sec == {"hermes": ["seccomp=unconfined", "systempaths=unconfined"]},
+      "only Hermes Agent relaxes seccomp/systempaths for bubblewrap while keeping no-new-privileges:true", extra_sec)
 check(all(v.get("logging", {}).get("driver") == "json-file" and v["logging"].get("options", {}).get("max-size")
           for v in s.values()), "every service logs to rotated json files")
 users = {n: v.get("user") for n, v in s.items() if n != "hermes"}
@@ -167,6 +181,10 @@ check("ports" not in s["manifest-db"] and set(s["manifest-db"]["networks"]) == {
 check(c.get("profiles") == ["edge"] and c.get("read_only") is True and
       c.get("env_file") == [{"path": "/etc/vps-apps/caddy.env", "required": False}],
       "Caddy runs only under the edge profile, read-only, with its private file optional until the owner places it")
+check(s["manifest-db"].get("env_file") == [{"path": "${MANIFEST_HOME:?}/.config/vps-apps/secrets.env", "required": False}] and
+      s["manifest-gateway"].get("env_file") == [{"path": "${MANIFEST_HOME:?}/.config/vps-apps/secrets.env", "required": False}],
+      "Manifest services mark secrets.env optional so compose config succeeds on first apply before vps-apply secrets",
+      (s["manifest-db"].get("env_file"), s["manifest-gateway"].get("env_file")))
 check(s["valkey"]["volumes"][0] == "./valkey.conf:/etc/valkey/valkey.conf:ro" and
       s["valkey"]["command"] == ["valkey-server", "/etc/valkey/valkey.conf"] and "/var/lib/valkey:/data" in s["valkey"]["volumes"],
       "the valkey container reads hosts/vps-apps/valkey.conf and the host package's data folder")

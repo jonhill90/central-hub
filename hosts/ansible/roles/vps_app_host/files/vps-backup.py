@@ -26,6 +26,7 @@ import pwd
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -354,25 +355,142 @@ def quadlet(app, *args):
     return run(as_user(app, ["systemctl", "--user", *args]), f"{app} {args[0]}", timeout=300)
 
 
-def required_proofs():
-    """Every proof the running runtime must show: one per app, Manifest under Docker, and Caddy once its file exists."""
+MANIFEST_HEX_KEY = re.compile(r"^[0-9a-f]{64}$")
+
+
+def open_directory_chain(path):
+    """Open an absolute directory path without following a symlink in any component."""
+    if not path.is_absolute():
+        raise ValueError("directory path must be absolute")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open("/", flags)
+    try:
+        for component in path.parts[1:]:
+            next_fd = os.open(component, flags, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def manifest_local_state():
+    """Classify local Manifest state fail-closed:
+    - 'ready': manifest user resolves, home and db/ (if present) are symlink-free readable directories, and
+      secrets.env (via symlink-free .config/vps-apps) is a regular file with valid 64-hex durable keys.
+    - 'bootstrap': manifest user resolves, home/db/ (if present) is symlink-free and empty/absent, and secrets.env
+      (plus any existing parent dirs) is symlink-free and absent.
+    - 'invalid': missing manifest account, any symlink/unreadable/non-dir component in home, db/, .config,
+      .config/vps-apps, or secrets.env, empty/truncated keys, or missing secrets.env with non-empty db/."""
+    try:
+        base = home("manifest")
+    except KeyError:
+        return "invalid"
+    try:
+        base_fd = open_directory_chain(base)
+    except FileNotFoundError:
+        return "bootstrap"
+    except OSError:
+        return "invalid"
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        db_nonempty = False
+        try:
+            db_fd = os.open("db", flags, dir_fd=base_fd)
+        except FileNotFoundError:
+            db_fd = None
+        except OSError:
+            return "invalid"
+        if db_fd is not None:
+            try:
+                db_nonempty = bool(os.listdir(db_fd))
+            except OSError:
+                return "invalid"
+            finally:
+                os.close(db_fd)
+        cur = base_fd
+        try:
+            for part in (".config", "vps-apps"):
+                try:
+                    nxt = os.open(part, flags, dir_fd=cur)
+                except FileNotFoundError:
+                    if cur != base_fd:
+                        os.close(cur)
+                        cur = base_fd
+                    return "invalid" if db_nonempty else "bootstrap"
+                except OSError:
+                    return "invalid"
+                if cur != base_fd:
+                    os.close(cur)
+                cur = nxt
+            try:
+                os.lstat("secrets.env", dir_fd=cur)
+            except FileNotFoundError:
+                return "invalid" if db_nonempty else "bootstrap"
+            except OSError:
+                return "invalid"
+            try:
+                fd = os.open("secrets.env", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=cur)
+                with os.fdopen(fd, "r") as f:
+                    if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                        return "invalid"
+                    env = {}
+                    for line in f.read().splitlines():
+                        if "=" in line and not line.startswith("#"):
+                            k, v = line.split("=", 1)
+                            env[k] = v
+            except OSError:
+                return "invalid"
+            if (MANIFEST_HEX_KEY.fullmatch(env.get("POSTGRES_PASSWORD", "")) and
+                    MANIFEST_HEX_KEY.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", ""))):
+                return "ready"
+            return "invalid"
+        finally:
+            if cur != base_fd:
+                os.close(cur)
+    finally:
+        os.close(base_fd)
+
+
+def manifest_expected(status_lines=None):
+    """Fail-closed check for whether Manifest proofs are required. Exempts Manifest ONLY with positive evidence of
+    pre-bootstrap state: manifest_local_state() == 'bootstrap' AND explicit pre-bootstrap `off` lines for both
+    Manifest containers from `vps-apply status`."""
+    if manifest_local_state() != "bootstrap":
+        return True
+    lines = set(status_lines or ())
+    return not (
+        "vps-apply: manifest-db: off (no manifest secrets.env yet)" in lines
+        and "vps-apply: manifest-gateway: off (no manifest secrets.env yet)" in lines
+    )
+
+
+def required_proofs(status_lines=None):
+    """Every proof the running runtime must show: one per app, Manifest once bootstrapped under Docker, and
+    Caddy once its file exists."""
     names = ["valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"]
     if runtime() == "docker":
-        names += ["manifest-db", "manifest-gateway"]
+        if manifest_expected(status_lines):
+            names += ["manifest-db", "manifest-gateway"]
         if CADDY_ENV.is_file():
             names.append("caddy")
     return names
 
 
 def proofs(wait=WAIT):
-    """vps-apply status until it shows `<name> proof: pass` for every required proof, or `wait` seconds. A proof
-    that is missing, because its app does not run or its secret is absent, fails like one that says FAIL."""
+    """vps-apply status until it shows `<name> proof: pass` for every required proof, or `wait` seconds. Under Docker,
+    invalid local Manifest state (missing account, symlinked secrets/db chain, truncated secrets, or db without
+    secrets) independently vetoes success even if status reports passing proofs."""
     deadline = time.monotonic() + wait
     while True:
+        if runtime() == "docker" and manifest_local_state() == "invalid":
+            raise Fail("manifest secrets")
         out = run([VPS_APPLY, "status"], "status").splitlines()
-        missing = [n for n in required_proofs() if not any(x.startswith(f"vps-apply: {n} proof: pass") for x in out)]
+        req = required_proofs(out)
+        missing = [n for n in req if not any(x.startswith(f"vps-apply: {n} proof: pass") for x in out)]
         if not missing:
-            say(f"proofs: pass ({', '.join(required_proofs())})")
+            say(f"proofs: pass ({', '.join(req)})")
             return
         if time.monotonic() >= deadline:
             raise Fail(f"proofs: no pass for {', '.join(missing)}")
@@ -387,14 +505,70 @@ def empty(path, owner):
     shutil.chown(path, owner, owner)
 
 
+def docker_container_absent(name):
+    """True ONLY when `docker inspect` positively reports the container does not exist. Any existing container,
+    daemon error, timeout, or OS error returns False (fail closed)."""
+    try:
+        r = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", name],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, cwd="/")
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if r.returncode == 0:
+        return False
+    err = (r.stderr.decode(errors="replace") if isinstance(r.stderr, bytes) else (r.stderr or "")).lower()
+    return "no such object" in err or "no such container" in err
+
+
+def docker_daemon_active():
+    """True if systemd reports docker.service active; returns None if systemctl itself cannot be checked."""
+    try:
+        r = subprocess.run(["systemctl", "is-active", "--quiet", "docker"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15, cwd="/")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode == 0:
+        return True
+    # Exit 3 = inactive, 4 = unit not found (fresh Podman host before Docker starts); other codes fail closed.
+    return False if r.returncode in (3, 4) else None
+
+
+def verify_manifest_containers_absent():
+    """Fail closed unless Docker positively confirms neither Manifest container exists."""
+    for name in ("manifest-db", "manifest-gateway"):
+        if not docker_container_absent(name):
+            raise Fail("manifest secrets")
+
+
+def manifest_cutover_mode():
+    """Pre-flight Manifest state before stopping any writer in to_docker(). Returns 'ready' when local state is valid
+    (64-hex keys AND symlink-free readable home/db/secrets chains), 'bootstrap' when secrets.env is absent, db/ is
+    readable and empty/absent, and (whenever Docker is already active or its state is indeterminate) Docker positively
+    confirms neither Manifest container exists; otherwise raises Fail('manifest secrets') so a broken Manifest state
+    never stops writers or leaves a half cutover."""
+    state = manifest_local_state()
+    if state == "invalid":
+        raise Fail("manifest secrets")
+    if state == "ready":
+        return "ready"
+    active = docker_daemon_active()
+    if active is None:
+        raise Fail("manifest secrets")
+    if active:
+        verify_manifest_containers_absent()
+    return "bootstrap"
+
+
 def to_docker():
     check_recent()
+    mf_mode = manifest_cutover_mode()
     for app in WRITERS:
         quadlet(app, "stop", f"{app}.service")
     final = backup("final")
     quadlet("paperclip", "stop", "paperclip-db.service")
     run(["systemctl", "disable", "--now", "valkey"], "valkey stop")
     run(["systemctl", "enable", "--now", "docker"], "docker start")
+    if mf_mode == "bootstrap":
+        verify_manifest_containers_absent()
     run(["systemctl", "enable", "vps-apps-docker-user"], "guard")
     run(["systemctl", "restart", "vps-apps-docker-user"], "guard")
     addresses("docker")
@@ -408,7 +582,13 @@ def to_docker():
     # hermes user, and its entrypoint skips its own chown when the folder itself is already that user's.
     run(["chown", "-R", "hermes:hermes", str(home("hermes") / "data")], "hermes data owner")
     set_runtime("docker")
-    compose("up", "-d")
+    if mf_mode == "ready":
+        compose("up", "-d")
+    else:
+        svcs = ["valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"]
+        if CADDY_ENV.is_file():
+            svcs += ["matrix", "caddy"]
+        compose("up", "-d", *svcs)
     for app in (*DATA_APPS, "paperclip"):
         for unit in (home(app) / ".config/containers/systemd").glob("*.container"):
             unit.unlink()

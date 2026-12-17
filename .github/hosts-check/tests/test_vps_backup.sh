@@ -19,9 +19,9 @@ cd "$(dirname "$0")/../../.." || exit 1
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 python3 -I - hosts/ansible/roles/vps_app_host "$t" "$PWD/.github/hosts-check/tests" <<'P'
-import contextlib, io, json, os, stat, sys
+import contextlib, io, json, os, stat, sys, types
 from pathlib import Path
-role, t = Path(sys.argv[1]), Path(sys.argv[2])
+role, t = Path(sys.argv[1]), Path(os.path.realpath(sys.argv[2]))
 sys.path.insert(0, sys.argv[3])
 import yaml
 import vps_backup_stub
@@ -196,6 +196,10 @@ files["paperclip"].write_text(pc_before.replace("@127.0.0.1:5432/", "@paperclip-
 r, out = quiet(m.addresses, "podman")
 check(files["paperclip"].read_text() == pc_before, "addresses podman puts an old @paperclip-db host back on loopback")
 
+mf_sec = host.home("manifest") / ".config/vps-apps/secrets.env"
+mf_sec.parent.mkdir(parents=True, exist_ok=True)
+mf_valid_env = f"POSTGRES_PASSWORD={'a' * 64}\nMANIFEST_ENCRYPTION_KEY={'b' * 64}\n"
+mf_sec.write_text(mf_valid_env)
 host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway", "caddy")]
 r, out = quiet(m.proofs, 0)
 check(r is None and "caddy" in out and "manifest-gateway" in out, "proofs passes when every app's proof, Manifest and Caddy under Docker, passed", out)
@@ -212,6 +216,140 @@ m.CADDY_ENV.unlink()
 host.status = host.status[:-1]
 r, out = quiet(m.proofs, 0)
 check(r is None, "with no private file yet, Caddy's proof is not required", out)
+mf_sec.unlink()
+host.status = [x for x in host.status if not x.startswith("manifest-")]
+r, out = quiet(m.proofs, 0)
+check(isinstance(r, m.Fail) and str(r) == "proofs: no pass for manifest-db, manifest-gateway",
+      "proofs fails closed without explicit pre-bootstrap off lines from vps-apply status", r)
+host.status += ["manifest-db: off (no manifest secrets.env yet)", "manifest-gateway: off (no manifest secrets.env yet)"]
+r, out = quiet(m.proofs, 0)
+check(r is None, "before first bootstrap (no secrets.env, empty db, and positive off lines), Manifest proofs are not required", out)
+pass_status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
+off_status = list(host.status)
+for content, kind in (("", "empty"), ("POSTGRES_PASSWORD=short\nMANIFEST_ENCRYPTION_KEY=short\n", "truncated")):
+    mf_sec.write_text(content)
+    r_off, _ = quiet(m.proofs, 0)
+    host.status = pass_status
+    r_pass, _ = quiet(m.proofs, 0)
+    host.status = off_status
+    check(isinstance(r_off, m.Fail) and str(r_off) == "manifest secrets" and
+          isinstance(r_pass, m.Fail) and str(r_pass) == "manifest secrets",
+          f"{kind} Manifest secrets.env vetoes proofs with both off and passing status", (r_off, r_pass))
+mf_sec.unlink()
+real_pwd = m.pwd
+def no_manifest_pwnam(name):
+    if name == "manifest":
+        raise KeyError("manifest")
+    return real_pwd.getpwnam(name)
+# Invalid local Manifest state must independently veto proofs EVEN WHEN status reports passing Manifest proofs.
+m.pwd = types.SimpleNamespace(getpwnam=no_manifest_pwnam)
+r_p_off, _ = quiet(m.proofs, 0)
+host.status = pass_status
+r_p_pass, _ = quiet(m.proofs, 0)
+host.status = off_status
+(m.WORK / "runtime").unlink()
+host.events.clear()
+r_c, _ = quiet(m.to_docker)
+(m.WORK / "runtime").write_text("docker\n")
+m.pwd = real_pwd
+check(isinstance(r_p_off, m.Fail) and str(r_p_off) == "manifest secrets" and
+      isinstance(r_p_pass, m.Fail) and str(r_p_pass) == "manifest secrets" and
+      isinstance(r_c, m.Fail) and str(r_c) == "manifest secrets" and not any("stop" in e for e in host.events),
+      "missing manifest Unix account vetoes proofs (even with passing status) and fails closed pre-stop in to_docker()",
+      (r_p_off, r_p_pass, r_c))
+# Symlinked parent directory (.config) fails closed in proofs (even with passing status) and pre-stop to_docker().
+sym_target = t / "sym-manifest-cfg"
+(sym_target / "vps-apps").mkdir(parents=True)
+(sym_target / "vps-apps/secrets.env").write_text(mf_valid_env)
+import shutil as sh
+sh.rmtree(host.home("manifest") / ".config")
+(host.home("manifest") / ".config").symlink_to(sym_target, target_is_directory=True)
+r_sp_off, _ = quiet(m.proofs, 0)
+host.status = pass_status
+r_sp_pass, _ = quiet(m.proofs, 0)
+host.status = off_status
+(m.WORK / "runtime").unlink()
+host.events.clear()
+r_sc, _ = quiet(m.to_docker)
+(m.WORK / "runtime").write_text("docker\n")
+(host.home("manifest") / ".config").unlink()
+(host.home("manifest") / ".config/vps-apps").mkdir(parents=True)
+check(isinstance(r_sp_off, m.Fail) and str(r_sp_off) == "manifest secrets" and
+      isinstance(r_sp_pass, m.Fail) and str(r_sp_pass) == "manifest secrets" and
+      isinstance(r_sc, m.Fail) and str(r_sc) == "manifest secrets" and not any("stop" in e for e in host.events),
+      "symlinked parent directory (.config) vetoes proofs (even with passing status) and fails closed pre-stop in to_docker()",
+      (r_sp_off, r_sp_pass, r_sc))
+# Symlinked vps-apps directory AND symlinked secrets.env file both veto proofs (even with passing status) and pre-stop to_docker().
+sym_va_target = t / "sym-manifest-vps-apps"
+sym_va_target.mkdir()
+(sym_va_target / "secrets.env").write_text(mf_valid_env)
+sh.rmtree(host.home("manifest") / ".config/vps-apps")
+(host.home("manifest") / ".config/vps-apps").symlink_to(sym_va_target, target_is_directory=True)
+host.status = pass_status
+r_va_p, _ = quiet(m.proofs, 0)
+host.status = off_status
+(m.WORK / "runtime").unlink()
+host.events.clear()
+r_va_c, _ = quiet(m.to_docker)
+(m.WORK / "runtime").write_text("docker\n")
+(host.home("manifest") / ".config/vps-apps").unlink()
+(host.home("manifest") / ".config/vps-apps").mkdir(parents=True)
+check(isinstance(r_va_p, m.Fail) and str(r_va_p) == "manifest secrets" and
+      isinstance(r_va_c, m.Fail) and str(r_va_c) == "manifest secrets" and not any("stop" in e for e in host.events),
+      "symlinked vps-apps directory vetoes proofs (even with passing status) and fails closed pre-stop in to_docker()",
+      (r_va_p, r_va_c))
+sym_sec_file = t / "sym-manifest-secrets.env"
+sym_sec_file.write_text(mf_valid_env)
+mf_sec.symlink_to(sym_sec_file)
+host.status = pass_status
+r_sf_p, _ = quiet(m.proofs, 0)
+host.status = off_status
+(m.WORK / "runtime").unlink()
+host.events.clear()
+r_sf_c, _ = quiet(m.to_docker)
+(m.WORK / "runtime").write_text("docker\n")
+mf_sec.unlink()
+check(isinstance(r_sf_p, m.Fail) and str(r_sf_p) == "manifest secrets" and
+      isinstance(r_sf_c, m.Fail) and str(r_sf_c) == "manifest secrets" and not any("stop" in e for e in host.events),
+      "symlinked secrets.env file vetoes proofs (even with passing status) and fails closed pre-stop in to_docker()",
+      (r_sf_p, r_sf_c))
+# Symlinked db/ directory WITH valid 64-hex secrets.env must still veto proofs (even with passing status) and pre-stop to_docker().
+sym_db_target = t / "sym-manifest-db"
+sym_db_target.mkdir()
+mf_sec.write_text(mf_valid_env)
+(host.home("manifest") / "db").symlink_to(sym_db_target, target_is_directory=True)
+host.status = pass_status
+r_db_sym_p, _ = quiet(m.proofs, 0)
+host.status = off_status
+(m.WORK / "runtime").unlink()
+host.events.clear()
+r_db_sym_c, _ = quiet(m.to_docker)
+(m.WORK / "runtime").write_text("docker\n")
+(host.home("manifest") / "db").unlink()
+mf_sec.unlink()
+check(isinstance(r_db_sym_p, m.Fail) and str(r_db_sym_p) == "manifest secrets" and
+      isinstance(r_db_sym_c, m.Fail) and str(r_db_sym_c) == "manifest secrets" and not any("stop" in e for e in host.events),
+      "symlinked db/ directory with valid secrets.env vetoes proofs (even with passing status) and fails closed pre-stop in to_docker()",
+      (r_db_sym_p, r_db_sym_c))
+mf_db_marker = host.home("manifest") / "db" / "PG_VERSION"
+mf_db_marker.parent.mkdir(parents=True, exist_ok=True)
+mf_db_marker.write_text("16\n")
+host.status = pass_status
+r, out = quiet(m.proofs, 0)
+host.status = off_status
+check(isinstance(r, m.Fail) and str(r) == "manifest secrets",
+      "missing Manifest secrets.env after DB initialization vetoes proofs even with passing status", r)
+mf_db_marker.unlink()
+os.chmod(mf_db_marker.parent, 0o000)
+try:
+    if os.geteuid() != 0:
+        host.status = pass_status
+        r, out = quiet(m.proofs, 0)
+        host.status = off_status
+        check(isinstance(r, m.Fail) and str(r) == "manifest secrets",
+              "unreadable Manifest db/ directory vetoes proofs even with passing status", r)
+finally:
+    os.chmod(mf_db_marker.parent, 0o700)
 
 # A cutover whose final RDB fails its sha256 check: dump.rdb is not replaced and no Valkey (or anything else) starts.
 (m.WORK / "runtime").unlink()
@@ -231,10 +369,83 @@ m.backup = real_backup
 host.calls.clear()
 r, out = quiet(m.to_docker)
 owner = ["chown", "-R", "hermes:hermes", str(host.home("hermes") / "data")]
-up = next((i for i, c in enumerate(host.calls) if c[-2:] == ["up", "-d"]), None)
-check(r is None and m.runtime() == "docker" and owner in host.calls and up is not None and host.calls.index(owner) < up,
-      "the cutover hands Hermes's data folder, left owned by a Podman subuid, to the hermes user before the project starts",
-      (r, host.calls[-12:]))
+up_call = next((c for c in host.calls if c[:6] == [*m.COMPOSE, "up", "-d"] and "--wait" not in c), None)
+check(r is None and m.runtime() == "docker" and owner in host.calls and up_call is not None and
+      host.calls.index(owner) < host.calls.index(up_call) and
+      up_call == [*m.COMPOSE, "up", "-d", "valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"],
+      "the cutover hands Hermes's data folder to the hermes user before the project starts and skips Manifest without secrets",
+      (r, up_call, host.calls[-12:]))
+(m.WORK / "runtime").unlink()
+mf_sec.write_text("POSTGRES_PASSWORD=short\nMANIFEST_ENCRYPTION_KEY=short\n")
+host.events.clear()
+host.calls.clear()
+r, out = quiet(m.to_docker)
+check(isinstance(r, m.Fail) and str(r) == "manifest secrets" and m.runtime() == "podman" and
+      not any("stop" in e for e in host.events),
+      "cutover fails closed BEFORE stopping writers or switching runtime when Manifest secrets.env has truncated keys",
+      (r, m.runtime(), host.events))
+mf_sec.unlink()
+mf_db_marker.write_text("16\n")
+host.events.clear()
+r, out = quiet(m.to_docker)
+check(isinstance(r, m.Fail) and str(r) == "manifest secrets" and m.runtime() == "podman" and
+      not any("stop" in e for e in host.events),
+      "cutover fails closed BEFORE stopping writers when Manifest secrets.env is missing after DB init",
+      (r, m.runtime(), host.events))
+mf_db_marker.unlink()
+os.chmod(mf_db_marker.parent, 0o000)
+try:
+    if os.geteuid() != 0:
+        host.events.clear()
+        r, out = quiet(m.to_docker)
+        check(isinstance(r, m.Fail) and str(r) == "manifest secrets" and m.runtime() == "podman" and
+              not any("stop" in e for e in host.events),
+              "cutover fails closed BEFORE stopping writers when Manifest db/ is unreadable",
+              (r, m.runtime(), host.events))
+finally:
+    os.chmod(mf_db_marker.parent, 0o700)
+host.docker_active = True
+host.docker_containers.add("manifest-db")
+host.events.clear()
+r, out = quiet(m.to_docker)
+host.docker_containers.clear()
+check(isinstance(r, m.Fail) and str(r) == "manifest secrets" and m.runtime() == "podman" and
+      not any("stop" in e for e in host.events),
+      "cutover fails closed BEFORE stopping writers when Docker is active and a Manifest container exists without secrets",
+      (r, m.runtime(), host.events))
+host.docker_inspect_error = True
+host.events.clear()
+r, out = quiet(m.to_docker)
+host.docker_inspect_error = False
+host.docker_active = False
+check(isinstance(r, m.Fail) and str(r) == "manifest secrets" and m.runtime() == "podman" and
+      not any("stop" in e for e in host.events),
+      "cutover fails closed BEFORE stopping writers when Docker is active and docker inspect fails",
+      (r, m.runtime(), host.events))
+host.docker_containers.add("manifest-gateway")
+host.events.clear()
+r, out = quiet(m.to_docker)
+host.docker_containers.clear()
+check(isinstance(r, m.Fail) and str(r) == "manifest secrets" and m.runtime() == "podman" and
+      not any("up -d" in e for e in host.events),
+      "cutover fails closed after starting Docker (before runtime flip or compose up) when a pre-existing Manifest container is discovered",
+      (r, m.runtime(), host.events[-6:]))
+host.docker_inspect_error = True
+host.events.clear()
+r, out = quiet(m.to_docker)
+host.docker_inspect_error = False
+check(isinstance(r, m.Fail) and str(r) == "manifest secrets" and m.runtime() == "podman" and
+      not any("up -d" in e for e in host.events),
+      "cutover fails closed after starting Docker (before runtime flip or compose up) when docker inspect fails",
+      (r, m.runtime(), host.events[-6:]))
+mf_sec.write_text(mf_valid_env)
+host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
+host.calls.clear()
+r, out = quiet(m.to_docker)
+up_full = next((c for c in host.calls if c == [*m.COMPOSE, "up", "-d"]), None)
+check(r is None and m.runtime() == "docker" and up_full == [*m.COMPOSE, "up", "-d"],
+      "the cutover starts the full Compose project (including Manifest) once valid 64-hex Manifest secrets exist",
+      (r, up_full, host.calls[-12:]))
 (m.WORK / "runtime").write_text("docker\n")
 
 host.euid = 1000
@@ -269,6 +480,92 @@ check(find < hand < up < again < prove and docker[find].get("changed_when") is F
       "and only then makes Hermes's container again, before the proofs", names)
 check("{{ vps_app_host_backup_path }} check-recent" not in cmds,
       "no apply waits on an owner-run backup (the switch's own check-recent finds the role's)", cmds)
+# Execute the real Ansible Manifest gate snippet from tasks/docker.yml across every bootstrap and fail-closed case.
+import subprocess as sp
+gate_task = next(x for x in docker if x.get("name") == "Validate Manifest secrets or positive pre-bootstrap state")
+gate_code = gate_task["ansible.builtin.command"]["argv"][3]
+gt = t / "ansible-gate"
+gbin = gt / "bin"
+gbin.mkdir(parents=True)
+gmode = gt / "docker.mode"
+gshim = gbin / "docker"
+gshim.write_text(f"""#!/usr/bin/env python3
+import pathlib, sys
+mode = pathlib.Path({str(gmode)!r}).read_text().strip()
+if mode == "absent":
+    sys.stderr.write("Error: No such object: " + sys.argv[-1] + "\\n"); sys.exit(1)
+if mode == "exists":
+    sys.stdout.write("true\\n"); sys.exit(0)
+sys.stderr.write("Cannot connect to the Docker daemon\\n"); sys.exit(1)
+""")
+gshim.chmod(0o755)
+ghome = gt / "manifest"
+(ghome / ".config/vps-apps").mkdir(parents=True)
+(ghome / "db").mkdir(parents=True)
+def run_gate(mode):
+    gmode.write_text(mode)
+    env = {**os.environ, "PATH": f"{gbin}:{os.environ.get('PATH', '')}"}
+    return sp.run([sys.executable, "-I", "-c", gate_code, str(ghome)], capture_output=True, text=True, env=env)
+r_boot = run_gate("absent")
+check(r_boot.returncode == 0 and r_boot.stdout.strip() == "bootstrap",
+      "Ansible Manifest gate returns bootstrap on absent secrets.env, empty db/, and absent containers", (r_boot.returncode, r_boot.stdout, r_boot.stderr))
+r_cexist = run_gate("exists")
+r_cderr = run_gate("daemon_err")
+check(r_cexist.returncode != 0 and r_cderr.returncode != 0,
+      "Ansible Manifest gate fails closed when containers exist or docker inspect fails without secrets.env",
+      (r_cexist.returncode, r_cderr.returncode))
+(ghome / "db/PG_VERSION").write_text("16\n")
+r_dbinit = run_gate("absent")
+(ghome / "db/PG_VERSION").unlink()
+check(r_dbinit.returncode != 0, "Ansible Manifest gate fails closed when db/ is initialized without secrets.env", r_dbinit.returncode)
+os.chmod(ghome / "db", 0o000)
+try:
+    if os.geteuid() != 0:
+        r_unr = run_gate("absent")
+        check(r_unr.returncode != 0, "Ansible Manifest gate fails closed when db/ is unreadable", r_unr.returncode)
+finally:
+    os.chmod(ghome / "db", 0o700)
+for content, kind in (("", "empty"), ("POSTGRES_PASSWORD=short\nMANIFEST_ENCRYPTION_KEY=short\n", "truncated")):
+    (ghome / ".config/vps-apps/secrets.env").write_text(content)
+    r_bad = run_gate("absent")
+    check(r_bad.returncode != 0, f"Ansible Manifest gate fails closed on {kind} secrets.env", r_bad.returncode)
+(ghome / ".config/vps-apps/secrets.env").write_text(mf_valid_env)
+r_ready = run_gate("exists")
+check(r_ready.returncode == 0 and r_ready.stdout.strip() == "ready",
+      "Ansible Manifest gate returns ready only when both 64-hex durable keys are valid", (r_ready.returncode, r_ready.stdout))
+# Symlinked db/ directory with valid 64-hex secrets.env must still be rejected before returning ready.
+sym_gdb = gt / "sym-db"
+sym_gdb.mkdir()
+sh.rmtree(ghome / "db")
+(ghome / "db").symlink_to(sym_gdb, target_is_directory=True)
+r_db_sym = run_gate("exists")
+(ghome / "db").unlink()
+(ghome / "db").mkdir()
+check(r_db_sym.returncode != 0,
+      "Ansible Manifest gate rejects symlinked db/ directory even when secrets.env has valid 64-hex keys", r_db_sym.returncode)
+sym_gt = gt / "sym-cfg"
+(sym_gt / "vps-apps").mkdir(parents=True)
+(sym_gt / "vps-apps/secrets.env").write_text(mf_valid_env)
+sh.rmtree(ghome / ".config")
+(ghome / ".config").symlink_to(sym_gt, target_is_directory=True)
+r_sym = run_gate("absent")
+check(r_sym.returncode != 0, "Ansible Manifest gate rejects symlinked parent directory (.config)", r_sym.returncode)
+(ghome / ".config").unlink()
+(ghome / ".config").mkdir()
+sym_gva = gt / "sym-vps-apps"
+sym_gva.mkdir()
+(sym_gva / "secrets.env").write_text(mf_valid_env)
+(ghome / ".config/vps-apps").symlink_to(sym_gva, target_is_directory=True)
+r_sym_va = run_gate("exists")
+(ghome / ".config/vps-apps").unlink()
+(ghome / ".config/vps-apps").mkdir()
+check(r_sym_va.returncode != 0, "Ansible Manifest gate rejects symlinked vps-apps directory", r_sym_va.returncode)
+sym_gsec = gt / "sym-secrets.env"
+sym_gsec.write_text(mf_valid_env)
+(ghome / ".config/vps-apps/secrets.env").symlink_to(sym_gsec)
+r_sym_sec = run_gate("exists")
+(ghome / ".config/vps-apps/secrets.env").unlink()
+check(r_sym_sec.returncode != 0, "Ansible Manifest gate rejects symlinked secrets.env file", r_sym_sec.returncode)
 valkey.close()
 sys.exit(fail)
 P

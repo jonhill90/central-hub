@@ -6,6 +6,12 @@ It has four parts: decision changes, which the owner accepts by name; ID changes
 
 ## Decision changes
 
+### Accepted with the PR that codifies Hermes Agent Bubblewrap sandboxing and Manifest first-apply bootstrap
+
+The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). Following the owner's ASK-07 sandbox isolation mandate on the VPS, Hermes Agent's container image is built locally from `hosts/vps-apps/hermes/Dockerfile` with `bubblewrap` (LGPL-2.1) and the namespace settings required to keep Bubblewrap terminal sandboxing working across `vps-apply host` applies.
+
+- 2026-12-17 · D-0046 rules 2 and 18; `docs/specs/0011-vps-docker-compose-caddy.md`, `docs/reference/secrets-and-vps.md`, `hosts/vps-apps/hermes/Dockerfile`, `hosts/vps-apps/compose.yaml`, `hosts/ansible/roles/vps_app_host/` and `docs/standards/components.yaml` · Hermes Agent is built on the VPS from `hosts/vps-apps/hermes/Dockerfile` (adding `bubblewrap`, LGPL-2.1, on top of the digest-pinned upstream image) and keeps only its five init capabilities (no `SYS_ADMIN`) plus `seccomp=unconfined` and `systempaths=unconfined` while preserving `no-new-privileges:true`, `cap_drop: [ALL]`, no Docker socket, and the exact 12,800 MiB total memory cap; Manifest marks `secrets.env` optional for first-apply `compose config` and stays stopped until `vps-apply secrets` writes its 0600 file · the owner's ASK-07 Hermes Bubblewrap isolation requirement and Wave 10E zero-snowflake VPS remediation
+
 ### Accepted with the PR that switches opt-in VPS-to-lab local inference grants to HTTPS 443
 
 The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). On 2026-12-15 the owner directed that local inference traffic from the VPS terminate over HTTPS on port 443 behind Caddy rather than raw plaintext ports 8080 and 8082.

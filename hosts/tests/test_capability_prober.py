@@ -350,7 +350,7 @@ class CapabilityProberCliTests(unittest.TestCase):
 
 
 class CapabilityProberRoleAndHygieneTests(unittest.TestCase):
-    def test_vps_app_host_role_wires_capability_prober_opt_in(self) -> None:
+    def test_vps_app_host_role_wires_capability_prober_default_enabled(self) -> None:
         defaults = (VPS_ROLE / "defaults" / "main.yml").read_text(encoding="utf-8")
         specs = (VPS_ROLE / "meta" / "argument_specs.yml").read_text(encoding="utf-8")
         main_tasks = (VPS_ROLE / "tasks" / "main.yml").read_text(encoding="utf-8")
@@ -368,7 +368,7 @@ class CapabilityProberRoleAndHygieneTests(unittest.TestCase):
             self.assertIn(f"{var}:", defaults)
             self.assertIn(f"      {var}:", specs)
 
-        self.assertIn("vps_app_host_capability_prober_enabled: false", defaults)
+        self.assertIn("vps_app_host_capability_prober_enabled: true", defaults)
         self.assertIn("vps_app_host_capability_prober_enabled | bool", main_tasks)
         self.assertIn("src: capability-prober.py", ops_bridges)
         self.assertIn("src: capability-prober-SKILL.md", ops_bridges)

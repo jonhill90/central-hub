@@ -525,16 +525,24 @@ else: bad(f"host ok: exit {code}, {text!r}")
 # Docker mode (docs/specs/0011-vps-docker-compose-caddy.md): the same host once vps-backup's cutover wrote `docker`
 # into the runtime file. A stand-in `docker inspect` answers each container's state, start time and health.
 (t / "runtime").write_text("docker\n")
-running = {c: "true" for c in m.CONTAINERS}
+running = {c: "true" for c in m.CONTAINERS if not c.startswith("manifest-")}
 health = {"caddy": "healthy", "manifest-db": "healthy"}
 started = "2026-12-01T08:00:00.123456789Z"
 def drun(argv, **kw):
     calls.append(argv)
     if argv[:2] == ["docker", "inspect"]:
+        if state.get("docker_inspect_timeout"):
+            raise subprocess.TimeoutExpired(argv, 30)
+        if state.get("docker_inspect_oserror"):
+            raise OSError("docker binary unavailable")
+        if state.get("docker_inspect_error"):
+            return subprocess.CompletedProcess(argv, 1, "", "Cannot connect to the Docker daemon\n")
         value = {"{{.State.Running}}": running.get(argv[-1]), "{{.State.Health.Status}}": health.get(argv[-1]),
                  "{{.State.StartedAt}}": started if argv[-1] in running else None,
                  "{{.RestartCount}}": "3" if argv[-1] in running else None}.get(argv[3])
-        return subprocess.CompletedProcess(argv, 0 if value is not None else 1, f"{value or ''}" + chr(10), "")
+        if value is None:
+            return subprocess.CompletedProcess(argv, 1, "", f"Error: No such object: {argv[-1]}\n")
+        return subprocess.CompletedProcess(argv, 0, f"{value}" + chr(10), "")
     if "--force-recreate" in argv and "hermes" in argv:
         if state.get("fail_hermes_restart_once"):
             state["fail_hermes_restart_once"] = False
@@ -576,10 +584,11 @@ if env["REDIS_URL"] == f"redis://:{pw}@valkey:6379" and pc["DATABASE_URL"].endsw
         no_values(out, pw, env):
     ok("under Docker secrets writes the Docker addresses and Manifest 0600 secrets (manifest-db-internal)")
 else: bad(f"docker addresses: {out!r}")
-if sorted(recreated) == ["hermes", "manifest-gateway", "omniroute", "openclaw", "paperclip"] and recreate("omniroute") in calls and \
-        recreate("manifest-gateway") in calls and not any(c[:1] == ["runuser"] or "systemctl" in c for c in calls):
+if sorted(recreated) == ["hermes", "omniroute", "openclaw", "paperclip"] and recreate("omniroute") in calls and \
+        not any(c[:1] == ["runuser"] or "systemctl" in c for c in calls):
     ok("each running container whose secrets changed is made again by Compose, and no Podman unit or host Valkey is touched")
 else: bad(f"docker recreate: {recreated} {calls}")
+running["manifest-db"] = running["manifest-gateway"] = "true"
 calls.clear()
 out, pw, env = secrets(False)
 if not any("--force-recreate" in c for c in calls) and "made none" in out and \
@@ -725,8 +734,9 @@ if after_mf["POSTGRES_PASSWORD"] == before_mf["POSTGRES_PASSWORD"] and \
         after_mf["DATABASE_URL"] == before_mf["DATABASE_URL"] and \
         after_mf["MANIFEST_ENCRYPTION_KEY"] == before_mf["MANIFEST_ENCRYPTION_KEY"] and \
         after_mf["BETTER_AUTH_SECRET"] != before_mf["BETTER_AUTH_SECRET"] and \
+        recreate("manifest-gateway") in calls and \
         not any(v in out for v in before_mf.values()) and no_values(out, pw, env):
-    ok("secrets rotation keeps Manifest DB password and encryption key while rotating BETTER_AUTH_SECRET")
+    ok("secrets rotation keeps Manifest DB password and encryption key while rotating BETTER_AUTH_SECRET and recreating manifest-gateway")
 else: bad(f"manifest secrets rotation: {out!r}")
 
 r = m.manifest_db_proof()
@@ -841,6 +851,150 @@ lines = docker_status()
 if "vps-apply: caddy: off (no /etc/vps-apps/caddy.env yet)" in lines and "caddy proof" not in lines:
     ok("until the owner's private file exists, status shows Caddy off and runs no Caddy proof")
 else: bad(f"docker status without caddy.env: {lines!r}")
+mf_file.unlink()
+lines = docker_status()
+if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in lines and \
+        "vps-apply: manifest-gateway proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in lines:
+    ok("missing Manifest secrets.env after containers exist fails closed instead of reporting off")
+else: bad(f"docker status missing manifest secrets after bootstrap: {lines!r}")
+for rot, label in ((False, "secrets"), (True, "secrets rotate")):
+    code, text = secrets_exit(rot)
+    if code == 1 and "manifest secrets failed" in text and not mf_file.exists() and \
+            "FAIL: manifest secrets" in m.SUMMARY.read_text().splitlines()[-1]:
+        ok(f"{label} refuses to regenerate Manifest DB/encryption keys when secrets.env is missing after bootstrap")
+    else: bad(f"{label} after manifest secret loss: exit {code}, exists {mf_file.exists()}, {text!r}")
+mf_file.write_text("BETTER_AUTH_SECRET=truncated-only\n")
+for rot, label in ((False, "secrets"), (True, "secrets rotate")):
+    code, text = secrets_exit(rot)
+    if code == 1 and "manifest secrets failed" in text and mf_file.read_text() == "BETTER_AUTH_SECRET=truncated-only\n":
+        ok(f"{label} refuses to regenerate Manifest DB/encryption keys when secrets.env is truncated after bootstrap")
+    else: bad(f"{label} with truncated manifest secrets.env: exit {code}, {text!r}")
+lines = docker_status()
+if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in lines:
+    ok("truncated Manifest secrets.env fails closed in status")
+else: bad(f"docker status truncated manifest secrets: {lines!r}")
+mf_file.unlink()
+for u in ("manifest-db", "manifest-gateway"):
+    running.pop(u, None)
+# Even with no containers and empty DB, an existing empty or short-key secrets.env refuses regeneration across secrets, rotate, and status.
+for content, kind in (("", "empty"), ("POSTGRES_PASSWORD=short\nMANIFEST_ENCRYPTION_KEY=short\n", "short-key")):
+    mf_file.write_text(content)
+    st_lines = docker_status()
+    r_ok = all(secrets_exit(rot)[0] == 1 and mf_file.read_text() == content for rot in (False, True))
+    if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in st_lines and r_ok:
+        ok(f"{kind} Manifest secrets.env fails closed in status, secrets, and secrets rotate even with absent containers and empty DB")
+    else: bad(f"{kind} manifest secrets.env handling: {st_lines!r} r_ok={r_ok}")
+mf_file.unlink()
+# Inspection errors (daemon error, timeout, OSError) and unreadable DB dir all fail closed in status, secrets, and secrets rotate.
+for flag, label in (("docker_inspect_error", "docker daemon error"),
+                    ("docker_inspect_timeout", "docker inspect timeout"),
+                    ("docker_inspect_oserror", "docker inspect OSError")):
+    state[flag] = True
+    lines = docker_status()
+    c_norm, t_norm = secrets_exit(False)
+    c_rot, t_rot = secrets_exit(True)
+    state[flag] = False
+    if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in lines and \
+            c_norm == 1 and "manifest secrets failed" in t_norm and c_rot == 1 and "manifest secrets failed" in t_rot and \
+            not mf_file.exists():
+        ok(f"{label} fails closed in status, secrets, and secrets rotate")
+    else: bad(f"{label} handling: c_norm={c_norm} c_rot={c_rot}")
+mf_db_dir = homes["manifest"] / "db"
+mf_db_dir.mkdir(exist_ok=True)
+os.chmod(mf_db_dir, 0o000)
+try:
+    if os.geteuid() != 0:
+        lines = docker_status()
+        c_norm, _ = secrets_exit(False)
+        c_rot, _ = secrets_exit(True)
+        if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in lines and \
+                c_norm == 1 and c_rot == 1 and not mf_file.exists():
+            ok("unreadable Manifest db/ directory fails closed in status, secrets, and secrets rotate")
+        else: bad(f"unreadable manifest db dir: c_norm={c_norm} c_rot={c_rot}")
+finally:
+    os.chmod(mf_db_dir, 0o700)
+real_pwd = m.pwd
+def no_manifest_pwnam(name):
+    if name == "manifest":
+        raise KeyError("manifest")
+    return real_pwd.getpwnam(name)
+m.pwd = types.SimpleNamespace(getpwnam=no_manifest_pwnam)
+lines = docker_status()
+c_norm, t_norm = secrets_exit(False)
+c_rot, t_rot = secrets_exit(True)
+m.pwd = real_pwd
+if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in lines and \
+        c_norm == 1 and "manifest secrets failed" in t_norm and c_rot == 1 and "manifest secrets failed" in t_rot:
+    ok("missing manifest Unix account under Docker fails closed in status, secrets, and secrets rotate")
+else: bad(f"missing manifest user handling: c_norm={c_norm} c_rot={c_rot} lines={lines!r}")
+# Symlinked Manifest .config, vps-apps, secrets.env, and db/ (even with valid 64-hex secrets) fail closed cleanly without traceback.
+import shutil as sh_mf
+mf_valid_hex = f"POSTGRES_PASSWORD={'a' * 64}\nMANIFEST_ENCRYPTION_KEY={'b' * 64}\n"
+sym_root = t / "mf-symlinks"
+(sym_root / "cfg/vps-apps").mkdir(parents=True)
+(sym_root / "cfg/vps-apps/secrets.env").write_text(mf_valid_hex)
+(sym_root / "va").mkdir()
+(sym_root / "va/secrets.env").write_text(mf_valid_hex)
+(sym_root / "sec.env").write_text(mf_valid_hex)
+(sym_root / "db").mkdir()
+# 1) symlinked .config (both populated and empty target)
+sh_mf.rmtree(homes["manifest"] / ".config")
+(homes["manifest"] / ".config").symlink_to(sym_root / "cfg", target_is_directory=True)
+st_cfg = docker_status()
+c1, t1 = secrets_exit(False)
+c2, t2 = secrets_exit(True)
+(homes["manifest"] / ".config").unlink()
+(homes["manifest"] / ".config/vps-apps").mkdir(parents=True)
+if "vps-apply: manifest secrets: unreadable" in st_cfg and \
+        "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in st_cfg and \
+        c1 == 1 and "manifest secrets failed" in t1 and c2 == 1 and "manifest secrets failed" in t2:
+    ok("symlinked Manifest .config fails closed cleanly in status (no traceback), secrets, and secrets rotate")
+else: bad(f"symlinked manifest .config: c1={c1} c2={c2} st={st_cfg!r}")
+# 2) symlinked vps-apps
+sh_mf.rmtree(homes["manifest"] / ".config/vps-apps")
+(homes["manifest"] / ".config/vps-apps").symlink_to(sym_root / "va", target_is_directory=True)
+st_va = docker_status()
+c1, t1 = secrets_exit(False)
+c2, t2 = secrets_exit(True)
+(homes["manifest"] / ".config/vps-apps").unlink()
+(homes["manifest"] / ".config/vps-apps").mkdir(parents=True)
+if "vps-apply: manifest secrets: unreadable" in st_va and \
+        "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in st_va and \
+        c1 == 1 and "manifest secrets failed" in t1 and c2 == 1 and "manifest secrets failed" in t2:
+    ok("symlinked Manifest vps-apps directory fails closed cleanly in status, secrets, and secrets rotate")
+else: bad(f"symlinked manifest vps-apps: c1={c1} c2={c2} st={st_va!r}")
+# 3) symlinked secrets.env
+mf_file.symlink_to(sym_root / "sec.env")
+st_sf = docker_status()
+c1, t1 = secrets_exit(False)
+c2, t2 = secrets_exit(True)
+mf_file.unlink()
+if "vps-apply: manifest secrets: unreadable" in st_sf and \
+        "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in st_sf and \
+        c1 == 1 and "manifest secrets failed" in t1 and c2 == 1 and "manifest secrets failed" in t2:
+    ok("symlinked Manifest secrets.env fails closed cleanly in status, secrets, and secrets rotate")
+else: bad(f"symlinked manifest secrets.env: c1={c1} c2={c2} st={st_sf!r}")
+# 4) symlinked db/ even with valid 64-hex secrets.env
+mf_file.write_text(mf_valid_hex)
+sh_mf.rmtree(mf_db_dir)
+mf_db_dir.symlink_to(sym_root / "db", target_is_directory=True)
+st_db = docker_status()
+c1, t1 = secrets_exit(False)
+c2, t2 = secrets_exit(True)
+mf_db_dir.unlink()
+mf_db_dir.mkdir()
+mf_file.unlink()
+if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in st_db and \
+        "vps-apply: manifest-gateway proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in st_db and \
+        c1 == 1 and "manifest secrets failed" in t1 and c2 == 1 and "manifest secrets failed" in t2:
+    ok("symlinked Manifest db/ with valid secrets.env fails closed cleanly in status, secrets, and secrets rotate")
+else: bad(f"symlinked manifest db/: c1={c1} c2={c2} st={st_db!r}")
+lines = docker_status()
+if "vps-apply: manifest-db: off (no manifest secrets.env yet)" in lines and \
+        "vps-apply: manifest-gateway: off (no manifest secrets.env yet)" in lines and \
+        "manifest-db proof" not in lines and "manifest-gateway proof" not in lines:
+    ok("before first bootstrap (no secrets.env, no containers, no db), status shows Manifest off and runs no Manifest proof")
+else: bad(f"docker status without manifest secrets.env: {lines!r}")
 tls_srv.close()
 srv.shutdown()
 srv.server_close()
@@ -932,9 +1086,10 @@ check(r is None and all(first(ev, f"systemctl --user stop {w}.service") < b for 
 check(b < first(ev, "systemctl disable --now valkey") < rv < at(ev, lambda e: e.endswith("up -d --wait valkey")) and
       (m.VALKEY_DATA / "dump.rdb").read_bytes() == (finals[-1] / "valkey.rdb").read_bytes(),
       "the cutover restores the final backup's RDB after the host Valkey stops and before the valkey container starts", ev)
-check(rv < first(ev, "restore_pg") < first(ev, "restore_paperclip_data") < at(ev, lambda e: e.endswith("/opt/vps-apps up -d")) and
+check(rv < first(ev, "restore_pg") < first(ev, "restore_paperclip_data") <
+      at(ev, lambda e: e.endswith("/opt/vps-apps up -d valkey omniroute openclaw hermes paperclip-db paperclip")) and
       at(ev, lambda e: e.endswith("up -d --wait paperclip-db")) < first(ev, "restore_pg"),
-      "it restores PostgreSQL into a fresh paperclip-db and Paperclip's data before any writer's container starts", ev)
+      "it restores PostgreSQL into a fresh paperclip-db and Paperclip's data before any writer's container starts (skipping Manifest when its secrets.env is absent)", ev)
 check(m.runtime() == "docker" and "@valkey:6379" in secrets_text() and "127.0.0.1" not in secrets_text() and
       not list(host.home("paperclip").glob(".config/containers/systemd/*.container")) and
       ev[-1] == f"{m.VPS_APPLY} status" and "proofs: pass" in out,

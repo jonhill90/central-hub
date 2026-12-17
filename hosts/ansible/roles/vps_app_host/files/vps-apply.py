@@ -112,6 +112,7 @@ PAPERCLIP_WAIT = 120
 MANIFEST_USER = "manifest"
 # Manifest's secrets file names (D-0046). POSTGRES_PASSWORD and MANIFEST_ENCRYPTION_KEY are kept across rotations.
 MANIFEST_NAMES = ("POSTGRES_PASSWORD", "DATABASE_URL", "BETTER_AUTH_SECRET", "MANIFEST_ENCRYPTION_KEY")
+MANIFEST_HEX_KEY = re.compile(r"^[0-9a-f]{64}$")
 MANIFEST_DB_PORT = 5432
 MANIFEST_URL = "http://127.0.0.1:2099"
 MANIFEST_WAIT = 60
@@ -120,7 +121,7 @@ APPS = ("omniroute", "openclaw", "hermes", "paperclip")
 APP_UNITS = {"paperclip": ("paperclip-db", "paperclip")}
 # The only words a failed `secrets` run records or prints about the agent apps: fixed labels, never a value.
 APP_FAIL_LABELS = ("openclaw key", "hermes key", "openclaw restart", "hermes restart", "paperclip restart",
-                   "paperclip health", "manifest-gateway restart", "manifest-gateway health")
+                   "paperclip health", "manifest secrets", "manifest-gateway restart", "manifest-gateway health")
 # Docker mode (the spec): the Compose project, its containers in start order, and Caddy's private file.
 COMPOSE = ["docker", "compose", "--project-directory", "/opt/vps-apps"]
 COMPOSE_ENV = Path("/opt/vps-apps/.env")
@@ -184,7 +185,7 @@ BACKUP_PROOFS = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "p
 BACKUP_FAIL_LABELS = frozenset({
     "valkey auth", "valkey lastsave", "valkey bgsave", "valkey info", "valkey password", "valkey bgsave not finished",
     "row counts", "row counts differ", "podman volume", "pg_dump", "pg_restore --list", "pg_restore", "pg_isready",
-    "paperclip-db not ready", "paperclip data", "paperclip data owner", "hermes data owner", "secrets", "status", "compose", "guard",
+    "paperclip-db not ready", "paperclip data", "paperclip data owner", "hermes data owner", "secrets", "manifest secrets", "status", "compose", "guard",
     "valkey stop", "valkey start", "docker start", "docker stop",
     "no owner-run backup that passed in the last six hours; run `vps-backup backup` first",
     *(f"{a} data" for a in BACKUP_WRITERS),
@@ -616,10 +617,24 @@ def make_manifest_secrets(rotate):
     try:
         home = app_home(MANIFEST_USER)
     except KeyError:
-        print(f"vps-apply: secrets: skipped {MANIFEST_USER} (no such user yet; run host first)")
-        return []
+        print(f"vps-apply: manifest secrets: FAIL ({MANIFEST_USER} user missing under docker)", file=sys.stderr)
+        return ["manifest secrets"]
     path = home / ".config/vps-apps/secrets.env"
-    old = read_env(path)
+    existed = path.exists() or path.is_symlink()
+    try:
+        old = read_env(path)
+    except OSError:
+        print("vps-apply: manifest secrets: FAIL (secrets.env unreadable or non-regular; refusing to overwrite)",
+              file=sys.stderr)
+        return ["manifest secrets"]
+    if not manifest_db_chain_safe():
+        print("vps-apply: manifest secrets: FAIL (db directory chain unreadable or symlinked; refusing to proceed)",
+              file=sys.stderr)
+        return ["manifest secrets"]
+    if not manifest_durable_keys_valid(old) and (existed or manifest_has_durable_state()):
+        print("vps-apply: manifest secrets: FAIL (secrets.env missing, empty, or truncated; refusing to regenerate keys)",
+              file=sys.stderr)
+        return ["manifest secrets"]
     have = {} if rotate else old
     # Kept even on `rotate`: PostgreSQL sets POSTGRES_PASSWORD only on first initdb, and MANIFEST_ENCRYPTION_KEY
     # encrypts stored provider credentials in Manifest's database.
@@ -775,6 +790,99 @@ def restart_app(app):
         return None
 
 
+def manifest_secrets_file():
+    """Path to Manifest's 0600 secrets file once the manifest user exists, or None."""
+    try:
+        return app_home(MANIFEST_USER) / ".config/vps-apps/secrets.env"
+    except KeyError:
+        return None
+
+
+def manifest_durable_keys_valid(env):
+    """True only when both durable Manifest keys are present as full 64-hex secrets."""
+    return bool(MANIFEST_HEX_KEY.fullmatch(env.get("POSTGRES_PASSWORD", "")) and
+                MANIFEST_HEX_KEY.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", "")))
+
+
+def docker_container_absent(name):
+    """True ONLY when `docker inspect` positively reports the container does not exist. Any daemon/timeout/OS error
+    returns False (fail closed)."""
+    try:
+        r = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", name],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if r.returncode == 0:
+        return False
+    err = (r.stderr or "").lower()
+    return "no such object" in err or "no such container" in err
+
+
+def manifest_db_chain_safe():
+    """True only when manifest user resolves, home is a symlink-free real directory (or absent), and db/ (if present)
+    is a symlink-free readable directory."""
+    try:
+        home = app_home(MANIFEST_USER)
+    except KeyError:
+        return False
+    try:
+        home_fd = open_directory_chain(home)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    try:
+        try:
+            db_fd = os.open("db", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=home_fd)
+        except FileNotFoundError:
+            return True
+        try:
+            os.listdir(db_fd)
+            return True
+        finally:
+            os.close(db_fd)
+    except OSError:
+        return False
+    finally:
+        os.close(home_fd)
+
+
+def manifest_has_durable_state():
+    """Fail-closed check for prior Manifest deployment. Returns False ONLY with positive evidence of first bootstrap:
+    resolved manifest user, readable non-symlink empty/absent DB folder (walking directory chain with O_NOFOLLOW),
+    AND `docker inspect` positively reporting neither Manifest container exists."""
+    try:
+        home = app_home(MANIFEST_USER)
+    except KeyError:
+        return True
+    try:
+        home_fd = open_directory_chain(home)
+    except FileNotFoundError:
+        home_fd = None
+    except OSError:
+        return True
+    if home_fd is not None:
+        try:
+            try:
+                db_fd = os.open("db", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=home_fd)
+            except FileNotFoundError:
+                db_fd = None
+            if db_fd is not None:
+                try:
+                    if os.listdir(db_fd):
+                        return True
+                finally:
+                    os.close(db_fd)
+        except OSError:
+            return True
+        finally:
+            os.close(home_fd)
+    for name in ("manifest-db", "manifest-gateway"):
+        if not docker_container_absent(name):
+            return True
+    return False
+
+
 def status():
     last = None
     if SUMMARY.is_file():
@@ -793,6 +901,8 @@ def status():
             names = sorted(read_env(app_home(app) / ".config/vps-apps/secrets.env"))
         except KeyError:
             names = ["no such user"]
+        except OSError:
+            names = ["unreadable"]
         print(f"vps-apply: {app} secrets: {', '.join(names) or 'none'}")
     print(f"vps-apply: runtime: {runtime()}")
     if docker:
@@ -812,6 +922,24 @@ def status():
             # The role leaves Caddy stopped until the owner's private values are on the host (the spec).
             print("vps-apply: caddy: off (no /etc/vps-apps/caddy.env yet)")
             continue
+        if unit in ("manifest-db", "manifest-gateway"):
+            mf_sec = manifest_secrets_file()
+            existed = mf_sec is not None and (mf_sec.exists() or mf_sec.is_symlink())
+            read_failed = False
+            try:
+                mf_env = read_env(mf_sec) if mf_sec is not None else {}
+            except OSError:
+                mf_env = {}
+                read_failed = True
+            if read_failed or not manifest_db_chain_safe() or not manifest_durable_keys_valid(mf_env):
+                if not read_failed and not existed and not manifest_has_durable_state():
+                    # First apply creates the manifest user and Compose file before `vps-apply secrets` writes secrets.env.
+                    print(f"vps-apply: {unit}: off (no manifest secrets.env yet)")
+                else:
+                    # Fail closed if secrets.env is missing/empty/truncated/symlinked or db chain is unsafe.
+                    print(f"vps-apply: {unit}: {app_state(app, unit)}")
+                    print(f"vps-apply: {unit} proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)")
+                continue
         state = app_state(app, unit)
         print(f"vps-apply: {unit}: {state}")
         if state == "active":
