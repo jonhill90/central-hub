@@ -280,9 +280,6 @@
 # positively reporting neither Manifest container exists). Fails closed on empty/truncated keys, symlinks, DB data
 # without secrets, or Docker/OS inspection errors. Never prints any secret value.
 - name: Validate Manifest secrets or positive pre-bootstrap state
-  vars:
-    vps_app_host_manifest_db_env: >-
-      {{ (vps_app_host_compose_config.stdout | from_json).services.get('manifest-db', {}).get('environment', {}) | default({}) }}
   ansible.builtin.command:
     argv:
       - python3
@@ -326,12 +323,22 @@
   register: vps_app_host_manifest_gate
   changed_when: false
   no_log: true
-  when: "'POSTGRES_USER' in vps_app_host_manifest_db_env"
+  when: >-
+    vps_app_host_backup_src == 'vps-backup.py' or
+    not ((vps_app_host_compose_config.stdout | from_json).services.get('manifest-db', {}).get('image', '')
+         is match('^docker\\.io/library/busybox:'))
 
 # Compose makes again any container whose settings or env_file values changed, and builds Caddy's and Hermes's
 # images when their tags are missing. Caddy's profile is named only once its private file exists. On true first apply
 # (gate returned 'bootstrap') before `vps-apply secrets` writes Manifest's 0600 secrets file, skip starting
-# manifest-db and manifest-gateway; otherwise start the full project.
+# manifest-db and manifest-gateway; otherwise require gate=='ready' (or BusyBox rehearsal skip) before full startup.
+- name: Check Manifest gate returned ready or bootstrap
+  ansible.builtin.assert:
+    that: (vps_app_host_manifest_gate.stdout | default('') | trim) in ['ready', 'bootstrap']
+    fail_msg: "Unexpected Manifest startup gate state"
+    quiet: true
+  when: not (vps_app_host_manifest_gate is skipped)
+
 - name: Bring the project up
   vars:
     vps_app_host_manifest_needs_secrets: >-
