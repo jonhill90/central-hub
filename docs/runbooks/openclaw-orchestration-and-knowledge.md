@@ -4,27 +4,27 @@ status: tested
 kind: manual
 trigger: after OpenClaw is installed on the VPS apps host, or before changing code-mode-quickjs, workboard, a2a peering, active-memory, memory-wiki, knowledge.recallGate, openclaw acp, or mcp-relay
 runner: the owner, or an agent lane following D-0046
-outcome: OpenClaw runs hardened WASM QuickJS tool execution, Workboard tracking, A2A peering, Active Memory, live knowledge.recallGate backed by local GPU /v1/rerank, ToS-safe official CLI delegation via ACP, and default-deny mcp-relay
+outcome: OpenClaw runs 8 isolated specialists with hardened WASM QuickJS tool execution, Workboard tracking, A2A peering across all 8 agents, 14 mirrored Discord/Matrix routes, memory.search (local/qwen3-embedding-0.6b), Active Memory, memory-wiki in bridge mode, live knowledge.recallGate backed by local GPU /v1/rerank, 5/5 internal hooks, curated skills (3-5/agent), 4 crons, ToS-safe official CLI delegation via ACP, and default-deny mcp-relay
 needs: the VPS apps host and OpenClaw setup runbooks active on Docker Compose; local GPU /v1/rerank reachable over tailnet HTTPS :443; D-0046 and D-0009 accepted
 private-values: [vps-name, vps-domain, gpu-host]
 files: [hosts/vps-apps/compose.yaml, hosts/vps-apps/caddy/apps.caddy, hosts/ansible/roles/vps_app_host/files/vps-apply.py, docs/decisions/0009-run-subscription-harness-jobs-through-acpx-on-the-agent-box-with-a-path-restricted-worker-route.md, docs/decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md, docs/runbooks/set-up-openclaw-on-the-vps.md]
-last-tested: 2026-12-16, live verification on the VPS apps host (code-mode-quickjs WASM, workboard todo->done, A2A JSONRPC 1.0, active-memory, memory-wiki keyword vs raw-NL trap, live recallGate via GPU /v1/rerank, and mcp-relay status)
+last-tested: 2026-12-17, live verification on the VPS apps host (8-specialist fleet, memory.search 1024-dim embeddings, memory-wiki bridge 37 sources 0 warnings, 5/5 internal hooks, skills pruned 32->5, 14 Discord/Matrix routes, live A2A sessions_send main->knowledge-curator, live recallGate via GPU /v1/rerank, and mcp-relay status)
 superseded-by:
 ---
 
 # Operate OpenClaw orchestration and knowledge on the VPS
 
-**Status:** tested. Verified live on the VPS apps host on 2026-12-16 under [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md), [D-0009](../decisions/0009-run-subscription-harness-jobs-through-acpx-on-the-agent-box-with-a-path-restricted-worker-route.md), and [D-0026](../decisions/0026-tell-documentation-from-knowledge.md). Base container deployment stays in [Set up OpenClaw on the VPS](set-up-openclaw-on-the-vps.md).
+**Status:** tested. Verified live on the VPS apps host on 2026-12-17 under [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md), [D-0009](../decisions/0009-run-subscription-harness-jobs-through-acpx-on-the-agent-box-with-a-path-restricted-worker-route.md), and [D-0026](../decisions/0026-tell-documentation-from-knowledge.md). Base container deployment stays in [Set up OpenClaw on the VPS](set-up-openclaw-on-the-vps.md).
 
 ## Architecture at a glance
 
 ```mermaid
 flowchart LR
-  Caddy["Tailnet-only Caddy<br/>https://openclaw.&lt;zone&gt;"] -->|edge-openclaw| OC["OpenClaw Gateway<br/>Node 24 / 5 specialists"]
+  Caddy["Tailnet-only Caddy<br/>https://openclaw.&lt;zone&gt;"] -->|edge-openclaw| OC["OpenClaw Gateway<br/>Node 24 / 8 specialists / 5 internal hooks"]
   OC -->|tools.codeMode=quickjs| WASM["QuickJS WASM Sandbox<br/>637 KiB module"]
-  OC -->|A2A JSONRPC 1.0| Peer["hermes-peer<br/>/.well-known/agent-card.json"]
-  OC -->|knowledge.recallGate live| Rerank["Local RTX 3060 /v1/rerank<br/>10.25 ms server p50 ($0)"]
-  OC -->|read-only mirror| Vault["/home/node/.openclaw/knowledge<br/>agent-notebook + interoperable-context"]
+  OC -->|A2A JSONRPC 1.0| Peer["hermes-peer + 8-Agent A2A<br/>/.well-known/agent-card.json"]
+  OC -->|knowledge.recallGate live + memory.search| Rerank["Local RTX 3060 /v1/rerank + qwen3-embedding-0.6b<br/>10.25 ms p50 ($0)"]
+  OC -->|memory-wiki bridge + read-only mirror| Vault["/home/node/.openclaw/wiki &amp; knowledge<br/>37 wiki sources + agent-notebook"]
   OC -->|openclaw acp / D-0009| CLI["Official First-Party CLIs<br/>ToS-safe subscriptions"]
 ```
 
@@ -32,14 +32,15 @@ flowchart LR
 
 | Capability | Pinned component / setting | Measured behavior |
 | --- | --- | --- |
+| Specialist fleet (`8` agents) | `main`, `builder`, `planner`, `reviewer`, `auditor` + `knowledge-curator`, `ai-scout`, `local-fast` | All `8` isolated workspaces carry tailored `USER.md`/`IDENTITY.md`/`AGENTS.md`/`SOUL.md`/`MEMORY.md`/`./agent-notebook` symlinks, `14` mirrored Discord+Matrix routing rules, and `3–5` curated skills/agent (pruned `32 -> 5` on `main`); measured `1.94–2.19 GiB / 3 GiB` RAM after single live turns; during the 2026-12-17 per-role calibration `main` peaked at `2.767 GiB` and the container restarted, so run turns one at a time |
 | Code sandbox | `code-mode-quickjs` (`tools.codeMode.enabled: true`, `executor: quickjs`) | Runs JS inside a `637,405 B` QuickJS WASM module; live `builder` and `main` runs executed isolated `exec` and bridge calls |
-| Task tracking | `workboard` plugin | Live `create -> list -> move (todo -> done)` lifecycle persisted across runs |
-| Agent peering | `a2a` channel (`exposeAgents: [main, builder, reviewer]`) | `GET /.well-known/agent-card.json` returned `200` (JSONRPC `1.0`); `SendMessage` completed live with peer `hermes-peer` |
-| Active memory | `active-memory` across `main`, `builder`, `reviewer`, `planner`, `auditor` | Fast non-carbon recall model (`timeoutMs: 20000`, `logging: true`) with structured start/done telemetry |
-| Knowledge wiki | `memory-wiki` (`vault_mode: isolated`, `/home/node/.openclaw/wiki`) | Scored `0/8` recall (`4,359 ms` p50) on raw natural-language queries vs `8/8` on explicit keyword queries; use keyword queries and canonical Markdown vault reads |
-| Recall gate | `knowledge.recallGate: live` backed by `<gpu-host>` `/v1/rerank` | `gte-reranker-modernbert-base` FP16 (`Apache-2.0`, `$0`, `10.25–10.4 ms` server p50, `15/16` 5-way accuracy) separated positive (`0.8013`) from adversarial abstention (`0.3915`) |
-| Official CLI bridge | `openclaw acp` / `acpx` (`D-0009`) | Delegates consumer subscriptions strictly through unmodified official first-party CLIs without proxying OAuth tokens |
-| MCP relay & `hub-mcp` | `mcp-relay` (`grantsCount: 0` default-deny) + static `client_id="hub-mcp"` | Relay stays zero-grant until explicitly approved; `https://mcp.<zone>/mcp` uses static PKCE `client_id="hub-mcp"` |
+| Task tracking & crons | `workboard` plugin + `4` active crons + `5/5` internal hooks (`session-memory`, `command-logger`, `compaction-notifier`, `boot-md`) | Live `create -> list -> move (todo -> done)` lifecycle persisted across runs; `openclaw config validate` exits `0` |
+| Agent peering & A2A | `a2a` channel (all `8` agents exposed) + `sessions_send` | `GET /.well-known/agent-card.json` returned `200` (JSONRPC `1.0`); live `sessions_send` verified `main -> knowledge-curator` (`34.0 s`) |
+| Native memory & Active Memory | `memory.citations: "on"`, `memory.search` (`local/qwen3-embedding-0.6b`, `1024`-dim via OmniRoute), `active-memory` across all `8` agents | Fast non-carbon recall model (`timeoutMs: 20000`, `logging: true`) with live `1024`-dim embedding probe (`err: null`) |
+| Knowledge wiki | `memory-wiki` upgraded from `isolated` to `bridge` (`vaultScope: global`, `renderMode: obsidian`, `autoCompile: true`) | Compiled `37` sources and `9` reports with `0` warnings; use concise keyword queries (avoid raw natural-language `0/8` trap) and canonical Markdown vault reads |
+| Memory bake-off (`OC-M0`–`OC-M3`, 2026-12-17) | Four live variants, the same five tasks as the Hermes bake-off, one run each | Built-in `MEMORY.md` (`OC-M1`) and the full `main` stack (`OC-M3`) each scored `4/5` but failed different tasks; the native knowledge stack (`OC-M2`) scored `2/5` because its writes were refused with `memory_audience_denied`; A2A `sessions_send` delivered but the receiving agent hit the same denial; the `local-first` route was rerouted to a paid model, so check `costUsd` after any bake-off |
+| Recall gate | `knowledge.recallGate: live` across all `8` agents backed by `<gpu-host>` `/v1/rerank` | `gte-reranker-modernbert-base` FP16 (`Apache-2.0`, `$0`, `10.25–10.4 ms` server p50, `15/16` 5-way accuracy) separated positive (`0.8013`) from adversarial abstention (`0.3915`) |
+| Official CLI bridge & MCP relay | `openclaw acp` / `acpx` (`D-0009`) + `mcp-relay` (`grantsCount: 0` default-deny) + static `client_id="hub-mcp"` | Consumer subscriptions remain strictly on unmodified official CLIs; avoid running `openclaw doctor` concurrently with live turns inside the `3 GiB` cap; use `openclaw config validate` and `openclaw status` instead |
 
 ## Before you start
 
@@ -60,7 +61,7 @@ flowchart LR
 
 2. **Exercise `workboard` and `a2a` peering.** Verify Workboard persistence and inspect the live A2A Agent Card over tailnet HTTPS.
    why: Workboard tracks local multi-step cards while A2A lets OpenClaw and Hermes exchange structured JSONRPC `1.0` tasks without shared container filesystems.
-   expect: `openclaw workboard list` exits `0`, and `GET https://openclaw.<zone>/.well-known/agent-card.json` returns `HTTP 200` exposing `main`, `builder`, and `reviewer`.
+   expect: `openclaw workboard list` exits `0`, and `GET https://openclaw.<zone>/.well-known/agent-card.json` returns `HTTP 200` exposing all `8` agents.
 
    ```bash
    docker exec openclaw openclaw workboard list

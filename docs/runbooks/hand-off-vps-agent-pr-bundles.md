@@ -4,7 +4,7 @@ status: tested
 kind: automated
 trigger: on request, after a VPS agent (Hermes or OpenClaw) emits a verified patch bundle
 runner: operator workstation or lab jumpbox with authenticated GitHub CLI (`gh`) access
-outcome: a SHA-256 verified git bundle and format-patch emitted by a lab-blind VPS agent is fetched, verified, re-tested in an isolated local clone, and optionally pushed to a branch with a GitHub pull request opened
+outcome: a SHA-256 verified git bundle and format-patch emitted by a VPS agent that holds no GitHub write token is fetched, verified, re-tested in an isolated local clone, and optionally pushed to a branch with a GitHub pull request opened
 needs: SSH access to the VPS host (`VPS_SSH_TARGET`), local clones of `central-hub`, `central-hub-app`, and `agent-notebook`, `git`, `python3`, `shasum`, and authenticated `gh` CLI for `--mode push-pr`
 private-values: [vps-name]
 files: [hosts/vps-apps/handoff-pr-bundle.sh, docs/decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md]
@@ -14,7 +14,7 @@ superseded-by:
 
 # Hand off VPS agent PR bundles to GitHub
 
-**Status:** tested. Under [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md) rule 3, the VPS apps host is lab-blind and holds no GitHub write tokens. VPS agents (`hermes` and `openclaw`) work in isolated git worktrees, run repository tests, and emit SHA-256 checksummed bundles (`<repo>.bundle`, `<repo>.patch`, `SHA256SUMS`, `pr-manifest.json`). The operator or lab automation runs `hosts/vps-apps/handoff-pr-bundle.sh` to pull, verify, re-test, and optionally push and open the pull request.
+**Status:** tested. Under [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md) rule 3, the VPS apps host holds no GitHub write tokens, no lab admin credentials and no SSH into the lab. It reaches the lab only through opt-in, `/32`-pinned, zero-trust narrow-port grants (`tcp:443` to local GPU inference and to c1's Gateway, plus optional `:53` Split DNS). VPS agents (`hermes` and `openclaw`) work in isolated git worktrees, run repository tests, and emit SHA-256 checksummed bundles (`<repo>.bundle`, `<repo>.patch`, `SHA256SUMS`, `pr-manifest.json`). The operator or lab automation runs `hosts/vps-apps/handoff-pr-bundle.sh` to pull, verify, re-test, and optionally push and open the pull request.
 
 ## Before you start
 
@@ -51,6 +51,6 @@ superseded-by:
 
 ## Related
 
-- [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md) (VPS lab-blind boundary)
+- [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md) (rule 3: zero-trust narrow-port VPS-to-lab access)
 - [Set up Hermes Agent on the VPS](set-up-hermes-agent-on-the-vps.md)
 - [Set up OpenClaw on the VPS](set-up-openclaw-on-the-vps.md)
