@@ -14,6 +14,7 @@ python3 -I /opt/data/knowledge/interoperable-context/query.py "<your query>" --h
 ```
 
 ## Contract
+
 - If `"abstained": true`, do not fabricate an answer from memory; state clearly that the graph has no grounded match.
 - Superseded (stale V1) entities, claims, and edges linked by `supersedes` / `superseded_by` / `replaces` or marked `status: "superseded"` are automatically excluded.
 - Cite `source_store`, `evidence_ref`, and `graph_sha256` in your response.
