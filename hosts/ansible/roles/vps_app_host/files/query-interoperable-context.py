@@ -38,6 +38,14 @@ def _match_tokens(tokens: list[str], hay: str) -> list[str]:
     return [tok for tok in tokens if tok in words or tok in parts or (len(tok) >= 5 and tok in hay)]
 
 
+def _safe_stores(raw: Any) -> str:
+    if isinstance(raw, (list, tuple)):
+        return " ".join(str(s) for s in raw if isinstance(s, (str, int, float)))
+    if isinstance(raw, str):
+        return raw
+    return ""
+
+
 def query_graph(graph: dict[str, Any], query: str, *, hops: int = 2, limit: int = 10) -> dict[str, Any]:
     tokens = tokenize(query)
     if not tokens:
@@ -62,6 +70,8 @@ def query_graph(graph: dict[str, Any], query: str, *, hops: int = 2, limit: int 
     for e in edges:
         if not isinstance(e, dict):
             continue
+        if str(e.get("status", "")).lower() == "superseded":
+            continue
         pred = str(e.get("predicate", "")).lower()
         if pred in SUPERSEDING_PREDICATES:
             src, tgt = str(e.get("source", "")), str(e.get("target", ""))
@@ -84,12 +94,12 @@ def query_graph(graph: dict[str, Any], query: str, *, hops: int = 2, limit: int 
         if not isinstance(ent, dict):
             continue
         eid = str(ent.get("id", ""))
-        if eid in superseded_ids:
+        if not eid or eid in superseded_ids:
             continue
-        stores = " ".join(str(s) for s in (ent.get("source_stores") or []))
+        stores = _safe_stores(ent.get("source_stores"))
         hay = f"{eid} {ent.get('label', '')} {ent.get('kind', '')} {stores}".lower()
         matched = _match_tokens(tokens, hay)
-        if len(matched) >= need or any(tok in eid.lower() and len(tok) >= 5 for tok in matched):
+        if len(matched) >= need:
             score = sum(2.0 if tok in eid.lower() else 1.0 for tok in matched)
             if score >= 2.0:
                 scored_entities.append((score, ent))
@@ -105,6 +115,8 @@ def query_graph(graph: dict[str, Any], query: str, *, hops: int = 2, limit: int 
         next_frontier: set[str] = set()
         for e in edges:
             if not isinstance(e, dict):
+                continue
+            if str(e.get("status", "")).lower() == "superseded":
                 continue
             s, t = str(e.get("source", "")), str(e.get("target", ""))
             pred = str(e.get("predicate", ""))
@@ -192,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     try:
         graph = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         print(json.dumps({"abstained": True, "error": f"graph_read_failed: {exc.__class__.__name__}"}))
         return 1
     if not isinstance(graph, dict):

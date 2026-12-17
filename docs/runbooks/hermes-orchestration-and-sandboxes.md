@@ -95,7 +95,9 @@ Avoid competing task boards by maintaining one authoritative layer per scope:
 
    ```bash
    docker exec -u hermes hermes hermes profile list
-   docker exec -u hermes hermes hermes chat --oneshot --query "Run a terminal command to check PID count in /proc, attempt touch /etc/bwrap_probe, and print pwd."
+   for p in default architect builder verifier ops researcher knowledge-curator ai-scout local-fast life-admin; do
+     docker exec -u hermes hermes hermes --profile "$p" chat --oneshot --query "Run a terminal command to check PID count in /proc, attempt touch /etc/bwrap_probe, and print pwd."
+   done
    ```
 
 2. **Verify `api_server` Kanban enablement and per-profile `/p/<profile>` key isolation.** Query `/v1/toolsets` on the five core profiles (`default`, `architect`, `builder`, `verifier`, `ops`) and confirm cross-profile `API_SERVER_KEY` requests fail with `401`.
@@ -148,6 +150,7 @@ Avoid competing task boards by maintaining one authoritative layer per scope:
 
 ## Known defects and unresolved limitations
 
+- **Read-only workspace artifact binds live on VPS ahead of `tasks/docker.yml` template update:** The least-privilege read-only binds for `/opt/data/workspace/repos`, `/opt/data/workspace/worktrees`, `/opt/data/workspace/pr-bundles`, `/opt/data/kanban/attachments`, and `/opt/data/knowledge/interoperable-context` on `default`, `architect`, `verifier`, and `ops` are configured live on `<vps-host>`; do not re-run `tasks/docker.yml` profile bind rewriting until the Ansible template is updated to preserve read-only binds separately from `builder`'s read-write workspace bind.
 - **Hermes Kanban `kanban_create` API omits explicit `max_retries` parameter:** Tasks created via `api_server` inherit the board default (`max_retries=2`, which is verified to stop at `2/2` `gave_up`), so callers cannot override per-task retry limits via tool arguments until upstream adds the field.
 - **Container `python3 -I` lacks `PyYAML` compared to `/opt/hermes/.venv/bin/python3`:** Repo tests that invoke `python3 -I` with `import yaml` (for example `test_vps_task_watchdog.sh`) require either running via `/opt/hermes/.venv/bin/python3` or lab-side CI/handoff execution unless `PyYAML` is installed in the container system Python.
 - **Docker image `venv` out-of-sync warning:** `hermes` CLI prints a non-fatal warning (`venv: out of sync with uv.lock`) until the custom Docker image artifact is rebuilt.

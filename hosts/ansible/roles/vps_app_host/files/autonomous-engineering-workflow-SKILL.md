@@ -1,6 +1,6 @@
 ---
 name: autonomous-engineering-workflow
-description: Authorized end-to-end Central Hub engineering workflow on the VPS apps host: diagnose via loopback bridge and read-only repo/graph, create durable Kanban tasks that survive chat exit, isolate fixes in builder worktrees, auto-dispatch cross-family verifier review, and report work visibility.
+description: "Authorized end-to-end Central Hub engineering workflow on the VPS apps host: diagnose via loopback bridge and read-only repo/graph, create durable Kanban tasks that survive chat exit, isolate fixes in builder worktrees, auto-dispatch cross-family verifier review, and report work visibility."
 ---
 
 # Autonomous Engineering Workflow (Hermes on VPS Apps Host)
@@ -31,7 +31,7 @@ Follow this authorized, least-privilege workflow whenever asked to investigate, 
 ## 3. Isolated Execution (`builder`) to Cross-Family Review (`verifier`)
 - `builder` (`xai-oauth/grok-4.7`) writes scratch/worktree outputs inside `/opt/data/kanban/workspaces/<task_id>` or `/opt/data/workspace/` (`worktree-pr.sh` for SHA-256 Git PR bundles), runs deterministic checks, attaches proof via `kanban_attach`, and calls `kanban_request_review` (`reviewer="verifier"`).
 - `gateway-default` automatically dispatches `verifier` (`openai-codex/gpt-6-sol`, distinct model family) with read-only access to `/opt/data/workspace/repos`, `/opt/data/workspace/worktrees`, `/opt/data/workspace/pr-bundles`, and `/opt/data/kanban/attachments` to independently inspect evidence and call `kanban_complete` (`PASS`) or `kanban_request_changes` (`FAIL`).
-- For changes requiring owner gates (production c1 mutations, external credentials, or GitHub PR merge via lab handoff), mark the Kanban task `blocked` with exact approval requirements and bundle path.
+- Because the VPS holds zero GitHub write tokens (`D-0046` rule 3), GitHub PR publication and squash-merge happen via the authenticated lab/jumpbox handoff script (`handoff-pr-bundle.sh`). For owner-gated actions (such as production `c1` mutations or external credential changes), mark the Kanban task `blocked` with exact approval requirements and bundle path.
 
 ## 4. Work Visibility
 To report what is running, who owns it, what is blocked, and where the evidence lives:
