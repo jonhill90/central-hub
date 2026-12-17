@@ -120,7 +120,7 @@ APPS = ("omniroute", "openclaw", "hermes", "paperclip")
 APP_UNITS = {"paperclip": ("paperclip-db", "paperclip")}
 # The only words a failed `secrets` run records or prints about the agent apps: fixed labels, never a value.
 APP_FAIL_LABELS = ("openclaw key", "hermes key", "openclaw restart", "hermes restart", "paperclip restart",
-                   "paperclip health", "manifest-gateway restart", "manifest-gateway health")
+                   "paperclip health", "manifest secrets", "manifest-gateway restart", "manifest-gateway health")
 # Docker mode (the spec): the Compose project, its containers in start order, and Caddy's private file.
 COMPOSE = ["docker", "compose", "--project-directory", "/opt/vps-apps"]
 COMPOSE_ENV = Path("/opt/vps-apps/.env")
@@ -619,6 +619,10 @@ def make_manifest_secrets(rotate):
         print(f"vps-apply: secrets: skipped {MANIFEST_USER} (no such user yet; run host first)")
         return []
     path = home / ".config/vps-apps/secrets.env"
+    if not path.is_file() and manifest_bootstrapped():
+        print("vps-apply: manifest secrets: FAIL (secrets.env missing after bootstrap; refusing to regenerate keys)",
+              file=sys.stderr)
+        return ["manifest secrets"]
     old = read_env(path)
     have = {} if rotate else old
     # Kept even on `rotate`: PostgreSQL sets POSTGRES_PASSWORD only on first initdb, and MANIFEST_ENCRYPTION_KEY

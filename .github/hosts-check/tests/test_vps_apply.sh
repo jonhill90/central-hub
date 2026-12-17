@@ -525,7 +525,7 @@ else: bad(f"host ok: exit {code}, {text!r}")
 # Docker mode (docs/specs/0011-vps-docker-compose-caddy.md): the same host once vps-backup's cutover wrote `docker`
 # into the runtime file. A stand-in `docker inspect` answers each container's state, start time and health.
 (t / "runtime").write_text("docker\n")
-running = {c: "true" for c in m.CONTAINERS}
+running = {c: "true" for c in m.CONTAINERS if not c.startswith("manifest-")}
 health = {"caddy": "healthy", "manifest-db": "healthy"}
 started = "2026-12-01T08:00:00.123456789Z"
 def drun(argv, **kw):
@@ -576,10 +576,11 @@ if env["REDIS_URL"] == f"redis://:{pw}@valkey:6379" and pc["DATABASE_URL"].endsw
         no_values(out, pw, env):
     ok("under Docker secrets writes the Docker addresses and Manifest 0600 secrets (manifest-db-internal)")
 else: bad(f"docker addresses: {out!r}")
-if sorted(recreated) == ["hermes", "manifest-gateway", "omniroute", "openclaw", "paperclip"] and recreate("omniroute") in calls and \
-        recreate("manifest-gateway") in calls and not any(c[:1] == ["runuser"] or "systemctl" in c for c in calls):
+if sorted(recreated) == ["hermes", "omniroute", "openclaw", "paperclip"] and recreate("omniroute") in calls and \
+        not any(c[:1] == ["runuser"] or "systemctl" in c for c in calls):
     ok("each running container whose secrets changed is made again by Compose, and no Podman unit or host Valkey is touched")
 else: bad(f"docker recreate: {recreated} {calls}")
+running["manifest-db"] = running["manifest-gateway"] = "true"
 calls.clear()
 out, pw, env = secrets(False)
 if not any("--force-recreate" in c for c in calls) and "made none" in out and \
@@ -725,8 +726,9 @@ if after_mf["POSTGRES_PASSWORD"] == before_mf["POSTGRES_PASSWORD"] and \
         after_mf["DATABASE_URL"] == before_mf["DATABASE_URL"] and \
         after_mf["MANIFEST_ENCRYPTION_KEY"] == before_mf["MANIFEST_ENCRYPTION_KEY"] and \
         after_mf["BETTER_AUTH_SECRET"] != before_mf["BETTER_AUTH_SECRET"] and \
+        recreate("manifest-gateway") in calls and \
         not any(v in out for v in before_mf.values()) and no_values(out, pw, env):
-    ok("secrets rotation keeps Manifest DB password and encryption key while rotating BETTER_AUTH_SECRET")
+    ok("secrets rotation keeps Manifest DB password and encryption key while rotating BETTER_AUTH_SECRET and recreating manifest-gateway")
 else: bad(f"manifest secrets rotation: {out!r}")
 
 r = m.manifest_db_proof()
@@ -847,6 +849,12 @@ if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing after boots
         "vps-apply: manifest-gateway proof: FAIL (manifest secrets.env missing after bootstrap)" in lines:
     ok("missing Manifest secrets.env after containers exist fails closed instead of reporting off")
 else: bad(f"docker status missing manifest secrets after bootstrap: {lines!r}")
+for rot, label in ((False, "secrets"), (True, "secrets rotate")):
+    code, text = secrets_exit(rot)
+    if code == 1 and "manifest secrets failed" in text and not mf_file.exists() and \
+            "FAIL: manifest secrets" in m.SUMMARY.read_text().splitlines()[-1]:
+        ok(f"{label} refuses to regenerate Manifest DB/encryption keys when secrets.env is missing after bootstrap")
+    else: bad(f"{label} after manifest secret loss: exit {code}, exists {mf_file.exists()}, {text!r}")
 for u in ("manifest-db", "manifest-gateway"):
     running.pop(u, None)
 lines = docker_status()
