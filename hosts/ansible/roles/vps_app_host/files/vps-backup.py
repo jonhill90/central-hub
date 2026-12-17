@@ -354,31 +354,62 @@ def quadlet(app, *args):
     return run(as_user(app, ["systemctl", "--user", *args]), f"{app} {args[0]}", timeout=300)
 
 
-def manifest_secrets_present():
-    """True once `vps-apply secrets` has written Manifest's 0600 secrets file on this host."""
+MANIFEST_HEX_KEY = re.compile(r"^[0-9a-f]{64}$")
+
+
+def manifest_secrets_valid():
+    """True only when Manifest's secrets.env is a regular file containing valid 64-hex durable keys."""
     try:
-        return (home("manifest") / ".config/vps-apps/secrets.env").is_file()
+        path = home("manifest") / ".config/vps-apps/secrets.env"
     except KeyError:
         return False
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        env = {}
+        for line in path.read_text().splitlines():
+            if "=" in line and not line.startswith("#"):
+                k, v = line.split("=", 1)
+                env[k] = v
+    except OSError:
+        return False
+    return bool(MANIFEST_HEX_KEY.fullmatch(env.get("POSTGRES_PASSWORD", "")) and
+                MANIFEST_HEX_KEY.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", "")))
+
+
+def manifest_db_initialized_or_unreadable():
+    """Fail-closed check for Manifest DB state: True if /home/manifest/db is non-empty, a symlink, or unreadable."""
+    try:
+        db_dir = home("manifest") / "db"
+    except KeyError:
+        return False
+    try:
+        if db_dir.is_symlink():
+            return True
+        if db_dir.exists():
+            return (not db_dir.is_dir()) or any(db_dir.iterdir())
+        return False
+    except OSError:
+        return True
+
+
+def manifest_secrets_path_exists():
+    """True if Manifest's secrets.env path exists (even empty, truncated, or a symlink), or on OSError."""
+    try:
+        path = home("manifest") / ".config/vps-apps/secrets.env"
+    except KeyError:
+        return False
+    try:
+        return path.exists() or path.is_symlink()
+    except OSError:
+        return True
 
 
 def manifest_expected(status_lines=None):
     """Fail-closed check for whether Manifest proofs are required. Exempts Manifest ONLY with positive evidence of
     pre-bootstrap state: absent secrets.env, readable empty/absent DB folder, AND explicit pre-bootstrap `off` lines
     for both Manifest containers from `vps-apply status`."""
-    if manifest_secrets_present():
-        return True
-    try:
-        base = home("manifest")
-        if (base / ".config/vps-apps/secrets.env").exists():
-            return True
-        db_dir = base / "db"
-        if db_dir.exists():
-            if not db_dir.is_dir() or any(db_dir.iterdir()):
-                return True
-    except KeyError:
-        pass
-    except OSError:
+    if manifest_secrets_path_exists() or manifest_db_initialized_or_unreadable():
         return True
     lines = set(status_lines or ())
     return not (
@@ -444,8 +475,10 @@ def to_docker():
     # hermes user, and its entrypoint skips its own chown when the folder itself is already that user's.
     run(["chown", "-R", "hermes:hermes", str(home("hermes") / "data")], "hermes data owner")
     set_runtime("docker")
-    if manifest_secrets_present():
+    if manifest_secrets_valid():
         compose("up", "-d")
+    elif manifest_secrets_path_exists() or manifest_db_initialized_or_unreadable():
+        raise Fail("manifest secrets")
     else:
         svcs = ["valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"]
         if CADDY_ENV.is_file():

@@ -112,6 +112,7 @@ PAPERCLIP_WAIT = 120
 MANIFEST_USER = "manifest"
 # Manifest's secrets file names (D-0046). POSTGRES_PASSWORD and MANIFEST_ENCRYPTION_KEY are kept across rotations.
 MANIFEST_NAMES = ("POSTGRES_PASSWORD", "DATABASE_URL", "BETTER_AUTH_SECRET", "MANIFEST_ENCRYPTION_KEY")
+MANIFEST_HEX_KEY = re.compile(r"^[0-9a-f]{64}$")
 MANIFEST_DB_PORT = 5432
 MANIFEST_URL = "http://127.0.0.1:2099"
 MANIFEST_WAIT = 60
@@ -184,7 +185,7 @@ BACKUP_PROOFS = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "p
 BACKUP_FAIL_LABELS = frozenset({
     "valkey auth", "valkey lastsave", "valkey bgsave", "valkey info", "valkey password", "valkey bgsave not finished",
     "row counts", "row counts differ", "podman volume", "pg_dump", "pg_restore --list", "pg_restore", "pg_isready",
-    "paperclip-db not ready", "paperclip data", "paperclip data owner", "hermes data owner", "secrets", "status", "compose", "guard",
+    "paperclip-db not ready", "paperclip data", "paperclip data owner", "hermes data owner", "secrets", "manifest secrets", "status", "compose", "guard",
     "valkey stop", "valkey start", "docker start", "docker stop",
     "no owner-run backup that passed in the last six hours; run `vps-backup backup` first",
     *(f"{a} data" for a in BACKUP_WRITERS),
@@ -619,9 +620,15 @@ def make_manifest_secrets(rotate):
         print(f"vps-apply: secrets: skipped {MANIFEST_USER} (no such user yet; run host first)")
         return []
     path = home / ".config/vps-apps/secrets.env"
-    old = read_env(path)
-    if not (old.get("POSTGRES_PASSWORD") and old.get("MANIFEST_ENCRYPTION_KEY")) and manifest_has_durable_state():
-        print("vps-apply: manifest secrets: FAIL (secrets.env missing or incomplete after bootstrap; refusing to regenerate keys)",
+    existed = path.exists() or path.is_symlink()
+    try:
+        old = read_env(path)
+    except OSError:
+        print("vps-apply: manifest secrets: FAIL (secrets.env unreadable or non-regular; refusing to overwrite)",
+              file=sys.stderr)
+        return ["manifest secrets"]
+    if not manifest_durable_keys_valid(old) and (existed or manifest_has_durable_state()):
+        print("vps-apply: manifest secrets: FAIL (secrets.env missing, empty, or truncated; refusing to regenerate keys)",
               file=sys.stderr)
         return ["manifest secrets"]
     have = {} if rotate else old
@@ -787,6 +794,12 @@ def manifest_secrets_file():
         return None
 
 
+def manifest_durable_keys_valid(env):
+    """True only when both durable Manifest keys are present as full 64-hex secrets."""
+    return bool(MANIFEST_HEX_KEY.fullmatch(env.get("POSTGRES_PASSWORD", "")) and
+                MANIFEST_HEX_KEY.fullmatch(env.get("MANIFEST_ENCRYPTION_KEY", "")))
+
+
 def docker_container_absent(name):
     """True ONLY when `docker inspect` positively reports the container does not exist. Any daemon/timeout/OS error
     returns False (fail closed)."""
@@ -806,11 +819,17 @@ def manifest_has_durable_state():
     readable empty/absent DB folder AND `docker inspect` positively reporting neither Manifest container exists."""
     try:
         db_dir = app_home(MANIFEST_USER) / "db"
-        if db_dir.exists():
-            if not db_dir.is_dir() or any(db_dir.iterdir()):
+    except KeyError:
+        db_dir = None
+    if db_dir is not None:
+        try:
+            if db_dir.is_symlink():
                 return True
-    except (KeyError, OSError):
-        return True
+            if db_dir.exists():
+                if not db_dir.is_dir() or any(db_dir.iterdir()):
+                    return True
+        except OSError:
+            return True
     for name in ("manifest-db", "manifest-gateway"):
         if not docker_container_absent(name):
             return True
@@ -856,17 +875,17 @@ def status():
             continue
         if unit in ("manifest-db", "manifest-gateway"):
             mf_sec = manifest_secrets_file()
+            existed = mf_sec is not None and (mf_sec.exists() or mf_sec.is_symlink())
             try:
                 mf_env = read_env(mf_sec) if mf_sec is not None else {}
             except OSError:
                 mf_env = {}
-            durable_ok = bool(mf_env.get("POSTGRES_PASSWORD") and mf_env.get("MANIFEST_ENCRYPTION_KEY"))
-            if not durable_ok:
-                if (mf_sec is None or not mf_sec.exists()) and not manifest_has_durable_state():
+            if not manifest_durable_keys_valid(mf_env):
+                if not existed and not manifest_has_durable_state():
                     # First apply creates the manifest user and Compose file before `vps-apply secrets` writes secrets.env.
                     print(f"vps-apply: {unit}: off (no manifest secrets.env yet)")
                 else:
-                    # Fail closed if secrets.env is missing/truncated after bootstrap or state cannot be verified.
+                    # Fail closed if secrets.env is missing/empty/truncated after bootstrap or state cannot be verified.
                     print(f"vps-apply: {unit}: {app_state(app, unit)}")
                     print(f"vps-apply: {unit} proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)")
                 continue

@@ -531,6 +531,10 @@ started = "2026-12-01T08:00:00.123456789Z"
 def drun(argv, **kw):
     calls.append(argv)
     if argv[:2] == ["docker", "inspect"]:
+        if state.get("docker_inspect_timeout"):
+            raise subprocess.TimeoutExpired(argv, 30)
+        if state.get("docker_inspect_oserror"):
+            raise OSError("docker binary unavailable")
         if state.get("docker_inspect_error"):
             return subprocess.CompletedProcess(argv, 1, "", "Cannot connect to the Docker daemon\n")
         value = {"{{.State.Running}}": running.get(argv[-1]), "{{.State.Health.Status}}": health.get(argv[-1]),
@@ -872,14 +876,43 @@ else: bad(f"docker status truncated manifest secrets: {lines!r}")
 mf_file.unlink()
 for u in ("manifest-db", "manifest-gateway"):
     running.pop(u, None)
-state["docker_inspect_error"] = True
-lines = docker_status()
-code, text = secrets_exit(False)
-state["docker_inspect_error"] = False
-if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in lines and \
-        code == 1 and "manifest secrets failed" in text and not mf_file.exists():
-    ok("docker inspect daemon error fails closed in both status and secrets (never treats errors as first bootstrap)")
-else: bad(f"docker inspect error handling: {lines!r} code={code} text={text!r}")
+# Even with no containers and empty DB, an existing empty or short-key secrets.env refuses regeneration across secrets, rotate, and status.
+for content, kind in (("", "empty"), ("POSTGRES_PASSWORD=short\nMANIFEST_ENCRYPTION_KEY=short\n", "short-key")):
+    mf_file.write_text(content)
+    st_lines = docker_status()
+    r_ok = all(secrets_exit(rot)[0] == 1 and mf_file.read_text() == content for rot in (False, True))
+    if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in st_lines and r_ok:
+        ok(f"{kind} Manifest secrets.env fails closed in status, secrets, and secrets rotate even with absent containers and empty DB")
+    else: bad(f"{kind} manifest secrets.env handling: {st_lines!r} r_ok={r_ok}")
+mf_file.unlink()
+# Inspection errors (daemon error, timeout, OSError) and unreadable DB dir all fail closed in status, secrets, and secrets rotate.
+for flag, label in (("docker_inspect_error", "docker daemon error"),
+                    ("docker_inspect_timeout", "docker inspect timeout"),
+                    ("docker_inspect_oserror", "docker inspect OSError")):
+    state[flag] = True
+    lines = docker_status()
+    c_norm, t_norm = secrets_exit(False)
+    c_rot, t_rot = secrets_exit(True)
+    state[flag] = False
+    if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in lines and \
+            c_norm == 1 and "manifest secrets failed" in t_norm and c_rot == 1 and "manifest secrets failed" in t_rot and \
+            not mf_file.exists():
+        ok(f"{label} fails closed in status, secrets, and secrets rotate")
+    else: bad(f"{label} handling: c_norm={c_norm} c_rot={c_rot}")
+mf_db_dir = homes["manifest"] / "db"
+mf_db_dir.mkdir(exist_ok=True)
+os.chmod(mf_db_dir, 0o000)
+try:
+    if os.geteuid() != 0:
+        lines = docker_status()
+        c_norm, _ = secrets_exit(False)
+        c_rot, _ = secrets_exit(True)
+        if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in lines and \
+                c_norm == 1 and c_rot == 1 and not mf_file.exists():
+            ok("unreadable Manifest db/ directory fails closed in status, secrets, and secrets rotate")
+        else: bad(f"unreadable manifest db dir: c_norm={c_norm} c_rot={c_rot}")
+finally:
+    os.chmod(mf_db_dir, 0o700)
 lines = docker_status()
 if "vps-apply: manifest-db: off (no manifest secrets.env yet)" in lines and \
         "vps-apply: manifest-gateway: off (no manifest secrets.env yet)" in lines and \

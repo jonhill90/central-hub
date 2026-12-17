@@ -177,6 +177,13 @@
     path: "{{ vps_app_host_manifest_dir }}/.config/vps-apps/secrets.env"
   register: vps_app_host_manifest_secrets_file
 
+- name: Check whether Manifest's database folder is already initialized
+  ansible.builtin.find:
+    paths: "{{ vps_app_host_manifest_dir }}/db"
+    file_type: any
+    hidden: true
+  register: vps_app_host_manifest_db_files
+
 # Read only the non-secret VPS_DOMAIN line (never the token) so Paperclip accepts its HTTPS hostname behind Caddy.
 - name: Read VPS_DOMAIN from Caddy's env file when present
   ansible.builtin.command:
@@ -279,16 +286,30 @@
   changed_when: true
   when: vps_app_host_hermes_foreign.stdout | default('') | length > 0
 
+- name: Refuse incomplete Manifest secrets or missing secrets after DB initialization
+  vars:
+    vps_app_host_manifest_db_env: >-
+      {{ (vps_app_host_compose_config.stdout | from_json).services.get('manifest-db', {}).get('environment', {}) | default({}) }}
+  ansible.builtin.assert:
+    that:
+      - >-
+        not ('POSTGRES_USER' in vps_app_host_manifest_db_env) or
+        (vps_app_host_manifest_secrets_file.stat.exists and (vps_app_host_manifest_secrets_file.stat.size | default(0)) > 0) or
+        (not vps_app_host_manifest_secrets_file.stat.exists and (vps_app_host_manifest_db_files.matched | default(0)) == 0)
+    fail_msg: "Manifest secrets.env is empty or missing after {{ vps_app_host_manifest_dir }}/db was initialized"
+    quiet: true
+
 # Compose makes again any container whose settings or env_file values changed, and builds Caddy's and Hermes's
-# images when their tags are missing. Caddy's profile is named only once its private file exists. On first apply
-# before `vps-apply secrets` creates Manifest's 0600 secrets file, skip starting manifest-db and manifest-gateway
-# when manifest-db expects PostgreSQL credentials so PostgreSQL does not fail on a missing POSTGRES_PASSWORD.
+# images when their tags are missing. Caddy's profile is named only once its private file exists. On true first apply
+# (absent secrets.env and empty DB folder) before `vps-apply secrets` creates Manifest's 0600 secrets file, skip
+# starting manifest-db and manifest-gateway when manifest-db expects PostgreSQL credentials.
 - name: Bring the project up
   vars:
     vps_app_host_manifest_db_env: >-
       {{ (vps_app_host_compose_config.stdout | from_json).services.get('manifest-db', {}).get('environment', {}) | default({}) }}
     vps_app_host_manifest_needs_secrets: >-
-      {{ ('POSTGRES_USER' in vps_app_host_manifest_db_env) and not (vps_app_host_manifest_secrets_file.stat.exists | default(false)) }}
+      {{ ('POSTGRES_USER' in vps_app_host_manifest_db_env) and not (vps_app_host_manifest_secrets_file.stat.exists | default(false))
+         and (vps_app_host_manifest_db_files.matched | default(0)) == 0 }}
     vps_app_host_up_services: >-
       {{ ['valkey', 'omniroute', 'openclaw', 'hermes', 'paperclip-db', 'paperclip']
          + (['matrix', 'caddy'] if vps_app_host_caddy_env_file.stat.exists else []) }}

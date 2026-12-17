@@ -198,7 +198,8 @@ check(files["paperclip"].read_text() == pc_before, "addresses podman puts an old
 
 mf_sec = host.home("manifest") / ".config/vps-apps/secrets.env"
 mf_sec.parent.mkdir(parents=True, exist_ok=True)
-mf_sec.write_text("POSTGRES_PASSWORD=mf-pw-not-printed\n")
+mf_valid_env = f"POSTGRES_PASSWORD={'a' * 64}\nMANIFEST_ENCRYPTION_KEY={'b' * 64}\n"
+mf_sec.write_text(mf_valid_env)
 host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway", "caddy")]
 r, out = quiet(m.proofs, 0)
 check(r is None and "caddy" in out and "manifest-gateway" in out, "proofs passes when every app's proof, Manifest and Caddy under Docker, passed", out)
@@ -235,6 +236,14 @@ r, out = quiet(m.proofs, 0)
 check(isinstance(r, m.Fail) and str(r) == "proofs: no pass for manifest-db, manifest-gateway",
       "missing Manifest secrets.env after DB initialization fails closed on proofs", r)
 mf_db_marker.unlink()
+os.chmod(mf_db_marker.parent, 0o000)
+try:
+    if os.geteuid() != 0:
+        r, out = quiet(m.proofs, 0)
+        check(isinstance(r, m.Fail) and str(r) == "proofs: no pass for manifest-db, manifest-gateway",
+              "unreadable Manifest db/ directory fails closed on proofs", r)
+finally:
+    os.chmod(mf_db_marker.parent, 0o700)
 
 # A cutover whose final RDB fails its sha256 check: dump.rdb is not replaced and no Valkey (or anything else) starts.
 (m.WORK / "runtime").unlink()
@@ -261,13 +270,19 @@ check(r is None and m.runtime() == "docker" and owner in host.calls and up_call 
       "the cutover hands Hermes's data folder to the hermes user before the project starts and skips Manifest without secrets",
       (r, up_call, host.calls[-12:]))
 (m.WORK / "runtime").unlink()
-mf_sec.write_text("POSTGRES_PASSWORD=mf-pw-not-printed\n")
+mf_sec.write_text("POSTGRES_PASSWORD=short\nMANIFEST_ENCRYPTION_KEY=short\n")
+host.calls.clear()
+r, out = quiet(m.to_docker)
+check(isinstance(r, m.Fail) and str(r) == "manifest secrets",
+      "cutover fails closed when Manifest secrets.env exists with truncated keys", r)
+(m.WORK / "runtime").unlink()
+mf_sec.write_text(mf_valid_env)
 host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
 host.calls.clear()
 r, out = quiet(m.to_docker)
 up_full = next((c for c in host.calls if c == [*m.COMPOSE, "up", "-d"]), None)
 check(r is None and m.runtime() == "docker" and up_full == [*m.COMPOSE, "up", "-d"],
-      "the cutover starts the full Compose project (including Manifest) once Manifest's secrets.env exists",
+      "the cutover starts the full Compose project (including Manifest) once valid 64-hex Manifest secrets exist",
       (r, up_full, host.calls[-12:]))
 (m.WORK / "runtime").write_text("docker\n")
 
