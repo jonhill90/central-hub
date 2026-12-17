@@ -363,22 +363,28 @@ def manifest_secrets_present():
 
 
 def manifest_expected(status_lines=None):
-    """True once Manifest has secrets, an initialized DB folder, or non-off status lines (so post-bootstrap
-    secret loss fails closed instead of silently exempting Manifest proofs)."""
+    """Fail-closed check for whether Manifest proofs are required. Exempts Manifest ONLY with positive evidence of
+    pre-bootstrap state: absent secrets.env, readable empty/absent DB folder, AND explicit pre-bootstrap `off` lines
+    for both Manifest containers from `vps-apply status`."""
     if manifest_secrets_present():
         return True
     try:
-        db_dir = home("manifest") / "db"
-        if db_dir.is_dir() and any(db_dir.iterdir()):
+        base = home("manifest")
+        if (base / ".config/vps-apps/secrets.env").exists():
             return True
-    except (KeyError, OSError):
-        pass
-    for line in status_lines or ():
-        for unit in ("manifest-db", "manifest-gateway"):
-            prefix = f"vps-apply: {unit}: "
-            if line.startswith(prefix) and not line.startswith(f"{prefix}off (no manifest secrets.env yet)"):
+        db_dir = base / "db"
+        if db_dir.exists():
+            if not db_dir.is_dir() or any(db_dir.iterdir()):
                 return True
-    return False
+    except KeyError:
+        pass
+    except OSError:
+        return True
+    lines = set(status_lines or ())
+    return not (
+        "vps-apply: manifest-db: off (no manifest secrets.env yet)" in lines
+        and "vps-apply: manifest-gateway: off (no manifest secrets.env yet)" in lines
+    )
 
 
 def required_proofs(status_lines=None):

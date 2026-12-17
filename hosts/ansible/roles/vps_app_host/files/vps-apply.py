@@ -619,11 +619,11 @@ def make_manifest_secrets(rotate):
         print(f"vps-apply: secrets: skipped {MANIFEST_USER} (no such user yet; run host first)")
         return []
     path = home / ".config/vps-apps/secrets.env"
-    if not path.is_file() and manifest_bootstrapped():
-        print("vps-apply: manifest secrets: FAIL (secrets.env missing after bootstrap; refusing to regenerate keys)",
+    old = read_env(path)
+    if not (old.get("POSTGRES_PASSWORD") and old.get("MANIFEST_ENCRYPTION_KEY")) and manifest_has_durable_state():
+        print("vps-apply: manifest secrets: FAIL (secrets.env missing or incomplete after bootstrap; refusing to regenerate keys)",
               file=sys.stderr)
         return ["manifest secrets"]
-    old = read_env(path)
     have = {} if rotate else old
     # Kept even on `rotate`: PostgreSQL sets POSTGRES_PASSWORD only on first initdb, and MANIFEST_ENCRYPTION_KEY
     # encrypts stored provider credentials in Manifest's database.
@@ -787,19 +787,34 @@ def manifest_secrets_file():
         return None
 
 
-def manifest_bootstrapped():
-    """True once Manifest has secrets, an initialized DB folder, or an existing container (distinguishes first
-    bootstrap from post-deployment secret loss)."""
-    mf_sec = manifest_secrets_file()
-    if mf_sec is not None and mf_sec.is_file():
-        return True
-    if any(app_state(u) != "unknown" for u in ("manifest-db", "manifest-gateway")):
-        return True
+def docker_container_absent(name):
+    """True ONLY when `docker inspect` positively reports the container does not exist. Any daemon/timeout/OS error
+    returns False (fail closed)."""
+    try:
+        r = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", name],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if r.returncode == 0:
+        return False
+    err = (r.stderr or "").lower()
+    return "no such object" in err or "no such container" in err
+
+
+def manifest_has_durable_state():
+    """Fail-closed check for prior Manifest deployment. Returns False ONLY with positive evidence of first bootstrap:
+    readable empty/absent DB folder AND `docker inspect` positively reporting neither Manifest container exists."""
     try:
         db_dir = app_home(MANIFEST_USER) / "db"
-        return db_dir.is_dir() and any(db_dir.iterdir())
+        if db_dir.exists():
+            if not db_dir.is_dir() or any(db_dir.iterdir()):
+                return True
     except (KeyError, OSError):
-        return False
+        return True
+    for name in ("manifest-db", "manifest-gateway"):
+        if not docker_container_absent(name):
+            return True
+    return False
 
 
 def status():
@@ -841,14 +856,19 @@ def status():
             continue
         if unit in ("manifest-db", "manifest-gateway"):
             mf_sec = manifest_secrets_file()
-            if mf_sec is None or not mf_sec.is_file():
-                if not manifest_bootstrapped():
+            try:
+                mf_env = read_env(mf_sec) if mf_sec is not None else {}
+            except OSError:
+                mf_env = {}
+            durable_ok = bool(mf_env.get("POSTGRES_PASSWORD") and mf_env.get("MANIFEST_ENCRYPTION_KEY"))
+            if not durable_ok:
+                if (mf_sec is None or not mf_sec.exists()) and not manifest_has_durable_state():
                     # First apply creates the manifest user and Compose file before `vps-apply secrets` writes secrets.env.
                     print(f"vps-apply: {unit}: off (no manifest secrets.env yet)")
                 else:
-                    # Fail closed if secrets.env disappeared after containers or database state were already created.
+                    # Fail closed if secrets.env is missing/truncated after bootstrap or state cannot be verified.
                     print(f"vps-apply: {unit}: {app_state(app, unit)}")
-                    print(f"vps-apply: {unit} proof: FAIL (manifest secrets.env missing after bootstrap)")
+                    print(f"vps-apply: {unit} proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)")
                 continue
         state = app_state(app, unit)
         print(f"vps-apply: {unit}: {state}")

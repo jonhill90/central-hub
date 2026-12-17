@@ -218,7 +218,16 @@ check(r is None, "with no private file yet, Caddy's proof is not required", out)
 mf_sec.unlink()
 host.status = [x for x in host.status if not x.startswith("manifest-")]
 r, out = quiet(m.proofs, 0)
-check(r is None, "before first bootstrap (no Manifest secrets.env or db), Manifest proofs are not required", out)
+check(isinstance(r, m.Fail) and str(r) == "proofs: no pass for manifest-db, manifest-gateway",
+      "proofs fails closed without explicit pre-bootstrap off lines from vps-apply status", r)
+host.status += ["manifest-db: off (no manifest secrets.env yet)", "manifest-gateway: off (no manifest secrets.env yet)"]
+r, out = quiet(m.proofs, 0)
+check(r is None, "before first bootstrap (no secrets.env, empty db, and positive off lines), Manifest proofs are not required", out)
+mf_sec.write_text("")
+r, out = quiet(m.proofs, 0)
+check(isinstance(r, m.Fail) and str(r) == "proofs: no pass for manifest-db, manifest-gateway",
+      "empty Manifest secrets.env fails closed on proofs", r)
+mf_sec.unlink()
 mf_db_marker = host.home("manifest") / "db" / "PG_VERSION"
 mf_db_marker.parent.mkdir(parents=True, exist_ok=True)
 mf_db_marker.write_text("16\n")

@@ -531,10 +531,14 @@ started = "2026-12-01T08:00:00.123456789Z"
 def drun(argv, **kw):
     calls.append(argv)
     if argv[:2] == ["docker", "inspect"]:
+        if state.get("docker_inspect_error"):
+            return subprocess.CompletedProcess(argv, 1, "", "Cannot connect to the Docker daemon\n")
         value = {"{{.State.Running}}": running.get(argv[-1]), "{{.State.Health.Status}}": health.get(argv[-1]),
                  "{{.State.StartedAt}}": started if argv[-1] in running else None,
                  "{{.RestartCount}}": "3" if argv[-1] in running else None}.get(argv[3])
-        return subprocess.CompletedProcess(argv, 0 if value is not None else 1, f"{value or ''}" + chr(10), "")
+        if value is None:
+            return subprocess.CompletedProcess(argv, 1, "", f"Error: No such object: {argv[-1]}\n")
+        return subprocess.CompletedProcess(argv, 0, f"{value}" + chr(10), "")
     if "--force-recreate" in argv and "hermes" in argv:
         if state.get("fail_hermes_restart_once"):
             state["fail_hermes_restart_once"] = False
@@ -845,8 +849,8 @@ if "vps-apply: caddy: off (no /etc/vps-apps/caddy.env yet)" in lines and "caddy 
 else: bad(f"docker status without caddy.env: {lines!r}")
 mf_file.unlink()
 lines = docker_status()
-if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing after bootstrap)" in lines and \
-        "vps-apply: manifest-gateway proof: FAIL (manifest secrets.env missing after bootstrap)" in lines:
+if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in lines and \
+        "vps-apply: manifest-gateway proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in lines:
     ok("missing Manifest secrets.env after containers exist fails closed instead of reporting off")
 else: bad(f"docker status missing manifest secrets after bootstrap: {lines!r}")
 for rot, label in ((False, "secrets"), (True, "secrets rotate")):
@@ -855,8 +859,27 @@ for rot, label in ((False, "secrets"), (True, "secrets rotate")):
             "FAIL: manifest secrets" in m.SUMMARY.read_text().splitlines()[-1]:
         ok(f"{label} refuses to regenerate Manifest DB/encryption keys when secrets.env is missing after bootstrap")
     else: bad(f"{label} after manifest secret loss: exit {code}, exists {mf_file.exists()}, {text!r}")
+mf_file.write_text("BETTER_AUTH_SECRET=truncated-only\n")
+for rot, label in ((False, "secrets"), (True, "secrets rotate")):
+    code, text = secrets_exit(rot)
+    if code == 1 and "manifest secrets failed" in text and mf_file.read_text() == "BETTER_AUTH_SECRET=truncated-only\n":
+        ok(f"{label} refuses to regenerate Manifest DB/encryption keys when secrets.env is truncated after bootstrap")
+    else: bad(f"{label} with truncated manifest secrets.env: exit {code}, {text!r}")
+lines = docker_status()
+if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in lines:
+    ok("truncated Manifest secrets.env fails closed in status")
+else: bad(f"docker status truncated manifest secrets: {lines!r}")
+mf_file.unlink()
 for u in ("manifest-db", "manifest-gateway"):
     running.pop(u, None)
+state["docker_inspect_error"] = True
+lines = docker_status()
+code, text = secrets_exit(False)
+state["docker_inspect_error"] = False
+if "vps-apply: manifest-db proof: FAIL (manifest secrets.env missing or incomplete after bootstrap)" in lines and \
+        code == 1 and "manifest secrets failed" in text and not mf_file.exists():
+    ok("docker inspect daemon error fails closed in both status and secrets (never treats errors as first bootstrap)")
+else: bad(f"docker inspect error handling: {lines!r} code={code} text={text!r}")
 lines = docker_status()
 if "vps-apply: manifest-db: off (no manifest secrets.env yet)" in lines and \
         "vps-apply: manifest-gateway: off (no manifest secrets.env yet)" in lines and \
