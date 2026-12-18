@@ -318,8 +318,9 @@ check(not build.drift(dist["default"], live) and live["auxiliary"]["profile_desc
       live["auxiliary"]["group_router"]["provider"] == "omniroute" and
       live["auxiliary"]["kanban_decomposer"]["provider"] == "omniroute" and
       live["kanban"]["dispatch_in_gateway"] is True and live["kanban"]["review_dispatch"] is True and
+      live["hosted_rooms"]["profiles"] == {p: f"/opt/data/profiles/{p}" for p in sorted(set(PROFILES) - {"default"})} and
       live["memory"]["provider"] == "" and (cdata / "SOUL.md").read_text() == (hermes_dir / "profiles/default/SOUL.md").read_text(),
-      "default gets each distribution key with config set (memory.provider \"\", title_generation, group_router, kanban), keeps its other keys, and its SOUL.md",
+      "default gets each distribution key with config set (memory.provider \"\", title_generation, group_router, kanban, hosted_rooms.profiles), keeps its other keys, and its SOUL.md",
       live)
 for p in PROFILES:
     tg = dist[p]["auxiliary"]["title_generation"]
