@@ -626,12 +626,20 @@
 # hosts/vps-apps/hermes/profiles/ with `hermes profile install --force -y`, default key by key with `hermes config set`,
 # the curated skills, and the pinned plugins of hermes-pack.yaml with `hermes plugins install --ref`. Everything runs
 # in the container as the hermes user; a host before Hermes's first start is skipped. Nothing is changed by hand.
+- name: Install the Hermes native build script on the target host
+  ansible.builtin.copy:
+    src: hermes-native-build.py
+    dest: /usr/local/sbin/hermes-native-build
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Build Hermes's profiles, skills and plugins from git with Hermes's own commands
   ansible.builtin.command:
     argv:
       - python3
       - -I
-      - "{{ role_path }}/files/hermes-native-build.py"
+      - /usr/local/sbin/hermes-native-build
       - "{{ vps_app_host_units_dir }}/hermes"
       - "{{ vps_app_host_hermes_skills | to_json }}"
   register: vps_app_host_hermes_build

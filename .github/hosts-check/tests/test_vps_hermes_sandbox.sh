@@ -549,7 +549,7 @@ check(argv[:3] == ["python3", "-I", "-c"] and argv[4].endswith("/data") and argv
       "the sandbox task runs its own code with the role's bind lists and the bubblewrap pin", argv[4:])
 check(names.index("Restart Hermes after enabling gateway Webapp") < names.index(nb["name"]) < names.index(task["name"])
       < names.index(restart["name"]) < names.index("Every container runs and every proof passes") and
-      nb["ansible.builtin.command"]["argv"][2] == "{{ role_path }}/files/hermes-native-build.py",
+      nb["ansible.builtin.command"]["argv"][2] == "/usr/local/sbin/hermes-native-build",
       "the native build, then the sandbox task, then one gateway restart on a change, before the proofs")
 code = argv[3]
 check("symlink(" not in code and "../../../plugins/bubblewrap" not in code, "the sandbox task makes no plugin symlink")
