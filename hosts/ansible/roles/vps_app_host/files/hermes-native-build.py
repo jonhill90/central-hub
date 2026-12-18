@@ -58,7 +58,7 @@ BUNDLED_DISABLE_ALIASES = {"browser-browseruse": ("browser-browseruse", "browser
 #   plugins <home> <names JSON>        print {name: dir|empty|missing|symlink|other} for <home>/plugins/<name>
 #   envkey <home> <VAR>                ensure <home>/.env carries <VAR> from os.environ (0600, atomic, never printed)
 FSOPS = r"""
-import json, os, secrets, shutil, stat, sys
+import json, os, re, secrets, shutil, stat, sys
 D = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 def die(msg):
     print("hermes-native-build: " + msg, file=sys.stderr)
@@ -227,26 +227,34 @@ elif cmd == "envkey":
     val = os.environ.get(var, "")
     if not val:
         sys.exit(0)
-    if "\n" in val or "\r" in val:
-        die(f"refusing multiline value for {var}")
-    k = kind(".env", hfd)
-    if k not in (None, "file"):
-        die(f"{home}/.env is a symlink or not a regular file")
-    lines = []
-    if k == "file":
-        f = os.open(".env", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=hfd)
+    if any(ord(c) < 0x20 or c in "\u0085\u2028\u2029" for c in val):
+        die(f"refusing control or line-break character in value for {var}")
+    raw_bytes = b""
+    existing_mode = None
+    try:
+        f = os.open(".env", os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=hfd)
+    except FileNotFoundError:
+        f = None
+    if f is not None:
         try:
-            fh = os.fdopen(f, "r", encoding="utf-8", errors="replace")
+            st = os.fstat(f)
+            if not stat.S_ISREG(st.st_mode):
+                die(f"{home}/.env is not a regular file")
+            existing_mode = st.st_mode & 0o777
+            fh = os.fdopen(f, "rb")
         except Exception:
             os.close(f)
             raise
         with fh:
-            lines = fh.read().splitlines()
+            raw_bytes = fh.read()
+    text = raw_bytes.decode("utf-8", errors="replace")
+    lines = text[:-1].split("\n") if text.endswith("\n") else (text.split("\n") if text else [])
+    pat = re.compile(rf"^\s*(?:export\s+)?{re.escape(var)}\s*=")
     want_line = f"{var}={val}"
     out = []
     found = False
     for line in lines:
-        if line.startswith(f"{var}="):
+        if pat.match(line):
             if not found:
                 out.append(want_line)
                 found = True
@@ -255,8 +263,7 @@ elif cmd == "envkey":
     if not found:
         out.append(want_line)
     new_text = ("\n".join(out) + "\n").encode("utf-8")
-    old_text = ("\n".join(lines) + "\n").encode("utf-8") if lines else b""
-    if k == "file" and old_text == new_text and (os.stat(".env", dir_fd=hfd, follow_symlinks=False).st_mode & 0o777) == 0o600:
+    if existing_mode == 0o600 and raw_bytes == new_text:
         sys.exit(0)
     tmp = newfile(hfd, new_text, mode=0o600)
     os.rename(tmp, ".env", src_dir_fd=hfd, dst_dir_fd=hfd)
@@ -628,7 +635,7 @@ def cron_matches(want_text, live_text):
             lv = lj.get(k)
             if lv == v:
                 continue
-            if k == "schedule" and isinstance(v, str) and isinstance(lv, dict) and lv.get("expr") == v:
+            if k == "schedule" and isinstance(v, str) and isinstance(lv, dict) and lv.get("kind") == "cron" and lv.get("expr") == v:
                 continue
             return False
     return True
