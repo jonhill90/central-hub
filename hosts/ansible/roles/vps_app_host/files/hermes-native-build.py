@@ -66,6 +66,7 @@ BUNDLED_DISABLE_ALIASES = {"browser-browseruse": ("browser-browseruse", "browser
 #   plugins <home> <names JSON>        print {name: dir|empty|missing|symlink|other} for <home>/plugins/<name>
 #   envkey <home> <VAR>                ensure <home>/.env carries <VAR> from os.environ (0600, atomic, never printed)
 #   envset <home> <VAR> <value>        ensure <home>/.env carries a non-secret literal <VAR>=<value> (0600, atomic)
+#   envdrop <home> <VAR>               remove <VAR> from <home>/.env if present (0600, atomic, never prints values)
 FSOPS = r"""
 import json, os, re, secrets, shutil, stat, sys
 D = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -297,6 +298,34 @@ elif cmd in ("envkey", "envset"):
     tmp = newfile(hfd, new_text, mode=0o600)
     os.rename(tmp, ".env", src_dir_fd=hfd, dst_dir_fd=hfd)
     print(f"changed: {cmd} {var}")
+elif cmd == "envdrop":
+    var = sys.argv[3]
+    if not re.match(r"^[A-Z][A-Z0-9_]*$", var):
+        die(f"refusing invalid env var name {var!r}")
+    try:
+        f = os.open(".env", os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=hfd)
+    except FileNotFoundError:
+        sys.exit(0)
+    try:
+        st = os.fstat(f)
+        if not stat.S_ISREG(st.st_mode):
+            die(f"{home}/.env is not a regular file")
+        fh = os.fdopen(f, "rb")
+    except Exception:
+        os.close(f)
+        raise
+    with fh:
+        raw_bytes = fh.read()
+    text = raw_bytes.decode("utf-8", errors="replace")
+    lines = text[:-1].split("\n") if text.endswith("\n") else (text.split("\n") if text else [])
+    pat = re.compile(rf"^\s*(?:export\s+)?{re.escape(var)}\s*=")
+    out = [line for line in lines if not pat.match(line)]
+    if len(out) == len(lines):
+        sys.exit(0)
+    new_text = ("\n".join(out) + "\n").encode("utf-8") if out else b""
+    tmp = newfile(hfd, new_text, mode=0o600)
+    os.rename(tmp, ".env", src_dir_fd=hfd, dst_dir_fd=hfd)
+    print(f"changed: {cmd} {var}")
 else:
     die(f"unknown command {cmd}")
 """
@@ -459,6 +488,11 @@ class Build:
             if self.read(path) != text or self.file_mode(path) != "0600":
                 self.fsops("write", home, "mem0.json", "0600", stdin=text.encode())
                 self.note(f"{name} mem0.json")
+            for drop_var in ("MEM0_API_KEY", "MEM0_HOST"):
+                rd = self.fsops("envdrop", home, drop_var)
+                for line in rd.stdout.decode().splitlines():
+                    if line.startswith("changed: "):
+                        self.note(f"{name} {line[len('changed: '):]}")
             r = self.fsops("envset", home, "MEM0_TELEMETRY", "false")
             for line in r.stdout.decode().splitlines():
                 if line.startswith("changed: "):
@@ -619,17 +653,29 @@ class Build:
 
 
 OMNIROUTE_V1 = "http://omniroute-llm:20128/v1"
+ALLOWED_MEM0_EMBEDDERS = {
+    "openrouter/baai/bge-m3": 1024,
+}
 
 
 def validate_mem0_config(text, profile):
     """Validate a profile's declarative mem0.json against the pinned plugin's OSS schema. Fail closed: only
     mode oss with OmniRoute's OpenAI-compatible LLM/embedder and local Qdrant under the profile is accepted,
-    and no cloud key, host or platform credential may appear anywhere in the file."""
+    exact allowlists at every object level, no duplicate JSON keys, and no cloud key/host/credential anywhere."""
     import json
 
     label = f"profiles/{profile}/mem0.json"
+
+    def unique_object(pairs):
+        obj = {}
+        for k, v in pairs:
+            if k in obj:
+                raise SystemExit(f"hermes-native-build: {label} contains duplicate JSON key {k!r}")
+            obj[k] = v
+        return obj
+
     try:
-        cfg = json.loads(text)
+        cfg = json.loads(text, object_pairs_hook=unique_object)
     except (ValueError, TypeError) as exc:
         raise SystemExit(f"hermes-native-build: {label} is not valid JSON: {exc}")
     if not isinstance(cfg, dict):
@@ -639,7 +685,8 @@ def validate_mem0_config(text, profile):
         if isinstance(obj, dict):
             for k, v in obj.items():
                 path = f"{base}{k}"
-                if str(k).lower() in ("api_key", "apikey", "host"):
+                kl = str(k).lower()
+                if kl in ("api_key", "apikey", "openai_api_key", "host", "token", "secret") or kl.endswith("_api_key"):
                     raise SystemExit(f"hermes-native-build: {label} must not set {path}; cloud and self-hosted keys/hosts are refused")
                 no_secrets(v, path + ".")
         elif isinstance(obj, list):
@@ -647,26 +694,47 @@ def validate_mem0_config(text, profile):
                 no_secrets(v, f"{base}{i}.")
 
     no_secrets(cfg)
+    extra_top = sorted(str(k) for k in cfg if k not in ("mode", "agent_id", "oss"))
+    if extra_top:
+        raise SystemExit(f"hermes-native-build: {label} has unsupported top-level key(s): {', '.join(extra_top)}")
     if cfg.get("mode") != "oss":
         raise SystemExit(f"hermes-native-build: {label} must enforce mode: oss")
+    if cfg.get("agent_id") != profile:
+        raise SystemExit(f"hermes-native-build: {label} agent_id must equal profile name {profile!r}")
     if "MEM0_API_KEY" in text or "MEM0_HOST" in text:
         raise SystemExit(f"hermes-native-build: {label} must not reference MEM0_API_KEY or MEM0_HOST")
     oss = cfg.get("oss")
     if not isinstance(oss, dict):
         raise SystemExit(f"hermes-native-build: {label} needs an oss object")
-    for section in ("llm", "embedder"):
+    extra_oss = sorted(str(k) for k in oss if k not in ("llm", "embedder", "vector_store"))
+    if extra_oss:
+        raise SystemExit(f"hermes-native-build: {label} oss has unsupported key(s): {', '.join(extra_oss)}")
+    for section, allowed_conf in (
+        ("llm", ("model", "openai_base_url")),
+        ("embedder", ("model", "embedding_dims", "openai_base_url")),
+    ):
         block = oss.get(section)
         if not isinstance(block, dict) or block.get("provider") != "openai" or not isinstance(block.get("config"), dict):
             raise SystemExit(f"hermes-native-build: {label} oss.{section} must be provider openai with a config")
+        extra_blk = sorted(str(k) for k in block if k not in ("provider", "config"))
+        if extra_blk:
+            raise SystemExit(f"hermes-native-build: {label} oss.{section} has unsupported key(s): {', '.join(extra_blk)}")
         conf = block["config"]
+        extra_conf = sorted(str(k) for k in conf if k not in allowed_conf)
+        if extra_conf:
+            raise SystemExit(f"hermes-native-build: {label} oss.{section}.config has unsupported key(s): {', '.join(extra_conf)}")
         if not isinstance(conf.get("model"), str) or not conf["model"].strip():
             raise SystemExit(f"hermes-native-build: {label} oss.{section}.config.model is missing")
         if conf.get("openai_base_url") != OMNIROUTE_V1:
             raise SystemExit(f"hermes-native-build: {label} oss.{section}.config.openai_base_url must be {OMNIROUTE_V1}")
         if section == "embedder":
+            model = conf["model"]
             dims = conf.get("embedding_dims")
-            if not isinstance(dims, int) or isinstance(dims, bool) or dims <= 0:
-                raise SystemExit(f"hermes-native-build: {label} oss.embedder.config.embedding_dims must be a positive integer")
+            if model not in ALLOWED_MEM0_EMBEDDERS:
+                raise SystemExit(f"hermes-native-build: {label} oss.embedder.config.model {model!r} is not in allowlist {sorted(ALLOWED_MEM0_EMBEDDERS)}")
+            want_dims = ALLOWED_MEM0_EMBEDDERS[model]
+            if not isinstance(dims, int) or isinstance(dims, bool) or dims != want_dims:
+                raise SystemExit(f"hermes-native-build: {label} oss.embedder.config.embedding_dims must be {want_dims} for {model}")
     vector = oss.get("vector_store")
     if not isinstance(vector, dict) or vector.get("provider") != "qdrant" or not isinstance(vector.get("config"), dict):
         raise SystemExit(f"hermes-native-build: {label} oss.vector_store must be local qdrant with a config")
@@ -826,9 +894,20 @@ def at(doc, key):
     return doc
 
 
+def _same_value(a, b):
+    """Strict equality that never conflates Python bool with int (True != 1, False != 0)."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same_value(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_same_value(x, y) for x, y in zip(a, b))
+    return a == b
+
+
 def drift(want, live):
     """The (key, wanted value) pairs of the distribution's config.yaml that the live config does not hold."""
-    return [(k, v) for k, v in leaves(want).items() if at(live, k) != v]
+    return [(k, v) for k, v in leaves(want).items() if not _same_value(at(live, k), v)]
 
 
 def encode(value):

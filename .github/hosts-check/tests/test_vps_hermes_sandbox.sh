@@ -384,7 +384,7 @@ for p in MEM0_PROFILES:
           "MEM0_TELEMETRY=false" in env_text and (env_file.stat().st_mode & 0o777) == 0o600 and
           "MEM0_API_KEY" not in env_text and "MEM0_HOST" not in env_text,
           f"{p}: native build writes mem0.json 0600 (installer treats it as user/credential path) and MEM0_TELEMETRY=false, no cloud keys",
-          env_text)
+          [line.split("=", 1)[0] for line in env_text.splitlines() if "=" in line])
 for p in PROFILES:
     if p in MEM0_PROFILES:
         continue
@@ -393,6 +393,9 @@ for p in PROFILES:
           f"{p}: stays on built-in memory with no mem0.json or mem0 env")
 check(all(build.drift(d, d) == [] for d in dist.values()),
       "dotted model IDs (v4.1) converge with zero self-drift on all seven profiles")
+check(build.drift({"kanban": {"max_in_progress_per_profile": 1}}, {"kanban": {"max_in_progress_per_profile": True}}) ==
+      [("kanban.max_in_progress_per_profile", 1)],
+      "drift does not conflate Python bool True with int 1")
 cron_live = cdata / "profiles/ops/cron/jobs.json"
 cron_doc = json.loads(cron_live.read_text())
 cron_doc["updated_at"] = "2026-12-18T05:00:00+00:00"
@@ -406,13 +409,17 @@ check(r2.returncode == 0 and "changed:" not in r2.stdout and
 mem_drift = cdata / "profiles/researcher/mem0.json"
 mem_drift.write_text('{"mode": "platform"}\n')
 cur_env = cdata / "profiles/curator/.env"
-cur_env.write_text(cur_env.read_text().replace("MEM0_TELEMETRY=false\n", ""))
+cur_env.write_text(cur_env.read_text().replace("MEM0_TELEMETRY=false\n", "") + "MEM0_API_KEY=dummy-secret-val\nMEM0_HOST=http://cloud.invalid\n")
 r_m, calls_m = native()
+cur_env_after = cur_env.read_text()
 check(r_m.returncode == 0 and mem_drift.read_text() == (hermes_dir / "profiles/researcher/mem0.json").read_text() and
-      "researcher mem0.json" in r_m.stdout and "MEM0_TELEMETRY=false" in cur_env.read_text() and
+      "researcher mem0.json" in r_m.stdout and "MEM0_TELEMETRY=false" in cur_env_after and
+      "MEM0_API_KEY" not in cur_env_after and "MEM0_HOST" not in cur_env_after and
+      "dummy-secret-val" not in r_m.stdout and "http://cloud.invalid" not in r_m.stdout and
+      "curator envdrop MEM0_API_KEY" in r_m.stdout and "curator envdrop MEM0_HOST" in r_m.stdout and
       "curator envset MEM0_TELEMETRY" in r_m.stdout and
       not any(c[:2] == ["profile", "install"] for c in calls_m),
-      "mem0.json drift and a dropped MEM0_TELEMETRY=false are repaired without reinstalling the profile",
+      "mem0.json drift, preexisting MEM0_API_KEY/MEM0_HOST, and dropped MEM0_TELEMETRY=false are repaired without reinstalling or printing values",
       (r_m.stdout, r_m.stderr[-1000:]))
 r_m2, calls_m2 = native()
 check(r_m2.returncode == 0 and "changed:" not in r_m2.stdout,
@@ -499,6 +506,16 @@ bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(path=42), "vector_st
 bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(path=["/opt/data/profiles/researcher/mem0_qdrant"]), "vector_store.config.path must be")
 bad_mem(lambda c: c["oss"].pop("embedder"), "oss.embedder")
 bad_mem(lambda c: c["oss"]["llm"]["config"].update(api_key="dummy"), "must not set oss.llm.config.api_key")
+bad_mem(lambda c: c["oss"]["llm"]["config"].update(openai_api_key="dummy"), "must not set oss.llm.config.openai_api_key")
+bad_mem(lambda c: c["oss"]["embedder"]["config"].update(openai_api_key="dummy"), "must not set oss.embedder.config.openai_api_key")
+bad_mem(lambda c: c["oss"]["embedder"]["config"].update(model="text-embedding-3-small"), "is not in allowlist")
+bad_mem(lambda c: c["oss"]["embedder"]["config"].update(embedding_dims=1), "must be 1024")
+bad_mem(lambda c: c.update(extra_top="x"), "unsupported top-level key")
+try:
+    build.validate_mem0_config('{"mode": "oss", "mode": "oss"}', "researcher")
+    check(False, "duplicate JSON keys in mem0.json are refused")
+except SystemExit as e:
+    check("duplicate JSON key" in str(e), "duplicate JSON keys in mem0.json are refused", e)
 try:
     build.validate_mem0_config("{", "researcher")
     check(False, "invalid JSON mem0.json is refused")
