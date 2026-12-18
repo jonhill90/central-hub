@@ -432,6 +432,15 @@ check("PyYAML>=6,<7" in (plab_manifest.get("python_dependencies") or []),
       "profile-lab declares PyYAML>=6,<7 in python_dependencies for Hermes PM venv", plab_manifest)
 check(dist["default"]["plugins"]["entries"]["bot-forge"]["settings"]["notify_email"] is False,
       "default bot-forge notify_email is boolean false (prevents config set string-quoting drift)")
+# Verify re-enabling an already-present unchanged local plugin also triggers pm install venv
+st_dis = json.loads(state.read_text())
+st_dis["default"]["profile-lab"]["status"] = "disabled"
+state.write_text(json.dumps(st_dis))
+open(calls_log, "w").close()
+r_en_lp, en_lp_calls = native()
+check(r_en_lp.returncode == 0 and "default enabled local plugin profile-lab" in r_en_lp.stdout and
+      ["plugins", "enable", "profile-lab"] in en_lp_calls and ["pm", "install", "venv"] in en_lp_calls,
+      "re-enabling an unchanged local plugin also triggers pm install venv", (r_en_lp.stdout, en_lp_calls))
 (cdata / "plugins/profile-lab/__pycache__").mkdir(exist_ok=True)
 (cdata / "plugins/profile-lab/__pycache__/dummy.pyc").write_bytes(b"\x00\x01")
 for p in PROFILES:
