@@ -10,7 +10,7 @@ Hermes image ships, as paths under /opt/hermes such as "skills/software-developm
 
 Role vps_app_host runs this as root on the VPS. Everything that changes Hermes runs inside the container as the
 hermes user (`docker exec -u hermes hermes ...`), so root never writes through a folder the hermes user owns.
-  1. Profiles. builder, verifier and ops are installed with `hermes profile install <dir> --force -y` when the profile is
+  1. Profiles. Every named profile (architect, builder, verifier, ops, researcher, curator) is installed with `hermes profile install <dir> --force -y` when the profile is
      missing or any key of the distribution's config.yaml, or its SOUL.md, differs from the live one. A profile that
      ships SOUL.md.proposed and no SOUL.md is installed without writing SOUL.md (a person promotes the proposal). Then
      this waits for the installer's background plugin copies (plugins/.install-*, not its .install-metadata.json) to finish. `hermes profile install` refuses

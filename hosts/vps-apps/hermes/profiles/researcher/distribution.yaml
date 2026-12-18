@@ -1,0 +1,10 @@
+# Installed by role vps_app_host with `hermes profile install <this folder> --force -y` when config.yaml
+# drifts (runbook hermes-orchestration-and-sandboxes.md). Hermes authored this persona as SOUL.md.proposed;
+# promoted to SOUL.md in review. The protected-instruction gate stays on.
+name: researcher
+version: 1.0.0
+description: Central Hub research profile. Upstream and codebase research, license vetting and memory experiments; read-only.
+hermes_requires: ">=1.0.0"
+author: central-hub
+license: MIT
+env_requires: []

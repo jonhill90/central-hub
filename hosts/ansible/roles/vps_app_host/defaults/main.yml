@@ -107,7 +107,7 @@ vps_app_host_rex_bridge_path: /usr/local/bin/rex-chat-bridge.py
 # test_vps_hermes_sandbox.sh checks they do.
 vps_app_host_hermes_sandbox_cwd: /var/tmp/hermes-sandbox-work
 vps_app_host_hermes_workspace_profiles: [builder]
-vps_app_host_hermes_readonly_profiles: [default, verifier, ops]
+vps_app_host_hermes_readonly_profiles: [default, architect, verifier, ops, researcher, curator]
 vps_app_host_hermes_shared_readonly_binds:
   - /opt/data/knowledge/agent-notebook
 vps_app_host_hermes_readonly_binds:
