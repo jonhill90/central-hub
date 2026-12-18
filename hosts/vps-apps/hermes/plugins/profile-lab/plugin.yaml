@@ -5,6 +5,8 @@ author: central-hub
 license: MIT
 kind: standalone
 requires_hermes: ">=0.21"
+python_dependencies:
+  - "PyYAML>=6,<7"
 provides_tools:
   - profile_plugins
   - profile_configure

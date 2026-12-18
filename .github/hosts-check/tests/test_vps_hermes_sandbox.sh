@@ -419,12 +419,19 @@ check((not res_mcp_q["ok"]) and not bw_calls,
       "profile-lab refuses query parameters in MCP URL without invoking CLI", (res_mcp_q, bw_calls))
 plab._run_hermes = orig_run
 (cdata / "knowledge/escape-link").unlink()
-# Verify nested symlink inside __pycache__ triggers local plugin replacement (never ignored)
+# Verify nested symlink inside __pycache__ triggers local plugin replacement (never ignored) and re-syncs pm venv
 (cdata / "plugins/profile-lab/__pycache__").mkdir(exist_ok=True)
 (cdata / "plugins/profile-lab/__pycache__/evil.pyc").symlink_to("/etc/passwd")
-r_sym_pyc, _ = native()
-check(r_sym_pyc.returncode == 0 and "local plugin profile-lab" in r_sym_pyc.stdout and not (cdata / "plugins/profile-lab/__pycache__").exists(),
-      "a nested symlinked .pyc inside __pycache__ is detected and replaced atomically", r_sym_pyc.stdout)
+open(calls_log, "w").close()
+r_sym_pyc, sym_calls = native()
+check(r_sym_pyc.returncode == 0 and "local plugin profile-lab" in r_sym_pyc.stdout and not (cdata / "plugins/profile-lab/__pycache__").exists() and
+      ["pm", "install", "venv"] in sym_calls,
+      "a nested symlinked .pyc inside __pycache__ is detected, replaced atomically, and triggers pm install venv", (r_sym_pyc.stdout, sym_calls))
+plab_manifest = yaml.safe_load((hermes_dir / "plugins/profile-lab/plugin.yaml").read_text())
+check("PyYAML>=6,<7" in (plab_manifest.get("python_dependencies") or []),
+      "profile-lab declares PyYAML>=6,<7 in python_dependencies for Hermes PM venv", plab_manifest)
+check(dist["default"]["plugins"]["entries"]["bot-forge"]["settings"]["notify_email"] is False,
+      "default bot-forge notify_email is boolean false (prevents config set string-quoting drift)")
 (cdata / "plugins/profile-lab/__pycache__").mkdir(exist_ok=True)
 (cdata / "plugins/profile-lab/__pycache__/dummy.pyc").write_bytes(b"\x00\x01")
 for p in PROFILES:
