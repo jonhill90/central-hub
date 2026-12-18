@@ -831,7 +831,7 @@
             if at(doc, "plugins.entries.bubblewrap.enabled") is not True:
                 put(name, is_root, "plugins.entries.bubblewrap.enabled", "true")
             if at(doc, "memory.provider") != "":
-                put(name, is_root, "memory.provider", '""')
+                put(name, is_root, "memory.provider", "")
       - "{{ ansible_facts.getent_passwd['hermes'][4] }}/data"
       - "{{ vps_app_host_hermes_sandbox_cwd }}"
       - "{{ vps_app_host_hermes_workspace_profiles | to_json }}"
