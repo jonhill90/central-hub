@@ -32,11 +32,12 @@ try:
 except Exception as exc:
     block(f"malformed hook JSON ({type(exc).__name__})")
 
-tool_input = payload.get("tool_input")
-if tool_input is None:
+if "tool_input" not in payload:
     tool_input = {}
-if not isinstance(tool_input, dict):
-    block("non-object tool_input payload (fail-closed)")
+else:
+    tool_input = payload["tool_input"]
+    if not isinstance(tool_input, dict):
+        block("non-object tool_input payload (fail-closed)")
 
 path_fields = []
 for k in ("path", "file_path", "filepath", "target", "filename", "directory", "dir", "root", "glob", "pattern"):
