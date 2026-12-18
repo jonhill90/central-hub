@@ -79,11 +79,12 @@ case "$cmd" in
     repo_dir="$REPOS_DIR/$repo"
     [[ -d "$repo_dir/.git" ]] || { echo "Missing repo: $repo_dir" >&2; exit 1; }
     safe_branch="${branch//\//-}"
+    check_base
     wt_dir="$WORKTREES_DIR/${repo}-${safe_branch}"
-    mkdir -p "$WORKTREES_DIR"
     if [[ -e "$wt_dir" || -L "$wt_dir" ]]; then
       remove_worktree "$repo_dir" "$wt_dir"
     fi
+    wt_dir="$(safe_worktree "$wt_dir")" || exit 1
     git -C "$repo_dir" worktree prune
     if git -C "$repo_dir" show-ref --verify --quiet "refs/heads/$branch"; then
       git -C "$repo_dir" branch -D "$branch" >/dev/null

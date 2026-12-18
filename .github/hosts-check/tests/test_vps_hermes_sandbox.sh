@@ -451,7 +451,14 @@ check(fs("guard", str(cdata / "profiles/nobody")).returncode == 0 and
 
 # Round 2, fix 2: a symlinked worktrees folder, workspace or ancestor is never trusted as the removal base.
 ws2 = t / "ws2"
-(ws2 / "repos/central-hub").mkdir(parents=True)
+r2repo = ws2 / "repos/central-hub"
+r2repo.mkdir(parents=True)
+subprocess.run(["git", "init", "-q", "-b", "main", str(r2repo)], check=True)
+subprocess.run(["git", "-C", str(r2repo), "config", "user.email", "t@example.test"], check=True)
+subprocess.run(["git", "-C", str(r2repo), "config", "user.name", "t"], check=True)
+(r2repo / "README.md").write_text("x\n")
+subprocess.run(["git", "-C", str(r2repo), "add", "README.md"], check=True)
+subprocess.run(["git", "-C", str(r2repo), "commit", "-q", "-m", "init"], check=True)
 victim = t / "victim-tree"
 (victim / "child/keep").mkdir(parents=True)
 (ws2 / "worktrees").symlink_to(victim)
@@ -462,16 +469,19 @@ rr = wt2(ws2, "cleanup", "central-hub", str(ws2 / "worktrees/child"))
 check(rr.returncode != 0 and (victim / "child/keep").is_dir() and "symlinked" in rr.stderr,
       "r2 fix 2: a symlinked WORKTREES_DIR is refused; nothing behind it is removed", rr.stderr)
 rr = wt2(ws2, "create", "central-hub", "feat/y")
-check(rr.returncode != 0 and sorted(x.name for x in victim.iterdir()) == ["child"],
-      "r2 fix 2: create refuses a symlinked WORKTREES_DIR too", rr.stderr)
+check(rr.returncode != 0 and "symlinked" in rr.stderr and sorted(x.name for x in victim.iterdir()) == ["child"],
+      "r2 fix 2: create refuses a symlinked WORKTREES_DIR via check_base (not missing .git)", rr.stderr)
 (ws2 / "worktrees").unlink()
 (ws2 / "worktrees").mkdir()
 (ws2 / "worktrees/child").mkdir()
 wsl = t / "ws-link"
 wsl.symlink_to(ws2)
 rr = wt2(wsl, "cleanup", "central-hub", str(wsl / "worktrees/child"))
-check(rr.returncode != 0 and (ws2 / "worktrees/child").is_dir(),
+check(rr.returncode != 0 and "symlinked" in rr.stderr and (ws2 / "worktrees/child").is_dir(),
       "r2 fix 2: a symlinked WORKSPACE_ROOT (an ancestor of worktrees/) is refused", rr.stderr)
+rr = wt2(wsl, "create", "central-hub", "feat/y")
+check(rr.returncode != 0 and "symlinked" in rr.stderr and sorted(x.name for x in (ws2 / "worktrees").iterdir()) == ["child"],
+      "r2 fix 2: create refuses a symlinked WORKSPACE_ROOT too", rr.stderr)
 wsrc = wpr.read_text()
 sb = wsrc.split("safe_worktree() {", 1)[1]
 check(0 <= sb.find("check_base") < sb.find("cd -P"), "r2 fix 2: the [ -L ] walk runs before any cd -P")
