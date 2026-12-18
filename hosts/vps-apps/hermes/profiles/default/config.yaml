@@ -59,7 +59,7 @@ plugins:
         allow_delete: true
         backup_before_delete: true
         adopt_bots: false
-        notify_email: "false"
+        notify_email: false
         workspace_survey: true
         workspace_roots: [/opt/data/workspace/repos, /opt/data/knowledge/agent-notebook]
     profile-lab:

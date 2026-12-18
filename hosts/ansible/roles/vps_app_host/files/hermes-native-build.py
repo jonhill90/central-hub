@@ -701,6 +701,7 @@ class Build:
         for line in r.stdout.decode().splitlines():
             if line.startswith("changed: "):
                 self.note(f"default {line[len('changed: '):]}")
+                self.venv = True
         return names
 
     # 3. Plugins.
@@ -747,6 +748,7 @@ class Build:
                     if (listed.get(lp) or {}).get("status") != "enabled":
                         self.hermes("default", "plugins", "enable", lp)
                         self.note(f"default enabled local plugin {lp}")
+                        self.venv = True
             for gone in pack.get("disabled_bundled") or []:
                 for alias in BUNDLED_DISABLE_ALIASES.get(gone, (gone,)):
                     if (listed.get(alias) or {}).get("status") == "enabled":
