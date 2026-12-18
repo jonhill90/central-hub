@@ -297,15 +297,20 @@
 
 # Under Podman, Hermes ran with no keep-id map, so the files in its data folder are owned by a subuid; under Docker
 # it runs as the hermes user, and its entrypoint skips its own chown when the folder itself is already that user's.
-# The switch hands the folder over; this catches a host cut over before it did.
+# The switch hands the folder over; this catches a host cut over before it did. The paths hermes_host.yml keeps
+# root-owned on purpose (the hooks folder with the guard, builder's worktree-pr.sh) are skipped by both tasks, so a
+# second apply finds nothing, leaves them root's and does not recreate Hermes.
 - name: Look for a file in Hermes's data folder the hermes user does not own
   ansible.builtin.command:
-    argv: [find, /home/hermes/data, "(", "!", -user, hermes, -o, "!", -group, hermes, ")", -print, -quit]
+    argv: [find, /home/hermes/data, "(", -path, /home/hermes/data/hooks, -o, -path, /home/hermes/data/workspace/bin/worktree-pr.sh, ")",
+           -prune, -o, "(", "!", -user, hermes, -o, "!", -group, hermes, ")", -print, -quit]
   register: vps_app_host_hermes_foreign
   changed_when: false
 
 - name: Hand Hermes's data folder to the hermes user
-  ansible.builtin.command: chown -R hermes:hermes /home/hermes/data
+  ansible.builtin.command:
+    argv: [find, /home/hermes/data, "(", -path, /home/hermes/data/hooks, -o, -path, /home/hermes/data/workspace/bin/worktree-pr.sh, ")",
+           -prune, -o, "(", "!", -user, hermes, -o, "!", -group, hermes, ")", -exec, chown, -h, "hermes:hermes", "{}", "+"]
   changed_when: true
   when: vps_app_host_hermes_foreign.stdout | default('') | length > 0
 

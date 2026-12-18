@@ -27,13 +27,29 @@ check_repo() {
   esac
 }
 
+# The worktrees folder and every folder above it must be real, checked with [ -L ] before any `cd -P`, so a
+# symlinked $WORKSPACE_ROOT, $WORKTREES_DIR or ancestor can never become the trusted base for a removal.
+check_base() {
+  local path="" part
+  [[ "$WORKTREES_DIR" == /* ]] || { echo "Refusing a relative worktrees folder: $WORKTREES_DIR" >&2; exit 1; }
+  IFS=/ read -r -a parts <<<"${WORKTREES_DIR#/}"
+  for part in "${parts[@]}"; do
+    [[ -n "$part" ]] || continue
+    case "$part" in .|..) echo "Refusing worktrees folder $WORKTREES_DIR" >&2; exit 1 ;; esac
+    path="$path/$part"
+    [[ ! -L "$path" ]] || { echo "Refusing a symlinked folder on the worktrees path: $path" >&2; exit 1; }
+  done
+}
+
 # A worktree path this script may remove: a real folder (or nothing yet) whose canonical parent is exactly the
 # worktrees folder, with a plain child name. Prints that canonical path. Refuses empty, "/", ".", "..", a symlink,
 # or anything outside $WORKTREES_DIR, so a bad argument can never reach rm -rf.
 safe_worktree() {
   local p="${1:-}" base parent name
   [[ -n "$p" && "$p" != *$'\n'* ]] || { echo "Refusing an empty worktree path" >&2; exit 1; }
+  check_base
   mkdir -p "$WORKTREES_DIR"
+  check_base
   base="$(cd -P "$WORKTREES_DIR" && pwd)" || exit 1
   name="${p%/}"; name="${name##*/}"
   case "$name" in ''|.|..) echo "Refusing worktree path $p" >&2; exit 1 ;; esac

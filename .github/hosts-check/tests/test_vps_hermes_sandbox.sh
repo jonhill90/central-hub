@@ -416,6 +416,115 @@ rendered = t / "sync.sh"
 rendered.write_text(re.sub(r"\{\{[^}]*\}\}", "X", sync))
 check(subprocess.run(["bash", "-n", str(rendered)]).returncode == 0, "fix 4: the rendered sync script parses")
 
+# Round 2, fix 1: profile reads and the profile install refuse a symlinked profiles/ or profiles/<name>.
+bsrc = (role / "files/hermes-native-build.py").read_text()
+rd = bsrc.split("    def read(self, path):", 1)[1].split("    def fsops", 1)[0]
+check('self.fsops("read"' in rd and "cat " not in rd and "[ -f" not in bsrc.split("def run(self):", 1)[1],
+      "r2 fix 1: every profile read goes through FSOPS's O_NOFOLLOW/dir_fd walk, not cat or [ -f ]")
+pr = bsrc.split("def profiles(self):", 1)[1]
+check(0 <= pr.find('self.fsops("guard", self.home(name))') < pr.find("hermes profile install"),
+      "r2 fix 1: the symlink check on profiles/<name> runs before hermes profile install --force")
+outside3 = t / "outside3"
+(outside3 / "builder").mkdir(parents=True)
+(outside3 / "builder/config.yaml").write_text("model: {}\n")
+(outside3 / "builder/SOUL.md").write_text("victim\n")
+def fs(*a):
+    return subprocess.run([sys.executable, "-I", "-c", build.FSOPS, *a], capture_output=True, text=True, env={**os.environ, "OPT_OUT": ""})
+for label, link, target in (("profiles/builder", cdata / "profiles/builder", outside3 / "builder"),
+                            ("profiles/", cdata / "profiles", outside3)):
+    real = link.with_name(link.name + ".real")
+    link.rename(real)
+    link.symlink_to(target)
+    open(calls_log, "w").close()
+    rr, cc = native()
+    g1 = fs("guard", str(cdata / "profiles/builder"))
+    g2 = fs("read", str(cdata / "profiles/builder"), "config.yaml")
+    check(rr.returncode != 0 and not any(c[:2] == ["profile", "install"] for c in cc) and
+          (outside3 / "builder/SOUL.md").read_text() == "victim\n" and g1.returncode == 3 and g2.returncode == 3
+          and "F" not in g2.stdout[:1],
+          f"r2 fix 1: a symlinked {label} stops the build before any read or profile install", (rr.stderr[-400:], cc))
+    link.unlink()
+    real.rename(link)
+check(fs("guard", str(cdata / "profiles/nobody")).returncode == 0 and
+      fs("read", str(cdata / "profiles/nobody"), "config.yaml").stdout == "N",
+      "r2 fix 1: a profile not made yet reads as absent; the guard lets it be installed")
+
+# Round 2, fix 2: a symlinked worktrees folder, workspace or ancestor is never trusted as the removal base.
+ws2 = t / "ws2"
+(ws2 / "repos/central-hub").mkdir(parents=True)
+victim = t / "victim-tree"
+(victim / "child/keep").mkdir(parents=True)
+(ws2 / "worktrees").symlink_to(victim)
+def wt2(root, *a):
+    return subprocess.run(["bash", str(wpr), *a], capture_output=True, text=True,
+                          env={**os.environ, "WORKSPACE_ROOT": str(root), "AGENT_NAME": "builder"})
+rr = wt2(ws2, "cleanup", "central-hub", str(ws2 / "worktrees/child"))
+check(rr.returncode != 0 and (victim / "child/keep").is_dir() and "symlinked" in rr.stderr,
+      "r2 fix 2: a symlinked WORKTREES_DIR is refused; nothing behind it is removed", rr.stderr)
+rr = wt2(ws2, "create", "central-hub", "feat/y")
+check(rr.returncode != 0 and sorted(x.name for x in victim.iterdir()) == ["child"],
+      "r2 fix 2: create refuses a symlinked WORKTREES_DIR too", rr.stderr)
+(ws2 / "worktrees").unlink()
+(ws2 / "worktrees").mkdir()
+(ws2 / "worktrees/child").mkdir()
+wsl = t / "ws-link"
+wsl.symlink_to(ws2)
+rr = wt2(wsl, "cleanup", "central-hub", str(wsl / "worktrees/child"))
+check(rr.returncode != 0 and (ws2 / "worktrees/child").is_dir(),
+      "r2 fix 2: a symlinked WORKSPACE_ROOT (an ancestor of worktrees/) is refused", rr.stderr)
+wsrc = wpr.read_text()
+sb = wsrc.split("safe_worktree() {", 1)[1]
+check(0 <= sb.find("check_base") < sb.find("cd -P"), "r2 fix 2: the [ -L ] walk runs before any cd -P")
+
+# Round 2, fix 3: umask 077 before the clone and any mktemp; .git already in a copy is deleted.
+lines = [l.strip() for l in sync.splitlines()]
+um = lines.index("umask 077") if "umask 077" in lines else 10**6
+check(um < min(i for i, l in enumerate(lines) if "git -c core.symlinks=false clone" in l or "mktemp" in l),
+      "r2 fix 3: umask 077 is set before git clone and mktemp")
+rl = body.split('runuser -u "$user" -- rsync', 1)[1].split('"$dst/"', 1)[0]
+check("--delete-excluded" in rl and "--delete " in rl and "--exclude=.git" in rl,
+      "r2 fix 3: the copy rsync runs --delete --delete-excluded --exclude=.git")
+if shutil.which("rsync"):
+    src3, dst3 = t / "rs-src", t / "rs-dst"
+    (src3 / "03-areas").mkdir(parents=True); (src3 / "03-areas/a.md").write_text("a\n")
+    (dst3 / ".git").mkdir(parents=True); (dst3 / ".git/config").write_text("x\n")
+    rr = subprocess.run(["rsync", "-rt", "--no-links", "--delete", "--delete-excluded", "--exclude=.git",
+                         f"{src3}/", f"{dst3}/"], capture_output=True, text=True)
+    check(rr.returncode == 0 and not (dst3 / ".git").exists() and (dst3 / "03-areas/a.md").is_file(),
+          "r2 fix 3: a .git already in the destination is deleted by the sync's rsync flags", rr.stderr)
+
+# Round 2, fix 4: docker.yml's ownership hand-over skips every path hermes_host.yml keeps root-owned.
+dtasks = yaml.safe_load((role / "tasks/docker.yml").read_text())
+look = next(x for x in dtasks if x.get("name") == "Look for a file in Hermes's data folder the hermes user does not own")
+hand = next(x for x in dtasks if x.get("name") == "Hand Hermes's data folder to the hermes user")
+la, ha = look["ansible.builtin.command"]["argv"], hand["ansible.builtin.command"]["argv"]
+pruned = lambda a: {a[i + 1] for i, x in enumerate(a[:a.index("-prune")]) if x == "-path"}
+htasks = yaml.safe_load((role / "tasks/hermes_host.yml").read_text())
+rootowned = set()
+for x in htasks:
+    for mod in ("ansible.builtin.copy", "ansible.builtin.file", "ansible.builtin.template"):
+        m = x.get(mod) or {}
+        d = str(m.get("dest") or m.get("path") or "")
+        if m.get("owner") == "root" and "}}/data/" in d:
+            rootowned.add("/home/hermes/data/" + d.split("}}/data/", 1)[1])
+covered = lambda a: all(any(r == q or r.startswith(q + "/") for q in pruned(a)) for r in rootowned)
+check(rootowned >= {"/home/hermes/data/hooks", "/home/hermes/data/hooks/central_hub_guard.sh",
+                    "/home/hermes/data/workspace/bin/worktree-pr.sh"} and covered(la) and covered(ha) and
+      "-R" not in ha and "chown" in ha and "-h" in ha and la[:la.index("-prune")] == ha[:ha.index("-prune")],
+      "r2 fix 4: both ownership tasks prune every root-owned path hermes_host.yml writes; chown -h, never -R", (rootowned, la, ha))
+fd4 = t / "own"
+(fd4 / "hooks").mkdir(parents=True); (fd4 / "hooks/central_hub_guard.sh").write_text("")
+(fd4 / "workspace/bin").mkdir(parents=True); (fd4 / "workspace/bin/worktree-pr.sh").write_text("")
+fa = [str(fd4) if x == "/home/hermes/data" else x.replace("/home/hermes/data", str(fd4)) for x in la]
+fa = ["0" if x == "hermes" else x for x in fa]   # uid/gid 0: every fixture file (ours) reads as foreign
+fa = [x for x in fa if x != "-quit"]
+found = set(subprocess.run(fa, capture_output=True, text=True).stdout.split())
+check(str(fd4 / "hooks/central_hub_guard.sh") not in found and str(fd4 / "hooks") not in found and
+      str(fd4 / "workspace/bin/worktree-pr.sh") not in found and str(fd4 / "workspace/bin") in found,
+      "r2 fix 4: the guard and worktree-pr.sh never count as foreign, so a second apply neither chowns nor recreates Hermes", found)
+recreate = next(x for x in dtasks if x.get("name") == "Make Hermes's container again after its data folder changed owner")
+check("vps_app_host_hermes_foreign.stdout" in recreate["when"], "r2 fix 4: Hermes is recreated only when the pruned look found a file")
+
 # (c) The sandbox task.
 tasks = yaml.safe_load((role / "tasks/docker.yml").read_text())
 names = [x.get("name") for x in tasks]

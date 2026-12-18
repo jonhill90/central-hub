@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Nothing this script makes (the clone, staging folders, copies) is ever readable by other users.
+umask 077
 # Written by role vps_app_host (templates/sync-agent-notebook.sh.j2); runs as root from agent-notebook-sync.timer.
 exec 9>/run/agent-notebook-sync.lock
 flock -n 9 || { echo "agent-notebook-sync already running"; exit 0; }
@@ -38,7 +40,7 @@ for pair in "hermes:/home/hermes/data/knowledge/agent-notebook" "openclaw:/home/
   stage=$(runuser -u "$user" -- mktemp -d "$dst.sync-XXXXXX")
   tar -C "$MIRROR" --exclude=.git -cf - 01-notes/01a-atomic 01-notes/01h-handbook 01-notes/01r-research 03-areas |
     runuser -u "$user" -- tar -C "$stage" --no-same-owner --no-same-permissions -xf -
-  runuser -u "$user" -- rsync -rt --no-links --delete --delay-updates --exclude=.git --chmod=D0750,F0640 \
+  runuser -u "$user" -- rsync -rt --no-links --delete --delete-excluded --delay-updates --exclude=.git --chmod=D0750,F0640 \
     "$stage/" "$dst/"
   # Files the copy kept from an earlier sync lose any world-read too.
   runuser -u "$user" -- chmod -R u=rwX,g=rX,o= "$dst"

@@ -129,6 +129,21 @@ def copy(src, dfd):
                 os.rename(newfile(dfd, f.read()), n, src_dir_fd=dfd, dst_dir_fd=dfd)
 cmd, home = sys.argv[1], sys.argv[2]
 hfd = walk(home)
+if cmd == "guard":
+    # Every folder from / down to home is real (or home does not exist yet); a symlink anywhere stops the build.
+    sys.exit(0)
+if cmd == "read":
+    # "F" and the file's bytes, or "N" when the folder or file does not exist; a symlink or non-file dies.
+    name = sys.argv[3]
+    k = None if hfd is None else kind(name, hfd)
+    if k is None:
+        sys.stdout.write("N")
+        sys.exit(0)
+    if k != "file":
+        die(f"{home}/{name} is a symlink or not a file; refusing to read it")
+    with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=hfd), "rb") as f:
+        sys.stdout.buffer.write(b"F" + f.read())
+    sys.exit(0)
 if hfd is None:
     die(f"profile home {home} is missing")
 if cmd == "write":
@@ -214,15 +229,15 @@ class Build:
     def read(self, path):
         """A file's text, or None when it does not exist. A symlink or non-file there, or any Docker or container
         failure, stops the build: a failed probe is never read as "absent"."""
-        r = self.sh('if [ -L "$1" ]; then printf L; elif [ -f "$1" ]; then printf F; cat "$1"; '
-                    'elif [ -e "$1" ]; then printf O; else printf N; fi', path)
-        tag, body = r.stdout[:1], r.stdout[1:]
+        # FSOPS opens every folder on the way with O_NOFOLLOW, so a symlinked ancestor is refused too.
+        folder, name = path.rsplit("/", 1)
+        out = self.fsops("read", folder, name).stdout
+        tag, body = out[:1], out[1:]
         if tag == b"F":
             return body.decode()
         if tag == b"N":
             return None
-        raise SystemExit(f"hermes-native-build: {path} is a symlink or not a file; refusing to read it"
-                         if tag in (b"L", b"O") else f"hermes-native-build: reading {path} gave no answer")
+        raise SystemExit(f"hermes-native-build: reading {path} gave no answer")
 
     def fsops(self, *args, stdin=b""):
         return self.sh('OPT_OUT="$2" exec "$1" -I -c "$3" "$4" "$5" "$6" "$7"', PYTHON, OPT_OUT, FSOPS,
@@ -262,6 +277,8 @@ class Build:
                 continue
             if live is not None and not drift(want, live) and self.read(f"{self.home(name)}/SOUL.md") == soul:
                 continue
+            # `--force` replaces the profile folder: first refuse a symlink at profiles/ or profiles/<name>.
+            self.fsops("guard", self.home(name))
             self.sh('d=$(mktemp -d) && tar -x -C "$d" && hermes profile install "$d" --force -y; rc=$?; '
                     'rm -rf "$d"; exit $rc', stdin=tar_of(src, (p.name for p in sorted(src.iterdir()))))
             self.note(f"{name} installed from its distribution")
@@ -338,7 +355,7 @@ class Build:
 
     def run(self):
         # Any Docker failure (exit 125, no daemon, no container) stops the build here, never reads as "no data".
-        if self.sh('if [ -f "$1/config.yaml" ]; then echo yes; else echo no; fi', DATA).stdout.strip() != b"yes":
+        if self.read(f"{DATA}/config.yaml") is None:
             print("hermes-native-build: no Hermes data yet; nothing to do")
             return 0
         pack = load_pack(self.root / "hermes-pack.yaml")
