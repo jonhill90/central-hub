@@ -50,9 +50,10 @@ done
 
 # Sync Master AI Orchestration Playbook into Hermes skill references/ so bubblewrap-isolated sessions read it via skill_view
 runuser -u hermes -- mkdir -p /home/hermes/data/skills/central-hub-orchestration/references
-if [ -f "$MIRROR/01-notes/01h-handbook/2026121602192705.md" ] && [ ! -L "$MIRROR/01-notes/01h-handbook/2026121602192705.md" ]; then
-  runuser -u hermes -- install -m 0640 /dev/stdin /home/hermes/data/skills/central-hub-orchestration/references/2026121602192705.md \
-    < "$MIRROR/01-notes/01h-handbook/2026121602192705.md"
+HERMES_PLAYBOOK="/home/hermes/data/knowledge/agent-notebook/01-notes/01h-handbook/2026121602192705.md"
+if [ -f "$HERMES_PLAYBOOK" ] && [ ! -L "$HERMES_PLAYBOOK" ]; then
+  runuser -u hermes -- install -m 0640 "$HERMES_PLAYBOOK" \
+    /home/hermes/data/skills/central-hub-orchestration/references/2026121602192705.md
 fi
 
 REV=$(git -C "$MIRROR" rev-parse --short HEAD)
