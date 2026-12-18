@@ -146,7 +146,7 @@ if a[:2] == ["config", "set"]:
     *path, last = a[2].split(".")
     for k in path:
         node = node.setdefault(k, {{}})
-    node[last] = yaml.safe_load(a[3])
+    node[last] = a[3] if a[2] == "memory.provider" else yaml.safe_load(a[3])
     cfg.write_text(yaml.safe_dump(doc, sort_keys=False))
 elif a[:2] == ["profile", "install"]:
     src = Path(a[2]); man = yaml.safe_load((src / "distribution.yaml").read_text())
@@ -588,7 +588,7 @@ if a[:2] == ["config", "set"]:
     *path, last = a[2].split(".")
     for k in path:
         node = node.setdefault(k, {{}})
-    node[last] = yaml.safe_load(a[3])
+    node[last] = a[3] if a[2] == "memory.provider" else yaml.safe_load(a[3])
 elif a[:3] == ["plugins", "enable", "bubblewrap"]:
     doc.setdefault("plugins", {{}}).setdefault("enabled", []).append("bubblewrap")
 elif a[:3] == ["plugins", "install", "bubblewrap"]:

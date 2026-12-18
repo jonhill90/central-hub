@@ -410,8 +410,8 @@ def drift(want, live):
 
 
 def encode(value):
-    """A `hermes config set` value: a plain string when YAML reads it back as itself, JSON (valid YAML) otherwise."""
-    if isinstance(value, str) and value and yaml.safe_load(value) == value:
+    """A `hermes config set` value: a plain string when empty or YAML reads it back as itself, JSON otherwise."""
+    if isinstance(value, str) and (value == "" or yaml.safe_load(value) == value):
         return value
     return json.dumps(value)
 
