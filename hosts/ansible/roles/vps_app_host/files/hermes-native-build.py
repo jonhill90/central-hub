@@ -67,6 +67,8 @@ BUNDLED_DISABLE_ALIASES = {"browser-browseruse": ("browser-browseruse", "browser
 #   envkey <home> <VAR>                ensure <home>/.env carries <VAR> from os.environ (0600, atomic, never printed)
 #   envset <home> <VAR> <value>        ensure <home>/.env carries a non-secret literal <VAR>=<value> (0600, atomic)
 #   envdrop <home> <VAR>               remove <VAR> from <home>/.env if present (0600, atomic, never prints values)
+#   live_profiles <home>               print JSON list of real non-symlink profile names with regular config.yaml
+#   local_plugins <home> <tmp> <names> copy local plugin folders from <tmp> into <home>/plugins/<name> when absent/diff
 FSOPS = r"""
 import json, os, re, secrets, shutil, stat, sys
 D = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -104,10 +106,38 @@ def newfile(fd, data, mode=0o644):
     with os.fdopen(f, "wb") as out:
         out.write(data)
     return tmp
+def has_link(dfd):
+    for entry in os.listdir(dfd):
+        k = kind(entry, dfd)
+        if k == "link":
+            return True
+        if k == "dir":
+            sub = os.open(entry, D, dir_fd=dfd)
+            try:
+                if has_link(sub):
+                    return True
+            finally:
+                os.close(sub)
+    return False
 def same(src, dfd):
     # True when the real folder at dfd holds exactly src's files and folders, byte for byte, with no symlink.
-    want = sorted(os.listdir(src))
-    if sorted(os.listdir(dfd)) != want:
+    # Regular runtime Python bytecode (__pycache__ / .pyc) is ignored, but symlinked bytecode (including nested
+    # entries inside __pycache__) is never ignored.
+    for entry in os.listdir(dfd):
+        if entry == "__pycache__" or entry.endswith(".pyc"):
+            k = kind(entry, dfd)
+            if k == "link":
+                return False
+            if entry == "__pycache__" and k == "dir":
+                sub = os.open(entry, D, dir_fd=dfd)
+                try:
+                    if has_link(sub):
+                        return False
+                finally:
+                    os.close(sub)
+    want = sorted(n for n in os.listdir(src) if n != "__pycache__" and not n.endswith(".pyc"))
+    got = sorted(n for n in os.listdir(dfd) if n != "__pycache__" and not n.endswith(".pyc"))
+    if got != want:
         return False
     for n in want:
         k, sp = kind(n, dfd), os.path.join(src, n)
@@ -135,6 +165,8 @@ def copy(src, dfd):
         sp = os.path.join(src, n)
         if os.path.islink(sp):
             die(f"the skill source {sp} is a symlink")
+        if n == "__pycache__" or n.endswith(".pyc"):
+            continue
         if os.path.isdir(sp):
             os.mkdir(n, 0o755, dir_fd=dfd)
             sub = os.open(n, D, dir_fd=dfd)
@@ -326,6 +358,58 @@ elif cmd == "envdrop":
     tmp = newfile(hfd, new_text, mode=0o600)
     os.rename(tmp, ".env", src_dir_fd=hfd, dst_dir_fd=hfd)
     print(f"changed: {cmd} {var}")
+elif cmd == "live_profiles":
+    pfd = walk(home + "/profiles")
+    out = []
+    if pfd is not None:
+        try:
+            for n in sorted(os.listdir(pfd)):
+                if n == ".deleted" or not re.match(r"^[a-z0-9][a-z0-9_-]{0,63}$", n):
+                    continue
+                if kind(n, pfd) != "dir":
+                    continue
+                sub = os.open(n, D, dir_fd=pfd)
+                try:
+                    if kind("config.yaml", sub) == "file":
+                        out.append(n)
+                finally:
+                    os.close(sub)
+        finally:
+            os.close(pfd)
+    print(json.dumps(out))
+elif cmd == "local_plugins":
+    tmp, names = sys.argv[3], json.loads(sys.argv[4])
+    pfd = walk(home + "/plugins", create=True)
+    try:
+        for n in names:
+            if not n or "/" in n or n in (".", ".."):
+                die(f"bad local plugin name {n!r}")
+            src = os.path.join(tmp, n)
+            if os.path.islink(src) or not os.path.isdir(src):
+                die(f"local plugin source {src} is missing or a symlink")
+            k = kind(n, pfd)
+            if k == "dir":
+                sub = os.open(n, D, dir_fd=pfd)
+                try:
+                    if same(src, sub):
+                        continue
+                finally:
+                    os.close(sub)
+            elif k is not None:
+                die(f"{home}/plugins/{n} is a symlink or not a folder; refusing to replace it")
+            stage = f".hnb-plug-{secrets.token_hex(8)}"
+            os.mkdir(stage, 0o755, dir_fd=pfd)
+            sfd = os.open(stage, D, dir_fd=pfd)
+            try:
+                copy(src, sfd)
+            finally:
+                os.close(sfd)
+            if k == "dir":
+                shutil.rmtree(n, dir_fd=pfd)
+            os.rename(stage, n, src_dir_fd=pfd, dst_dir_fd=pfd)
+            print("changed: local plugin " + n)
+    finally:
+        os.close(pfd)
 else:
     die(f"unknown command {cmd}")
 """
@@ -427,7 +511,10 @@ class Build:
             live_text = self.read(f"{self.home(name)}/config.yaml")
             live = (yaml.safe_load(live_text) or {}) if live_text is not None else None
             if name == "default":
-                for key, value in drift(want, live or {}):
+                live_doc = live or {}
+                live_dyn = sorted(set(self.live_profiles()) - set(names))
+                eff_want = merge_dynamic_default_routes(want, live_doc, live_dyn)
+                for key, value in drift(eff_want, live_doc):
                     self.hermes("default", "config", "set", key, encode(value))
                     self.note(f"default {key}")
                 if soul is None or self.read(f"{DATA}/SOUL.md") != soul:
@@ -587,8 +674,37 @@ class Build:
                 if line.startswith("changed: "):
                     self.note(f"{name} {line[len('changed: '):]}")
 
+    def live_profiles(self):
+        r = self.fsops("live_profiles", DATA)
+        return json.loads(r.stdout.decode() or "[]")
+
+    def seed_local_plugins(self):
+        """Copy local repo-bundled plugins (hosts/vps-apps/hermes/plugins/<name>/) onto default only,
+        using O_NOFOLLOW staging, and enable any newly installed or disabled local plugin."""
+        local = self.root / "plugins"
+        if local.is_symlink():
+            raise SystemExit("hermes-native-build: plugins must not be a symlink")
+        if not local.is_dir():
+            return []
+        names = []
+        for p in sorted(local.iterdir()):
+            if p.is_symlink():
+                raise SystemExit(f"hermes-native-build: {p} is a symlink")
+            if p.is_dir() and (p / "plugin.yaml").is_file():
+                names.append(p.name)
+        if not names:
+            return []
+        blob = tar_of(local, names)
+        r = self.sh('d=$(mktemp -d) && tar -x -C "$d" && "$1" -I -c "$2" local_plugins "$3" "$d" "$4"; rc=$?; '
+                    'rm -rf "$d"; exit $rc',
+                    PYTHON, FSOPS, DATA, json.dumps(names), stdin=blob)
+        for line in r.stdout.decode().splitlines():
+            if line.startswith("changed: "):
+                self.note(f"default {line[len('changed: '):]}")
+        return names
+
     # 3. Plugins.
-    def plugins(self, profiles, pack):
+    def plugins(self, profiles, pack, local_plugins=()):
         for name in profiles:
             home = self.home(name)
             r = self.sh('[ -d "$1/plugins" ] || exit 0; find "$1/plugins" -mindepth 1 -maxdepth 1 -type l -print -delete',
@@ -626,6 +742,11 @@ class Build:
                 if name in b["profiles"] and (listed.get(b["name"]) or {}).get("status") != "enabled":
                     self.hermes(name, "plugins", "enable", b["name"])
                     self.note(f"{name} enabled bundled plugin {b['name']}")
+            if name == "default":
+                for lp in local_plugins:
+                    if (listed.get(lp) or {}).get("status") != "enabled":
+                        self.hermes("default", "plugins", "enable", lp)
+                        self.note(f"default enabled local plugin {lp}")
             for gone in pack.get("disabled_bundled") or []:
                 for alias in BUNDLED_DISABLE_ALIASES.get(gone, (gone,)):
                     if (listed.get(alias) or {}).get("status") == "enabled":
@@ -648,7 +769,8 @@ class Build:
         self.sync_memory_configs()
         self.sync_provider_keys(profiles)
         self.seed_skills(profiles)
-        self.plugins(profiles, pack)
+        local_plugins = self.seed_local_plugins()
+        self.plugins(profiles, pack, local_plugins=local_plugins)
         print(f"hermes-native-build: {len(self.changed)} change(s) on {', '.join(profiles)}")
         return 0
 
@@ -878,6 +1000,38 @@ def cron_matches(want_text, live_text):
 EXACT_MAPPINGS = frozenset({"hosted_rooms.profiles"})
 
 
+def merge_dynamic_default_routes(want, live, live_dynamic_profiles):
+    """Preserve live dynamically forged profiles (created via bot-forge + profile_wire) in default's
+    hosted_rooms.profiles and delegation.backends.profile_routes.profiles while pruning any entry
+    whose profile directory no longer exists on disk."""
+    if not live_dynamic_profiles:
+        return want
+    import copy
+    eff = copy.deepcopy(want)
+    dyn = set(live_dynamic_profiles)
+    live_rooms = (live.get("hosted_rooms") or {}).get("profiles") or {}
+    if isinstance(live_rooms, dict):
+        want_rooms = eff.setdefault("hosted_rooms", {}).setdefault("profiles", {})
+        for p in sorted(dyn):
+            expected_path = f"/opt/data/profiles/{p}"
+            if live_rooms.get(p) == expected_path and p not in want_rooms:
+                want_rooms[p] = expected_path
+    live_routes = (((live.get("delegation") or {}).get("backends") or {}).get("profile_routes") or {}).get("profiles") or []
+    if isinstance(live_routes, list):
+        want_routes = eff.setdefault("delegation", {}).setdefault("backends", {}).setdefault("profile_routes", {}).setdefault("profiles", [])
+        declared_names = {r.get("name") for r in want_routes if isinstance(r, dict)}
+        seen_dyn = set()
+        for entry in live_routes:
+            if not isinstance(entry, dict):
+                continue
+            ename = entry.get("name")
+            if ename in dyn and ename not in declared_names and ename not in seen_dyn:
+                desc = entry.get("description")
+                want_routes.append({"name": ename, "description": desc if isinstance(desc, str) else ""})
+                seen_dyn.add(ename)
+    return eff
+
+
 def leaves(doc, prefix=""):
     """Each non-mapping value of a mapping at its dotted key; lists, EXACT_MAPPINGS, and mappings with dotted child keys are one value."""
     out = {}
@@ -937,7 +1091,7 @@ def tar_of(folder, names):
                 for sub in p.rglob("*"):
                     if sub.is_symlink():
                         raise SystemExit(f"hermes-native-build: {sub} is a symlink")
-            tar.add(p, arcname=n, filter=lambda t: None if t.issym() or t.islnk() else t)
+            tar.add(p, arcname=n, filter=lambda t: None if t.issym() or t.islnk() or "__pycache__" in Path(t.name).parts or t.name.endswith(".pyc") else t)
     return buf.getvalue()
 
 

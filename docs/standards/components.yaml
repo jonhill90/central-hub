@@ -793,6 +793,18 @@ components:
     sources: []
     not-detected: named as owner/repo with a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml and fetched by Hermes's own plugin installer; the scanner reads no plugin pins
     checked: 2026-12-18
+  - name: Bot Forge Hermes plugin
+    kind: software
+    used-for: live natural-language agent creation, team creation, updating, teaching, and lifecycle management on the VPS Hermes Agent default profile, pinned to commit b313916b25aa631af7b473cd0ac1d72737b0aa72 in hosts/vps-apps/hermes/hermes-pack.yaml (D-0046)
+    licence: MIT
+    licence-source: https://github.com/BkashJEE/hermes-bot-forge/blob/b313916b25aa631af7b473cd0ac1d72737b0aa72/LICENSE
+    paid-edition: none found; a single MIT community plugin repository with no paid edition
+    paid-edition-source: https://github.com/BkashJEE/hermes-bot-forge
+    verdict: pass
+    exit-path: disable or remove bot-forge from default; every profile it created is a standard Hermes profile folder under /opt/data/profiles/ manageable with native hermes profile commands
+    sources: []
+    not-detected: named as owner/repo with a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml and fetched by Hermes's own plugin installer; the scanner reads no plugin pins
+    checked: 2026-12-18
   - name: Mem0 Hermes memory plugin
     kind: software
     used-for: "the limited-rollout memory provider plugin on the VPS Hermes Agent's researcher and curator profiles only, pinned to commit 43849c6e9d4d773b83a8144b6373aedc67241a5d in hosts/vps-apps/hermes/hermes-pack.yaml and configured by each profile's mem0.json for OSS mode (local Qdrant, OmniRoute OpenAI-compatible LLM and embeddings); default and the other five profiles stay on the built-in baseline"

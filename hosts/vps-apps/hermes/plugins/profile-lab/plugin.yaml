@@ -1,0 +1,12 @@
+name: profile-lab
+version: 1.0.0
+description: Safe live agent character-sheet tools on default — install plugins/memory providers, configure non-secret settings, wire MCPs, and enforce bubblewrap + Group Chat/delegation seating without CI/CD wait.
+author: central-hub
+license: MIT
+kind: standalone
+requires_hermes: ">=0.21"
+provides_tools:
+  - profile_plugins
+  - profile_configure
+  - profile_wire
+  - profile_mcp

@@ -1,6 +1,6 @@
 ---
 name: hermes-self-engineering
-description: Change Hermes only through a reviewed git distribution.
+description: Build live agents fast; keep host infra in reviewed git.
 version: 1.0.0
 author: central-hub
 license: MIT
@@ -13,7 +13,10 @@ metadata:
 
 # Hermes self-engineering
 
-Change Hermes profiles, plugins, skills, and sandbox binds only as files in `central-hub`. Do not change a live profile, and do not turn the protected-instruction gate off.
+Two-tier boundary:
+
+1. **Live Agents & Tool Experiments (instant, zero CI/CD):** On `default`, use `bot-forge` (`create_agent`, `create_team`, `update_agent`, `teach_agent`, `delete_agent`) and `profile-lab` (`profile_wire`, `profile_plugins`, `profile_configure`, `profile_mcp`) to build, equip, wire, and test new agents ("character sheets": persona, skills, tools, MCPs, providers, memory providers, read-only knowledge binds) directly from chat. Always call `profile_wire` after creating a new Bot so bubblewrap deny-all, the fail-closed guard hook, OmniRoute, auto-titles, 0600 `OPENAI_API_KEY`, Group Chat seating, and delegation routing are active immediately. Live forged profiles survive `vps-apply`.
+2. **Host Infra & Core Fleet Promotion (`central-hub` Git):** Change VPS host infrastructure (Docker, Caddy, Ansible, firewall, secrets) or the 7 core Git-managed profiles only through a reviewed `central-hub` worktree and PR bundle. Do not edit Paperclip or OpenClaw compose, and do not turn off the protected-instruction gate or bubblewrap sandboxing.
 
 ## When to Use
 
@@ -44,12 +47,12 @@ Each step is done only after the previous one is true.
 
 The built-in baseline is the starting point, not a ban on alternatives.
 
-- `researcher`, `curator`, and `builder` may evaluate strict-FOSS memory providers pinned to a 40-character SHA in an isolated probe profile or worktree. Never point an experiment at live `/opt/data` profiles, plugins, or memory stores.
+- **Unrestricted investigation and live sandbox evaluation:** `default`, `researcher`, `curator`, and `builder` may research, install, and benchmark **any** candidate memory provider (including `mem0`, `hindsight`, `honcho`, `openviking`, `cognee`, `graphiti`, or others) in isolated live test profiles forged with `bot-forge` + `profile-lab` or in worktrees. Never auto-reject a candidate during research or benchmarking because of license (`AGPL-3.0`, etc.) or companion-server requirements — record license, RAM/disk footprint, and exit path as metadata columns alongside engineering results so the owner decides long-term adoption.
 - A candidate is only interesting while the baseline is below 100% on a non-ceiling benchmark. Measure cross-session recall, temporal updates and contradictions, abstention on unanswerable questions, token cost, and latency; a benchmark where every stack ties is a ceiling problem, not evidence of quality.
-- The benchmark and its records live in the probe worktree, not in a live profile. Do not add a provider to the baseline fleet config in the same change as an experiment.
-- Promotion is a separate reviewed PR: it requires measured improvement over the baseline on the non-ceiling benchmark and an independent verifier `PASS`. Without both, keep `memory.provider: ""` in the fleet's declared `config.yaml`.
-- Stage 7 is an owner-directed limited rollout exception, not a promotion: only `researcher` and `curator` select the pinned Mem0 OSS provider (`mode: oss`, local Qdrant, OmniRoute, no cloud key; settings in `mem0.json`, `MEM0_TELEMETRY=false`). Default and the other five profiles keep `memory.provider: ""`. Widen it only after the non-ceiling A/B (baseline below 100%) and an independent verifier `PASS`; otherwise revert those two profiles to `""`.
-- Do not write `SOUL.md`; an agent may only add or edit `SOUL.md.proposed` for a person to promote.
+- Keep live experiments in dedicated forged test profiles (never mutate the 5 core baseline profiles `default`, `architect`, `builder`, `verifier`, `ops` during an experiment).
+- Core fleet promotion into `central-hub` Git is a separate reviewed PR: it requires measured improvement over baseline on the non-ceiling benchmark, an independent verifier `PASS`, and the owner's adoption decision (including `STD-0006` license review).
+- Stage 7 limited rollout: `researcher` and `curator` currently run pinned Mem0 OSS (`mode: oss`, local Qdrant, OmniRoute `openrouter/baai/bge-m3` 1024d, `MEM0_TELEMETRY=false`, per-profile `MEM0_DIR`). Default and the other four core profiles keep `memory.provider: ""`.
+- For Git-managed core profiles, an agent writes `SOUL.md.proposed` for a person to promote; for live forged test/specialist Bots created via `bot-forge`, `default` authors their `SOUL.md` directly.
 
 ## OmniRoute
 

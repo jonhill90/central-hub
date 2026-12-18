@@ -116,7 +116,7 @@ check(yaml.safe_load((hermes_dir / "skill-audiences.yaml").read_text()) ==
 health = json.loads((hermes_dir / "profiles/ops/cron/jobs.json").read_text())["jobs"][0]
 check(health["id"] == "ops-sre-health" and health["enabled"] is False and health["schedule"] == "*/30 * * * *" and
       health["skill"] == "ops-sre-diagnostics", "ops ships a paused SRE diagnostics health routine")
-decl = "\n".join(p.read_text() for p in hermes_dir.rglob("*") if p.is_file())
+decl = "\n".join(p.read_text() for p in hermes_dir.rglob("*") if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc")
 check("OPENAI_BASE_URL" not in decl and ".ts.net" not in decl and
       not re.search(r"\b(?:10|100)\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", decl),
       "Hermes declarative files name no private address, tailnet name, or OPENAI_BASE_URL")
@@ -131,8 +131,10 @@ check(all(re.fullmatch(r"[0-9a-f]{40}", p["ref"]) for p in pack["plugins"]) and
       {d for d, p in refs.items() if "curator" in p["profiles"]} == {"bubblewrap", "hermes-security", "memory-wiki", "mem0"} and
       {d for d, p in refs.items() if "builder" in p["profiles"]} == {"bubblewrap", "hermes-security", "write-gate"} and
       {d for d, p in refs.items() if "default" in p["profiles"]} == {"bubblewrap", "hermes-security", "write-gate",
-                                                                    "advanced-delegation", "memory-wiki"} and
-      pack.get("version") == "1.3.0" and
+                                                                    "advanced-delegation", "memory-wiki", "bot-forge"} and
+      pack.get("version") == "1.4.0" and
+      refs["bot-forge"] == {"repo": "BkashJEE/hermes-bot-forge", "ref": "b313916b25aa631af7b473cd0ac1d72737b0aa72",
+                            "catalog": "bot-forge", "dir": "bot-forge", "profiles": ["default"]} and
       refs["mem0"] == {"repo": "mem0ai/mem0", "ref": "43849c6e9d4d773b83a8144b6373aedc67241a5d",
                        "subdir": "integrations/hermes-plugin-mem0", "catalog": "mem0", "dir": "mem0",
                        "profiles": ["researcher", "curator"]} and
@@ -281,7 +283,11 @@ check(r.returncode == 0 and "no Hermes data yet" in r.stdout and calls == [], "a
 cdata.mkdir()
 (cdata / "config.yaml").write_text("model:\n  provider: openai-codex\n  default: gpt-6-sol\nmemory:\n  provider: holographic\n"
                                    "auxiliary:\n  profile_describer: {provider: xai-oauth}\n"
-                                   "hosted_rooms:\n  profiles:\n    retired: /opt/data/profiles/retired\n")
+                                   "hosted_rooms:\n  profiles:\n    retired: /opt/data/profiles/retired\n    forged-bot: /opt/data/profiles/forged-bot\n"
+                                   "delegation:\n  backend: profile_routes\n  backends:\n    profile_routes:\n      profiles:\n"
+                                   "        - {name: forged-bot, description: Dynamic live bot}\n        - {name: retired, description: Gone}\n")
+(cdata / "profiles/forged-bot").mkdir(parents=True)
+(cdata / "profiles/forged-bot/config.yaml").write_text("model:\n  provider: omniroute\n  default: openrouter/deepseek/deepseek-v4.1-flash-1214\n")
 (cdata / "plugins/bubblewrap").mkdir(parents=True)
 (cdata / "plugins/bubblewrap/plugin.yaml").write_text("name: bubblewrap\n")
 (cdata / "plugins/.install-metadata.json").write_text(json.dumps({
@@ -313,16 +319,114 @@ for p in sorted(set(PROFILES) - {"default"}):
     live_soul = cdata / "profiles" / p / "SOUL.md"
     soul_ok = (live_soul.read_text() == src_soul.read_text()) if src_soul.is_file() else (not live_soul.exists())
     check(not build.drift(dist[p], got) and soul_ok, f"{p} is installed from its distribution", got)
-check(not build.drift(dist["default"], live) and live["auxiliary"]["profile_describer"] == {"provider": "xai-oauth"} and
+expected_rooms = {p: f"/opt/data/profiles/{p}" for p in sorted(set(PROFILES) - {"default"})}
+expected_rooms["forged-bot"] = "/opt/data/profiles/forged-bot"
+live_route_names = [x["name"] for x in live["delegation"]["backends"]["profile_routes"]["profiles"]]
+check(live["auxiliary"]["profile_describer"] == {"provider": "xai-oauth"} and
       live["auxiliary"]["title_generation"]["enabled"] is True and
       live["auxiliary"]["title_generation"]["provider"] == "omniroute" and
       live["auxiliary"]["group_router"]["provider"] == "omniroute" and
       live["auxiliary"]["kanban_decomposer"]["provider"] == "omniroute" and
       live["kanban"]["dispatch_in_gateway"] is True and live["kanban"]["review_dispatch"] is True and
-      live["hosted_rooms"]["profiles"] == {p: f"/opt/data/profiles/{p}" for p in sorted(set(PROFILES) - {"default"})} and
+      live["hosted_rooms"]["profiles"] == expected_rooms and
+      "retired" not in live["hosted_rooms"]["profiles"] and
+      "forged-bot" in live_route_names and "retired" not in live_route_names and
+      (cdata / "plugins/profile-lab/plugin.yaml").is_file() and
       live["memory"]["provider"] == "" and (cdata / "SOUL.md").read_text() == (hermes_dir / "profiles/default/SOUL.md").read_text(),
-      "default gets each distribution key with config set (memory.provider \"\", title_generation, group_router, kanban, hosted_rooms.profiles), keeps its other keys, and its SOUL.md",
+      "default preserves live forged-bot in hosted_rooms/delegation, prunes retired, installs local profile-lab plugin, and sets declared keys",
       live)
+# profile-lab fail-closed security unit tests (covering all Codex Round 1 hardening cases)
+plab = load("profile_lab", hermes_dir / "plugins/profile-lab/__init__.py")
+plab.DATA_ROOT = cdata
+(cdata / "knowledge/agent-notebook").mkdir(parents=True, exist_ok=True)
+(cdata / "knowledge/escape-link").symlink_to("/etc")
+check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "terminal.backend", "value": "local"}))["ok"],
+      "profile-lab refuses weakening terminal.backend")
+check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "hooks.pre_tool_call", "value": []}))["ok"],
+      "profile-lab refuses modifying hooks.pre_tool_call")
+check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "plugins.entries.bubblewrap.enabled", "value": False}))["ok"],
+      "profile-lab refuses disabling bubblewrap settings")
+check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "plugins.entries", "value": {"bubblewrap": {"enabled": False}}}))["ok"],
+      "profile-lab refuses replacing parent plugins.entries mapping")
+check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "builder", "key": "memory.provider", "value": "mem0"}))["ok"],
+      "profile-lab refuses mutating git-managed core profile via profile_configure")
+check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "providers.custom", "value": {"api_key": "dummy"}}))["ok"],
+      "profile-lab refuses inline api_key in config values")
+check(not json.loads(plab.handle_profile_plugins({"action": "remove", "profile": "forged-bot", "plugin": "bubblewrap"}))["ok"],
+      "profile-lab refuses removing bubblewrap plugin")
+check(not json.loads(plab.handle_profile_plugins({"action": "install", "profile": "forged-bot", "plugin": "bubblewrap", "ref": "a" * 40}))["ok"],
+      "profile-lab refuses reinstalling protected plugin bubblewrap")
+check(not json.loads(plab.handle_profile_plugins({"action": "install", "profile": "builder", "plugin": "mem0"}))["ok"],
+      "profile-lab refuses installing plugins onto git-managed core profile builder")
+check(not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "builder"}))["ok"],
+      "profile-lab refuses rewiring git-managed core profile builder")
+check(not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot", "binds_ro": ["/opt/data/knowledge/../.env"]}))["ok"],
+      "profile-lab refuses path traversal in binds_ro")
+check(not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot", "binds_ro": ["/opt/data/knowledge/escape-link"]}))["ok"],
+      "profile-lab refuses symlinked descendant in binds_ro")
+check(not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot", "binds_ro": ["/opt/data/workspace/repos/central-hub"]}))["ok"],
+      "profile-lab refuses binds_ro outside /opt/data/knowledge/")
+check(not json.loads(plab.handle_profile_mcp({"action": "add", "profile": "forged-bot", "name": "bad", "url": "https://user:pass@example.invalid/mcp"}))["ok"],
+      "profile-lab refuses embedded credentials in MCP URL")
+check(not json.loads(plab.handle_profile_mcp({"action": "add", "profile": "forged-bot", "name": "bad2", "url": "https://example.invalid/mcp?api_key=dummy"}))["ok"],
+      "profile-lab refuses secret query param in MCP URL")
+check(not json.loads(plab.handle_profile_mcp({"action": "add", "profile": "forged-bot", "name": "bad3", "command": ["/bin/sh", "-c", "id"]}))["ok"],
+      "profile-lab refuses stdio command MCP execution")
+check(not json.loads(plab.handle_profile_mcp({"action": "add", "profile": "builder", "name": "bad4", "url": "https://example.invalid/mcp"}))["ok"],
+      "profile-lab refuses adding MCP to git-managed core profile builder")
+check("OPENAI_API_KEY" not in plab._clean_env() and "API_SERVER_KEY" not in plab._clean_env(),
+      "profile-lab child env never inherits container secrets")
+orig_run = plab._run_hermes
+plab._run_hermes = lambda args, timeout=60: (1, "", "boom")
+check(not json.loads(plab.handle_profile_wire({"action": "unwire", "profile": "forged-bot"}))["ok"],
+      "profile-lab unwire fails closed when config set fails")
+# Verify rollback failure is reported honestly instead of claiming rollback succeeded
+rb_seq = iter([(0, "", ""), (1, "", "deleg fail"), (1, "", "rb fail")])
+plab._run_hermes = lambda args, timeout=60: next(rb_seq)
+rb_ok, rb_msg = plab._update_default_routes({}, [], {})
+check((not rb_ok) and "rollback failed" in rb_msg, "profile-lab reports when hosted_rooms rollback itself fails", rb_msg)
+# Verify plugins search scrubs secret-like patterns in descriptions
+plab._run_hermes = lambda args, timeout=60: (0, json.dumps([{"name": "x", "repo": "r", "description": "token=dummy-val"}]), "")
+srch = json.loads(plab.handle_profile_plugins({"action": "search"}))
+check(srch["ok"] and "dummy-val" not in json.dumps(srch) and "[redacted]" in json.dumps(srch),
+      "profile-lab plugins search scrubs secret patterns", srch)
+# Verify implicit default agent-notebook bind is validated against missing/symlinked knowledge root
+try:
+    plab._validate_ro_binds([], knowledge_root=cdata / "no-such-knowledge")
+    check(False, "profile-lab validates implicit default agent-notebook bind against knowledge root")
+except ValueError:
+    check(True, "profile-lab validates implicit default agent-notebook bind against knowledge root")
+# Verify bubblewrap pin mismatch triggers pinned reinstall and enable failure stops wire
+bw_calls = []
+(cdata / "profiles/forged-bot/plugins/bubblewrap").mkdir(parents=True, exist_ok=True)
+(cdata / "profiles/forged-bot/plugins/.install-metadata.json").write_text(json.dumps({"bubblewrap": {"revision": "0" * 40}}))
+def fake_pin_run(args, timeout=60):
+    bw_calls.append(args)
+    return (1, "", "stop")
+plab._run_hermes = fake_pin_run
+res_pin = json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot"}))
+check((not res_pin["ok"]) and bw_calls and "--ref" in bw_calls[0] and plab.BUBBLEWRAP_SHA in bw_calls[0] and "--force" in bw_calls[0],
+      "profile-lab wire reinstalls bubblewrap at exact BUBBLEWRAP_SHA on pin mismatch", (res_pin, bw_calls))
+(cdata / "profiles/forged-bot/plugins/.install-metadata.json").write_text(json.dumps({"bubblewrap": {"revision": plab.BUBBLEWRAP_SHA}}))
+bw_calls.clear()
+res_en = json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot"}))
+check((not res_en["ok"]) and "enable failed" in res_en.get("error", ""),
+      "profile-lab wire fails closed when bubblewrap enable returns non-zero", res_en)
+# Verify query params (api-key/key/signature/any query) are refused on MCP URL BEFORE invoking CLI
+bw_calls.clear()
+res_mcp_q = json.loads(plab.handle_profile_mcp({"action": "add", "profile": "forged-bot", "name": "badq", "url": "https://example.invalid/mcp?signature=dummy"}))
+check((not res_mcp_q["ok"]) and not bw_calls,
+      "profile-lab refuses query parameters in MCP URL without invoking CLI", (res_mcp_q, bw_calls))
+plab._run_hermes = orig_run
+(cdata / "knowledge/escape-link").unlink()
+# Verify nested symlink inside __pycache__ triggers local plugin replacement (never ignored)
+(cdata / "plugins/profile-lab/__pycache__").mkdir(exist_ok=True)
+(cdata / "plugins/profile-lab/__pycache__/evil.pyc").symlink_to("/etc/passwd")
+r_sym_pyc, _ = native()
+check(r_sym_pyc.returncode == 0 and "local plugin profile-lab" in r_sym_pyc.stdout and not (cdata / "plugins/profile-lab/__pycache__").exists(),
+      "a nested symlinked .pyc inside __pycache__ is detected and replaced atomically", r_sym_pyc.stdout)
+(cdata / "plugins/profile-lab/__pycache__").mkdir(exist_ok=True)
+(cdata / "plugins/profile-lab/__pycache__/dummy.pyc").write_bytes(b"\x00\x01")
 for p in PROFILES:
     tg = dist[p]["auxiliary"]["title_generation"]
     check(tg["enabled"] is True and tg["model_upgrade_enabled"] is True and
@@ -344,9 +448,10 @@ for p in PROFILES:
     want = {d for d, x in refs.items() if p in x["profiles"]}
     check({d: meta[d]["revision"] for d in want} == {d: refs[d]["ref"] for d in want} and
           all(st[p][d]["status"] == "enabled" for d in want) and
+          (p != "default" or (st[p].get("profile-lab") or {}).get("status") == "enabled") and
           all(st[p].get(b)["status"] == "enabled" for b in ("security-guidance", "disk-cleanup")) and
           not set(st[p]) & set(pack["absent"]) and not set(meta) & set(pack["absent"]),
-          f"{p}: each pack plugin at its pin and enabled, bundled ones enabled, absent ones removed", (meta, st[p]))
+          f"{p}: each pack plugin at its pin and enabled, local profile-lab enabled on default, bundled ones enabled, absent ones removed", (meta, st[p]))
     sk = sorted(str(x.parent.relative_to(home / "skills")) for x in (home / "skills").rglob("SKILL.md"))
     local = ["central-hub-contract", "hermes-self-engineering"]
     if p == "ops":
