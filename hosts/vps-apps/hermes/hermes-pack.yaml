@@ -9,21 +9,21 @@
 # `disabled_bundled` are cloud browser backends already in the image. The native build disables one only when
 # `hermes plugins list` shows it enabled. `browser-browseruse` is also the image manifest id `browser-browser-use`.
 name: central-hub
-description: Central Hub's Hermes plugins, pinned for the default, builder, verifier and ops profiles.
-version: 1.1.0
+description: Central Hub's Hermes plugins, pinned for the default, architect, builder, verifier, ops, researcher and curator profiles.
+version: 1.2.0
 plugins:
   - repo: NousResearch/hermes-official-plugins
     ref: e4bebe24b33aabd1680aec8409b6d79699b3a8d0
     subdir: bubblewrap
     catalog: bubblewrap
     dir: bubblewrap
-    profiles: [default, builder, verifier, ops]
+    profiles: [default, architect, builder, verifier, ops, researcher, curator]
   - repo: NousResearch/hermes-official-plugins
     ref: f814c83d070944b376f16b20379867d64cef3d4b
     subdir: hermes-security
     catalog: hermes-security
     dir: hermes-security
-    profiles: [default, builder, verifier, ops]
+    profiles: [default, architect, builder, verifier, ops, researcher, curator]
   - repo: NousResearch/hermes-official-plugins
     ref: a2cd37a61a887b9f82125be046bb7e096e349610
     subdir: advanced-delegation
@@ -35,7 +35,7 @@ plugins:
     subdir: memory-wiki
     catalog: hermes-memory-wiki
     dir: memory-wiki
-    profiles: [default]
+    profiles: [default, curator]
   - repo: 2vic1/hermes-write-gate
     ref: dedc9220d9bce5fb395fe61a8ab0c0cdcf85f6b6
     catalog: write-gate
@@ -43,8 +43,8 @@ plugins:
     profiles: [default, builder]
 bundled:
   - name: security-guidance
-    profiles: [default, builder, verifier, ops]
+    profiles: [default, architect, builder, verifier, ops, researcher, curator]
   - name: disk-cleanup
-    profiles: [default, builder, verifier, ops]
+    profiles: [default, architect, builder, verifier, ops, researcher, curator]
 absent: [holographic, grounded-recall, hermes-app-push, hermes-app-widgets, qqbot, weixin]
 disabled_bundled: [browser-browseruse, browser-browserbase, browser-firecrawl]

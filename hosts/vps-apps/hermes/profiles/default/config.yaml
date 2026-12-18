@@ -43,12 +43,18 @@ delegation:
   backends:
     profile_routes:
       profiles:
+        - name: architect
+          description: Designs architecture, specs, ADRs and review notes read-only; writes no files.
         - name: builder
           description: Implements changes in a git worktree under /opt/data/workspace and bundles them with worktree-pr.sh.
         - name: verifier
           description: Independently re-runs tests and reviews a builder bundle, read-only, on another model family.
         - name: ops
           description: Read-only SRE diagnostics. Runs the health routine and reports; changes nothing.
+        - name: researcher
+          description: Read-only upstream and codebase research, license vetting and isolated memory experiments.
+        - name: curator
+          description: Read-only knowledge and memory curation for agent-notebook, vault and eval grading.
 hooks:
   pre_tool_call:
     - matcher: terminal|read_file|write_file|patch|search_files|execute_code

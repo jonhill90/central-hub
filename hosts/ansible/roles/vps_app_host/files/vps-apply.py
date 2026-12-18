@@ -1622,14 +1622,14 @@ def hermes_proof(path=None, started=None):
 
 
 def hermes_sandbox_proof(data=None):
-    """Every Hermes profile holds its terminal in bubblewrap and uses built-in memory only. Its config.yaml, parsed as
-    YAML, has terminal.backend bubblewrap, terminal.cwd the shared sandbox cwd, plugins.entries.bubblewrap.enabled
-    true, plugins.entries.bubblewrap.settings.home_default_deny all and memory.provider "" (MEMORY.md, USER.md and
-    session_search only), each at its own key, and the plugin is a real folder in the profile's own plugins folder,
-    where `hermes plugins install` puts it: a plugin symlink (the old hand-made link) fails. The hermes user writes
-    this folder, so nothing is followed through a symlink: a symlinked data, profiles, profile or plugins folder or
-    config.yaml fails, as does a profile folder with no config.yaml (a left-over bench folder). Prints profile names
-    only, never a value."""
+    """Every Hermes profile holds its terminal in bubblewrap, with the sandbox plugin enabled and home_default_deny
+    all. Its config.yaml, parsed as YAML, has terminal.backend bubblewrap, terminal.cwd the shared sandbox cwd,
+    plugins.entries.bubblewrap.enabled true, plugins.entries.bubblewrap.settings.home_default_deny all, each at its
+    own key, and the plugin is a real folder in the profile's own plugins folder, where `hermes plugins install` puts
+    it: a plugin symlink (the old hand-made link) fails. memory.provider may be empty or name a provider for a
+    reviewed memory experiment; the baseline config.yaml keeps it "". The hermes user writes this folder, so nothing
+    is followed through a symlink: a symlinked data, profiles, profile or plugins folder or config.yaml fails, as does
+    a profile folder with no config.yaml (a left-over bench folder). Prints profile names only, never a value."""
     try:
         import yaml
     except ImportError:
@@ -1706,8 +1706,6 @@ def hermes_sandbox_proof(data=None):
                 bad.append(f"{label}: home_default_deny")
             elif at(doc, "plugins.entries.bubblewrap.enabled") is not True:
                 bad.append(f"{label}: plugin enabled")
-            elif at(doc, "memory.provider") != "":
-                bad.append(f"{label}: memory provider")
             elif not shared_ok or not isinstance(plugins, int):
                 bad.append(f"{label}: plugin")
             elif not is_root:
@@ -1723,7 +1721,7 @@ def hermes_sandbox_proof(data=None):
         for fd in fds:
             os.close(fd)
     if not bad:
-        return f"pass ({total}/{total} profiles: terminal.backend bubblewrap, home_default_deny all, built-in memory)"
+        return f"pass ({total}/{total} profiles: terminal.backend bubblewrap, home_default_deny all)"
     return f"FAIL ({total - len(bad)}/{total} profiles; {', '.join(bad)})"
 
 

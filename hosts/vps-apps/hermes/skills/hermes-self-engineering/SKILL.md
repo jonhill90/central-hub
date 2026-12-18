@@ -8,7 +8,7 @@ platforms: [linux, macos, windows]
 metadata:
   hermes:
     tags: [hermes, distribution, review]
-    related_skills: [central-hub-contract, ops-sre-diagnostics]
+    related_skills: [central-hub-contract, ops-sre-diagnostics, memory-benchmarking]
 ---
 
 # Hermes self-engineering
@@ -35,10 +35,20 @@ Each step is done only after the previous one is true.
 
 ## Memory and plugins
 
-- `memory.provider` is `""` on every profile. Do not add holographic, grounded-recall, or inspeximus.
-- Catalog plugins stay pinned to a 40-character commit in `hermes-pack.yaml`, MIT or Apache-2.0 only.
+- The baseline `memory.provider` is `""` on every profile's declared `config.yaml` (built-in `MEMORY.md`, `USER.md`, and `session_search`). The baseline is not a freeze: see the Memory Experiment and Promotion Contract below.
+- Catalog plugins stay pinned to a 40-character commit in `hermes-pack.yaml`, strict-FOSS (MIT or Apache-2.0) only.
 - `disabled_bundled` keeps `browser-browseruse`, `browser-browserbase`, and `browser-firecrawl` off. The image manifest id `browser-browser-use` is the same Browser Use plugin; disable it when it is enabled, and do not disable it again when it is already off.
 - Do not install an unlicensed plugin.
+
+## Memory Experiment and Promotion Contract
+
+The built-in baseline is the starting point, not a ban on alternatives.
+
+- `researcher`, `curator`, and `builder` may evaluate strict-FOSS memory providers pinned to a 40-character SHA in an isolated probe profile or worktree. Never point an experiment at live `/opt/data` profiles, plugins, or memory stores.
+- A candidate is only interesting while the baseline is below 100% on a non-ceiling benchmark. Measure cross-session recall, temporal updates and contradictions, abstention on unanswerable questions, token cost, and latency; a benchmark where every stack ties is a ceiling problem, not evidence of quality.
+- The benchmark and its records live in the probe worktree, not in a live profile. Do not add a provider to the baseline fleet config in the same change as an experiment.
+- Promotion is a separate reviewed PR: it requires measured improvement over the baseline on the non-ceiling benchmark and an independent verifier `PASS`. Without both, keep `memory.provider: ""` in the fleet's declared `config.yaml`.
+- Do not write `SOUL.md`; an agent may only add or edit `SOUL.md.proposed` for a person to promote.
 
 ## OmniRoute
 
@@ -56,7 +66,7 @@ providers:
       openrouter/deepseek/deepseek-v4.1-flash-1214: {}
 ```
 
-`fallback_model` includes `{provider: omniroute, model: local-first}` on every profile. `builder` and `ops` use `omniroute` / `openrouter/deepseek/deepseek-v4.1-flash-1214` as primary (verified fast through OmniRoute) with `xai-oauth/grok-4.7` and `omniroute/local-first` fallbacks; `default` and `verifier` stay on `openai-codex/gpt-6-sol` for cross-family verification.
+`fallback_model` includes `{provider: omniroute, model: local-first}` on every profile. `builder`, `ops`, `researcher`, and `curator` use `omniroute` / `openrouter/deepseek/deepseek-v4.1-flash-1214` as primary (verified fast through OmniRoute) with `xai-oauth/grok-4.7` and `omniroute/local-first` fallbacks; `default`, `verifier`, and `architect` stay on `openai-codex/gpt-6-sol` for cross-family verification and architecture.
 
 ## hub-mcp
 
@@ -71,5 +81,5 @@ hub-mcp's address is a private value (D-0013), so `mcp_servers.hub-mcp` stays ou
 ## Verification
 
 - `test_vps_hermes_sandbox.sh` exits 0.
-- The diff has exactly the profiles in git (`default`, `builder`, `verifier`, `ops`) and no live profile state.
+- The diff has exactly the profiles in git (`default`, `builder`, `verifier`, `ops`, `architect`, `researcher`, `curator`) and no live profile state.
 - No private address (`10.x`, `100.x`, a `ts.net` name), no hostname of the owner's DNS zone, and no secret value was added.
