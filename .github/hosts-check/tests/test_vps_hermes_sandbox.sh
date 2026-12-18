@@ -412,18 +412,19 @@ bw_calls.clear()
 res_en = json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot"}))
 check((not res_en["ok"]) and "enable failed" in res_en.get("error", ""),
       "profile-lab wire fails closed when bubblewrap enable returns non-zero", res_en)
-# Verify query params (api-key/key/signature/any query) are refused on MCP URL
-check(not json.loads(plab.handle_profile_mcp({"action": "add", "profile": "forged-bot", "name": "badq", "url": "https://example.invalid/mcp?signature=dummy"}))["ok"],
-      "profile-lab refuses query parameters in MCP URL")
+# Verify query params (api-key/key/signature/any query) are refused on MCP URL BEFORE invoking CLI
+bw_calls.clear()
+res_mcp_q = json.loads(plab.handle_profile_mcp({"action": "add", "profile": "forged-bot", "name": "badq", "url": "https://example.invalid/mcp?signature=dummy"}))
+check((not res_mcp_q["ok"]) and not bw_calls,
+      "profile-lab refuses query parameters in MCP URL without invoking CLI", (res_mcp_q, bw_calls))
 plab._run_hermes = orig_run
 (cdata / "knowledge/escape-link").unlink()
+# Verify nested symlink inside __pycache__ triggers local plugin replacement (never ignored)
 (cdata / "plugins/profile-lab/__pycache__").mkdir(exist_ok=True)
-(cdata / "plugins/profile-lab/__pycache__/dummy.pyc").write_bytes(b"\x00\x01")
-# Also verify a symlinked .pyc triggers local plugin replacement (never ignored)
-(cdata / "plugins/profile-lab/evil.pyc").symlink_to("/etc/passwd")
+(cdata / "plugins/profile-lab/__pycache__/evil.pyc").symlink_to("/etc/passwd")
 r_sym_pyc, _ = native()
-check(r_sym_pyc.returncode == 0 and "local plugin profile-lab" in r_sym_pyc.stdout and not (cdata / "plugins/profile-lab/evil.pyc").exists(),
-      "a symlinked .pyc inside local plugin is detected and replaced atomically", r_sym_pyc.stdout)
+check(r_sym_pyc.returncode == 0 and "local plugin profile-lab" in r_sym_pyc.stdout and not (cdata / "plugins/profile-lab/__pycache__").exists(),
+      "a nested symlinked .pyc inside __pycache__ is detected and replaced atomically", r_sym_pyc.stdout)
 (cdata / "plugins/profile-lab/__pycache__").mkdir(exist_ok=True)
 (cdata / "plugins/profile-lab/__pycache__/dummy.pyc").write_bytes(b"\x00\x01")
 for p in PROFILES:

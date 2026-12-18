@@ -106,12 +106,35 @@ def newfile(fd, data, mode=0o644):
     with os.fdopen(f, "wb") as out:
         out.write(data)
     return tmp
+def has_link(dfd):
+    for entry in os.listdir(dfd):
+        k = kind(entry, dfd)
+        if k == "link":
+            return True
+        if k == "dir":
+            sub = os.open(entry, D, dir_fd=dfd)
+            try:
+                if has_link(sub):
+                    return True
+            finally:
+                os.close(sub)
+    return False
 def same(src, dfd):
     # True when the real folder at dfd holds exactly src's files and folders, byte for byte, with no symlink.
-    # Regular runtime Python bytecode (__pycache__ / .pyc) is ignored, but symlinked bytecode is never ignored.
+    # Regular runtime Python bytecode (__pycache__ / .pyc) is ignored, but symlinked bytecode (including nested
+    # entries inside __pycache__) is never ignored.
     for entry in os.listdir(dfd):
-        if (entry == "__pycache__" or entry.endswith(".pyc")) and kind(entry, dfd) == "link":
-            return False
+        if entry == "__pycache__" or entry.endswith(".pyc"):
+            k = kind(entry, dfd)
+            if k == "link":
+                return False
+            if entry == "__pycache__" and k == "dir":
+                sub = os.open(entry, D, dir_fd=dfd)
+                try:
+                    if has_link(sub):
+                        return False
+                finally:
+                    os.close(sub)
     want = sorted(n for n in os.listdir(src) if n != "__pycache__" and not n.endswith(".pyc"))
     got = sorted(n for n in os.listdir(dfd) if n != "__pycache__" and not n.endswith(".pyc"))
     if got != want:
