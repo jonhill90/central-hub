@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Nothing this script makes (the clone, staging folders, copies) is ever readable by other users.
+umask 077
+# Written by role vps_app_host (templates/sync-agent-notebook.sh.j2); runs as root from agent-notebook-sync.timer.
+exec 9>/run/agent-notebook-sync.lock
+flock -n 9 || { echo "agent-notebook-sync already running"; exit 0; }
+
+export GIT_SSH_COMMAND="ssh -i {{ vps_app_host_agent_notebook_key }} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes"
+MIRROR="{{ vps_app_host_context_sync_notebook_dir }}"
+[ ! -L "/srv" ] && [ ! -L "$MIRROR" ] && [ ! -L "$MIRROR/.git" ] || { echo "Refusing symlink mirror" >&2; exit 1; }
+
+if [ ! -d "$MIRROR/.git" ]; then
+  rm -rf "$MIRROR"
+  git -c core.symlinks=false clone --depth 1 --filter=blob:none --sparse {{ vps_app_host_agent_notebook_repo }} "$MIRROR"
+  git -C "$MIRROR" sparse-checkout set --cone \
+    01-notes/01a-atomic \
+    01-notes/01h-handbook \
+    01-notes/01r-research \
+    03-areas
+else
+  git -C "$MIRROR" -c core.symlinks=false fetch --depth 1 origin main
+  git -C "$MIRROR" -c core.symlinks=false reset --hard FETCH_HEAD
+fi
+
+for sub in 01-notes 01-notes/01a-atomic 01-notes/01h-handbook 01-notes/01r-research 03-areas; do
+  [ -d "$MIRROR/$sub" ] && [ ! -L "$MIRROR/$sub" ] || { echo "Missing/invalid source dir: $sub" >&2; exit 1; }
+done
+# The mirror, .git included, is root's alone (no world-read): only root reads it. Each app gets its own copy below,
+# owned by that app's user, folders 0750 and files 0640, with no .git.
+chown -R root:root "$MIRROR"
+chmod -R u=rwX,go= "$MIRROR"
+
+for pair in "hermes:/home/hermes/data/knowledge/agent-notebook" "openclaw:/home/openclaw/data/knowledge/agent-notebook"; do
+  user="${pair%%:*}"
+  dst="${pair#*:}"
+  runuser -u "$user" -- mkdir -p "$dst"
+  # Root reads the mirror and streams the four folders; the app user writes only its own staging folder and copy,
+  # so root never writes into a folder the app user owns.
+  stage=$(runuser -u "$user" -- mktemp -d "$dst.sync-XXXXXX")
+  tar -C "$MIRROR" --exclude=.git -cf - 01-notes/01a-atomic 01-notes/01h-handbook 01-notes/01r-research 03-areas |
+    runuser -u "$user" -- tar -C "$stage" --no-same-owner --no-same-permissions -xf -
+  runuser -u "$user" -- rsync -rt --no-links --delete --delete-excluded --delay-updates --exclude=.git --chmod=D0750,F0640 \
+    "$stage/" "$dst/"
+  # Files the copy kept from an earlier sync lose any world-read too.
+  runuser -u "$user" -- chmod -R u=rwX,g=rX,o= "$dst"
+  runuser -u "$user" -- rm -rf -- "$stage"
+done
+
+
+# Sync Master AI Orchestration Playbook into Hermes skill references/ so bubblewrap-isolated sessions read it via skill_view
+runuser -u hermes -- mkdir -p /home/hermes/data/skills/central-hub-orchestration/references
+HERMES_PLAYBOOK="/home/hermes/data/knowledge/agent-notebook/01-notes/01h-handbook/2026121602192705.md"
+if [ -f "$HERMES_PLAYBOOK" ] && [ ! -L "$HERMES_PLAYBOOK" ]; then
+  runuser -u hermes -- install -m 0640 "$HERMES_PLAYBOOK" \
+    /home/hermes/data/skills/central-hub-orchestration/references/2026121602192705.md
+fi
+
+REV=$(git -C "$MIRROR" rev-parse --short HEAD)
+CNT=$(find /home/hermes/data/knowledge/agent-notebook -name "*.md" | wc -l)
+echo "agent-notebook-sync ok rev=$REV md_count=$CNT"

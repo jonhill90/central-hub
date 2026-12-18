@@ -67,10 +67,14 @@ OMNIROUTE_WAIT = 60
 # loopback 20128 to the host's, so it is the same URL as on the host.
 APP_OMNIROUTE_V1 = "http://127.0.0.1:20128/v1"
 OPENCLAW_URL = "http://127.0.0.1:18789"
-# Each agent app's secrets file names. The first is its own OmniRoute API key, minted on this host.
+# Each agent app's secrets file names. The first is its own OmniRoute API key, minted on this host. Hermes has no
+# OPENAI_BASE_URL: set in its environment, it hung Hermes's context compaction. Its OmniRoute route stays
+# model.base_url in config.yaml, and make_app_secrets removes a stale OPENAI_BASE_URL line from Hermes's secrets.env
+# (runbook hermes-orchestration-and-sandboxes.md).
 APP_NAMES = {"openclaw": ("OMNIROUTE_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENCLAW_GATEWAY_TOKEN"),
-             "hermes": ("OPENAI_API_KEY", "OPENAI_BASE_URL", "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD",
-                        "HERMES_DASHBOARD_BASIC_AUTH_SECRET")}
+             "hermes": ("OPENAI_API_KEY", "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", "HERMES_DASHBOARD_BASIC_AUTH_SECRET")}
+# Names an app's secrets file must not hold; make_app_secrets removes them on its next run.
+APP_DROPPED = {"hermes": ("OPENAI_BASE_URL",)}
 # First-start config, written only when the file does not exist. No secret is in either: OpenClaw reads
 # its gateway token from OPENCLAW_GATEWAY_TOKEN when gateway.auth.token is unset and substitutes
 # ${OMNIROUTE_API_KEY} from its environment; Hermes reads the key named by model.key_env. Tools stay off
@@ -157,8 +161,6 @@ HERMES_STATE = "data/gateway_state.json"
 HERMES_DATA = "data"
 # The role's vps_app_host_hermes_sandbox_cwd default; the proof wants each profile's terminal.cwd to be exactly this.
 HERMES_SANDBOX_CWD = "/var/tmp/hermes-sandbox-work"
-# The only symlink the sandbox allows: a named profile's plugins/bubblewrap, pointing at data/plugins/bubblewrap.
-HERMES_PLUGIN_LINK = "../../../plugins/bubblewrap"
 USAGE = "usage: vps-apply host <40-hex commit> | secrets [rotate|decrypt|migrate|export-legacy|wipe-tmpfs] | status"
 
 
@@ -1048,8 +1050,9 @@ def make_app_secrets(rotate, omniroute_restarted, mobile_api_key=None):
     for app, (path, old, have) in plans.items():
         names = APP_NAMES[app]
         api = minted.get(app) or have[names[0]]
-        want = {"OPENAI_API_KEY": api, "OPENAI_BASE_URL": app_omniroute_v1()}
+        want = {"OPENAI_API_KEY": api}
         if app == "openclaw":
+            want["OPENAI_BASE_URL"] = app_omniroute_v1()
             want["OMNIROUTE_API_KEY"] = api
             want["OPENCLAW_GATEWAY_TOKEN"] = have.get("OPENCLAW_GATEWAY_TOKEN") or secrets.token_urlsafe(32)
         elif app == "hermes":
@@ -1066,8 +1069,10 @@ def make_app_secrets(rotate, omniroute_restarted, mobile_api_key=None):
                 # Keep the Docker key across a Podman rollback without generating one there.
                 want["API_SERVER_KEY"] = old["API_SERVER_KEY"]
         want = {k: want[k] for k in sorted(want)}
-        # Names from the fixed list only, never read out of a dict that holds values.
+        # Names from the fixed list only, never read out of a dict that holds values. The file is written from want
+        # alone, so a dropped name present in the old file is removed by that write.
         made = [k for k in sorted(names) if old.get(k) != want[k]]
+        dropped = [k for k in APP_DROPPED.get(app, ()) if k in old]
         home = app_home(app)
         # A supplied key always runs Compose up: this also recovers missing/inactive Hermes after failed recreation.
         force_hermes_up = app == "hermes" and mobile_api_key is not None
@@ -1084,7 +1089,8 @@ def make_app_secrets(rotate, omniroute_restarted, mobile_api_key=None):
             ensure_owned_directory(conf.parent, app, app)
             write_secret_file(conf, conf_text.replace(APP_OMNIROUTE_V1, app_omniroute_v1()), app, app, 0o600)
         print(f"vps-apply: {app} secrets: made {', '.join(made) or 'none'}; "
-              f"{conf_name}: {'written' if seeded else 'kept'}")
+              + (f"removed {', '.join(dropped)}; " if dropped else "")
+              + f"{conf_name}: {'written' if seeded else 'kept'}")
         # Like OmniRoute: a running app reads its secrets file at start only.
         if force_hermes_up or (want != old and app_state(app) == "active"):
             r = restart_app(app)
@@ -1616,13 +1622,14 @@ def hermes_proof(path=None, started=None):
 
 
 def hermes_sandbox_proof(data=None):
-    """Every Hermes profile holds its terminal in bubblewrap. Its config.yaml, parsed as YAML, has terminal.backend
-    bubblewrap, terminal.cwd the shared sandbox cwd, plugins.entries.bubblewrap.enabled true and
-    plugins.entries.bubblewrap.settings.home_default_deny all, each at its own key, and the plugin is in the profile's
-    plugins folder (a named profile links the shared copy with the relative link HERMES_PLUGIN_LINK, so the link
-    resolves here on the host as in the container). The hermes user writes this folder, so nothing is followed
-    through a symlink: a symlinked data, profiles, profile or plugins folder or config.yaml fails, as does a profile
-    folder with no config.yaml (a left-over bench folder). Prints profile names only, never a value."""
+    """Every Hermes profile holds its terminal in bubblewrap and uses built-in memory only. Its config.yaml, parsed as
+    YAML, has terminal.backend bubblewrap, terminal.cwd the shared sandbox cwd, plugins.entries.bubblewrap.enabled
+    true, plugins.entries.bubblewrap.settings.home_default_deny all and memory.provider "" (MEMORY.md, USER.md and
+    session_search only), each at its own key, and the plugin is a real folder in the profile's own plugins folder,
+    where `hermes plugins install` puts it: a plugin symlink (the old hand-made link) fails. The hermes user writes
+    this folder, so nothing is followed through a symlink: a symlinked data, profiles, profile or plugins folder or
+    config.yaml fails, as does a profile folder with no config.yaml (a left-over bench folder). Prints profile names
+    only, never a value."""
     try:
         import yaml
     except ImportError:
@@ -1697,13 +1704,13 @@ def hermes_sandbox_proof(data=None):
                 bad.append(f"{label}: home_default_deny")
             elif at(doc, "plugins.entries.bubblewrap.enabled") is not True:
                 bad.append(f"{label}: plugin enabled")
+            elif at(doc, "memory.provider") != "":
+                bad.append(f"{label}: memory provider")
             elif not shared_ok or not isinstance(plugins, int):
                 bad.append(f"{label}: plugin")
             elif not is_root:
                 try:
-                    mode = os.stat("bubblewrap", dir_fd=plugins, follow_symlinks=False).st_mode
-                    ok = stat.S_ISDIR(mode) or (stat.S_ISLNK(mode) and
-                                                os.readlink("bubblewrap", dir_fd=plugins) == HERMES_PLUGIN_LINK)
+                    ok = stat.S_ISDIR(os.stat("bubblewrap", dir_fd=plugins, follow_symlinks=False).st_mode)
                 except OSError:
                     ok = False
                 if not ok:
@@ -1714,7 +1721,7 @@ def hermes_sandbox_proof(data=None):
         for fd in fds:
             os.close(fd)
     if not bad:
-        return f"pass ({total}/{total} profiles: terminal.backend bubblewrap, home_default_deny all)"
+        return f"pass ({total}/{total} profiles: terminal.backend bubblewrap, home_default_deny all, built-in memory)"
     return f"FAIL ({total - len(bad)}/{total} profiles; {', '.join(bad)})"
 
 

@@ -1,0 +1,34 @@
+# Non-secret settings only; logins are shared from the root profile. Every key here is enforced on each apply.
+model:
+  provider: openai-codex
+  default: gpt-6-sol
+fallback_model:
+  - {provider: xai-oauth, model: grok-4.7}
+auxiliary:
+  compression: {provider: xai-oauth, model: grok-4.7, timeout: 120}
+memory:
+  provider: ""
+terminal:
+  backend: bubblewrap
+  cwd: /var/tmp/hermes-sandbox-work
+plugins:
+  entries:
+    bubblewrap:
+      enabled: true
+      settings:
+        home_default_deny: all
+        home_allow: []
+        binds:
+          - {src: /opt/data/knowledge/agent-notebook, readonly: true}
+          - {src: /opt/data/workspace/repos, readonly: true}
+          - {src: /opt/data/workspace/worktrees, readonly: true}
+          - {src: /opt/data/workspace/pr-bundles, readonly: true}
+          - {src: /opt/data/kanban/attachments, readonly: true}
+          - {src: /opt/data/knowledge/interoperable-context, readonly: true}
+hooks:
+  pre_tool_call:
+    - matcher: terminal|read_file|write_file|patch|search_files|execute_code
+      command: /opt/data/hooks/central_hub_guard.sh
+      timeout: 5
+      fail_closed: true
+hooks_auto_accept: true

@@ -188,7 +188,11 @@ services:
       # Paperclip's upstream: resolves on paperclip-hermes only, never to Hermes's address on egress.
       paperclip-hermes: {aliases: [hermes-worker]}
       matrix-hermes: {}
-    volumes: ["${HERMES_HOME:?}/data:/opt/data"]
+    # sandbox-work is every profile's bubblewrap terminal cwd (terminal.cwd, runbook hermes-orchestration-and-sandboxes.md):
+    # on the host, so a container recreate keeps a sandbox's scratch work. vps_app_host makes it, owned by hermes.
+    volumes:
+      - "${HERMES_HOME:?}/data:/opt/data"
+      - "${HERMES_HOME:?}/sandbox-work:/var/tmp/hermes-sandbox-work"
     env_file: ["${HERMES_SECRETS_FILE:-${HERMES_HOME:?}/.config/vps-apps/secrets.env}"]
     environment:
       HERMES_UID: "${HERMES_UID:?}"

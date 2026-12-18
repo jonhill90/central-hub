@@ -1,0 +1,11 @@
+# Written by role vps_app_host.
+[Unit]
+Description=Fast-forward read-only Hermes workspace repo mirrors
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=hermes
+Group=hermes
+ExecStart={{ vps_app_host_hermes_mirror_sync_path }}

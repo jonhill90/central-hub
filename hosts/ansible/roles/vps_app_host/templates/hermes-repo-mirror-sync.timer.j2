@@ -1,0 +1,10 @@
+# Written by role vps_app_host.
+[Unit]
+Description=Periodic refresh of Hermes workspace repo mirrors
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

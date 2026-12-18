@@ -1,0 +1,11 @@
+# Written by role vps_app_host.
+[Unit]
+Description=Sync read-only authoritative agent-notebook mirror for VPS Hermes and OpenClaw
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{ vps_app_host_agent_notebook_sync_path }}
+Nice=10
+IOSchedulingClass=idle

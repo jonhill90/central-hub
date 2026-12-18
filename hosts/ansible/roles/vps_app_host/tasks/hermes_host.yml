@@ -1,0 +1,149 @@
+---
+# Hermes's host pieces (runbook hermes-orchestration-and-sandboxes.md): the fail-closed pre_tool_call guard every
+# profile's hooks.pre_tool_call names, builder's PR bundle script, the read-only agent-notebook sync and the
+# central-hub mirrors, codified from the host. The read-only Webapp inspector (custom glue for a self-admin pattern
+# the native build replaces) is stopped and removed. Included from docker.yml.
+
+- name: Read Hermes's home, data, hooks and workspace bin folders
+  ansible.builtin.stat:
+    path: "{{ ansible_facts.getent_passwd['hermes'][4] }}{{ item }}"
+    follow: false
+  loop: ["", /data, /data/hooks, /data/workspace, /data/workspace/bin]
+  register: vps_app_host_hermes_glue_dirs
+
+# These folders sit in or under a folder the hermes user writes; a symlink at any of them (an ancestor included) would
+# point root's writes elsewhere, so each is checked, not only the last one.
+- name: Refuse a symlinked Hermes home, data, hooks or workspace folder
+  ansible.builtin.assert:
+    that: not (item.stat.islnk | default(false))
+    fail_msg: "Hermes's home{{ item.item }} is a symlink; refusing to write through it"
+    quiet: true
+  loop: "{{ vps_app_host_hermes_glue_dirs.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# Root owns the guard and its folder, so no Hermes process can change the hook that guards it.
+- name: Hermes's hooks folder, root-owned
+  ansible.builtin.file:
+    path: "{{ ansible_facts.getent_passwd['hermes'][4] }}/data/hooks"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The fail-closed pre_tool_call guard every Hermes profile runs
+  ansible.builtin.copy:
+    src: central_hub_guard.sh
+    dest: "{{ ansible_facts.getent_passwd['hermes'][4] }}/data/hooks/central_hub_guard.sh"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Builder's workspace bin folder
+  ansible.builtin.file:
+    path: "{{ ansible_facts.getent_passwd['hermes'][4] }}/data/workspace/bin"
+    state: directory
+    owner: hermes
+    group: hermes
+    mode: "0755"
+
+- name: Builder's PR bundle script (worktree-pr.sh, no GitHub write token)
+  ansible.builtin.copy:
+    src: worktree-pr.sh
+    dest: "{{ ansible_facts.getent_passwd['hermes'][4] }}/data/workspace/bin/worktree-pr.sh"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The read-only agent-notebook sync script, root-owned
+  ansible.builtin.template:
+    src: sync-agent-notebook.sh.j2
+    dest: "{{ vps_app_host_agent_notebook_sync_path }}"
+    owner: root
+    group: root
+    mode: "0750"
+  when: vps_app_host_agent_notebook_sync_enabled | bool
+
+- name: The central-hub mirror sync script, root-owned
+  ansible.builtin.copy:
+    src: hermes-repo-mirror-sync.sh
+    dest: "{{ vps_app_host_hermes_mirror_sync_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Look for the Webapp inspector's unit
+  ansible.builtin.stat:
+    path: /etc/systemd/system/hermes-webapp-inspector.service
+  register: vps_app_host_hermes_inspector_unit
+
+- name: The Webapp inspector stopped and disabled
+  ansible.builtin.systemd_service:
+    name: hermes-webapp-inspector.service
+    enabled: false
+    state: stopped
+  when: vps_app_host_hermes_inspector_unit.stat.exists
+
+- name: The Webapp inspector's unit removed
+  ansible.builtin.file:
+    path: /etc/systemd/system/hermes-webapp-inspector.service
+    state: absent
+  register: vps_app_host_hermes_inspector_removed
+
+# The script sits in data/scripts, which the hermes user writes. Root opens home, data and scripts one at a time with
+# O_NOFOLLOW, so a symlinked folder on the way stops the task; it unlinks the script by its folder's fd only after
+# lstat shows a regular file, and refuses a symlink or anything else there.
+- name: The Webapp inspector's script removed without following a symlink
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - -c
+      - |
+        import os, stat, sys
+        D = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = os.open("/", D)
+        for part in [p for p in sys.argv[1].split("/") if p] + ["data", "scripts"]:
+            try:
+                nfd = os.open(part, D, dir_fd=fd)
+            except FileNotFoundError:
+                sys.exit(0)
+            except OSError:
+                raise SystemExit(f"{part} on the way to Hermes's scripts folder is a symlink or not a folder; refusing")
+            os.close(fd)
+            fd = nfd
+        name = "hermes_webapp_inspector.py"
+        try:
+            mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+        except FileNotFoundError:
+            sys.exit(0)
+        if not stat.S_ISREG(mode):
+            raise SystemExit(f"scripts/{name} is a symlink or not a regular file; refusing to remove it")
+        os.unlink(name, dir_fd=fd)
+        print(f"changed: removed scripts/{name}")
+      - "{{ ansible_facts.getent_passwd['hermes'][4] }}"
+  register: vps_app_host_hermes_inspector_script
+  changed_when: "'changed:' in (vps_app_host_hermes_inspector_script.stdout | default(''))"
+
+- name: The agent-notebook and mirror sync services and timers
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: >-
+    {{ ((['agent-notebook-sync.service', 'agent-notebook-sync.timer'] if (vps_app_host_agent_notebook_sync_enabled | bool)
+    else []) + ['hermes-repo-mirror-sync.service', 'hermes-repo-mirror-sync.timer']) }}
+  register: vps_app_host_hermes_sync_units
+
+- name: The sync timers enabled and started
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: "{{ (vps_app_host_hermes_sync_units is changed) or (vps_app_host_hermes_inspector_removed is changed) }}"
+  loop: >-
+    {{ (['agent-notebook-sync.timer'] if (vps_app_host_agent_notebook_sync_enabled | bool) else [])
+    + ['hermes-repo-mirror-sync.timer'] }}
+  when: not (ansible_check_mode and (vps_app_host_hermes_sync_units is changed))

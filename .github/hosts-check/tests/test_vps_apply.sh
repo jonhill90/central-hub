@@ -205,12 +205,22 @@ else: bad(f"second secrets changed something: {out!r} {calls}")
 a = apps()
 oc, he = a["openclaw"], a["hermes"]
 if sorted(omni["minted"]) == ["hermes-vps", "openclaw-vps"] and \
-        set(oc) == {"OPENCLAW_GATEWAY_TOKEN", "OMNIROUTE_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"} and set(he) == {"HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", "HERMES_DASHBOARD_BASIC_AUTH_SECRET", "OPENAI_API_KEY", "OPENAI_BASE_URL"} and \
+        set(oc) == {"OPENCLAW_GATEWAY_TOKEN", "OMNIROUTE_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"} and set(he) == {"HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", "HERMES_DASHBOARD_BASIC_AUTH_SECRET", "OPENAI_API_KEY"} and \
         oc["OMNIROUTE_API_KEY"] == oc["OPENAI_API_KEY"] and oc["OMNIROUTE_API_KEY"].startswith("sk-openclaw-vps") and \
-        he["OPENAI_API_KEY"].startswith("sk-hermes-vps") and oc["OPENAI_BASE_URL"] == he["OPENAI_BASE_URL"] == "http://127.0.0.1:20128/v1" and \
+        he["OPENAI_API_KEY"].startswith("sk-hermes-vps") and oc["OPENAI_BASE_URL"] == "http://127.0.0.1:20128/v1" and \
         len(oc["OPENCLAW_GATEWAY_TOKEN"]) >= 40 and len(he["HERMES_DASHBOARD_BASIC_AUTH_PASSWORD"]) >= 24 and len(he["HERMES_DASHBOARD_BASIC_AUTH_SECRET"]) >= 40:
-    ok("with OmniRoute running, OpenClaw and Hermes each get their own minted OmniRoute key and OmniRoute's /v1 URL")
+    ok("with OmniRoute running, OpenClaw and Hermes each get their own minted OmniRoute key; only OpenClaw gets OPENAI_BASE_URL")
 else: bad(f"minted app secrets: minted {omni['minted']}, names {sorted(oc)} {sorted(he)}")
+# A Hermes secrets file from before (with OPENAI_BASE_URL, which hung Hermes's compaction) loses that line on the
+# next secrets run, keeps every other value, and only the name is printed.
+he_before = m.read_env(app_env["hermes"])
+app_env["hermes"].write_text(app_env["hermes"].read_text() + "OPENAI_BASE_URL=http://127.0.0.1:20128/v1\n")
+out_drop, _, _ = secrets(False)
+he_after = m.read_env(app_env["hermes"])
+if "OPENAI_BASE_URL" not in he_after and he_after == he_before and "hermes secrets: made none; removed OPENAI_BASE_URL;" in out_drop \
+        and "OPENAI_BASE_URL" in m.read_env(app_env["openclaw"]) and "127.0.0.1:20128" not in out_drop:
+    ok("a stale OPENAI_BASE_URL is removed from Hermes's secrets file (OpenClaw keeps its own), printing the name only")
+else: bad(f"stale Hermes OPENAI_BASE_URL: {sorted(he_after)} {out_drop!r}")
 modes = {p: stat.S_IMODE(p.stat().st_mode) for p in [*app_env.values(), *app_conf.values()] if p.exists()}
 if len(modes) == 4 and set(modes.values()) == {0o600}: ok("both secrets files and both first-start configs are written 0600")
 else: bad(f"modes: {modes}")
@@ -433,7 +443,7 @@ with contextlib.redirect_stdout(out):
 lines = out.getvalue()
 if all(f"vps-apply: {a}: " in lines for a in m.APPS) and "vps-apply: omniroute: active" in lines and "omniroute proof: pass" in lines and \
         "vps-apply: openclaw secrets: OMNIROUTE_API_KEY, OPENAI_API_KEY, OPENAI_BASE_URL, OPENCLAW_GATEWAY_TOKEN" in lines and \
-        "vps-apply: hermes secrets: HERMES_DASHBOARD_BASIC_AUTH_PASSWORD, HERMES_DASHBOARD_BASIC_AUTH_SECRET, OPENAI_API_KEY, OPENAI_BASE_URL" in lines and "openclaw proof: pass (healthz 200)" in lines and \
+        "vps-apply: hermes secrets: HERMES_DASHBOARD_BASIC_AUTH_PASSWORD, HERMES_DASHBOARD_BASIC_AUTH_SECRET, OPENAI_API_KEY" in lines and "openclaw proof: pass (healthz 200)" in lines and \
         "vps-apply: paperclip secrets: BETTER_AUTH_SECRET, DATABASE_URL, PAPERCLIP_AGENT_JWT_SECRET, POSTGRES_PASSWORD" in lines and \
         "vps-apply: paperclip-db: active" in lines and "paperclip-db proof: pass" in lines and \
         "vps-apply: paperclip: active" in lines and "paperclip proof: pass (health 200, authenticated mode)" in lines and \
@@ -579,7 +589,7 @@ mf = m.read_env(mf_file)
 if env["REDIS_URL"] == f"redis://:{pw}@valkey:6379" and pc["DATABASE_URL"].endswith(f"@paperclip-db-internal:{m.PAPERCLIP_DB_PORT}/paperclip") and \
         set(mf) == mf_names and mf["DATABASE_URL"] == f"postgresql://manifest:{mf['POSTGRES_PASSWORD']}@manifest-db-internal:{m.MANIFEST_DB_PORT}/manifest" and \
         stat.S_IMODE(mf_file.stat().st_mode) == 0o600 and \
-        a["openclaw"]["OPENAI_BASE_URL"] == a["hermes"]["OPENAI_BASE_URL"] == "http://omniroute-llm:20128/v1" and \
+        a["openclaw"]["OPENAI_BASE_URL"] == "http://omniroute-llm:20128/v1" and "OPENAI_BASE_URL" not in a["hermes"] and \
         "base_url: http://omniroute-llm:20128/v1" in app_conf["hermes"].read_text() and "127.0.0.1" not in app_conf["hermes"].read_text() and \
         no_values(out, pw, env):
     ok("under Docker secrets writes the Docker addresses and Manifest 0600 secrets (manifest-db-internal)")
@@ -1020,7 +1030,7 @@ def check(cond, msg, detail=""):
 
 # Podman runs: each app's secrets file with loopback addresses, its Quadlet files, Paperclip's data volume.
 for app, text in {"omniroute": "REDIS_URL=redis://:pw@127.0.0.1:6379\n", "openclaw": "OPENAI_BASE_URL=http://127.0.0.1:20128/v1\n",
-                  "hermes": "OPENAI_BASE_URL=http://127.0.0.1:20128/v1\n",
+                  "hermes": "OPENAI_API_KEY=sk-not-printed\n",
                   "paperclip": "DATABASE_URL=postgres://paperclip:pw@127.0.0.1:5432/paperclip\n"}.items():
     (host.home(app) / ".config/vps-apps/secrets.env").write_text(text)
     units = host.home(app) / ".config/containers/systemd"

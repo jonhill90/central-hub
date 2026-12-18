@@ -771,6 +771,28 @@ components:
     sources:
       - image:docker.io/nousresearch/hermes-agent
     checked: 2026-12-17
+  - name: Hermes official plugins
+    kind: software
+    used-for: the bubblewrap, hermes-security, advanced-delegation and memory-wiki plugins of the VPS Hermes Agent, each pinned to a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml and installed by role vps_app_host with hermes plugins install --ref (D-0046)
+    licence: MIT
+    licence-source: https://github.com/NousResearch/hermes-official-plugins/blob/main/LICENSE
+    paid-edition: none found; the official plugin monorepo for the MIT Hermes Agent has no paid edition
+    paid-edition-source: https://github.com/NousResearch/hermes-official-plugins
+    verdict: pass
+    sources: []
+    not-detected: named as owner/repo with a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml and fetched by Hermes's own plugin installer; the scanner reads no plugin pins
+    checked: 2026-12-18
+  - name: hermes-write-gate
+    kind: software
+    used-for: the write-gate plugin on the VPS Hermes Agent's default and builder profiles, pinned to a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml (D-0046)
+    licence: MIT
+    licence-source: https://github.com/2vic1/hermes-write-gate
+    paid-edition: none found; a single community plugin repository with no paid edition
+    paid-edition-source: https://github.com/2vic1/hermes-write-gate
+    verdict: pass
+    sources: []
+    not-detected: named as owner/repo with a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml and fetched by Hermes's own plugin installer; the scanner reads no plugin pins
+    checked: 2026-12-18
   - name: Bubblewrap
     kind: software
     used-for: unprivileged Linux namespace sandboxing (bwrap) inside the VPS Hermes Agent container (hosts/vps-apps/hermes/Dockerfile, D-0046)
