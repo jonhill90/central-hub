@@ -4,18 +4,19 @@
 # central-hub mirrors, codified from the host. The read-only Webapp inspector (custom glue for a self-admin pattern
 # the native build replaces) is stopped and removed. Included from docker.yml.
 
-- name: Read Hermes's hooks and workspace bin folders
+- name: Read Hermes's home, data, hooks and workspace bin folders
   ansible.builtin.stat:
-    path: "{{ ansible_facts.getent_passwd['hermes'][4] }}/data/{{ item }}"
+    path: "{{ ansible_facts.getent_passwd['hermes'][4] }}{{ item }}"
     follow: false
-  loop: [hooks, workspace, workspace/bin]
+  loop: ["", /data, /data/hooks, /data/workspace, /data/workspace/bin]
   register: vps_app_host_hermes_glue_dirs
 
-# These folders sit in a folder the hermes user writes; a symlink there would point root's writes elsewhere.
-- name: Refuse a symlinked Hermes hooks or workspace folder
+# These folders sit in or under a folder the hermes user writes; a symlink at any of them (an ancestor included) would
+# point root's writes elsewhere, so each is checked, not only the last one.
+- name: Refuse a symlinked Hermes home, data, hooks or workspace folder
   ansible.builtin.assert:
     that: not (item.stat.islnk | default(false))
-    fail_msg: "{{ item.item }} under Hermes's data folder is a symlink; refusing to write through it"
+    fail_msg: "Hermes's home{{ item.item }} is a symlink; refusing to write through it"
     quiet: true
   loop: "{{ vps_app_host_hermes_glue_dirs.results }}"
   loop_control:
@@ -83,15 +84,46 @@
     state: stopped
   when: vps_app_host_hermes_inspector_unit.stat.exists
 
-# file state absent removes a symlink itself, never its target.
-- name: The Webapp inspector's unit and script removed
+- name: The Webapp inspector's unit removed
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: /etc/systemd/system/hermes-webapp-inspector.service
     state: absent
-  loop:
-    - /etc/systemd/system/hermes-webapp-inspector.service
-    - "{{ ansible_facts.getent_passwd['hermes'][4] }}/data/scripts/hermes_webapp_inspector.py"
   register: vps_app_host_hermes_inspector_removed
+
+# The script sits in data/scripts, which the hermes user writes. Root opens home, data and scripts one at a time with
+# O_NOFOLLOW, so a symlinked folder on the way stops the task; it unlinks the script by its folder's fd only after
+# lstat shows a regular file, and refuses a symlink or anything else there.
+- name: The Webapp inspector's script removed without following a symlink
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - -c
+      - |
+        import os, stat, sys
+        D = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = os.open("/", D)
+        for part in [p for p in sys.argv[1].split("/") if p] + ["data", "scripts"]:
+            try:
+                nfd = os.open(part, D, dir_fd=fd)
+            except FileNotFoundError:
+                sys.exit(0)
+            except OSError:
+                raise SystemExit(f"{part} on the way to Hermes's scripts folder is a symlink or not a folder; refusing")
+            os.close(fd)
+            fd = nfd
+        name = "hermes_webapp_inspector.py"
+        try:
+            mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+        except FileNotFoundError:
+            sys.exit(0)
+        if not stat.S_ISREG(mode):
+            raise SystemExit(f"scripts/{name} is a symlink or not a regular file; refusing to remove it")
+        os.unlink(name, dir_fd=fd)
+        print(f"changed: removed scripts/{name}")
+      - "{{ ansible_facts.getent_passwd['hermes'][4] }}"
+  register: vps_app_host_hermes_inspector_script
+  changed_when: "'changed:' in (vps_app_host_hermes_inspector_script.stdout | default(''))"
 
 - name: The agent-notebook and mirror sync services and timers
   ansible.builtin.template:

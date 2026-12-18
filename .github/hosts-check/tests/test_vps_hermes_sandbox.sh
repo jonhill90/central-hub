@@ -109,6 +109,7 @@ for s in skills:
 bin2, calls_log = t / "bin2", t / "calls2.log"
 bin2.mkdir()
 (bin2 / "docker").write_text(f"""#!/bin/sh
+[ -e {str(t / "docker-fail")!r} ] && {{ echo "Error response from daemon: container hermes is not running" >&2; exit 125; }}
 a="$1"; shift
 [ "$a" = exec ] || exit 9
 [ "$1" = -i ] && shift
@@ -161,6 +162,7 @@ elif a[:2] == ["plugins", "install"]:
     cat, ref = a[2], a[4]
     d = {{"hermes-memory-wiki": "memory-wiki"}}.get(cat, cat)
     (home / "plugins" / d).mkdir(parents=True, exist_ok=True)
+    (home / "plugins" / d / "plugin.yaml").write_text("name: " + d)
     meta(lambda m: m.__setitem__(d, {{"revision": ref, "pinned": True}}))
     mine[d] = {{"source": "catalog:x@" + ref[:8], "status": "enabled" if "--enable" in a else "not enabled"}}
     save()
@@ -196,6 +198,7 @@ cdata.mkdir()
 (cdata / "config.yaml").write_text("model:\n  provider: openai-codex\n  default: gpt-6-sol\nmemory:\n  provider: holographic\n"
                                    "auxiliary:\n  kanban_decomposer: {provider: xai-oauth}\n")
 (cdata / "plugins/bubblewrap").mkdir(parents=True)
+(cdata / "plugins/bubblewrap/plugin.yaml").write_text("name: bubblewrap\n")
 (cdata / "plugins/.install-metadata.json").write_text(json.dumps({
     "bubblewrap": {"revision": refs["bubblewrap"]["ref"]}, "holographic": {"revision": "c" * 40},
     "hermes-app-push": {"revision": "b" * 40}}))
@@ -258,6 +261,160 @@ try:
     check(False, "an unpinned plugin is refused")
 except SystemExit as e:
     check("40-character" in str(e), "an unpinned plugin is refused", e)
+
+
+# Regression tests for the review fixes (Codex review of PR #1251).
+outside2 = t / "outside2"
+outside2.mkdir()
+(outside2 / "keep.txt").write_text("outside\n")
+def untouched():
+    return sorted(x.name for x in outside2.iterdir()) == ["keep.txt"] and (outside2 / "keep.txt").read_text() == "outside\n"
+# Fix 5: a failed docker exec (exit 125) stops the build; it is never read as "no data" or "settled".
+(t / "docker-fail").write_text("")
+r5, c5 = native()
+check(r5.returncode != 0 and "no Hermes data yet" not in r5.stdout and "changed:" not in r5.stdout,
+      "fix 5: docker exit 125 makes hermes-native-build fail non-zero (fail closed)", (r5.returncode, r5.stdout, r5.stderr[-400:]))
+(t / "docker-fail").unlink()
+# Fix 1: a symlinked skills folder, a symlinked skill folder, a symlinked marker and a symlinked SOUL.md are refused.
+bsk = cdata / "profiles/builder/skills"
+bsk.rename(t / "builder-skills-real")
+bsk.symlink_to(outside2)
+r1, _ = native()
+check(r1.returncode != 0 and "symlink" in r1.stderr and untouched(),
+      "fix 1: a symlinked profile skills folder stops the build, writing nothing through it", r1.stderr[-400:])
+bsk.unlink()
+(t / "builder-skills-real").rename(bsk)
+gh = bsk / "software-development/github"
+import shutil
+shutil.rmtree(gh)
+gh.symlink_to(outside2)
+r1b, _ = native()
+check(r1b.returncode != 0 and "symlink" in r1b.stderr and untouched() and gh.is_symlink(),
+      "fix 1: a symlinked skill folder is refused, not followed, replaced or removed through", r1b.stderr[-400:])
+gh.unlink()
+r1c, _ = native()
+check(r1c.returncode == 0 and gh.is_dir() and not gh.is_symlink() and (gh / "SKILL.md").is_file(),
+      "fix 1: the skill is rebuilt as a real folder once the symlink is gone", r1c.stderr[-400:])
+soul = cdata / "SOUL.md"
+soul.unlink()
+soul.symlink_to(outside2 / "keep.txt")
+r1d, _ = native()
+check(r1d.returncode != 0 and "symlink" in r1d.stderr and untouched() and soul.is_symlink(),
+      "fix 1: a symlinked default SOUL.md is refused; nothing is written through it", r1d.stderr[-400:])
+soul.unlink()
+check(native()[0].returncode == 0 and soul.is_file() and not soul.is_symlink() and
+      not list(cdata.glob("*.tmp")) and not list(cdata.glob(".hnb-*")),
+      "fix 1: SOUL.md is written atomically under a random O_EXCL name, no predictable .tmp is left")
+fsops = build.FSOPS
+check("O_EXCL" in fsops and "O_NOFOLLOW" in fsops and ".tmp" not in fsops and "dir_fd" in fsops,
+      "fix 1: every in-container write uses O_CREAT|O_EXCL|O_NOFOLLOW and dir_fd, no predictable temp name")
+# Fix 6: a matching .install-metadata.json revision with a missing or empty plugin folder reinstalls the plugin.
+hs = cdata / "profiles/verifier/plugins/hermes-security"
+shutil.rmtree(hs)
+r6, c6 = native()
+check(r6.returncode == 0 and ["-p", "verifier", "plugins", "install", "hermes-security", "--ref", refs["hermes-security"]["ref"],
+                              "--enable", "--yes-deps", "--force"] in c6,
+      "fix 6: metadata at the pin but the plugin folder missing reinstalls it (with --force)", c6)
+(cdata / "plugins/write-gate").mkdir(exist_ok=True)
+for x in (cdata / "plugins/write-gate").iterdir():
+    shutil.rmtree(x) if x.is_dir() else x.unlink()
+r6b, c6b = native()
+check(r6b.returncode == 0 and any(c[:3] == ["plugins", "install", "write-gate"] for c in c6b),
+      "fix 6: an empty plugin folder with a matching record is reinstalled", c6b)
+r6c, c6c = native()
+check(r6c.returncode == 0 and "changed:" not in r6c.stdout and not any("install" in c for c in c6c),
+      "fix 6: and the next run is quiet again", r6c.stdout)
+# Fix 6: `hermes plugins remove` takes only the name and never prompts (verified in /opt/hermes, see the receipt).
+check(all(c[3:] == [] for c in calls if c[:2] == ["plugins", "remove"]) and
+      all(len(c) == 3 for c in calls if c[:2] == ["plugins", "remove"]),
+      "fix 6: plugins remove is called with the name only", [c for c in calls if "remove" in c])
+
+# Fix 2: the inspector script is removed only through real folders, and only when it is a regular file.
+gl = yaml.safe_load((role / "tasks/hermes_host.yml").read_text())
+gnames = [x.get("name") for x in gl]
+rm_task = gl[gnames.index("The Webapp inspector's script removed without following a symlink")]
+check(not any("hermes_webapp_inspector.py" in json.dumps(x.get("ansible.builtin.file", {})) for x in gl) and
+      gl[gnames.index("Read Hermes's home, data, hooks and workspace bin folders")]["loop"][:2] == ["", "/data"],
+      "fix 2: no file-module delete through data/scripts; home and data are checked for symlinks first")
+rm_code = rm_task["ansible.builtin.command"]["argv"][3]
+def rm_run(home):
+    return subprocess.run([sys.executable, "-I", "-c", rm_code, str(home)], capture_output=True, text=True)
+hh = t / "hh"
+(hh / "data/scripts").mkdir(parents=True)
+(hh / "data/scripts/hermes_webapp_inspector.py").write_text("x")
+rr = rm_run(hh)
+check(rr.returncode == 0 and "changed: removed" in rr.stdout and not (hh / "data/scripts/hermes_webapp_inspector.py").exists(),
+      "fix 2: a regular inspector script is removed", rr.stderr)
+rr = rm_run(hh)
+check(rr.returncode == 0 and "changed" not in rr.stdout, "fix 2: and a second run changes nothing")
+(outside2 / "hermes_webapp_inspector.py").write_text("victim\n")
+(hh / "data/scripts").rmdir()
+(hh / "data/scripts").symlink_to(outside2)
+rr = rm_run(hh)
+check(rr.returncode != 0 and "refusing" in rr.stderr and (outside2 / "hermes_webapp_inspector.py").read_text() == "victim\n",
+      "fix 2: a symlinked scripts folder stops the removal; the file it points at survives", rr.stderr)
+(hh / "data/scripts").unlink()
+(hh / "data").rename(t / "hh-data")
+(hh / "data").symlink_to(outside2)
+(outside2 / "scripts").mkdir()
+(outside2 / "scripts/hermes_webapp_inspector.py").write_text("victim\n")
+rr = rm_run(hh)
+check(rr.returncode != 0 and (outside2 / "scripts/hermes_webapp_inspector.py").exists(),
+      "fix 2: a symlinked data folder stops it too", rr.stderr)
+(hh / "data").unlink()
+(t / "hh-data").rename(hh / "data")
+(hh / "data/scripts").mkdir()
+(hh / "data/scripts/hermes_webapp_inspector.py").symlink_to(outside2 / "hermes_webapp_inspector.py")
+rr = rm_run(hh)
+check(rr.returncode != 0 and (hh / "data/scripts/hermes_webapp_inspector.py").is_symlink() and
+      (outside2 / "hermes_webapp_inspector.py").read_text() == "victim\n",
+      "fix 2: a symlink in place of the script is refused, not followed", rr.stderr)
+shutil.rmtree(outside2 / "scripts")
+(outside2 / "hermes_webapp_inspector.py").unlink()
+
+# Fix 3: worktree-pr.sh removes only a real child of the worktrees folder.
+ws = t / "ws"
+(ws / "repos/central-hub").mkdir(parents=True)
+g = lambda *a: subprocess.run(["git", "-C", str(ws / "repos/central-hub"), *a], capture_output=True, text=True)
+g("init", "-q", "-b", "main"); g("-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x")
+wpr = role / "files/worktree-pr.sh"
+def wt(*a):
+    return subprocess.run(["bash", str(wpr), *a], capture_output=True, text=True,
+                          env={**os.environ, "WORKSPACE_ROOT": str(ws), "AGENT_NAME": "builder"})
+made = wt("create", "central-hub", "feat/x")
+wdir = Path(made.stdout.strip())
+check(made.returncode == 0 and wdir.parent == (ws / "worktrees").resolve(), "fix 3: create makes a worktree under worktrees/",
+      made.stderr)
+(ws / "worktrees/evil").symlink_to(outside2)
+for label, arg in (("an empty path", ""), ("/", "/"), ("..", str(ws / "worktrees/..")), (".", str(ws / "worktrees/.")),
+                   ("a path outside worktrees/", str(outside2)), ("the worktrees folder itself", str(ws / "worktrees")),
+                   ("a symlinked child", str(ws / "worktrees/evil")), ("a grandchild", str(wdir / "sub")),
+                   ("a .. escape", str(ws / "worktrees/../repos"))):
+    rr = wt("cleanup", "central-hub", arg)
+    check(rr.returncode != 0 and untouched() and (ws / "repos/central-hub/.git").exists() and wdir.is_dir(),
+          f"fix 3: cleanup refuses {label} and removes nothing", rr.stderr)
+rr = wt("cleanup", "../repos", str(wdir))
+check(rr.returncode != 0 and wdir.is_dir(), "fix 3: a repo name outside the allowlist is refused", rr.stderr)
+(ws / "worktrees/evil").unlink()
+rr = wt("cleanup", "central-hub", str(wdir), "feat/x")
+check(rr.returncode == 0 and not wdir.exists() and untouched(), "fix 3: a real worktree child is removed", rr.stderr)
+stray = ws / "worktrees/stray"
+(stray / "d").mkdir(parents=True)
+rr = wt("cleanup", "central-hub", str(stray))
+check(rr.returncode == 0 and not stray.exists(), "fix 3: a validated non-worktree child is still cleaned up", rr.stderr)
+
+# Fix 4: the notebook sync grants no world-read, keeps .git out of every copy, and app copies are 0750/0640.
+sync = (role / "templates/sync-agent-notebook.sh.j2").read_text()
+body = "\n".join(l for l in sync.splitlines() if not l.lstrip().startswith("#"))
+check("a+r" not in body and "o+r" not in body and "a+rX" not in body and "0444" not in body and
+      'chmod -R u=rwX,go= "$MIRROR"' in body and "--exclude=.git" in body.split("tar -C", 1)[1] and
+      "--exclude=.git" in body.split("rsync", 1)[1] and "--chmod=D0750,F0640" in body and
+      "chmod -R u=rwX,g=rX,o=" in body and 'runuser -u "$user" -- rsync' in body and
+      not re.search(r"runuser -u \S+ -- (rsync|tar|install)[^\n]*\$MIRROR", body),
+      "fix 4: mirror root-only, no world-read, no .git in the copies, 0750/0640 copies, app users never read the mirror")
+rendered = t / "sync.sh"
+rendered.write_text(re.sub(r"\{\{[^}]*\}\}", "X", sync))
+check(subprocess.run(["bash", "-n", str(rendered)]).returncode == 0, "fix 4: the rendered sync script parses")
 
 # (c) The sandbox task.
 tasks = yaml.safe_load((role / "tasks/docker.yml").read_text())

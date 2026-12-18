@@ -44,33 +44,146 @@ PYTHON = IMAGE + "/.venv/bin/python3"
 OPT_OUT = ("This profile opted out of bundled-skill seeding (`hermes skills opt-out`).\n"
            "Written by role vps_app_host: Central Hub seeds a curated set instead.\n")
 
-# Runs inside the container: copy each skill folder into <home>/skills when absent or different.
-SKILL_COPY = r"""
-import filecmp, json, os, shutil, sys
-home, tmp, pairs = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
-def same(a, b):
-    c = filecmp.dircmp(a, b)
-    if c.left_only or c.right_only or c.funny_files:
+# Runs inside the container as the hermes user. Every path below a profile home is opened one component at a time
+# with O_NOFOLLOW (dir_fd), so a symlinked folder anywhere on the way is refused, never followed; new files are made
+# with O_CREAT | O_EXCL | O_NOFOLLOW under a random name and renamed into place in their verified folder.
+#   skills <home> <tmp> <pairs JSON>   copy each skill folder into <home>/skills/<rel> when absent or different
+#   write <home> <name>                write stdin to <home>/<name> atomically
+#   plugins <home> <names JSON>        print {name: dir|empty|missing|symlink|other} for <home>/plugins/<name>
+FSOPS = r"""
+import json, os, secrets, shutil, stat, sys
+D = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+def die(msg):
+    print("hermes-native-build: " + msg, file=sys.stderr)
+    sys.exit(3)
+def walk(path, create=False):
+    fd = os.open("/", D)
+    for part in [x for x in path.split("/") if x]:
+        if part in (".", ".."):
+            die(f"refusing a path with . or ..: {path}")
+        try:
+            nfd = os.open(part, D, dir_fd=fd)
+        except FileNotFoundError:
+            if not create:
+                os.close(fd)
+                return None
+            os.mkdir(part, 0o755, dir_fd=fd)
+            nfd = os.open(part, D, dir_fd=fd)
+        except OSError:
+            die(f"refusing to follow a symlink or non-folder in {path} (at {part})")
+        os.close(fd)
+        fd = nfd
+    return fd
+def kind(name, fd):
+    try:
+        m = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+    except FileNotFoundError:
+        return None
+    return "link" if stat.S_ISLNK(m) else "dir" if stat.S_ISDIR(m) else "file" if stat.S_ISREG(m) else "other"
+def newfile(fd, data):
+    tmp = f".hnb-{secrets.token_hex(8)}"
+    f = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=fd)
+    with os.fdopen(f, "wb") as out:
+        out.write(data)
+    return tmp
+def same(src, dfd):
+    # True when the real folder at dfd holds exactly src's files and folders, byte for byte, with no symlink.
+    want = sorted(os.listdir(src))
+    if sorted(os.listdir(dfd)) != want:
         return False
-    if filecmp.cmpfiles(a, b, c.common_files, shallow=False)[1:] != ([], []):
-        return False
-    return all(same(os.path.join(a, d), os.path.join(b, d)) for d in c.common_dirs)
-marker = os.path.join(home, ".no-bundled-skills")
-if not os.path.isfile(marker):
-    with open(marker, "w", encoding="utf-8") as f:
-        f.write(os.environ["OPT_OUT"])
-    print("changed: opt-out")
-for src, rel in pairs:
-    src = src.replace("@tmp", tmp)
-    dst = os.path.join(home, "skills", rel)
-    if os.path.islink(dst):
-        os.unlink(dst)
-    if os.path.isdir(dst) and same(src, dst):
-        continue
-    if os.path.isdir(dst):
-        shutil.rmtree(dst)
-    shutil.copytree(src, dst, symlinks=False)
-    print("changed: skill " + rel)
+    for n in want:
+        k, sp = kind(n, dfd), os.path.join(src, n)
+        if os.path.islink(sp):
+            die(f"the skill source {sp} is a symlink")
+        if os.path.isdir(sp):
+            if k != "dir":
+                return False
+            sub = os.open(n, D, dir_fd=dfd)
+            try:
+                if not same(sp, sub):
+                    return False
+            finally:
+                os.close(sub)
+        else:
+            if k != "file":
+                return False
+            f = os.open(n, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+            with os.fdopen(f, "rb") as a, open(sp, "rb") as b:
+                if a.read() != b.read():
+                    return False
+    return True
+def copy(src, dfd):
+    for n in sorted(os.listdir(src)):
+        sp = os.path.join(src, n)
+        if os.path.islink(sp):
+            die(f"the skill source {sp} is a symlink")
+        if os.path.isdir(sp):
+            os.mkdir(n, 0o755, dir_fd=dfd)
+            sub = os.open(n, D, dir_fd=dfd)
+            try:
+                copy(sp, sub)
+            finally:
+                os.close(sub)
+        elif os.path.isfile(sp):
+            with open(sp, "rb") as f:
+                os.rename(newfile(dfd, f.read()), n, src_dir_fd=dfd, dst_dir_fd=dfd)
+cmd, home = sys.argv[1], sys.argv[2]
+hfd = walk(home)
+if hfd is None:
+    die(f"profile home {home} is missing")
+if cmd == "write":
+    name = sys.argv[3]
+    if kind(name, hfd) not in (None, "file"):
+        die(f"{home}/{name} is a symlink or not a file")
+    os.rename(newfile(hfd, sys.stdin.buffer.read()), name, src_dir_fd=hfd, dst_dir_fd=hfd)
+elif cmd == "plugins":
+    pfd = walk(home + "/plugins")
+    out = {}
+    for n in json.loads(sys.argv[3]):
+        k = None if pfd is None else kind(n, pfd)
+        if k == "dir":
+            sub = os.open(n, D, dir_fd=pfd)
+            k = "dir" if os.listdir(sub) else "empty"
+            os.close(sub)
+        out[n] = {None: "missing", "link": "symlink"}.get(k, k)
+    print(json.dumps(out))
+elif cmd == "skills":
+    tmp, pairs = sys.argv[3], json.loads(sys.argv[4])
+    k = kind(".no-bundled-skills", hfd)
+    if k == "link" or k == "other" or k == "dir":
+        die(f"{home}/.no-bundled-skills is a symlink or not a file")
+    if k is None:
+        os.rename(newfile(hfd, os.environ["OPT_OUT"].encode()), ".no-bundled-skills", src_dir_fd=hfd, dst_dir_fd=hfd)
+        print("changed: opt-out")
+    for src, rel in pairs:
+        src = src.replace("@tmp", tmp)
+        if os.path.islink(src) or not os.path.isdir(src):
+            die(f"the skill source {src} is missing or a symlink")
+        parent_rel, leaf = os.path.split(rel)
+        pfd = walk(f"{home}/skills/{parent_rel}".rstrip("/"), create=True)
+        k = kind(leaf, pfd)
+        if k == "dir":
+            sub = os.open(leaf, D, dir_fd=pfd)
+            try:
+                if same(src, sub):
+                    continue
+            finally:
+                os.close(sub)
+        elif k is not None:
+            die(f"{home}/skills/{rel} is a symlink or not a folder; refusing to replace it")
+        stage = f".hnb-{secrets.token_hex(8)}"
+        os.mkdir(stage, 0o755, dir_fd=pfd)
+        sfd = os.open(stage, D, dir_fd=pfd)
+        try:
+            copy(src, sfd)
+        finally:
+            os.close(sfd)
+        if k == "dir":
+            shutil.rmtree(leaf, dir_fd=pfd)
+        os.rename(stage, leaf, src_dir_fd=pfd, dst_dir_fd=pfd)
+        print("changed: skill " + rel)
+else:
+    die(f"unknown command {cmd}")
 """
 
 
@@ -99,8 +212,21 @@ class Build:
         return r.stdout
 
     def read(self, path):
-        r = self.sh('[ -f "$1" ] && [ ! -L "$1" ] && cat "$1"', path, check=False)
-        return r.stdout.decode() if r.returncode == 0 else None
+        """A file's text, or None when it does not exist. A symlink or non-file there, or any Docker or container
+        failure, stops the build: a failed probe is never read as "absent"."""
+        r = self.sh('if [ -L "$1" ]; then printf L; elif [ -f "$1" ]; then printf F; cat "$1"; '
+                    'elif [ -e "$1" ]; then printf O; else printf N; fi', path)
+        tag, body = r.stdout[:1], r.stdout[1:]
+        if tag == b"F":
+            return body.decode()
+        if tag == b"N":
+            return None
+        raise SystemExit(f"hermes-native-build: {path} is a symlink or not a file; refusing to read it"
+                         if tag in (b"L", b"O") else f"hermes-native-build: reading {path} gave no answer")
+
+    def fsops(self, *args, stdin=b""):
+        return self.sh('OPT_OUT="$2" exec "$1" -I -c "$3" "$4" "$5" "$6" "$7"', PYTHON, OPT_OUT, FSOPS,
+                       *(list(args) + [""] * (4 - len(args))), stdin=stdin)
 
     def note(self, what):
         self.changed.append(what)
@@ -131,7 +257,7 @@ class Build:
                     self.hermes("default", "config", "set", key, encode(value))
                     self.note(f"default {key}")
                 if self.read(f"{DATA}/SOUL.md") != soul:
-                    self.sh('cat > "$1.tmp" && mv -f "$1.tmp" "$1"', f"{DATA}/SOUL.md", stdin=soul.encode())
+                    self.fsops("write", DATA, "SOUL.md", stdin=soul.encode())
                     self.note("default SOUL.md")
                 continue
             if live is not None and not drift(want, live) and self.read(f"{self.home(name)}/SOUL.md") == soul:
@@ -146,7 +272,7 @@ class Build:
         while True:
             # The installer's own record (.install-metadata.json and its .lock) stays; only its work folders go.
             r = self.sh('[ -d "$1/plugins" ] || exit 0; find "$1/plugins" -mindepth 1 -maxdepth 1 -name ".install-*" '
-                        '! -name ".install-metadata.json*"', self.home(name), check=False)
+                        '! -name ".install-metadata.json*"', self.home(name))
             if not r.stdout.strip():
                 return
             if time.monotonic() > deadline:
@@ -160,9 +286,9 @@ class Build:
         pairs = [[f"{IMAGE}/{s}", s.split("/", 1)[1]] for s in self.skills] + [[f"@tmp/{n}", n] for n in names]
         blob = tar_of(local, names) if names else tar_of(self.root, [])
         for name in profiles:
-            r = self.sh('d=$(mktemp -d) && tar -x -C "$d" && OPT_OUT="$4" "$1" -I -c "$2" "$3" "$d" "$5"; rc=$?; '
+            r = self.sh('d=$(mktemp -d) && tar -x -C "$d" && OPT_OUT="$2" "$1" -I -c "$3" skills "$4" "$d" "$5"; rc=$?; '
                         'rm -rf "$d"; exit $rc',
-                        PYTHON, SKILL_COPY, self.home(name), OPT_OUT, json.dumps(pairs), stdin=blob)
+                        PYTHON, OPT_OUT, FSOPS, self.home(name), json.dumps(pairs), stdin=blob)
             for line in r.stdout.decode().splitlines():
                 if line.startswith("changed: "):
                     self.note(f"{name} {line[len('changed: '):]}")
@@ -175,8 +301,13 @@ class Build:
                         home)
             for link in r.stdout.decode().split():
                 self.note(f"{name} removed plugin symlink {link.rsplit('/', 1)[-1]}")
-            listed = {e.get("name"): e for e in json.loads(self.hermes(name, "plugins", "list", "--json") or "[]")}
+            raw = self.hermes(name, "plugins", "list", "--json")
+            try:
+                listed = {e.get("name"): e for e in json.loads(raw)}
+            except (ValueError, AttributeError, TypeError):
+                raise SystemExit(f"hermes-native-build: `hermes -p {name} plugins list --json` gave no plugin list")
             meta = json.loads(self.read(f"{home}/plugins/.install-metadata.json") or "{}")
+            dirs = json.loads(self.fsops("plugins", home, json.dumps([p["dir"] for p in pack["plugins"]])).stdout)
             for gone in pack["absent"]:
                 entry = listed.get(gone)
                 if gone in meta or (entry and entry.get("source") != "bundled"):
@@ -187,8 +318,9 @@ class Build:
                 if name not in p["profiles"]:
                     continue
                 rev = (meta.get(p["dir"]) or {}).get("revision")
-                if rev != p["ref"]:
-                    force = ["--force"] if (p["dir"] in meta or p["dir"] in listed) else []
+                # The record alone is not enough: the plugin's own folder must be there, real and not empty.
+                if rev != p["ref"] or dirs.get(p["dir"]) != "dir":
+                    force = ["--force"] if (p["dir"] in meta or p["dir"] in listed or dirs.get(p["dir"]) != "missing") else []
                     self.hermes(name, "plugins", "install", p["catalog"], "--ref", p["ref"], "--enable", "--yes-deps",
                                 *force)
                     self.note(f"{name} installed plugin {p['dir']} at {p['ref'][:12]}")
@@ -205,7 +337,8 @@ class Build:
             self.note("dependency environment re-synced (hermes pm install venv)")
 
     def run(self):
-        if self.sh('[ -f "$1/config.yaml" ]', DATA, check=False).returncode != 0:
+        # Any Docker failure (exit 125, no daemon, no container) stops the build here, never reads as "no data".
+        if self.sh('if [ -f "$1/config.yaml" ]; then echo yes; else echo no; fi', DATA).stdout.strip() != b"yes":
             print("hermes-native-build: no Hermes data yet; nothing to do")
             return 0
         pack = load_pack(self.root / "hermes-pack.yaml")

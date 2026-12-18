@@ -19,6 +19,38 @@ USAGE
   exit 2
 }
 
+# A repo is one of the three names; anything else (a path, "..", an empty name) is refused.
+check_repo() {
+  case "${1:-}" in
+    central-hub|central-hub-app|agent-notebook) ;;
+    *) echo "Unsupported repo: ${1:-}" >&2; exit 1 ;;
+  esac
+}
+
+# A worktree path this script may remove: a real folder (or nothing yet) whose canonical parent is exactly the
+# worktrees folder, with a plain child name. Prints that canonical path. Refuses empty, "/", ".", "..", a symlink,
+# or anything outside $WORKTREES_DIR, so a bad argument can never reach rm -rf.
+safe_worktree() {
+  local p="${1:-}" base parent name
+  [[ -n "$p" && "$p" != *$'\n'* ]] || { echo "Refusing an empty worktree path" >&2; exit 1; }
+  mkdir -p "$WORKTREES_DIR"
+  base="$(cd -P "$WORKTREES_DIR" && pwd)" || exit 1
+  name="${p%/}"; name="${name##*/}"
+  case "$name" in ''|.|..) echo "Refusing worktree path $p" >&2; exit 1 ;; esac
+  [[ ! -L "${p%/}" ]] || { echo "Refusing a symlinked worktree path $p" >&2; exit 1; }
+  parent="$(cd -P "$(dirname -- "${p%/}")" 2>/dev/null && pwd)" || { echo "Refusing worktree path $p" >&2; exit 1; }
+  [[ "$parent" == "$base" ]] || { echo "Refusing worktree path $p: not directly under $base" >&2; exit 1; }
+  if [[ -e "$base/$name" && ! -d "$base/$name" ]]; then echo "Refusing worktree path $p: not a folder" >&2; exit 1; fi
+  printf '%s\n' "$base/$name"
+}
+
+# Remove a worktree that safe_worktree has checked: git first, then the checked folder itself if git did not.
+remove_worktree() {
+  local repo_dir="$1" wt
+  wt="$(safe_worktree "$2")" || exit 1
+  git -C "$repo_dir" worktree remove --force "$wt" 2>/dev/null || { [[ ! -e "$wt" ]] || rm -rf -- "$wt"; }
+}
+
 cmd="${1:-}"
 [[ -n "$cmd" ]] || usage
 shift
@@ -27,13 +59,14 @@ case "$cmd" in
   create)
     repo="${1:-}"; branch="${2:-}"
     [[ -n "$repo" && -n "$branch" ]] || usage
+    check_repo "$repo"
     repo_dir="$REPOS_DIR/$repo"
     [[ -d "$repo_dir/.git" ]] || { echo "Missing repo: $repo_dir" >&2; exit 1; }
     safe_branch="${branch//\//-}"
     wt_dir="$WORKTREES_DIR/${repo}-${safe_branch}"
     mkdir -p "$WORKTREES_DIR"
-    if [[ -d "$wt_dir" ]]; then
-      git -C "$repo_dir" worktree remove --force "$wt_dir" 2>/dev/null || rm -rf "$wt_dir"
+    if [[ -e "$wt_dir" || -L "$wt_dir" ]]; then
+      remove_worktree "$repo_dir" "$wt_dir"
     fi
     git -C "$repo_dir" worktree prune
     if git -C "$repo_dir" show-ref --verify --quiet "refs/heads/$branch"; then
@@ -65,6 +98,8 @@ case "$cmd" in
   bundle)
     repo="${1:-}"; wt_dir="${2:-}"; pr_title="${3:-}"; test_summary="${4:-verified}"
     [[ -n "$repo" && -d "$wt_dir" && -n "$pr_title" ]] || usage
+    check_repo "$repo"
+    [[ "$AGENT_NAME" =~ ^[A-Za-z0-9._-]+$ && "$AGENT_NAME" != .* ]] || { echo "Refusing AGENT_NAME $AGENT_NAME" >&2; exit 1; }
     branch="$(git -C "$wt_dir" rev-parse --abbrev-ref HEAD)"
     [[ "$branch" != "main" && "$branch" != "HEAD" ]] || { echo "Refusing to bundle main/detached HEAD" >&2; exit 1; }
     if [[ -n "$(git -C "$wt_dir" status --porcelain)" ]]; then
@@ -77,8 +112,10 @@ case "$cmd" in
 
     safe_branch="${branch//\//-}"
     bundle_id="${AGENT_NAME}-${repo}-${safe_branch}-${head_sha:0:8}"
+    [[ "$bundle_id" != *..* ]] || { echo "Refusing bundle id $bundle_id" >&2; exit 1; }
     out_dir="$BUNDLES_DIR/$bundle_id"
-    rm -rf "$out_dir"
+    [[ ! -L "$out_dir" ]] || { echo "Refusing a symlinked bundle folder $out_dir" >&2; exit 1; }
+    rm -rf -- "$out_dir"
     mkdir -p "$out_dir"
 
     git -C "$wt_dir" bundle create "$out_dir/${repo}.bundle" "main..$branch" >&2
@@ -128,8 +165,9 @@ PY
   cleanup)
     repo="${1:-}"; wt_dir="${2:-}"; branch="${3:-}"
     [[ -n "$repo" && -n "$wt_dir" ]] || usage
+    check_repo "$repo"
     repo_dir="$REPOS_DIR/$repo"
-    git -C "$repo_dir" worktree remove --force "$wt_dir" 2>/dev/null || rm -rf "$wt_dir"
+    remove_worktree "$repo_dir" "$wt_dir"
     git -C "$repo_dir" worktree prune
     if [[ -n "$branch" && "$branch" != "main" ]]; then
       git -C "$repo_dir" branch -D "$branch" 2>/dev/null || true
