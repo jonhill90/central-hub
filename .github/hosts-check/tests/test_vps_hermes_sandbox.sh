@@ -280,7 +280,8 @@ check(r.returncode == 0 and "no Hermes data yet" in r.stdout and calls == [], "a
       (r.stdout, r.stderr))
 cdata.mkdir()
 (cdata / "config.yaml").write_text("model:\n  provider: openai-codex\n  default: gpt-6-sol\nmemory:\n  provider: holographic\n"
-                                   "auxiliary:\n  profile_describer: {provider: xai-oauth}\n")
+                                   "auxiliary:\n  profile_describer: {provider: xai-oauth}\n"
+                                   "hosted_rooms:\n  profiles:\n    retired: /opt/data/profiles/retired\n")
 (cdata / "plugins/bubblewrap").mkdir(parents=True)
 (cdata / "plugins/bubblewrap/plugin.yaml").write_text("name: bubblewrap\n")
 (cdata / "plugins/.install-metadata.json").write_text(json.dumps({

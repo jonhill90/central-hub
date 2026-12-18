@@ -875,12 +875,15 @@ def cron_matches(want_text, live_text):
     return True
 
 
+EXACT_MAPPINGS = frozenset({"hosted_rooms.profiles"})
+
+
 def leaves(doc, prefix=""):
-    """Each non-mapping value of a mapping at its dotted key; lists and mappings with dotted child keys are one value."""
+    """Each non-mapping value of a mapping at its dotted key; lists, EXACT_MAPPINGS, and mappings with dotted child keys are one value."""
     out = {}
     for k, v in (doc or {}).items():
         key = f"{prefix}{k}"
-        if isinstance(v, dict) and v and not any("." in str(ck) for ck in v):
+        if isinstance(v, dict) and v and key not in EXACT_MAPPINGS and not any("." in str(ck) for ck in v):
             out.update(leaves(v, key + "."))
         else:
             out[key] = v
