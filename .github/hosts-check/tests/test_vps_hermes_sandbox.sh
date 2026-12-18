@@ -303,7 +303,7 @@ state.write_text(json.dumps({"default": {"bubblewrap": {"source": "catalog:offic
 (cdata / "profiles/verifier/config.yaml").write_text("model: {default: old}\n")
 r, calls = native()
 live = yaml.safe_load((cdata / "config.yaml").read_text())
-check(r.returncode == 0, "the native build runs", r.stderr[-3000:])
+check(r.returncode == 0, "the native build runs", f"rc={r.returncode}")
 check(sum(c[:2] == ["profile", "install"] and c[3:] == ["--force", "-y"] for c in calls) == 6,
       "the six named profiles go through `hermes profile install <dir> --force -y`", calls)
 for p in sorted(set(PROFILES) - {"default"}):
@@ -372,7 +372,7 @@ check(ops_cron["id"] == "ops-sre-health" and ops_cron["enabled"] is False,
 for p in PROFILES:
     ef = (cdata if p == "default" else cdata / "profiles" / p) / ".env"
     check(ef.is_file() and (ef.stat().st_mode & 0o777) == 0o600 and "OPENAI_API_KEY=test-dummy-value" in ef.read_text() and
-          "test-dummy-value" not in r.stdout,
+          "test-dummy-value" not in (r.stdout + "\n" + r.stderr),
           f"{p}: provider key_env synced to 0600 .env without printing its value")
 for p in MEM0_PROFILES:
     home = cdata / "profiles" / p
