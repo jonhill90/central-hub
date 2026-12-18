@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # The native Hermes build (runbook hermes-orchestration-and-sandboxes.md), run for real against stand-ins:
 #  (a) the declarative files: seven distributions (default, architect, builder, verifier, ops, researcher, curator)
-#      with memory.provider "" baseline, the guard hook, bubblewrap and the read-only/read-write split; old profiles ship
+#      with the Stage 7 limited Mem0 OSS rollout on researcher and curator and memory.provider "" on the other five,
+#      each mem0 profile's mem0.json (mode oss, local Qdrant, OmniRoute, no key), the guard hook, bubblewrap and the
+#      read-only/read-write split; old profiles ship
 #      all seven profiles ship a promoted SOUL.md (no unpromoted SOUL.md.proposed left behind);
-#      hermes-pack.yaml pins every catalog plugin to a 40-character SHA, keeps the unlicensed and replaced plugins
-#      absent, and disables the cloud browser plugins only when they are enabled; Compose binds sandbox-work; Hermes
-#      has no OPENAI_BASE_URL anywhere.
+#      hermes-pack.yaml pins every catalog plugin to a 40-character SHA (including mem0 for researcher and curator),
+#      keeps the unlicensed and replaced plugins absent, and disables the cloud browser plugins only when they are
+#      enabled; Compose binds sandbox-work; Hermes has no OPENAI_BASE_URL anywhere.
 #  (b) files/hermes-native-build.py with a `docker` stand-in that runs each container step on this machine and a
 #      `hermes` stand-in: it installs the six named profiles from their distributions, sets default's keys, seeds the
 #      curated skills, removes plugin symlinks and absent plugins, installs each plugin at its pin, re-syncs the
@@ -44,6 +46,7 @@ def load(name, path):
 NB, WS, CWD = "/opt/data/knowledge/agent-notebook", "/opt/data/workspace", "/var/tmp/hermes-sandbox-work"
 PROFILES = ("default", "architect", "builder", "verifier", "ops", "researcher", "curator")
 NEW_PROFILES = ("architect", "researcher", "curator")
+MEM0_PROFILES = ("researcher", "curator")
 defaults = yaml.safe_load((role / "defaults/main.yml").read_text())
 hermes_dir = apps / "hermes"
 dist = {p: yaml.safe_load((hermes_dir / "profiles" / p / "config.yaml").read_text()) for p in PROFILES}
@@ -67,13 +70,14 @@ for p, doc in dist.items():
         version_ok = man.get("version") == "1.0.0"
     else:
         version_ok = True
+    mem_ok = doc["memory"] == {"provider": "mem0" if p in MEM0_PROFILES else ""}
     check(man["name"] == p and man["license"] == "MIT" and version_ok and persona_ok and
-          doc["memory"] == {"provider": ""} and doc["terminal"] == {"backend": "bubblewrap", "cwd": CWD} and
+          mem_ok and doc["terminal"] == {"backend": "bubblewrap", "cwd": CWD} and
           bw["enabled"] is True and bw["settings"]["home_default_deny"] == "all" and
           hook["command"] == "/opt/data/hooks/central_hub_guard.sh" and hook["fail_closed"] is True and
           doc["hooks_auto_accept"] is True and doc["auxiliary"]["compression"]["model"] == "grok-4.7" and
           not any(f.is_symlink() for f in pdir.rglob("*")),
-          f"{p}: baseline memory, bubblewrap deny-all, the fail-closed guard, a persona file, no symlink")
+          f"{p}: Stage 7 memory provider, bubblewrap deny-all, the fail-closed guard, a persona file, no symlink")
 binds = {p: d["plugins"]["entries"]["bubblewrap"]["settings"]["binds"] for p, d in dist.items()}
 RO_PROFILES = ("default", "architect", "verifier", "ops", "researcher", "curator")
 check([b for b in binds["builder"] if not b["readonly"]] == [{"src": WS, "readonly": False}] and
@@ -123,16 +127,34 @@ check(all(re.fullmatch(r"[0-9a-f]{40}", p["ref"]) for p in pack["plugins"]) and
       {d for d, p in refs.items() if "verifier" in p["profiles"]} == {"bubblewrap", "hermes-security"} and
       {d for d, p in refs.items() if "ops" in p["profiles"]} == {"bubblewrap", "hermes-security"} and
       {d for d, p in refs.items() if "architect" in p["profiles"]} == {"bubblewrap", "hermes-security"} and
-      {d for d, p in refs.items() if "researcher" in p["profiles"]} == {"bubblewrap", "hermes-security"} and
-      {d for d, p in refs.items() if "curator" in p["profiles"]} == {"bubblewrap", "hermes-security", "memory-wiki"} and
+      {d for d, p in refs.items() if "researcher" in p["profiles"]} == {"bubblewrap", "hermes-security", "mem0"} and
+      {d for d, p in refs.items() if "curator" in p["profiles"]} == {"bubblewrap", "hermes-security", "memory-wiki", "mem0"} and
       {d for d, p in refs.items() if "builder" in p["profiles"]} == {"bubblewrap", "hermes-security", "write-gate"} and
       {d for d, p in refs.items() if "default" in p["profiles"]} == {"bubblewrap", "hermes-security", "write-gate",
                                                                     "advanced-delegation", "memory-wiki"} and
-      pack.get("version") == "1.2.0" and
+      pack.get("version") == "1.3.0" and
+      refs["mem0"] == {"repo": "mem0ai/mem0", "ref": "43849c6e9d4d773b83a8144b6373aedc67241a5d",
+                       "subdir": "integrations/hermes-plugin-mem0", "catalog": "mem0", "dir": "mem0",
+                       "profiles": ["researcher", "curator"]} and
       {b["name"] for b in pack["bundled"]} == {"security-guidance", "disk-cleanup"} and
       all(set(b["profiles"]) >= set(PROFILES) for b in pack["bundled"]) and
       pack["disabled_bundled"] == ["browser-browseruse", "browser-browserbase", "browser-firecrawl"],
-      "every plugin is pinned to a 40-character SHA, per profile, and the absent set is removed", refs)
+      "every plugin is pinned to a 40-character SHA, per profile, mem0 only on researcher/curator, and the absent set is removed", refs)
+for p in MEM0_PROFILES:
+    raw = (hermes_dir / "profiles" / p / "mem0.json").read_text()
+    cfg = json.loads(raw)
+    check(cfg.get("mode") == "oss" and cfg.get("agent_id") == p and
+          cfg["oss"]["llm"]["provider"] == "openai" and
+          cfg["oss"]["llm"]["config"]["openai_base_url"] == "http://omniroute-llm:20128/v1" and
+          cfg["oss"]["embedder"]["provider"] == "openai" and
+          cfg["oss"]["embedder"]["config"]["openai_base_url"] == "http://omniroute-llm:20128/v1" and
+          cfg["oss"]["embedder"]["config"].get("embedding_dims") == 1024 and
+          cfg["oss"]["vector_store"]["provider"] == "qdrant" and
+          cfg["oss"]["vector_store"]["config"]["path"] == f"/opt/data/profiles/{p}/mem0_qdrant" and
+          '"api_key"' not in raw and "MEM0_API_KEY" not in raw and "MEM0_HOST" not in raw and '"host"' not in raw,
+          f"{p}: mem0.json is mode oss with OmniRoute LLM/embedder, local Qdrant and no cloud key/host", cfg)
+check(all(not (hermes_dir / "profiles" / p / "mem0.json").exists() for p in PROFILES if p not in MEM0_PROFILES),
+      "default and the other five profiles ship no mem0.json and stay on the built-in memory baseline")
 compose = yaml.safe_load((apps / "compose.yaml").read_text())
 check("${HERMES_HOME:?}/sandbox-work:/var/tmp/hermes-sandbox-work" in compose["services"]["hermes"]["volumes"],
       "Compose binds ~hermes/sandbox-work at the sandbox cwd")
@@ -258,7 +280,7 @@ check(r.returncode == 0 and "no Hermes data yet" in r.stdout and calls == [], "a
       (r.stdout, r.stderr))
 cdata.mkdir()
 (cdata / "config.yaml").write_text("model:\n  provider: openai-codex\n  default: gpt-6-sol\nmemory:\n  provider: holographic\n"
-                                   "auxiliary:\n  kanban_decomposer: {provider: xai-oauth}\n")
+                                   "auxiliary:\n  profile_describer: {provider: xai-oauth}\n")
 (cdata / "plugins/bubblewrap").mkdir(parents=True)
 (cdata / "plugins/bubblewrap/plugin.yaml").write_text("name: bubblewrap\n")
 (cdata / "plugins/.install-metadata.json").write_text(json.dumps({
@@ -290,10 +312,25 @@ for p in sorted(set(PROFILES) - {"default"}):
     live_soul = cdata / "profiles" / p / "SOUL.md"
     soul_ok = (live_soul.read_text() == src_soul.read_text()) if src_soul.is_file() else (not live_soul.exists())
     check(not build.drift(dist[p], got) and soul_ok, f"{p} is installed from its distribution", got)
-check(not build.drift(dist["default"], live) and live["auxiliary"]["kanban_decomposer"] == {"provider": "xai-oauth"} and
+check(not build.drift(dist["default"], live) and live["auxiliary"]["profile_describer"] == {"provider": "xai-oauth"} and
+      live["auxiliary"]["title_generation"]["enabled"] is True and
+      live["auxiliary"]["title_generation"]["provider"] == "omniroute" and
+      live["auxiliary"]["group_router"]["provider"] == "omniroute" and
+      live["auxiliary"]["kanban_decomposer"]["provider"] == "omniroute" and
+      live["kanban"]["dispatch_in_gateway"] is True and live["kanban"]["review_dispatch"] is True and
       live["memory"]["provider"] == "" and (cdata / "SOUL.md").read_text() == (hermes_dir / "profiles/default/SOUL.md").read_text(),
-      "default gets each distribution key with config set (memory.provider \"\"), keeps its other keys, and its SOUL.md",
+      "default gets each distribution key with config set (memory.provider \"\", title_generation, group_router, kanban), keeps its other keys, and its SOUL.md",
       live)
+for p in PROFILES:
+    tg = dist[p]["auxiliary"]["title_generation"]
+    check(tg["enabled"] is True and tg["model_upgrade_enabled"] is True and
+          tg["provider"] == "omniroute" and tg["model"] == "openrouter/deepseek/deepseek-v4.1-flash-1214",
+          f"{p}: declares auxiliary.title_generation on OmniRoute DeepSeek so chats are titled", tg)
+for p in MEM0_PROFILES:
+    mc = json.loads((hermes_dir / "profiles" / p / "mem0.json").read_text())
+    check(mc["oss"]["embedder"]["config"]["model"] == "openrouter/baai/bge-m3" and
+          mc["oss"]["embedder"]["config"]["embedding_dims"] == 1024,
+          f"{p}: mem0.json uses live-verified openrouter/baai/bge-m3 (1024 dims) on OmniRoute", mc)
 check(not any(c[:2] == ["profile", "install"] and "default" in json.dumps(c) for c in calls) and
       all(c[:2] != ["-p", "default"] for c in calls), "default is never `profile install`ed and is written with no -p")
 check(not (cdata / "profiles/verifier/plugins/bubblewrap").is_symlink() and
@@ -337,6 +374,23 @@ for p in PROFILES:
     check(ef.is_file() and (ef.stat().st_mode & 0o777) == 0o600 and "OPENAI_API_KEY=test-dummy-value" in ef.read_text() and
           "test-dummy-value" not in r.stdout,
           f"{p}: provider key_env synced to 0600 .env without printing its value")
+for p in MEM0_PROFILES:
+    home = cdata / "profiles" / p
+    mem_src = (hermes_dir / "profiles" / p / "mem0.json").read_text()
+    mem_live = home / "mem0.json"
+    env_file = home / ".env"
+    env_text = env_file.read_text()
+    check(mem_live.is_file() and mem_live.read_text() == mem_src and (mem_live.stat().st_mode & 0o777) == 0o600 and
+          "MEM0_TELEMETRY=false" in env_text and (env_file.stat().st_mode & 0o777) == 0o600 and
+          "MEM0_API_KEY" not in env_text and "MEM0_HOST" not in env_text,
+          f"{p}: native build writes mem0.json 0600 (installer treats it as user/credential path) and MEM0_TELEMETRY=false, no cloud keys",
+          env_text)
+for p in PROFILES:
+    if p in MEM0_PROFILES:
+        continue
+    home = cdata if p == "default" else cdata / "profiles" / p
+    check(not (home / "mem0.json").exists() and "MEM0_TELEMETRY" not in (home / ".env").read_text(),
+          f"{p}: stays on built-in memory with no mem0.json or mem0 env")
 check(all(build.drift(d, d) == [] for d in dist.values()),
       "dotted model IDs (v4.1) converge with zero self-drift on all seven profiles")
 cron_live = cdata / "profiles/ops/cron/jobs.json"
@@ -349,6 +403,35 @@ r2, calls2 = native()
 check(r2.returncode == 0 and "changed:" not in r2.stdout and
       not any(c[:2] == ["profile", "install"] or "install" in c or c[:2] == ["config", "set"] for c in calls2),
       "a second native build changes nothing (even with reformatted cron metadata)", (r2.stdout, calls2))
+mem_drift = cdata / "profiles/researcher/mem0.json"
+mem_drift.write_text('{"mode": "platform"}\n')
+cur_env = cdata / "profiles/curator/.env"
+cur_env.write_text(cur_env.read_text().replace("MEM0_TELEMETRY=false\n", ""))
+r_m, calls_m = native()
+check(r_m.returncode == 0 and mem_drift.read_text() == (hermes_dir / "profiles/researcher/mem0.json").read_text() and
+      "researcher mem0.json" in r_m.stdout and "MEM0_TELEMETRY=false" in cur_env.read_text() and
+      "curator envset MEM0_TELEMETRY" in r_m.stdout and
+      not any(c[:2] == ["profile", "install"] for c in calls_m),
+      "mem0.json drift and a dropped MEM0_TELEMETRY=false are repaired without reinstalling the profile",
+      (r_m.stdout, r_m.stderr[-1000:]))
+r_m2, calls_m2 = native()
+check(r_m2.returncode == 0 and "changed:" not in r_m2.stdout,
+      "and the next native build is quiet again", r_m2.stdout)
+# Stage 7 fix 1: identical bytes do not prove 0600; a preexisting mem0.json at another mode is rewritten to 0600.
+for bad_mode in (0o644, 0o640, 0o660, 0o604):
+    os.chmod(mem_drift, bad_mode)
+    r_perm, calls_perm = native()
+    check(r_perm.returncode == 0 and
+          (mem_drift.stat().st_mode & 0o777) == 0o600 and
+          mem_drift.read_text() == (hermes_dir / "profiles/researcher/mem0.json").read_text() and
+          "researcher mem0.json" in r_perm.stdout and
+          not any(c[:2] == ["profile", "install"] for c in calls_perm),
+          f"an identical mem0.json left at {bad_mode:04o} is repaired to 0600 without reinstalling the profile",
+          (r_perm.stdout, r_perm.stderr[-1000:], oct(mem_drift.stat().st_mode & 0o777)))
+r_perm2, calls_perm2 = native()
+check(r_perm2.returncode == 0 and "changed:" not in r_perm2.stdout and
+      (mem_drift.stat().st_mode & 0o777) == 0o600,
+      "and the next native build is quiet again after the mode repair", r_perm2.stdout)
 try:
     build.load_unique_yaml("ops-sre-diagnostics: [ops]\nops-sre-diagnostics: [default]\n", "skill-audiences.yaml")
     check(False, "duplicate keys in skill-audiences.yaml are refused")
@@ -375,6 +458,87 @@ try:
     check(False, "alias overlap between wanted and disabled_bundled is refused")
 except SystemExit as e:
     check("both wanted and disabled" in str(e), "alias overlap between wanted and disabled_bundled is refused", e)
+
+# Stage 7: mem0.json is validated fail-closed against the pinned plugin's OSS schema.
+base_mem = json.loads((hermes_dir / "profiles/researcher/mem0.json").read_text())
+def bad_mem(mutate, want):
+    cfg = json.loads(json.dumps(base_mem))
+    mutate(cfg)
+    try:
+        build.validate_mem0_config(json.dumps(cfg), "researcher")
+        check(False, f"mem0.json refused: {want}")
+    except SystemExit as e:
+        check(want in str(e), f"mem0.json refused: {want}", e)
+bad_mem(lambda c: c.update(mode="platform"), "must enforce mode: oss")
+bad_mem(lambda c: c.update(api_key="dummy"), "must not set api_key")
+bad_mem(lambda c: c.update(host="http://cloud.invalid"), "must not set host")
+bad_mem(lambda c: c["oss"]["llm"]["config"].update(openai_base_url="https://api." + "openai.com/v1"), "openai_base_url must be")
+bad_mem(lambda c: c["oss"]["embedder"]["config"].update(embedding_dims=0), "embedding_dims")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(path="/tmp/other"), "vector_store.config.path must be")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(url="http://qdrant.invalid:6333"), "unsupported key(s): url")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(URL="http://qdrant.invalid:6333"), "unsupported key(s): URL")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(host="qdrant.invalid"), "must not set oss.vector_store.config.host")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(host="qdrant.invalid", port=6333), "must not set oss.vector_store.config.host")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(port=6333), "unsupported key(s): port")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(api_key="dummy"), "must not set oss.vector_store.config.api_key")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(https=True), "unsupported key(s): https")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(client="remote"), "unsupported key(s): client")
+bad_mem(lambda c: c["oss"]["vector_store"].update(url="http://qdrant.invalid:6333"), "oss.vector_store has unsupported key(s): url")
+bad_mem(lambda c: c["oss"]["vector_store"].update(config=[]), "must be local qdrant")
+bad_mem(lambda c: c["oss"]["vector_store"].pop("config"), "must be local qdrant")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].pop("path"), "vector_store.config.path must be")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(
+    path="/opt/data/profiles/researcher/mem0_qdrant/../curator/mem0_qdrant"), "vector_store.config.path must be")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(
+    path="/opt/data/profiles/curator/mem0_qdrant"), "vector_store.config.path must be")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(
+    path="/opt/data/profiles/researcher/mem0_qdrant/"), "vector_store.config.path must be")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(
+    path="/opt/data/profiles/researcher/mem0_qdrant\x00"), "vector_store.config.path must be")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(path=42), "vector_store.config.path must be")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(path=["/opt/data/profiles/researcher/mem0_qdrant"]), "vector_store.config.path must be")
+bad_mem(lambda c: c["oss"].pop("embedder"), "oss.embedder")
+bad_mem(lambda c: c["oss"]["llm"]["config"].update(api_key="dummy"), "must not set oss.llm.config.api_key")
+try:
+    build.validate_mem0_config("{", "researcher")
+    check(False, "invalid JSON mem0.json is refused")
+except SystemExit as e:
+    check("not valid JSON" in str(e), "invalid JSON mem0.json is refused", e)
+bad_root = t / "badroot-mem0"
+import shutil
+shutil.copytree(hermes_dir, bad_root)
+(bad_root / "profiles/researcher/mem0.json").unlink()
+try:
+    build.Build(str(bad_root), skills).load_memory_configs()
+    check(False, "a profile selecting mem0 with no mem0.json is refused")
+except SystemExit as e:
+    check("selects mem0 but has no mem0.json" in str(e), "a profile selecting mem0 with no mem0.json is refused", e)
+shutil.copy2(hermes_dir / "profiles/researcher/mem0.json", bad_root / "profiles/builder/mem0.json")
+try:
+    build.Build(str(bad_root), skills).load_memory_configs()
+    check(False, "mem0.json on a baseline profile is refused")
+except SystemExit as e:
+    check("memory.provider is not mem0" in str(e), "mem0.json on a baseline profile is refused", e)
+(bad_root / "profiles/builder/mem0.json").unlink()
+mut_url = json.loads(json.dumps(base_mem))
+mut_url["oss"]["vector_store"]["config"]["url"] = "http://qdrant.invalid:6333"
+(bad_root / "profiles/researcher/mem0.json").write_text(json.dumps(mut_url))
+try:
+    build.Build(str(bad_root), skills).load_memory_configs()
+    check(False, "a mem0.json with a remote qdrant url is refused before any profile changes")
+except SystemExit as e:
+    check("unsupported key(s): url" in str(e),
+          "a mem0.json with a remote qdrant url is refused before any profile changes", e)
+shutil.copy2(hermes_dir / "profiles/researcher/mem0.json", bad_root / "profiles/researcher/mem0.json")
+bad_pack_mem = build.load_pack(hermes_dir / "hermes-pack.yaml")
+bm = build.Build(str(bad_root), skills)
+bm.memory = bm.load_memory_configs()
+bad_pack_mem["plugins"] = [p for p in bad_pack_mem["plugins"] if p["dir"] != "mem0"]
+try:
+    bm.check_memory_pack(bad_pack_mem)
+    check(False, "a missing mem0 plugin pin is refused")
+except SystemExit as e:
+    check("needs exactly one mem0 plugin" in str(e), "a missing mem0 plugin pin is refused", e)
 
 
 # Regression tests for the review fixes (Codex review of PR #1251).
@@ -752,8 +916,8 @@ docs = {p: yaml.safe_load((data / ("profiles/" + p if p != "default" else "") / 
 for p, doc in docs.items():
     bw = doc["plugins"]["entries"]["bubblewrap"]
     check(doc["terminal"] == {"backend": "bubblewrap", "cwd": CWD} and bw["settings"]["home_default_deny"] == "all" and
-          bw["enabled"] is True and doc["memory"]["provider"] == "",
-          f"{p}: bubblewrap, the shared cwd, deny-all, the plugin on and baseline memory", doc)
+          bw["enabled"] is True,
+          f"{p}: bubblewrap, the shared cwd, deny-all, and the plugin on", doc)
 st = {p: d["plugins"]["entries"]["bubblewrap"]["settings"] for p, d in docs.items()}
 check(st["default"]["binds"][0] == {"src": "/opt/data/kanban/workspaces", "readonly": False} and
       st["default"]["binds"][1:] == binds["default"], "default: its unmanaged bind is kept, the workspace bind goes, "
@@ -788,14 +952,15 @@ st_v = yaml.safe_load(vcfg.read_text())["plugins"]["entries"]["bubblewrap"]["set
 check(r.returncode == 0 and st_v["binds"] == binds["verifier"] and st_v["home_allow"] == [],
       "a read-write workspace bind smuggled into verifier (doubled slash, ..) is taken away", st_v)
 bad_mem = yaml.safe_load(good)
-bad_mem["memory"]["provider"] = "holographic"
+bad_mem.setdefault("memory", {})["provider"] = "mem0"
 vcfg.write_text(yaml.safe_dump(bad_mem))
 check(apply_.hermes_sandbox_proof(data) == "pass (4/4 profiles: terminal.backend bubblewrap, home_default_deny all)",
       "a non-empty memory.provider passes the proof during a reviewed memory experiment",
       apply_.hermes_sandbox_proof(data))
 run()
-check(yaml.safe_load(vcfg.read_text())["memory"]["provider"] == "",
-      "the sandbox task still restores the baseline memory.provider \"\"")
+check(yaml.safe_load(vcfg.read_text())["memory"]["provider"] == "mem0",
+      "the sandbox task preserves declared memory.provider (hermes-native-build owns memory.provider convergence)")
+vcfg.write_text(good)
 bad_home = yaml.safe_load(good)
 bad_home["plugins"]["entries"]["bubblewrap"]["settings"]["home_default_deny"] = "none"
 vcfg.write_text(yaml.safe_dump(bad_home))

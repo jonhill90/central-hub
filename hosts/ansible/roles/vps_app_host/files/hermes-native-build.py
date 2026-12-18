@@ -24,6 +24,13 @@ hermes user (`docker exec -u hermes hermes ...`), so root never writes through a
      unless .install-metadata.json already records that SHA (then it is only enabled when needed); bundled plugins
      are enabled; `absent` plugins are removed; `disabled_bundled` plugins are disabled only when they are enabled.
      After any plugin install or removal, `hermes pm install venv` runs once.
+  4. Memory provider config. Hermes classifies mem0.json as a credential path, so `hermes profile install` never
+     copies it. When a profile's config.yaml selects `memory.provider: mem0`, the build validates the profile's
+     declared mem0.json (mode oss, OmniRoute OpenAI-compatible LLM and embedder, local Qdrant whose config carries
+     exactly `path` and no url/host/api_key or other remote selector, no cloud key or host) and writes it to the
+     profile home as 0600 through FSOPS, then sets non-secret MEM0_TELEMETRY=false in the profile .env. An
+     existing mem0.json is rewritten when its bytes differ or its mode is not exactly 0600. A missing, invalid
+     or inconsistent file stops the build before any write (fail closed).
 Prints `changed: ...` for each change (the role restarts the gateway on one) and never prints a value from a
 profile's config. Exits 0 with nothing done when Hermes has no data yet (a host before its first start).
 """
@@ -54,9 +61,11 @@ BUNDLED_DISABLE_ALIASES = {"browser-browseruse": ("browser-browseruse", "browser
 # with O_NOFOLLOW (dir_fd), so a symlinked folder anywhere on the way is refused, never followed; new files are made
 # with O_CREAT | O_EXCL | O_NOFOLLOW under a random name and renamed into place in their verified folder.
 #   skills <home> <tmp> <pairs JSON>   copy each skill folder into <home>/skills/<rel> when absent or different
-#   write <home> <name>                write stdin to <home>/<name> atomically
+#   write <home> <name> [mode]         write stdin to <home>/<name> atomically (mode 0600 or 0644, default 0644)
+#   filemode <home> <name>             print the file's octal permission bits ("0600"), or "N" when absent
 #   plugins <home> <names JSON>        print {name: dir|empty|missing|symlink|other} for <home>/plugins/<name>
 #   envkey <home> <VAR>                ensure <home>/.env carries <VAR> from os.environ (0600, atomic, never printed)
+#   envset <home> <VAR> <value>        ensure <home>/.env carries a non-secret literal <VAR>=<value> (0600, atomic)
 FSOPS = r"""
 import json, os, re, secrets, shutil, stat, sys
 D = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -152,13 +161,28 @@ if cmd == "read":
     with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=hfd), "rb") as f:
         sys.stdout.buffer.write(b"F" + f.read())
     sys.exit(0)
+if cmd == "filemode":
+    # "N" when the file does not exist, else the exact permission bits ("0644"). A symlink or non-file dies.
+    name = sys.argv[3]
+    k = None if hfd is None else kind(name, hfd)
+    if k is None:
+        sys.stdout.write("N")
+        sys.exit(0)
+    if k != "file":
+        die(f"{home}/{name} is a symlink or not a file; refusing to read its mode")
+    st = os.stat(name, dir_fd=hfd, follow_symlinks=False)
+    sys.stdout.write(f"{stat.S_IMODE(st.st_mode):04o}")
+    sys.exit(0)
 if hfd is None:
     die(f"profile home {home} is missing")
 if cmd == "write":
     name = sys.argv[3]
+    mode = int(sys.argv[4], 8) if len(sys.argv) > 4 and sys.argv[4] else 0o644
+    if mode not in (0o600, 0o644):
+        die(f"refusing unsupported mode {mode:o} for {name}")
     if kind(name, hfd) not in (None, "file"):
         die(f"{home}/{name} is a symlink or not a file")
-    os.rename(newfile(hfd, sys.stdin.buffer.read()), name, src_dir_fd=hfd, dst_dir_fd=hfd)
+    os.rename(newfile(hfd, sys.stdin.buffer.read(), mode), name, src_dir_fd=hfd, dst_dir_fd=hfd)
 elif cmd == "plugins":
     pfd = walk(home + "/plugins")
     out = {}
@@ -222,9 +246,14 @@ elif cmd == "skills":
                 print("changed: removed skill " + leaf)
         finally:
             os.close(sroot)
-elif cmd == "envkey":
+elif cmd in ("envkey", "envset"):
     var = sys.argv[3]
-    val = os.environ.get(var, "")
+    if cmd == "envkey":
+        val = os.environ.get(var, "")
+    else:
+        val = sys.argv[4]
+    if not re.match(r"^[A-Z][A-Z0-9_]*$", var or ""):
+        die(f"refusing bad environment variable name {var!r}")
     if not val:
         sys.exit(0)
     if any(ord(c) < 0x20 or c in "\u0085\u2028\u2029" for c in val):
@@ -267,7 +296,7 @@ elif cmd == "envkey":
         sys.exit(0)
     tmp = newfile(hfd, new_text, mode=0o600)
     os.rename(tmp, ".env", src_dir_fd=hfd, dst_dir_fd=hfd)
-    print(f"changed: envkey {var}")
+    print(f"changed: {cmd} {var}")
 else:
     die(f"unknown command {cmd}")
 """
@@ -279,6 +308,7 @@ class Build:
         self.skills = skills
         self.changed = []
         self.venv = False
+        self.memory = {}
 
     # Talking to the container, always as the hermes user.
     def sh(self, script, *args, stdin=None, check=True):
@@ -309,6 +339,15 @@ class Build:
         if tag == b"N":
             return None
         raise SystemExit(f"hermes-native-build: reading {path} gave no answer")
+
+    def file_mode(self, path):
+        """A file's exact octal permission bits ("0600"), or "N" when it does not exist. A symlink or non-file, or
+        any Docker or container failure, stops the build: a failed probe is never read as a safe mode."""
+        folder, name = path.rsplit("/", 1)
+        mode = self.fsops("filemode", folder, name).stdout.decode().strip()
+        if mode == "N" or re.fullmatch(r"[0-7]{4}", mode):
+            return mode
+        raise SystemExit(f"hermes-native-build: reading the mode of {path} gave no answer")
 
     def fsops(self, *args, stdin=b""):
         return self.sh('OPT_OUT="$2" exec "$1" -I -c "$3" "$4" "$5" "$6" "$7"', PYTHON, OPT_OUT, FSOPS,
@@ -409,6 +448,57 @@ class Build:
                 for line in r.stdout.decode().splitlines():
                     if line.startswith("changed: "):
                         self.note(f"{name} {line[len('changed: '):]}")
+
+    def sync_memory_configs(self):
+        """Write each selected profile's validated mem0.json (Hermes treats it as a credential store, so the
+        distribution installer skips it) and pin MEM0_TELEMETRY=false in that profile's 0600 .env. Identical
+        bytes are not enough: a preexisting mem0.json whose mode is not exactly 0600 is rewritten to 0600."""
+        for name, text in sorted(self.memory.items()):
+            home = self.home(name)
+            path = f"{home}/mem0.json"
+            if self.read(path) != text or self.file_mode(path) != "0600":
+                self.fsops("write", home, "mem0.json", "0600", stdin=text.encode())
+                self.note(f"{name} mem0.json")
+            r = self.fsops("envset", home, "MEM0_TELEMETRY", "false")
+            for line in r.stdout.decode().splitlines():
+                if line.startswith("changed: "):
+                    self.note(f"{name} {line[len('changed: '):]}")
+
+    def load_memory_configs(self):
+        """Read and validate every profile's declared mem0.json before any profile is changed. A profile that
+        selects mem0 must ship a valid mem0.json; a profile that does not select it must not ship one."""
+        pdir = self.root / "profiles"
+        out = {}
+        for src in sorted(pdir.iterdir()):
+            if src.is_symlink() or not src.is_dir():
+                continue
+            cfg = yaml.safe_load((src / "config.yaml").read_text()) or {}
+            memory = cfg.get("memory") if isinstance(cfg, dict) else None
+            provider = memory.get("provider") if isinstance(memory, dict) else None
+            path = src / "mem0.json"
+            if path.is_symlink() or (path.exists() and not path.is_file()):
+                raise SystemExit(f"hermes-native-build: profiles/{src.name}/mem0.json must be a regular file")
+            if provider == "mem0":
+                if src.name == "default":
+                    raise SystemExit("hermes-native-build: the default profile cannot select memory.provider mem0")
+                if not path.is_file():
+                    raise SystemExit(f"hermes-native-build: profiles/{src.name} selects mem0 but has no mem0.json")
+                text = path.read_text()
+                validate_mem0_config(text, src.name)
+                out[src.name] = text
+            elif path.exists():
+                raise SystemExit(f"hermes-native-build: profiles/{src.name}/mem0.json exists but memory.provider is not mem0")
+        return out
+
+    def check_memory_pack(self, pack):
+        """The pinned mem0 plugin must be listed for exactly the profiles that select memory.provider mem0."""
+        mem0 = [p for p in pack["plugins"] if p.get("dir") == "mem0"]
+        if not self.memory and not mem0:
+            return
+        if len(mem0) != 1:
+            raise SystemExit("hermes-native-build: hermes-pack.yaml needs exactly one mem0 plugin for memory.provider mem0")
+        if set(mem0[0]["profiles"]) != set(self.memory):
+            raise SystemExit("hermes-native-build: the mem0 plugin profiles must match the profiles selecting memory.provider mem0")
 
     # 2. Skills.
     def local_audience(self, profiles):
@@ -516,13 +606,88 @@ class Build:
             print("hermes-native-build: no Hermes data yet; nothing to do")
             return 0
         pack = load_pack(self.root / "hermes-pack.yaml")
+        self.memory = self.load_memory_configs()
+        self.check_memory_pack(pack)
         self.profiles()
         profiles = sorted(p.name for p in (self.root / "profiles").iterdir() if p.is_dir())
+        self.sync_memory_configs()
         self.sync_provider_keys(profiles)
         self.seed_skills(profiles)
         self.plugins(profiles, pack)
         print(f"hermes-native-build: {len(self.changed)} change(s) on {', '.join(profiles)}")
         return 0
+
+
+OMNIROUTE_V1 = "http://omniroute-llm:20128/v1"
+
+
+def validate_mem0_config(text, profile):
+    """Validate a profile's declarative mem0.json against the pinned plugin's OSS schema. Fail closed: only
+    mode oss with OmniRoute's OpenAI-compatible LLM/embedder and local Qdrant under the profile is accepted,
+    and no cloud key, host or platform credential may appear anywhere in the file."""
+    import json
+
+    label = f"profiles/{profile}/mem0.json"
+    try:
+        cfg = json.loads(text)
+    except (ValueError, TypeError) as exc:
+        raise SystemExit(f"hermes-native-build: {label} is not valid JSON: {exc}")
+    if not isinstance(cfg, dict):
+        raise SystemExit(f"hermes-native-build: {label} must be a JSON object")
+
+    def no_secrets(obj, base=""):
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                path = f"{base}{k}"
+                if str(k).lower() in ("api_key", "apikey", "host"):
+                    raise SystemExit(f"hermes-native-build: {label} must not set {path}; cloud and self-hosted keys/hosts are refused")
+                no_secrets(v, path + ".")
+        elif isinstance(obj, list):
+            for i, v in enumerate(obj):
+                no_secrets(v, f"{base}{i}.")
+
+    no_secrets(cfg)
+    if cfg.get("mode") != "oss":
+        raise SystemExit(f"hermes-native-build: {label} must enforce mode: oss")
+    if "MEM0_API_KEY" in text or "MEM0_HOST" in text:
+        raise SystemExit(f"hermes-native-build: {label} must not reference MEM0_API_KEY or MEM0_HOST")
+    oss = cfg.get("oss")
+    if not isinstance(oss, dict):
+        raise SystemExit(f"hermes-native-build: {label} needs an oss object")
+    for section in ("llm", "embedder"):
+        block = oss.get(section)
+        if not isinstance(block, dict) or block.get("provider") != "openai" or not isinstance(block.get("config"), dict):
+            raise SystemExit(f"hermes-native-build: {label} oss.{section} must be provider openai with a config")
+        conf = block["config"]
+        if not isinstance(conf.get("model"), str) or not conf["model"].strip():
+            raise SystemExit(f"hermes-native-build: {label} oss.{section}.config.model is missing")
+        if conf.get("openai_base_url") != OMNIROUTE_V1:
+            raise SystemExit(f"hermes-native-build: {label} oss.{section}.config.openai_base_url must be {OMNIROUTE_V1}")
+        if section == "embedder":
+            dims = conf.get("embedding_dims")
+            if not isinstance(dims, int) or isinstance(dims, bool) or dims <= 0:
+                raise SystemExit(f"hermes-native-build: {label} oss.embedder.config.embedding_dims must be a positive integer")
+    vector = oss.get("vector_store")
+    if not isinstance(vector, dict) or vector.get("provider") != "qdrant" or not isinstance(vector.get("config"), dict):
+        raise SystemExit(f"hermes-native-build: {label} oss.vector_store must be local qdrant with a config")
+    # The pinned plugin reads any of host+port, url or api_key in vector_store.config as a remote selector
+    # (OSSBackend.remote), so local-only means an exact allowlist: only `path`, no selector or option key.
+    extra = sorted(str(k) for k in vector if k not in ("provider", "config"))
+    if extra:
+        raise SystemExit(f"hermes-native-build: {label} oss.vector_store has unsupported key(s): {', '.join(extra)};"
+                         " local qdrant allows only provider and config")
+    vconf = vector["config"]
+    extra = sorted(str(k) for k in vconf if k != "path")
+    if extra:
+        raise SystemExit(f"hermes-native-build: {label} oss.vector_store.config has unsupported key(s): {', '.join(extra)};"
+                         " local qdrant allows only path")
+    if not NAME.match(profile):
+        raise SystemExit(f"hermes-native-build: {label} has an invalid profile name")
+    want_path = f"/opt/data/profiles/{profile}/mem0_qdrant"
+    path = vconf.get("path")
+    if (not isinstance(path, str) or not path or "\x00" in path or "~" in path or not path.startswith("/")
+            or ".." in path.split("/") or path != want_path):
+        raise SystemExit(f"hermes-native-build: {label} oss.vector_store.config.path must be the absolute local path {want_path}")
 
 
 def load_pack(path):

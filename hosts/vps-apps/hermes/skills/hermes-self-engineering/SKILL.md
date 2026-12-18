@@ -35,7 +35,7 @@ Each step is done only after the previous one is true.
 
 ## Memory and plugins
 
-- The baseline `memory.provider` is `""` on every profile's declared `config.yaml` (built-in `MEMORY.md`, `USER.md`, and `session_search`). The baseline is not a freeze: see the Memory Experiment and Promotion Contract below.
+- The baseline `memory.provider` is `""` on `default`, `architect`, `builder`, `verifier` and `ops` (built-in `MEMORY.md`, `USER.md`, and `session_search`). The baseline is not a freeze: see the Memory Experiment and Promotion Contract below and the Stage 7 limited Mem0 OSS rollout on `researcher` and `curator`.
 - Catalog plugins stay pinned to a 40-character commit in `hermes-pack.yaml`, strict-FOSS (MIT or Apache-2.0) only.
 - `disabled_bundled` keeps `browser-browseruse`, `browser-browserbase`, and `browser-firecrawl` off. The image manifest id `browser-browser-use` is the same Browser Use plugin; disable it when it is enabled, and do not disable it again when it is already off.
 - Do not install an unlicensed plugin.
@@ -48,6 +48,7 @@ The built-in baseline is the starting point, not a ban on alternatives.
 - A candidate is only interesting while the baseline is below 100% on a non-ceiling benchmark. Measure cross-session recall, temporal updates and contradictions, abstention on unanswerable questions, token cost, and latency; a benchmark where every stack ties is a ceiling problem, not evidence of quality.
 - The benchmark and its records live in the probe worktree, not in a live profile. Do not add a provider to the baseline fleet config in the same change as an experiment.
 - Promotion is a separate reviewed PR: it requires measured improvement over the baseline on the non-ceiling benchmark and an independent verifier `PASS`. Without both, keep `memory.provider: ""` in the fleet's declared `config.yaml`.
+- Stage 7 is an owner-directed limited rollout exception, not a promotion: only `researcher` and `curator` select the pinned Mem0 OSS provider (`mode: oss`, local Qdrant, OmniRoute, no cloud key; settings in `mem0.json`, `MEM0_TELEMETRY=false`). Default and the other five profiles keep `memory.provider: ""`. Widen it only after the non-ceiling A/B (baseline below 100%) and an independent verifier `PASS`; otherwise revert those two profiles to `""`.
 - Do not write `SOUL.md`; an agent may only add or edit `SOUL.md.proposed` for a person to promote.
 
 ## OmniRoute
