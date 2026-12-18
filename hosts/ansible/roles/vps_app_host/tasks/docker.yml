@@ -792,9 +792,9 @@
             def managed(p):
                 if not p:
                     return False
-                if p == WS or p.startswith(WS + "/"):
+                if p == "/" or p == WS or p.startswith(WS + "/") or WS.startswith(p + "/"):
                     return True
-                return any(p == a or p.startswith(a + "/") for a in both_lists)
+                return any(p == a or p.startswith(a + "/") or a.startswith(p + "/") for a in both_lists)
             wanted = [{"src": WS, "readonly": False}] if writer else []
             wanted += [{"src": a, "readonly": True} for a in shared]
             if not writer and name in readonly:

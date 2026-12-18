@@ -36,7 +36,7 @@ tool_input = payload.get("tool_input")
 if tool_input is None:
     tool_input = {}
 if not isinstance(tool_input, dict):
-    tool_input = {"raw": str(tool_input)}
+    block("non-object tool_input payload (fail-closed)")
 
 path_fields = []
 for k in ("path", "file_path", "filepath", "target", "filename", "directory", "dir", "root", "glob", "pattern"):

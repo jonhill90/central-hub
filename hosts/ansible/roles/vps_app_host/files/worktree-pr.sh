@@ -27,18 +27,23 @@ check_repo() {
   esac
 }
 
+# Check that a target folder and every folder above it are real (no symlinks), checked with [ -L ] before any `cd -P`.
+check_real_dir() {
+  local target="$1" path="" part
+  [[ "$target" == /* ]] || { echo "Refusing a relative folder: $target" >&2; exit 1; }
+  IFS=/ read -r -a parts <<<"${target#/}"
+  for part in "${parts[@]}"; do
+    [[ -n "$part" ]] || continue
+    case "$part" in .|..) echo "Refusing folder $target" >&2; exit 1 ;; esac
+    path="$path/$part"
+    [[ ! -L "$path" ]] || { echo "Refusing a symlinked folder on the path: $path" >&2; exit 1; }
+  done
+}
+
 # The worktrees folder and every folder above it must be real, checked with [ -L ] before any `cd -P`, so a
 # symlinked $WORKSPACE_ROOT, $WORKTREES_DIR or ancestor can never become the trusted base for a removal.
 check_base() {
-  local path="" part
-  [[ "$WORKTREES_DIR" == /* ]] || { echo "Refusing a relative worktrees folder: $WORKTREES_DIR" >&2; exit 1; }
-  IFS=/ read -r -a parts <<<"${WORKTREES_DIR#/}"
-  for part in "${parts[@]}"; do
-    [[ -n "$part" ]] || continue
-    case "$part" in .|..) echo "Refusing worktrees folder $WORKTREES_DIR" >&2; exit 1 ;; esac
-    path="$path/$part"
-    [[ ! -L "$path" ]] || { echo "Refusing a symlinked folder on the worktrees path: $path" >&2; exit 1; }
-  done
+  check_real_dir "$WORKTREES_DIR"
 }
 
 # A worktree path this script may remove: a real folder (or nothing yet) whose canonical parent is exactly the
@@ -129,8 +134,12 @@ case "$cmd" in
 
     safe_branch="${branch//\//-}"
     bundle_id="${AGENT_NAME}-${repo}-${safe_branch}-${head_sha:0:8}"
-    [[ "$bundle_id" != *..* ]] || { echo "Refusing bundle id $bundle_id" >&2; exit 1; }
-    out_dir="$BUNDLES_DIR/$bundle_id"
+    [[ "$bundle_id" =~ ^[A-Za-z0-9._-]+$ && "$bundle_id" != *..* ]] || { echo "Refusing bundle id $bundle_id" >&2; exit 1; }
+    check_real_dir "$BUNDLES_DIR"
+    mkdir -p "$BUNDLES_DIR"
+    check_real_dir "$BUNDLES_DIR"
+    bundles_base="$(cd -P "$BUNDLES_DIR" && pwd)" || exit 1
+    out_dir="$bundles_base/$bundle_id"
     [[ ! -L "$out_dir" ]] || { echo "Refusing a symlinked bundle folder $out_dir" >&2; exit 1; }
     rm -rf -- "$out_dir"
     mkdir -p "$out_dir"
