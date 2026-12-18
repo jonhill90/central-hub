@@ -1,0 +1,9 @@
+# The root profile (/opt/data). `hermes profile install` refuses the name default, so role vps_app_host applies this
+# folder's config.yaml key by key with `hermes config set` and writes SOUL.md; builder and verifier install natively.
+name: default
+version: 1.0.0
+description: Central Hub orchestrator. Plans, delegates to builder and verifier through profile_routes, reads only.
+hermes_requires: ">=1.0.0"
+author: central-hub
+license: MIT
+env_requires: []

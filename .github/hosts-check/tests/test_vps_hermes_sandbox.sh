@@ -1,27 +1,29 @@
 #!/usr/bin/env bash
-# Hermes profile sandbox parity (runbook hermes-orchestration-and-sandboxes.md, step 1): the role's "Hold every Hermes
-# profile in the bubblewrap sandbox" task in hosts/ansible/roles/vps_app_host/tasks/docker.yml, run for real against a
-# stand-in data folder with a `docker` stand-in that writes each `hermes config set` and `plugins enable` into the
-# profile's config.yaml. It sets terminal.backend bubblewrap, the shared cwd, home_default_deny all and the plugin
-# in the default profile and in every named one, links the plugin relatively into each named profile, gives only the
-# workspace profiles home_allow and a read-write bind of /opt/data/workspace and takes both away from every other
-# profile, removes an empty profile folder, stops on a profile folder with files but no config.yaml, stops without
-# writing through a symlinked profile folder, plugins folder or config.yaml, and changes nothing on a second run.
-# vps-apply's hermes_sandbox_proof parses each config.yaml as YAML, passes only when every profile holds each value at
-# its own key (a home_default_deny: all in another section does not count), refuses symlinks, and prints profile
-# names, never a value. vps-backup proofs under Docker needs the `hermes sandbox` proof to pass.
+# The native Hermes build (runbook hermes-orchestration-and-sandboxes.md), run for real against stand-ins:
+#  (a) the declarative files: three distributions (default, builder, verifier) with memory.provider "", the guard hook,
+#      bubblewrap and the read-only/read-write split; hermes-pack.yaml pins every plugin to a 40-character SHA, keeps
+#      the unlicensed and replaced plugins absent; Compose binds sandbox-work; Hermes has no OPENAI_BASE_URL anywhere.
+#  (b) files/hermes-native-build.py with a `docker` stand-in that runs each container step on this machine and a
+#      `hermes` stand-in: it installs builder and verifier from their distributions, sets default's keys, seeds the
+#      curated skills, removes plugin symlinks and absent plugins, installs each plugin at its pin, re-syncs the
+#      dependency environment once, and changes nothing on a second run.
+#  (c) the role's "Hold every Hermes profile in the bubblewrap sandbox" task: no plugin symlink is made (an old one is
+#      removed and the plugin installed natively at its pin), default and verifier get the read-only artifact binds,
+#      only builder gets /opt/data/workspace read-write, every profile gets the agent-notebook read-only, the result
+#      equals each distribution's binds, a second run changes nothing, and nothing is followed through a symlink.
+#  (d) vps-apply's hermes_sandbox_proof and vps-backup proofs.
 # Usage: .github/hosts-check/tests/test_vps_hermes_sandbox.sh   (needs python3 with PyYAML)
 set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
 t=$(cd "$(mktemp -d)" && pwd -P) || exit 1   # the real path: the task refuses a symlink in it (macOS's /var is one)
 trap 'rm -rf "$t"' EXIT
-python3 -I - hosts/ansible/roles/vps_app_host "$t" <<'P'
-import importlib.machinery, importlib.util, json, os, subprocess, sys
+python3 -I - hosts/ansible/roles/vps_app_host hosts/vps-apps "$t" <<'P'
+import importlib.machinery, importlib.util, json, os, re, subprocess, sys
 from pathlib import Path
 
 import yaml
 
-role, t = Path(sys.argv[1]), Path(sys.argv[2])
+role, apps, t = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
 fail = 0
 def check(cond, msg, detail=""):
     global fail
@@ -30,34 +32,261 @@ def check(cond, msg, detail=""):
     else:
         fail = 1
         print(f"FAIL {msg}: {detail}")
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(mod)
+    return mod
 
+NB, WS, CWD = "/opt/data/knowledge/agent-notebook", "/opt/data/workspace", "/var/tmp/hermes-sandbox-work"
 defaults = yaml.safe_load((role / "defaults/main.yml").read_text())
+hermes_dir = apps / "hermes"
+dist = {p: yaml.safe_load((hermes_dir / "profiles" / p / "config.yaml").read_text()) for p in ("default", "builder", "verifier")}
+pack = yaml.safe_load((hermes_dir / "hermes-pack.yaml").read_text())
+
+# (a) The declarative files.
+check(sorted(p.name for p in (hermes_dir / "profiles").iterdir()) == ["builder", "default", "verifier"],
+      "exactly three profiles: default, builder, verifier")
+for p, doc in dist.items():
+    man = yaml.safe_load((hermes_dir / "profiles" / p / "distribution.yaml").read_text())
+    bw = doc["plugins"]["entries"]["bubblewrap"]
+    hook = doc["hooks"]["pre_tool_call"][0]
+    check(man["name"] == p and man["license"] == "MIT" and (hermes_dir / "profiles" / p / "SOUL.md").stat().st_size > 200 and
+          doc["memory"] == {"provider": ""} and doc["terminal"] == {"backend": "bubblewrap", "cwd": CWD} and
+          bw["enabled"] is True and bw["settings"]["home_default_deny"] == "all" and
+          hook["command"] == "/opt/data/hooks/central_hub_guard.sh" and hook["fail_closed"] is True and
+          doc["hooks_auto_accept"] is True and doc["auxiliary"]["compression"]["model"] == "grok-4.7" and
+          not any(f.is_symlink() for f in (hermes_dir / "profiles" / p).rglob("*")),
+          f"{p}: built-in memory only, bubblewrap deny-all, the fail-closed guard, a SOUL.md, no symlink")
+binds = {p: d["plugins"]["entries"]["bubblewrap"]["settings"]["binds"] for p, d in dist.items()}
+check([b for b in binds["builder"] if not b["readonly"]] == [{"src": WS, "readonly": False}] and
+      all(b["readonly"] for p in ("default", "verifier") for b in binds[p]) and
+      all({"src": NB, "readonly": True} in binds[p] for p in binds),
+      "only builder has a read-write bind (the workspace); every profile reads the agent-notebook read-only", binds)
+check(dist["default"]["model"]["default"] == dist["verifier"]["model"]["default"] == "gpt-6-sol" and
+      dist["builder"]["model"]["default"] == "grok-4.7" and
+      dist["default"]["delegation"]["backend"] == "profile_routes" and
+      [r["name"] for r in dist["default"]["delegation"]["backends"]["profile_routes"]["profiles"]] == ["builder", "verifier"] and
+      "delegation" not in dist["builder"] and "delegation" not in dist["verifier"],
+      "default routes to builder and verifier; the verifier is another model family than builder")
+refs = {p["dir"]: p for p in pack["plugins"]}
+check(all(re.fullmatch(r"[0-9a-f]{40}", p["ref"]) for p in pack["plugins"]) and
+      set(pack["absent"]) >= {"holographic", "grounded-recall", "hermes-app-push", "hermes-app-widgets", "qqbot", "weixin"} and
+      not set(refs) & set(pack["absent"]) and
+      {d for d, p in refs.items() if "verifier" in p["profiles"]} == {"bubblewrap", "hermes-security"} and
+      {d for d, p in refs.items() if "builder" in p["profiles"]} == {"bubblewrap", "hermes-security", "write-gate"} and
+      {d for d, p in refs.items() if "default" in p["profiles"]} == {"bubblewrap", "hermes-security", "write-gate",
+                                                                    "advanced-delegation", "memory-wiki"} and
+      {b["name"] for b in pack["bundled"]} == {"security-guidance", "disk-cleanup"},
+      "every plugin is pinned to a 40-character SHA, per profile, and the absent set is removed", refs)
+compose = yaml.safe_load((apps / "compose.yaml").read_text())
+check("${HERMES_HOME:?}/sandbox-work:/var/tmp/hermes-sandbox-work" in compose["services"]["hermes"]["volumes"],
+      "Compose binds ~hermes/sandbox-work at the sandbox cwd")
+units = yaml.safe_load((role / "tasks/units.yml").read_text())
+need = next(x for x in units if x.get("name") == "The names each app needs in its secrets file")
+check(need["ansible.builtin.set_fact"]["vps_app_host_required_names"]["hermes"] == ["OPENAI_API_KEY"],
+      "Hermes's start gate needs OPENAI_API_KEY only, no OPENAI_BASE_URL")
+apply_ = load("vps_apply", role / "files/vps-apply.py")
+backup = load("vps_backup", role / "files/vps-backup.py")
+check("OPENAI_BASE_URL" not in apply_.APP_NAMES["hermes"] and apply_.APP_DROPPED["hermes"] == ("OPENAI_BASE_URL",) and
+      "OPENAI_BASE_URL" in apply_.APP_NAMES["openclaw"] and backup.ADDRESS["hermes"][0] is None,
+      "vps-apply mints no OPENAI_BASE_URL for Hermes and drops a stale one; vps-backup checks none")
+glue = (role / "tasks/hermes_host.yml").read_text()
+check(all(s in glue for s in ("central_hub_guard.sh", "worktree-pr.sh", "sync-agent-notebook.sh.j2",
+                              "hermes-repo-mirror-sync.sh", "hermes-webapp-inspector.service",
+                              "hermes_webapp_inspector.py")) and
+      "agent-notebook" not in (role / "files/hermes-repo-mirror-sync.sh").read_text().split("\nset -euo pipefail", 1)[1],
+      "the guard, worktree-pr.sh and both syncs are codified, the inspector removed, no notebook clone in the mirror")
+
+# (b) files/hermes-native-build.py with stand-ins.
+build = load("hermes_native_build", role / "files/hermes-native-build.py")
+cdata, image, state = t / "cdata", t / "image", t / "plugin-state.json"
+build.DATA, build.IMAGE, build.PYTHON = str(cdata), str(image), sys.executable
+skills = defaults["vps_app_host_hermes_skills"]
+for s in skills:
+    (image / s).mkdir(parents=True)
+    (image / s / "SKILL.md").write_text(f"# {s}\n")
+bin2, calls_log = t / "bin2", t / "calls2.log"
+bin2.mkdir()
+(bin2 / "docker").write_text(f"""#!/bin/sh
+a="$1"; shift
+[ "$a" = exec ] || exit 9
+[ "$1" = -i ] && shift
+[ "$1" = -u ] && shift 2
+shift   # the container
+exec "$@"
+""")
+(bin2 / "hermes").write_text(f"""#!{sys.executable}
+import json, shutil, sys
+from pathlib import Path
+import yaml
+data, state, log = Path({str(cdata)!r}), Path({str(state)!r}), Path({str(calls_log)!r})
+a = sys.argv[1:]
+with log.open("a") as f:
+    f.write(json.dumps(a) + "\\n")
+name = "default"
+if a[:1] == ["-p"]:
+    name, a = a[1], a[2:]
+home = data if name == "default" else data / "profiles" / name
+st = json.loads(state.read_text()) if state.exists() else {{}}
+mine = st.setdefault(name, {{}})
+def save():
+    state.write_text(json.dumps(st))
+def meta(update=None):
+    p = home / "plugins/.install-metadata.json"
+    m = json.loads(p.read_text()) if p.exists() else {{}}
+    if update is not None:
+        update(m); p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps(m))
+    return m
+if a[:2] == ["config", "set"]:
+    cfg = home / "config.yaml"
+    doc = yaml.safe_load(cfg.read_text()) or {{}}
+    node = doc
+    *path, last = a[2].split(".")
+    for k in path:
+        node = node.setdefault(k, {{}})
+    node[last] = yaml.safe_load(a[3])
+    cfg.write_text(yaml.safe_dump(doc, sort_keys=False))
+elif a[:2] == ["profile", "install"]:
+    src = Path(a[2]); man = yaml.safe_load((src / "distribution.yaml").read_text())
+    assert a[3:] == ["--force", "-y"], a
+    dst = data / "profiles" / man["name"]
+    dst.mkdir(parents=True, exist_ok=True)
+    for f in ("config.yaml", "SOUL.md", "distribution.yaml"):
+        shutil.copy(src / f, dst / f)
+elif a[:3] == ["plugins", "list", "--json"]:
+    out = [{{"name": n, "source": v["source"], "status": v["status"]}} for n, v in mine.items()]
+    print(json.dumps(out))
+elif a[:2] == ["plugins", "install"]:
+    cat, ref = a[2], a[4]
+    d = {{"hermes-memory-wiki": "memory-wiki"}}.get(cat, cat)
+    (home / "plugins" / d).mkdir(parents=True, exist_ok=True)
+    meta(lambda m: m.__setitem__(d, {{"revision": ref, "pinned": True}}))
+    mine[d] = {{"source": "catalog:x@" + ref[:8], "status": "enabled" if "--enable" in a else "not enabled"}}
+    save()
+elif a[:2] == ["plugins", "enable"]:
+    mine.setdefault(a[2], {{"source": "bundled"}})["status"] = "enabled"; save()
+elif a[:2] == ["plugins", "remove"]:
+    mine.pop(a[2], None); shutil.rmtree(home / "plugins" / a[2], ignore_errors=True)
+    meta(lambda m: m.pop(a[2], None)); save()
+elif a[:3] == ["pm", "install", "venv"]:
+    pass
+else:
+    sys.exit(f"unexpected: {{a}}")
+""")
+for f in ("docker", "hermes"):
+    (bin2 / f).chmod(0o755)
+env2 = {**os.environ, "PATH": f"{bin2}:{os.environ.get('PATH', '')}"}
+
+def native():
+    calls_log.write_text("")
+    r = subprocess.run([sys.executable, "-I", "-c",
+                        "import sys, json, importlib.machinery, importlib.util\n"
+                        f"l = importlib.machinery.SourceFileLoader('b', {str(role / 'files/hermes-native-build.py')!r})\n"
+                        "m = importlib.util.module_from_spec(importlib.util.spec_from_loader('b', l)); l.exec_module(m)\n"
+                        f"m.DATA, m.IMAGE, m.PYTHON = {str(cdata)!r}, {str(image)!r}, sys.executable\n"
+                        f"sys.exit(m.Build({str(hermes_dir)!r}, json.loads(sys.argv[1])).run())", json.dumps(skills)],
+                       capture_output=True, text=True, env=env2)
+    return r, [json.loads(x) for x in calls_log.read_text().splitlines()]
+
+r, calls = native()
+check(r.returncode == 0 and "no Hermes data yet" in r.stdout and calls == [], "a host before Hermes's first start is skipped",
+      (r.stdout, r.stderr))
+cdata.mkdir()
+(cdata / "config.yaml").write_text("model:\n  provider: openai-codex\n  default: gpt-6-sol\nmemory:\n  provider: holographic\n"
+                                   "auxiliary:\n  kanban_decomposer: {provider: xai-oauth}\n")
+(cdata / "plugins/bubblewrap").mkdir(parents=True)
+(cdata / "plugins/.install-metadata.json").write_text(json.dumps({
+    "bubblewrap": {"revision": refs["bubblewrap"]["ref"]}, "holographic": {"revision": "c" * 40},
+    "hermes-app-push": {"revision": "b" * 40}}))
+state.write_text(json.dumps({"default": {"bubblewrap": {"source": "catalog:official@e4bebe24", "status": "enabled"},
+                                         "holographic": {"source": "catalog:x", "status": "enabled"},
+                                         "hermes-app-push": {"source": "git", "status": "enabled"},
+                                         "disk-cleanup": {"source": "bundled", "status": "not enabled"}}}))
+(cdata / "profiles/verifier/plugins").mkdir(parents=True)
+(cdata / "profiles/verifier/plugins/bubblewrap").symlink_to("../../../plugins/bubblewrap")
+(cdata / "profiles/verifier/config.yaml").write_text("model: {default: old}\n")
+r, calls = native()
+live = yaml.safe_load((cdata / "config.yaml").read_text())
+check(r.returncode == 0, "the native build runs", r.stderr[-3000:])
+check(sum(c[:2] == ["profile", "install"] and c[3:] == ["--force", "-y"] for c in calls) == 2,
+      "builder and verifier go through `hermes profile install <dir> --force -y`", calls)
+for p in ("builder", "verifier"):
+    got = yaml.safe_load((cdata / "profiles" / p / "config.yaml").read_text())
+    check(not build.drift(dist[p], got) and (cdata / "profiles" / p / "SOUL.md").read_text() ==
+          (hermes_dir / "profiles" / p / "SOUL.md").read_text(), f"{p} is installed from its distribution", got)
+check(not build.drift(dist["default"], live) and live["auxiliary"]["kanban_decomposer"] == {"provider": "xai-oauth"} and
+      live["memory"]["provider"] == "" and (cdata / "SOUL.md").read_text() == (hermes_dir / "profiles/default/SOUL.md").read_text(),
+      "default gets each distribution key with config set (memory.provider \"\"), keeps its other keys, and its SOUL.md", live)
+check(not any(c[:2] == ["profile", "install"] and "default" in json.dumps(c) for c in calls) and
+      all(c[:2] != ["-p", "default"] for c in calls), "default is never `profile install`ed and is written with no -p")
+check(not (cdata / "profiles/verifier/plugins/bubblewrap").is_symlink() and
+      (cdata / "profiles/verifier/plugins/bubblewrap").is_dir(), "the old plugin symlink is replaced by a native install")
+st = json.loads(state.read_text())
+for p in ("default", "builder", "verifier"):
+    home = cdata if p == "default" else cdata / "profiles" / p
+    meta = json.loads((home / "plugins/.install-metadata.json").read_text())
+    want = {d for d, x in refs.items() if p in x["profiles"]}
+    check({d: meta[d]["revision"] for d in want} == {d: refs[d]["ref"] for d in want} and
+          all(st[p][d]["status"] == "enabled" for d in want) and
+          all(st[p].get(b)["status"] == "enabled" for b in ("security-guidance", "disk-cleanup")) and
+          not set(st[p]) & set(pack["absent"]) and not set(meta) & set(pack["absent"]),
+          f"{p}: each pack plugin at its pin and enabled, bundled ones enabled, absent ones removed", (meta, st[p]))
+    sk = sorted(str(x.parent.relative_to(home / "skills")) for x in (home / "skills").rglob("SKILL.md"))
+    check(sk == sorted([s.split("/", 1)[1] for s in skills] + ["central-hub-contract"]) and
+          (home / ".no-bundled-skills").is_file(), f"{p}: the curated skills and the bundled-skill opt-out", sk)
+check(["pm", "install", "venv"] in calls and sum(c == ["pm", "install", "venv"] for c in calls) == 1 and
+      all("--ref" in c and c[c.index("--ref") + 1] in {x["ref"] for x in refs.values()} and "--yes-deps" in c
+          for c in calls if "install" in c and "plugins" in c),
+      "every plugin install names its pin and --yes-deps; the dependency env re-syncs once", calls)
+check("holographic" not in json.dumps(json.loads(state.read_text())["default"]) and "changed:" in r.stdout,
+      "holographic is removed from default")
+r2, calls2 = native()
+check(r2.returncode == 0 and "changed:" not in r2.stdout and
+      not any(c[:2] == ["profile", "install"] or "install" in c or c[:2] == ["config", "set"] for c in calls2),
+      "a second native build changes nothing", (r2.stdout, calls2))
+(cdata / "profiles/builder/plugins/.install-metadata.json.lock").write_text("")
+(cdata / "profiles/builder/SOUL.md").write_text("edited by hand\n")
+r3, calls3 = native()
+check(r3.returncode == 0 and "builder installed from its distribution" in r3.stdout and
+      (cdata / "profiles/builder/SOUL.md").read_text() == (hermes_dir / "profiles/builder/SOUL.md").read_text(),
+      "a hand edit to builder is put back by reinstalling its distribution", (r3.stdout, r3.stderr[-1500:]))
+bad_pack = t / "badpack.yaml"
+bad_pack.write_text(yaml.safe_dump({"plugins": [{**pack["plugins"][0], "ref": "main"}]}))
+try:
+    build.load_pack(bad_pack)
+    check(False, "an unpinned plugin is refused")
+except SystemExit as e:
+    check("40-character" in str(e), "an unpinned plugin is refused", e)
+
+# (c) The sandbox task.
 tasks = yaml.safe_load((role / "tasks/docker.yml").read_text())
 names = [x.get("name") for x in tasks]
 task = tasks[names.index("Hold every Hermes profile in the bubblewrap sandbox")]
-restart = tasks[names.index("Restart Hermes's gateway after a profile's sandbox changed")]
+nb = tasks[names.index("Build Hermes's profiles, skills and plugins from git with Hermes's own commands")]
+restart = tasks[names.index("Restart Hermes's gateway after a profile, plugin or sandbox changed")]
 argv = task["ansible.builtin.command"]["argv"]
-check(argv[:3] == ["python3", "-I", "-c"] and argv[4].endswith("/data") and
-      argv[5] == "{{ vps_app_host_hermes_sandbox_cwd }}" and
-      argv[6] == "{{ vps_app_host_hermes_workspace_profiles | to_json }}",
-      "the task runs its own code on the hermes data folder, the sandbox cwd and the workspace profiles", argv[4:])
-check(names.index("Restart Hermes after enabling gateway Webapp") < names.index(task["name"]) < names.index(restart["name"])
-      < names.index("Every container runs and every proof passes") and
-      restart.get("when") == "'changed' in (vps_app_host_hermes_sandbox.stdout | default(''))",
-      "the sandbox task runs after Hermes's container is up, restarts the gateway only on a change, before the proofs")
-check(defaults["vps_app_host_hermes_sandbox_cwd"] == "/var/tmp/hermes-sandbox-work" and
-      defaults["vps_app_host_hermes_workspace_profiles"] == ["builder"],
-      "by default the cwd is /var/tmp/hermes-sandbox-work and only builder sees the workspace")
+check(argv[:3] == ["python3", "-I", "-c"] and argv[4].endswith("/data") and argv[5:] == [
+          "{{ vps_app_host_hermes_sandbox_cwd }}", "{{ vps_app_host_hermes_workspace_profiles | to_json }}",
+          "{{ vps_app_host_hermes_readonly_profiles | to_json }}", "{{ vps_app_host_hermes_readonly_binds | to_json }}",
+          "{{ vps_app_host_hermes_shared_readonly_binds | to_json }}", "{{ vps_app_host_hermes_bubblewrap_ref }}"],
+      "the sandbox task runs its own code with the role's bind lists and the bubblewrap pin", argv[4:])
+check(names.index("Restart Hermes after enabling gateway Webapp") < names.index(nb["name"]) < names.index(task["name"])
+      < names.index(restart["name"]) < names.index("Every container runs and every proof passes") and
+      nb["ansible.builtin.command"]["argv"][2] == "{{ role_path }}/files/hermes-native-build.py",
+      "the native build, then the sandbox task, then one gateway restart on a change, before the proofs")
 code = argv[3]
-
-# The docker stand-in: `exec hermes install ...` is recorded; `exec -u hermes hermes hermes [-p name] config set k v`
-# and `plugins enable bubblewrap` write the profile's config.yaml as Hermes would.
-data = t / "data"
-log = t / "docker.log"
-bin_ = t / "bin"
+check("symlink(" not in code and "../../../plugins/bubblewrap" not in code, "the sandbox task makes no plugin symlink")
+check(defaults["vps_app_host_hermes_sandbox_cwd"] == CWD and defaults["vps_app_host_hermes_workspace_profiles"] == ["builder"]
+      and defaults["vps_app_host_hermes_readonly_profiles"] == ["default", "verifier"] and
+      defaults["vps_app_host_hermes_shared_readonly_binds"] == [NB] and
+      "hermes-pack.yaml" in defaults["vps_app_host_hermes_bubblewrap_ref"],
+      "defaults: builder writes the workspace, default and verifier read, everyone reads the notebook")
+BW = refs["bubblewrap"]["ref"]
+data, log, bin_ = t / "data", t / "docker.log", t / "bin"
 bin_.mkdir()
 (bin_ / "docker").write_text(f"""#!{sys.executable}
-import json, sys
+import json, os, sys
 from pathlib import Path
 import yaml
 data, log = Path({str(data)!r}), Path({str(log)!r})
@@ -66,8 +295,13 @@ with log.open("a") as f:
     f.write(json.dumps(a) + "\\n")
 if a[:2] == ["exec", "hermes"]:
     sys.exit(0)
-assert a[:5] == ["exec", "-u", "hermes", "hermes", "hermes"], a
-a = a[5:]
+assert a[:4] == ["exec", "-u", "hermes", "hermes"], a
+a = a[4:]
+if a[:2] == ["rm", "-f"]:
+    os.unlink(str(data) + a[2][len("/opt/data"):])
+    sys.exit(0)
+assert a[0] == "hermes", a
+a = a[1:]
 home = data
 if a[:1] == ["-p"]:
     home, a = data / "profiles" / a[1], a[2:]
@@ -81,268 +315,166 @@ if a[:2] == ["config", "set"]:
     node[last] = yaml.safe_load(a[3])
 elif a[:3] == ["plugins", "enable", "bubblewrap"]:
     doc.setdefault("plugins", {{}}).setdefault("enabled", []).append("bubblewrap")
+elif a[:3] == ["plugins", "install", "bubblewrap"]:
+    assert a[3:] == ["--ref", {BW!r}, "--enable", "--yes-deps"], a
+    (home / "plugins/bubblewrap").mkdir(parents=True, exist_ok=True)
+    doc.setdefault("plugins", {{}}).setdefault("enabled", []).append("bubblewrap")
 else:
     sys.exit(f"unexpected: {{a}}")
 cfg.write_text(yaml.safe_dump(doc, sort_keys=False))
 """)
 (bin_ / "docker").chmod(0o755)
 env = {**os.environ, "PATH": f"{bin_}:{os.environ.get('PATH', '')}"}
-def run(workspace=("builder",)):
+RO = defaults["vps_app_host_hermes_readonly_binds"]
+def run(workspace=("builder",), readonly=("default", "verifier"), artifacts=RO, shared=(NB,), path=None):
     log.write_text("")
-    r = subprocess.run([sys.executable, "-I", "-c", code, str(data), "/var/tmp/hermes-sandbox-work", json.dumps(list(workspace))],
+    r = subprocess.run([sys.executable, "-I", "-c", code, str(path or data), CWD, json.dumps(list(workspace)),
+                        json.dumps(list(readonly)), json.dumps(list(artifacts)), json.dumps(list(shared)), BW],
                        capture_output=True, text=True, env=env)
-    return r, [json.loads(x) for x in log.read_text().splitlines()]
+    return r, [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
 
 (data / "plugins/bubblewrap").mkdir(parents=True)
-(data / "config.yaml").write_text("model:\n  default: m\nplugins:\n  enabled:\n  - google\n")
-for p in ("architect", "builder"):
+(data / "config.yaml").write_text("model:\n  default: m\nplugins:\n  enabled:\n  - google\n  entries:\n    bubblewrap:\n"
+                                  "      settings:\n        binds:\n        - {src: /opt/data/kanban/workspaces, readonly: false}\n"
+                                  "        - {src: /opt/data/workspace, readonly: false}\n")
+for p in ("builder", "verifier"):
     (data / "profiles" / p).mkdir(parents=True)
     (data / "profiles" / p / "config.yaml").write_text("model:\n  default: m\n")
 (data / "profiles/bench-mem-empty").mkdir()
-# A named profile already in the sandbox, with an old absolute link that resolves only in the container.
-done = data / "profiles/ops"
-(done / "plugins").mkdir(parents=True)
-(done / "plugins/bubblewrap").symlink_to("/opt/data/plugins/bubblewrap")
-(done / "config.yaml").write_text("plugins:\n  enabled:\n    - bubblewrap\n  entries:\n    bubblewrap:\n      enabled: true\n"
-                                  "      settings:\n"
-                                  "        home_default_deny: all\nterminal:\n  backend: bubblewrap\n"
-                                  "  cwd: /var/tmp/hermes-sandbox-work\n")
+ops = data / "profiles/ops"
+(ops / "plugins").mkdir(parents=True)
+(ops / "plugins/bubblewrap").symlink_to("../../../plugins/bubblewrap")
+(ops / "config.yaml").write_text("terminal:\n  backend: bubblewrap\n  cwd: /var/tmp/hermes-sandbox-work\n")
 
-loader = importlib.machinery.SourceFileLoader("vps_apply", str(role / "files/vps-apply.py"))
-spec = importlib.util.spec_from_loader("vps_apply", loader)
-m = importlib.util.module_from_spec(spec)
-loader.exec_module(m)
-before = m.hermes_sandbox_proof(data)
-check(before.startswith("FAIL (0/5 profiles;") and "default: backend" in before and "bench-mem-empty: no config" in before
-      and "ops: plugin" in before and "/var/tmp" not in before,
-      "the proof fails before the task, naming each profile and what it lacks, never a value", before)
-
+before = apply_.hermes_sandbox_proof(data)
+check(before.startswith("FAIL (0/5 profiles;") and "bench-mem-empty: no config" in before and "/var/tmp" not in before,
+      "the proof fails before the task, naming each profile, never a value", before)
 r, calls = run()
 check(r.returncode == 0, "the task runs", r.stderr)
-check(not (data / "profiles/bench-mem-empty").exists() and "removed empty profile folder bench-mem-empty" in r.stdout,
-      "an empty profile folder is removed", r.stdout)
-check(["exec", "hermes", "install", "-d", "-o", "hermes", "-g", "hermes", "-m", "0750", "/var/tmp/hermes-sandbox-work"] in calls,
-      "the sandbox cwd is made in the container, owned by hermes")
-for p in ("architect", "builder", "ops"):
-    link = data / "profiles" / p / "plugins/bubblewrap"
-    check(link.is_symlink() and os.readlink(link) == "../../../plugins/bubblewrap" and link.is_dir(),
-          f"{p} links the shared plugin relatively, so the link resolves on the host too", os.readlink(link))
+check(["exec", "hermes", "install", "-d", "-o", "hermes", "-g", "hermes", "-m", "0755", CWD] in calls and
+      not (data / "profiles/bench-mem-empty").exists(), "the cwd is made 0755 (as the host folder) and an empty profile goes")
+check(not (ops / "plugins/bubblewrap").is_symlink() and (ops / "plugins/bubblewrap").is_dir() and
+      ["exec", "-u", "hermes", "hermes", "rm", "-f", "/opt/data/profiles/ops/plugins/bubblewrap"] in calls and
+      not any(os.path.islink(p) for p in data.rglob("*")),
+      "an old plugin symlink is removed and bubblewrap installed natively at its pin; no symlink is left")
 docs = {p: yaml.safe_load((data / ("profiles/" + p if p != "default" else "") / "config.yaml").read_text())
-        for p in ("default", "architect", "builder", "ops")}
+        for p in ("default", "builder", "verifier", "ops")}
 for p, doc in docs.items():
     bw = doc["plugins"]["entries"]["bubblewrap"]
-    check(doc["terminal"] == {"backend": "bubblewrap", "cwd": "/var/tmp/hermes-sandbox-work"} and
-          bw["settings"]["home_default_deny"] == "all" and "bubblewrap" in doc["plugins"]["enabled"] and
-          bw["enabled"] is True,
-          f"{p}: terminal.backend bubblewrap, the shared cwd, home_default_deny all and the plugin enabled", doc)
-check(docs["builder"]["plugins"]["entries"]["bubblewrap"]["settings"].get("home_allow") == ["workspace"] and
-      docs["builder"]["plugins"]["entries"]["bubblewrap"]["settings"].get("binds") ==
-      [{"src": "/opt/data/workspace", "readonly": False}] and
-      not {"home_allow", "binds"} & docs["architect"]["plugins"]["entries"]["bubblewrap"]["settings"].keys(),
-      "only the workspace profile sees /opt/data/workspace, read-write")
-check(not any("-p" in c and "ops" in c for c in calls), "a profile already in the sandbox is not written again", calls)
-check(["exec", "-u", "hermes", "hermes", "hermes", "config", "set", "terminal.backend", "bubblewrap"] in calls and
-      not any(c[5:7] == ["-p", "default"] for c in calls), "the default profile is written with no -p", calls)
-proof = m.hermes_sandbox_proof(data)
-check(proof == "pass (4/4 profiles: terminal.backend bubblewrap, home_default_deny all)", "the proof passes after the task", proof)
-
+    check(doc["terminal"] == {"backend": "bubblewrap", "cwd": CWD} and bw["settings"]["home_default_deny"] == "all" and
+          bw["enabled"] is True and doc["memory"]["provider"] == "",
+          f"{p}: bubblewrap, the shared cwd, deny-all, the plugin on and built-in memory", doc)
+st = {p: d["plugins"]["entries"]["bubblewrap"]["settings"] for p, d in docs.items()}
+check(st["default"]["binds"][0] == {"src": "/opt/data/kanban/workspaces", "readonly": False} and
+      st["default"]["binds"][1:] == binds["default"], "default: its unmanaged bind is kept, the workspace bind goes, "
+      "and the managed binds equal its distribution's", st["default"]["binds"])
+for p in ("builder", "verifier"):
+    check(st[p]["binds"] == binds[p] and st[p].get("home_allow", []) == dist[p]["plugins"]["entries"]["bubblewrap"]["settings"]["home_allow"],
+          f"{p}: the task's binds and home_allow equal its distribution's", st[p])
+check(st["ops"]["binds"] == [{"src": NB, "readonly": True}] and not st["ops"].get("home_allow"),
+      "a profile outside both lists reads only the agent-notebook", st["ops"])
+proof = apply_.hermes_sandbox_proof(data)
+check(proof == "pass (4/4 profiles: terminal.backend bubblewrap, home_default_deny all, built-in memory)",
+      "the proof passes after the task", proof)
 r2, calls2 = run()
 check(r2.returncode == 0 and "changed" not in r2.stdout and all(c[:2] == ["exec", "hermes"] for c in calls2),
       "a second run changes nothing", (r2.stdout, calls2))
-
-(data / "profiles/stray").mkdir()
-(data / "profiles/stray/notes.md").write_text("x")
-r3, _ = run()
-check(r3.returncode != 0 and "stray has files but no config.yaml" in r3.stderr and (data / "profiles/stray/notes.md").exists(),
-      "a profile folder with files but no config.yaml stops the task and keeps its files", r3.stderr)
-check(m.hermes_sandbox_proof(data).startswith("FAIL (4/5 profiles; stray: no config)"), "and fails the proof")
-(data / "profiles/stray/notes.md").unlink()
-(data / "profiles/stray").rmdir()
-
-cfg = data / "profiles/architect/config.yaml"
-cfg.write_text(cfg.read_text().replace("backend: bubblewrap", "backend: local"))
-check(m.hermes_sandbox_proof(data) == "FAIL (3/4 profiles; architect: backend)", "a profile back on the local backend fails")
-r4, calls4 = run()
-check(r4.returncode == 0 and "changed: architect terminal.backend" in r4.stdout and
-      m.hermes_sandbox_proof(data).startswith("pass"), "and the task puts it back", r4.stdout)
-check(not m.hermes_sandbox_proof(t / "missing").startswith("pass"), "a missing data folder fails the proof")
-
-# (b) Each value counts only at its own key: the same words in another section, or flat text, do not.
-cfg = data / "profiles/architect/config.yaml"
-good = cfg.read_text()
-for label, doc, want in (
-        ("home_default_deny: all in an unrelated section",
-         {"terminal": {"backend": "bubblewrap", "cwd": "/var/tmp/hermes-sandbox-work"},
-          "plugins": {"enabled": ["bubblewrap"], "entries": {"bubblewrap": {"enabled": True, "settings": {}}}},
-          "unrelated": {"home_default_deny": "all"}}, "architect: home_default_deny"),
-        ("home_default_deny: all under another plugin",
-         {"terminal": {"backend": "bubblewrap", "cwd": "/var/tmp/hermes-sandbox-work"},
-          "plugins": {"enabled": ["bubblewrap"], "entries": {"bubblewrap": {"enabled": True},
-                                                             "other": {"settings": {"home_default_deny": "all"}}}}},
-         "architect: home_default_deny"),
-        ("backend: bubblewrap outside terminal",
-         {"terminal": {"backend": "local", "cwd": "/var/tmp/hermes-sandbox-work"}, "other": {"backend": "bubblewrap"},
-          "plugins": {"entries": {"bubblewrap": {"enabled": True, "settings": {"home_default_deny": "all"}}}}},
-         "architect: backend"),
-        ("a cwd other than the shared one",
-         {"terminal": {"backend": "bubblewrap", "cwd": "/opt/data"},
-          "plugins": {"entries": {"bubblewrap": {"enabled": True, "settings": {"home_default_deny": "all"}}}}},
-         "architect: cwd"),
-        ("the plugin enabled only in another section",
-         {"terminal": {"backend": "bubblewrap", "cwd": "/var/tmp/hermes-sandbox-work"}, "x": {"enabled": True},
-          "plugins": {"entries": {"bubblewrap": {"enabled": "yes please", "settings": {"home_default_deny": "all"}}}}},
-         "architect: plugin enabled")):
-    cfg.write_text(yaml.safe_dump(doc))
-    got = m.hermes_sandbox_proof(data)
-    check(got == f"FAIL (3/4 profiles; {want})", f"{label} fails the proof", got)
-cfg.write_text("terminal:\n  backend: bubblewrap\n  cwd: /var/tmp/hermes-sandbox-work\n# home_default_deny: all\n"
-               "notes: 'plugins.entries.bubblewrap.settings.home_default_deny: all'\n")
-check(m.hermes_sandbox_proof(data) == "FAIL (3/4 profiles; architect: home_default_deny)",
-      "the words in a comment or a string do not count")
-cfg.write_text("terminal: [bubblewrap\n")
-check(m.hermes_sandbox_proof(data) == "FAIL (3/4 profiles; architect: config)", "a config.yaml that is not YAML fails")
-cfg.write_text("unrelated:\n  home_default_deny: all\n")
-r, calls = run()
-doc = yaml.safe_load(cfg.read_text())
-check(r.returncode == 0 and doc["plugins"]["entries"]["bubblewrap"]["settings"]["home_default_deny"] == "all" and
-      m.hermes_sandbox_proof(data).startswith("pass (4/4"),
-      "the task writes home_default_deny at its own key when only another section has it", (r.stderr, doc))
-
-# (c) A profile outside the workspace list loses any home_allow and any /opt/data/workspace bind; builder keeps its own.
-doc["plugins"]["entries"]["bubblewrap"]["settings"].update(
-    home_allow=["workspace", "notes"],
-    binds=[{"src": "/opt/data/workspace", "readonly": False}, {"src": "/opt/data/workspace/sub"},
-           {"src": "/opt/data//workspace"}, {"src": "//opt/data/workspace"}, {"src": "/opt/data/workspace2", "readonly": True},
-           {"src": "/opt/data/shared", "readonly": True}])
-cfg.write_text(yaml.safe_dump(doc))
-r, calls = run()
-st = yaml.safe_load(cfg.read_text())["plugins"]["entries"]["bubblewrap"]["settings"]
-check(r.returncode == 0 and st.get("home_allow") == [] and
-      st.get("binds") == [{"src": "/opt/data/workspace2", "readonly": True}, {"src": "/opt/data/shared", "readonly": True}]
-      and "changed: architect plugins.entries.bubblewrap.settings.home_allow" in r.stdout,
-      "a stale workspace permission on a profile outside the workspace list is taken away, other binds kept", (r.stdout, st))
-bst = yaml.safe_load((data / "profiles/builder/config.yaml").read_text())["plugins"]["entries"]["bubblewrap"]["settings"]
-check(bst.get("home_allow") == ["workspace"] and bst.get("binds") == [{"src": "/opt/data/workspace", "readonly": False}],
-      "builder keeps its workspace", bst)
-r, calls = run()
-check(r.returncode == 0 and "changed" not in r.stdout, "and a second run changes nothing", r.stdout)
-r, calls = run(workspace=())
-st = yaml.safe_load((data / "profiles/builder/config.yaml").read_text())["plugins"]["entries"]["bubblewrap"]["settings"]
-check(r.returncode == 0 and st.get("home_allow") == [] and st.get("binds") == [],
-      "a profile taken off the workspace list loses the workspace on the next run", st)
+r, _ = run(workspace=("builder", "verifier"))
+check(r.returncode != 0 and "both a workspace writer and a read-only reader: verifier" in r.stderr,
+      "a profile in both lists is refused", r.stderr)
+r, _ = run(artifacts=["/opt/data/workspace/repos", "/opt/data/workspace/repos/x"])
+check(r.returncode != 0 and "must not nest" in r.stderr, "nested read-only binds are refused", r.stderr)
+r, _ = run(shared=["/opt/data/workspace/notes"])
+check(r.returncode != 0 and "workspace root or under it" in r.stderr, "a shared bind under the workspace is refused", r.stderr)
+vcfg = data / "profiles/verifier/config.yaml"
+good = vcfg.read_text()
+doc = yaml.safe_load(good)
+doc["plugins"]["entries"]["bubblewrap"]["settings"]["binds"] += [{"src": "/opt/data//workspace", "readonly": False},
+                                                                 {"src": "/opt/data/workspace/repos/../", "readonly": False}]
+doc["plugins"]["entries"]["bubblewrap"]["settings"]["home_allow"] = ["workspace"]
+vcfg.write_text(yaml.safe_dump(doc))
+r, _ = run()
+st_v = yaml.safe_load(vcfg.read_text())["plugins"]["entries"]["bubblewrap"]["settings"]
+check(r.returncode == 0 and st_v["binds"] == binds["verifier"] and st_v["home_allow"] == [],
+      "a read-write workspace bind smuggled into verifier (doubled slash, ..) is taken away", st_v)
+bad_mem = yaml.safe_load(good)
+bad_mem["memory"]["provider"] = "holographic"
+vcfg.write_text(yaml.safe_dump(bad_mem))
+check(apply_.hermes_sandbox_proof(data) == "FAIL (3/4 profiles; verifier: memory provider)",
+      "an external memory provider fails the proof", apply_.hermes_sandbox_proof(data))
 run()
+(ops / "plugins/bubblewrap").rmdir()
+(ops / "plugins/bubblewrap").symlink_to("../../../plugins/bubblewrap")
+check(apply_.hermes_sandbox_proof(data) == "FAIL (3/4 profiles; ops: plugin)", "a plugin symlink fails the proof")
+(ops / "plugins/bubblewrap").unlink()
+(ops / "plugins/bubblewrap").mkdir()
 
-# (a) Nothing is followed through a symlink: the task stops before writing through one, and the proof fails.
+# Nothing is followed through a symlink.
 outside = t / "outside"
 (outside / "plugins").mkdir(parents=True)
 (outside / "config.yaml").write_text("model:\n  default: m\n")
 (data / "profiles/evil").symlink_to(outside)
 r, calls = run()
-check(r.returncode != 0 and "evil is a symlink" in r.stderr and not any("evil" in c for c in calls) and
-      sorted(p.name for p in outside.rglob("*")) == ["config.yaml", "plugins"] and
-      (outside / "config.yaml").read_text() == "model:\n  default: m\n",
-      "a symlinked profile folder stops the task, writing nothing through it", (r.stderr, calls))
-check(m.hermes_sandbox_proof(data) == "FAIL (4/5 profiles; evil: symlink)", "and fails the proof", m.hermes_sandbox_proof(data))
+check(r.returncode != 0 and "evil is a symlink" in r.stderr and not any("evil" in json.dumps(c) for c in calls) and
+      (outside / "config.yaml").read_text() == "model:\n  default: m\n", "a symlinked profile folder stops the task", r.stderr)
+check(apply_.hermes_sandbox_proof(data) == "FAIL (4/5 profiles; evil: symlink)", "and fails the proof")
 (data / "profiles/evil").unlink()
-
-arch = data / "profiles/architect"
-real_plugins = t / "architect-plugins"
-(arch / "plugins").rename(real_plugins)
-(arch / "plugins").symlink_to(outside / "plugins")
-os.chmod(outside / "plugins", 0o755)
+bp = data / "profiles/builder"
+(bp / "plugins").rename(t / "builder-plugins")
+(bp / "plugins").symlink_to(outside / "plugins")
+r, _ = run()
+check(r.returncode != 0 and "builder plugins folder is a symlink" in r.stderr and not any((outside / "plugins").iterdir()),
+      "a symlinked plugins folder stops the task, installing nothing through it", r.stderr)
+(bp / "plugins").unlink()
+(t / "builder-plugins").rename(bp / "plugins")
+bc = bp / "config.yaml"
+bc.rename(outside / "b.yaml")
+bc.symlink_to(outside / "b.yaml")
 r, calls = run()
-check(r.returncode != 0 and "architect plugins folder is a symlink" in r.stderr and not any((outside / "plugins").iterdir()),
-      "a symlinked plugins folder in a profile stops the task, linking nothing through it", r.stderr)
-(outside / "plugins/bubblewrap").symlink_to("../../../plugins/bubblewrap")
-check(m.hermes_sandbox_proof(data) == "FAIL (3/4 profiles; architect: plugin)", "and fails the proof", m.hermes_sandbox_proof(data))
-(outside / "plugins/bubblewrap").unlink()
-(arch / "plugins").unlink()
-real_plugins.rename(arch / "plugins")
-
-# A named profiles/default folder must never masquerade as the root profile.
+check(r.returncode != 0 and "builder config.yaml is a symlink" in r.stderr and
+      not any(c[5:7] == ["-p", "builder"] for c in calls), "a symlinked config.yaml stops the task", r.stderr)
+check(apply_.hermes_sandbox_proof(data) == "FAIL (3/4 profiles; builder: config symlink)", "and fails the proof")
+bc.unlink()
+(outside / "b.yaml").rename(bc)
 pdef = data / "profiles/default"
 pdef.mkdir()
-(pdef / "config.yaml").write_text(good)
-r, calls = run()
-check(r.returncode != 0 and "collides with the root profile" in r.stderr,
-      "a named profiles/default folder is refused by the task", r.stderr)
-check(m.hermes_sandbox_proof(data) == "FAIL (4/5 profiles; profiles/default: plugin)",
-      "and fails the proof without its own plugin link", m.hermes_sandbox_proof(data))
+(pdef / "config.yaml").write_text("x: 1\n")
+r, _ = run()
+check(r.returncode != 0 and "collides with the root profile" in r.stderr, "a named profiles/default folder is refused")
 (pdef / "config.yaml").unlink()
 pdef.rmdir()
-
-# A profile directory name containing a newline cannot inject a fake passing status line.
 inj = data / "profiles" / "evil\nvps-apply: hermes sandbox proof: pass"
 inj.mkdir()
-got = m.hermes_sandbox_proof(data)
-check("\n" not in got and got.startswith("FAIL (4/5 profiles; "),
-      "newline in profile name is escaped so it cannot inject a status line", got)
+got = apply_.hermes_sandbox_proof(data)
+check("\n" not in got and got.startswith("FAIL (4/5 profiles; "), "a newline in a profile name cannot inject a line", got)
 inj.rmdir()
-
-(arch / "plugins/bubblewrap").unlink()
-(arch / "plugins/bubblewrap").symlink_to(outside)
-check(m.hermes_sandbox_proof(data) == "FAIL (3/4 profiles; architect: plugin)",
-      "a plugin link to anywhere but the shared plugin fails the proof", m.hermes_sandbox_proof(data))
-r, _ = run()
-check(r.returncode == 0 and os.readlink(arch / "plugins/bubblewrap") == "../../../plugins/bubblewrap",
-      "and the task puts the relative link back", r.stderr)
-
-arch_cfg = arch / "config.yaml"
-arch_cfg.rename(outside / "architect.yaml")
-arch_cfg.symlink_to(outside / "architect.yaml")
-before_text = (outside / "architect.yaml").read_text()
-(outside / "architect.yaml").write_text(before_text.replace("backend: bubblewrap", "backend: local"))
-r, calls = run()
-check(r.returncode != 0 and "architect config.yaml is a symlink" in r.stderr and
-      not any(c[5:7] == ["-p", "architect"] for c in calls) and "backend: local" in (outside / "architect.yaml").read_text(),
-      "a symlinked config.yaml stops the task, writing nothing through it", r.stderr)
-(outside / "architect.yaml").write_text(before_text)
-check(m.hermes_sandbox_proof(data) == "FAIL (3/4 profiles; architect: config symlink)",
-      "a symlinked config.yaml fails the proof even when its target holds", m.hermes_sandbox_proof(data))
-arch_cfg.unlink()
-(outside / "architect.yaml").rename(arch_cfg)
-
 link_data = t / "data-link"
 link_data.symlink_to(data)
-check(m.hermes_sandbox_proof(link_data).startswith("FAIL (no data folder"), "a symlinked data folder fails the proof")
-r = subprocess.run([sys.executable, "-I", "-c", code, str(link_data), "/var/tmp/hermes-sandbox-work", "[]"],
-                   capture_output=True, text=True, env=env)
+check(apply_.hermes_sandbox_proof(link_data).startswith("FAIL (no data folder"), "a symlinked data folder fails the proof")
+r, _ = run(path=link_data)
 check(r.returncode != 0 and "refusing to follow" in r.stderr, "and stops the task", r.stderr)
-(data / "profiles").rename(t / "profiles-real")
-(data / "profiles").symlink_to(t / "profiles-real")
-check(m.hermes_sandbox_proof(data).startswith("FAIL (the profiles folder is a symlink"), "a symlinked profiles folder fails the proof")
-r, _ = run()
-check(r.returncode != 0 and "profiles folder is a symlink" in r.stderr, "and stops the task", r.stderr)
-(data / "profiles").unlink()
-(t / "profiles-real").rename(data / "profiles")
-check(m.hermes_sandbox_proof(data).startswith("pass (4/4"), "every profile holds again", m.hermes_sandbox_proof(data))
+check(apply_.hermes_sandbox_proof(data).startswith("pass (4/4"), "every profile holds again", apply_.hermes_sandbox_proof(data))
 
 # (d) Under Docker, vps-backup proofs needs `hermes sandbox proof: pass`, read from vps-apply status.
-loader = importlib.machinery.SourceFileLoader("vps_backup", str(role / "files/vps-backup.py"))
-spec = importlib.util.spec_from_loader("vps_backup", loader)
-b = importlib.util.module_from_spec(spec)
-loader.exec_module(b)
-b.runtime, b.manifest_local_state, b.say = (lambda: "docker"), (lambda: "bootstrap"), (lambda msg: None)
-b.manifest_expected = lambda lines=None: False
-b.CADDY_ENV = t / "no-caddy.env"
-apps = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip")
+backup.runtime, backup.manifest_local_state, backup.say = (lambda: "docker"), (lambda: "bootstrap"), (lambda msg: None)
+backup.manifest_expected = lambda lines=None: False
+backup.CADDY_ENV = t / "no-caddy.env"
+names_ = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip")
 def backup_proofs():
-    status = "".join(f"vps-apply: {n} proof: pass (stand-in)\n" for n in apps)
-    status += f"vps-apply: hermes sandbox proof: {m.hermes_sandbox_proof(data)}\n"
-    b.run = lambda argv, label, **kw: status
+    status = "".join(f"vps-apply: {n} proof: pass (stand-in)\n" for n in names_)
+    status += f"vps-apply: hermes sandbox proof: {apply_.hermes_sandbox_proof(data)}\n"
+    backup.run = lambda argv, label, **kw: status
     try:
-        b.proofs(0)
+        backup.proofs(0)
         return None
-    except b.Fail as e:
+    except backup.Fail as e:
         return str(e)
-check(b.required_proofs() == ["valkey", "omniroute", "openclaw", "hermes", "hermes sandbox", "paperclip-db", "paperclip"],
-      "under Docker, vps-backup requires the hermes sandbox proof", b.required_proofs())
+check(backup.required_proofs() == ["valkey", "omniroute", "openclaw", "hermes", "hermes sandbox", "paperclip-db", "paperclip"],
+      "under Docker, vps-backup requires the hermes sandbox proof", backup.required_proofs())
 check(backup_proofs() is None, "vps-backup proofs passes when the sandbox proof passes")
-cfg.write_text(cfg.read_text().replace("backend: bubblewrap", "backend: local"))
+bc.write_text(bc.read_text().replace("backend: bubblewrap", "backend: local"))
 check(backup_proofs() == "proofs: no pass for hermes sandbox", "and fails when it fails", backup_proofs())
-check(m.backup_label("proofs: no pass for hermes sandbox") == "proofs: no pass for hermes sandbox",
-      "vps-apply recognizes the hermes sandbox proofs failure label")
-b.runtime = lambda: "podman"
-check("hermes sandbox" not in b.required_proofs(), "under Podman (no sandbox task) it is not required")
+backup.runtime = lambda: "podman"
+check("hermes sandbox" not in backup.required_proofs(), "under Podman (no sandbox task) it is not required")
 sys.exit(fail)
 P

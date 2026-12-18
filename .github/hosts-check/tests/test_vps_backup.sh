@@ -46,7 +46,7 @@ def quiet(fn, *a):
 secret_values = ["valkey-pw-not-printed", "pg-pw-not-printed", "sk-not-printed", "cf-token-not-printed"]
 for app, line in {"omniroute": "REDIS_URL=redis://:valkey-pw-not-printed@127.0.0.1:6379\nJWT_SECRET=sk-not-printed\n",
                   "openclaw": "OPENAI_API_KEY=sk-not-printed\nOPENAI_BASE_URL=http://127.0.0.1:20128/v1\n",
-                  "hermes": "OPENAI_API_KEY=sk-not-printed\nOPENAI_BASE_URL=http://127.0.0.1:20128/v1\n",
+                  "hermes": "OPENAI_API_KEY=sk-not-printed\n",
                   "paperclip": "POSTGRES_PASSWORD=pg-pw-not-printed\n"
                                "DATABASE_URL=postgres://paperclip:pg-pw-not-printed@127.0.0.1:5432/paperclip\n"}.items():
     (host.home(app) / ".config/vps-apps/secrets.env").write_text(line)
@@ -179,8 +179,10 @@ check("@valkey:6379" in text["omniroute"] and "http://omniroute-llm:20128/v1" in
       "base_url: http://omniroute-llm:20128/v1" in (host.home("hermes") / "data/config.yaml").read_text(),
       "addresses docker writes the Docker names (paperclip-db's alias) into the secrets files and first-start configs, "
       "nothing else", text)
-check(all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in before) and len(host.chowns) == 6 and not leaked(out),
-      "it keeps each file's mode and owner and prints no value", (host.chowns, out))
+check(all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in before) and len(host.chowns) == 5 and not leaked(out) and
+      text["hermes"] == before[files["hermes"]] and "hermes secrets" not in out,
+      "it keeps each file's mode and owner, prints no value, and leaves Hermes's secrets (no OPENAI_BASE_URL) alone",
+      (host.chowns, out))
 r, out = quiet(m.addresses, "podman")
 check(all(p.read_text() == v for p, v in before.items()), "addresses podman puts every file back as it was")
 r, out = quiet(m.addresses, "podman")

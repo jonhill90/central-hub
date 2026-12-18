@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+AGENT_NAME="${AGENT_NAME:-unknown}"
+WORKSPACE_ROOT="${WORKSPACE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+REPOS_DIR="$WORKSPACE_ROOT/repos"
+WORKTREES_DIR="$WORKSPACE_ROOT/worktrees"
+BUNDLES_DIR="$WORKSPACE_ROOT/pr-bundles"
+
+usage() {
+  cat <<USAGE
+Usage:
+  worktree-pr.sh create  <repo> <branch>
+  worktree-pr.sh test    <repo> <worktree-path>
+  worktree-pr.sh bundle  <repo> <worktree-path> <pr-title> [test-summary]
+  worktree-pr.sh cleanup <repo> <worktree-path> [branch]
+Repos: central-hub | central-hub-app | agent-notebook
+USAGE
+  exit 2
+}
+
+cmd="${1:-}"
+[[ -n "$cmd" ]] || usage
+shift
+
+case "$cmd" in
+  create)
+    repo="${1:-}"; branch="${2:-}"
+    [[ -n "$repo" && -n "$branch" ]] || usage
+    repo_dir="$REPOS_DIR/$repo"
+    [[ -d "$repo_dir/.git" ]] || { echo "Missing repo: $repo_dir" >&2; exit 1; }
+    safe_branch="${branch//\//-}"
+    wt_dir="$WORKTREES_DIR/${repo}-${safe_branch}"
+    mkdir -p "$WORKTREES_DIR"
+    if [[ -d "$wt_dir" ]]; then
+      git -C "$repo_dir" worktree remove --force "$wt_dir" 2>/dev/null || rm -rf "$wt_dir"
+    fi
+    git -C "$repo_dir" worktree prune
+    if git -C "$repo_dir" show-ref --verify --quiet "refs/heads/$branch"; then
+      git -C "$repo_dir" branch -D "$branch" >/dev/null
+    fi
+    git -C "$repo_dir" worktree add -b "$branch" "$wt_dir" main >&2
+    echo "$wt_dir"
+    ;;
+
+  test)
+    repo="${1:-}"; wt_dir="${2:-}"
+    [[ -n "$repo" && -d "$wt_dir" ]] || usage
+    case "$repo" in
+      central-hub)
+        (cd "$wt_dir" && bash .github/spec-check/tests/test_spec_check.sh)
+        ;;
+      central-hub-app)
+        (cd "$wt_dir" && python3 -m unittest discover -s scripts -p "test_check_docs.py" -v)
+        ;;
+      agent-notebook)
+        (cd "$wt_dir" && python3 -m unittest 99-meta/tools/note-ids/test_note_ids.py -v)
+        ;;
+      *)
+        echo "Unsupported repo: $repo" >&2; exit 1
+        ;;
+    esac
+    ;;
+
+  bundle)
+    repo="${1:-}"; wt_dir="${2:-}"; pr_title="${3:-}"; test_summary="${4:-verified}"
+    [[ -n "$repo" && -d "$wt_dir" && -n "$pr_title" ]] || usage
+    branch="$(git -C "$wt_dir" rev-parse --abbrev-ref HEAD)"
+    [[ "$branch" != "main" && "$branch" != "HEAD" ]] || { echo "Refusing to bundle main/detached HEAD" >&2; exit 1; }
+    if [[ -n "$(git -C "$wt_dir" status --porcelain)" ]]; then
+      echo "Refusing to bundle dirty worktree" >&2; exit 1
+    fi
+    base_sha="$(git -C "$wt_dir" merge-base main HEAD)"
+    head_sha="$(git -C "$wt_dir" rev-parse HEAD)"
+    commit_count="$(git -C "$wt_dir" rev-list --count main..HEAD)"
+    [[ "$commit_count" -ge 1 ]] || { echo "No commits ahead of main" >&2; exit 1; }
+
+    safe_branch="${branch//\//-}"
+    bundle_id="${AGENT_NAME}-${repo}-${safe_branch}-${head_sha:0:8}"
+    out_dir="$BUNDLES_DIR/$bundle_id"
+    rm -rf "$out_dir"
+    mkdir -p "$out_dir"
+
+    git -C "$wt_dir" bundle create "$out_dir/${repo}.bundle" "main..$branch" >&2
+    git -C "$wt_dir" bundle verify "$out_dir/${repo}.bundle" >&2
+    git -C "$wt_dir" format-patch --stdout "main..$branch" > "$out_dir/${repo}.patch"
+
+    (cd "$out_dir" && sha256sum "${repo}.bundle" "${repo}.patch" > SHA256SUMS)
+
+    python3 - "$out_dir" "$AGENT_NAME" "$repo" "$branch" "$base_sha" "$head_sha" "$commit_count" "$pr_title" "$test_summary" "$wt_dir" <<'PY'
+import json, subprocess, sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+out_dir = Path(sys.argv[1])
+agent, repo, branch, base_sha, head_sha, count, title, test_summary, wt_dir = sys.argv[2:11]
+files = subprocess.check_output(["git", "-C", wt_dir, "diff", "--name-only", "main..HEAD"], text=True).splitlines()
+checksums = {}
+for line in (out_dir / "SHA256SUMS").read_text().splitlines():
+    digest, fname = line.split(None, 1)
+    checksums[fname] = digest
+
+manifest = {
+    "bundle_id": out_dir.name,
+    "created_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "agent": agent,
+    "repo": repo,
+    "base_branch": "main",
+    "head_branch": branch,
+    "base_sha": base_sha,
+    "head_sha": head_sha,
+    "commit_count": int(count),
+    "pr_title": title,
+    "files_changed": files,
+    "test_summary": test_summary,
+    "handoff_mode": "verified-patch-bundle",
+    "artifacts": {
+        "git_bundle": f"{repo}.bundle",
+        "patch": f"{repo}.patch",
+        "checksums": checksums,
+    },
+}
+(out_dir / "pr-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+PY
+    echo "$out_dir"
+    ;;
+
+  cleanup)
+    repo="${1:-}"; wt_dir="${2:-}"; branch="${3:-}"
+    [[ -n "$repo" && -n "$wt_dir" ]] || usage
+    repo_dir="$REPOS_DIR/$repo"
+    git -C "$repo_dir" worktree remove --force "$wt_dir" 2>/dev/null || rm -rf "$wt_dir"
+    git -C "$repo_dir" worktree prune
+    if [[ -n "$branch" && "$branch" != "main" ]]; then
+      git -C "$repo_dir" branch -D "$branch" 2>/dev/null || true
+    fi
+    ;;
+
+  *)
+    usage
+    ;;
+esac

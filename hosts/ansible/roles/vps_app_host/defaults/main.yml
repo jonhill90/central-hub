@@ -99,11 +99,50 @@ vps_app_host_context_sync_interval: 15min
 vps_app_host_rex_bridge_enabled: false
 vps_app_host_rex_bridge_path: /usr/local/bin/rex-chat-bridge.py
 
-# Every Hermes profile runs its terminal in bubblewrap with this shared working folder (made in the container); only
-# the profiles named here see /opt/data/workspace, read-write, to run worktree-pr.sh (runbook
-# hermes-orchestration-and-sandboxes.md).
+# Every Hermes profile runs its terminal in bubblewrap with this shared working folder (the host's ~hermes/sandbox-work,
+# bound by Compose). Every profile sees the shared read-only binds (the agent-notebook). Only the named profiles in the
+# workspace list see /opt/data/workspace read-write, to run worktree-pr.sh. The read-only profiles, including default,
+# see the artifact binds read-only and never that parent. A name must not be in both lists (runbook
+# hermes-orchestration-and-sandboxes.md). These must match the binds in hosts/vps-apps/hermes/profiles/*/config.yaml;
+# test_vps_hermes_sandbox.sh checks they do.
 vps_app_host_hermes_sandbox_cwd: /var/tmp/hermes-sandbox-work
 vps_app_host_hermes_workspace_profiles: [builder]
+vps_app_host_hermes_readonly_profiles: [default, verifier]
+vps_app_host_hermes_shared_readonly_binds:
+  - /opt/data/knowledge/agent-notebook
+vps_app_host_hermes_readonly_binds:
+  - /opt/data/workspace/repos
+  - /opt/data/workspace/worktrees
+  - /opt/data/workspace/pr-bundles
+  - /opt/data/kanban/attachments
+  - /opt/data/knowledge/interoperable-context
+# The bubblewrap plugin's pinned commit, read from the one pinned plugin list (hosts/vps-apps/hermes/hermes-pack.yaml).
+vps_app_host_hermes_bubblewrap_ref: >-
+  {{ (lookup('ansible.builtin.file', vps_app_host_units_dir ~ '/hermes/hermes-pack.yaml') | from_yaml).plugins
+     | selectattr('dir', 'equalto', 'bubblewrap') | map(attribute='ref') | first }}
+# The curated skills each profile gets from the Hermes image, under /opt/hermes (Stage 2: a curated set used 29.6%
+# fewer tokens than all bundled skills). Each profile keeps the bundled-skill opt-out; Central Hub's own skills come
+# from hosts/vps-apps/hermes/skills/.
+vps_app_host_hermes_skills:
+  - skills/autonomous-ai-agents/hermes-agent
+  - skills/software-development/codebase-inspection
+  - skills/software-development/systematic-debugging
+  - skills/software-development/test-driven-development
+  - skills/software-development/requesting-code-review
+  - skills/software-development/simplify-code
+  - skills/software-development/github
+  - skills/devops/sdlc-review
+  - skills/research/grounded-citations
+  - skills/note-taking/obsidian
+  - optional-skills/software-development/subagent-driven-development
+  - optional-skills/software-development/hermes-agent-skill-authoring
+# Host pieces kept for Hermes (codified from the host): the fail-closed pre_tool_call guard, the PR bundle script, the
+# read-only agent-notebook sync and the central-hub mirrors. The private deploy key stays on the host, at this path.
+vps_app_host_agent_notebook_sync_enabled: true
+vps_app_host_agent_notebook_repo: git@github.com:jonhill90/agent-notebook.git
+vps_app_host_agent_notebook_key: /root/.ssh/agent_notebook_ro
+vps_app_host_agent_notebook_sync_path: /usr/local/sbin/sync-agent-notebook.sh
+vps_app_host_hermes_mirror_sync_path: /usr/local/bin/hermes-repo-mirror-sync.sh
 
 # Opt-in Paperclip localhost delegation bridge (#1233): remains false by default per D-0013 / STD-0004 because
 # ops_bridges.yml asserts non-empty private Paperclip UUIDs. Enable in private inventory with:

@@ -1,0 +1,30 @@
+# Non-secret settings only; logins are shared from the root profile. Every key here is enforced on each apply.
+model:
+  provider: xai-oauth
+  default: grok-4.7
+fallback_model:
+  - {provider: openrouter, model: deepseek/deepseek-v4.1-flash-1214}
+auxiliary:
+  compression: {provider: xai-oauth, model: grok-4.7, timeout: 120}
+memory:
+  provider: ""
+terminal:
+  backend: bubblewrap
+  cwd: /var/tmp/hermes-sandbox-work
+plugins:
+  entries:
+    bubblewrap:
+      enabled: true
+      settings:
+        home_default_deny: all
+        home_allow: [workspace]
+        binds:
+          - {src: /opt/data/workspace, readonly: false}
+          - {src: /opt/data/knowledge/agent-notebook, readonly: true}
+hooks:
+  pre_tool_call:
+    - matcher: terminal|read_file|write_file|patch|search_files|execute_code
+      command: /opt/data/hooks/central_hub_guard.sh
+      timeout: 5
+      fail_closed: true
+hooks_auto_accept: true

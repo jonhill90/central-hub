@@ -54,11 +54,12 @@ ROWS_SQL = ("SELECT table_schema || '.' || table_name || '|' || (xpath('/row/c/t
             "FROM information_schema.tables WHERE table_type = 'BASE TABLE' "
             "AND table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1")
 # Each app's peer address in its secrets file and first-start config (vps-apply's peer()): the name holding it, the
-# text before the host, the peer's name under Docker and the port after it.
+# text before the host, the peer's name under Docker and the port after it. Hermes has no OPENAI_BASE_URL in its
+# secrets file (it hung context compaction), so None: only model.base_url in its config.yaml is moved.
 ADDRESS = {
     "omniroute": ("REDIS_URL", "@", "valkey", ":6379"),
     "openclaw": ("OPENAI_BASE_URL", "http://", "omniroute-llm", ":20128"),
-    "hermes": ("OPENAI_BASE_URL", "http://", "omniroute-llm", ":20128"),
+    "hermes": (None, "http://", "omniroute-llm", ":20128"),
     # paperclip-db's alias on its internal network (vps-apply's DOCKER_PEER): the container name could resolve to
     # its vps-loop address, where the traffic is dropped.
     "paperclip": ("DATABASE_URL", "@", "paperclip-db-internal", ":5432"),
@@ -337,7 +338,8 @@ def addresses(rt):
             base = home(app)
         except KeyError:
             continue
-        if rewrite(base / ".config/vps-apps/secrets.env", rf"(?m)^({name}=[^\n]*?{re.escape(before)})" + either, host):
+        if name and rewrite(base / ".config/vps-apps/secrets.env", rf"(?m)^({name}=[^\n]*?{re.escape(before)})" + either,
+                            host):
             changed.append(f"{app} secrets")
         if app in CONFIGS and rewrite(base / CONFIGS[app], rf"({re.escape(before)})" + either, host):
             changed.append(f"{app} config")

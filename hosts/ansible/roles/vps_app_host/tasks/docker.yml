@@ -154,6 +154,16 @@
   ansible.builtin.getent:
     database: passwd
 
+# Compose binds this folder at /var/tmp/hermes-sandbox-work, every Hermes profile's bubblewrap terminal cwd, so a
+# sandbox's scratch work outlives a container recreate. Made here, before Compose starts Hermes.
+- name: Hermes's sandbox working folder, owned by hermes
+  ansible.builtin.file:
+    path: "{{ ansible_facts.getent_passwd['hermes'][4] }}/sandbox-work"
+    state: directory
+    owner: hermes
+    group: hermes
+    mode: "0755"
+
 - name: Read the tailnet IPv4 address the three tailnet ports publish on
   ansible.builtin.command: tailscale ip -4
   register: vps_app_host_tailnet_ip
@@ -604,17 +614,42 @@
   changed_when: true
   when: "'changed' in (vps_app_host_hermes_webapp.stdout | default(''))"
 
+- name: Hermes's host pieces, and the Webapp inspector removed
+  ansible.builtin.include_tasks: hermes_host.yml
+
+# The native build (runbook hermes-orchestration-and-sandboxes.md): builder and verifier from their distributions in
+# hosts/vps-apps/hermes/profiles/ with `hermes profile install --force -y`, default key by key with `hermes config set`,
+# the curated skills, and the pinned plugins of hermes-pack.yaml with `hermes plugins install --ref`. Everything runs
+# in the container as the hermes user; a host before Hermes's first start is skipped. Nothing is changed by hand.
+- name: Build Hermes's profiles, skills and plugins from git with Hermes's own commands
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - "{{ role_path }}/files/hermes-native-build.py"
+      - "{{ vps_app_host_units_dir }}/hermes"
+      - "{{ vps_app_host_hermes_skills | to_json }}"
+  register: vps_app_host_hermes_build
+  changed_when: "'changed:' in (vps_app_host_hermes_build.stdout | default(''))"
+
 # A Hermes profile does not inherit terminal.backend from the default profile, so each one (data/ and every
 # data/profiles/<name>/) gets the bubblewrap backend, the shared sandbox cwd, home_default_deny: all and the plugin
 # enabled, written by Hermes's own `config set` and `plugins enable` (runbook hermes-orchestration-and-sandboxes.md).
-# Each config.yaml is parsed as YAML and every value is checked at its own key. A named profile links the shared
-# plugin relatively, so the link resolves on the host and in the container. Only the profiles in
-# vps_app_host_hermes_workspace_profiles see /opt/data/workspace (worktree-pr.sh), through home_allow and a
-# read-write bind; every other profile has any home_allow cleared and any /opt/data/workspace bind removed. This runs
-# as root on a folder the hermes user writes, so it opens every folder and config.yaml without following a symlink
-# and stops on a symlinked data, profiles, profile or plugins folder or config.yaml; the plugin link is the only
-# symlink it makes or keeps. A profile folder that is empty (a left-over bench folder) is removed; one with files
-# but no config.yaml fails the task. vps-apply status prints the result as `hermes sandbox proof`.
+# This also holds a profile made outside the distributions. Each config.yaml is parsed as YAML and every value is
+# checked at its own key. The bubblewrap plugin is a real folder in each profile's own plugins folder, put there by
+# `hermes -p <name> plugins install bubblewrap --ref <pinned SHA>`; a plugin symlink (the old hand-made link) is
+# removed and the plugin installed natively in its place. Binds: every profile sees the binds in
+# vps_app_host_hermes_shared_readonly_binds (the agent-notebook) read-only. Named profiles in
+# vps_app_host_hermes_workspace_profiles also see /opt/data/workspace read-write (worktree-pr.sh), through home_allow
+# and one bind of that folder; the default profile is never that writer. Profiles in
+# vps_app_host_hermes_readonly_profiles, including default, get the distinct read-only binds in
+# vps_app_host_hermes_readonly_binds and never the workspace root. A name in both lists is refused. Every other
+# profile has home_allow cleared and those binds removed; binds the role does not manage are kept. A path is
+# classified after posix normalization, so a doubled slash or `..` cannot keep a parent read-write bind or a second
+# copy of an artifact bind. This runs as root on a folder the hermes user writes, so it opens every folder and
+# config.yaml without following a symlink and stops on a symlinked data, profiles, profile or plugins folder or
+# config.yaml, and it makes no symlink. A profile folder that is empty (a left-over bench folder) is removed; one with
+# files but no config.yaml fails the task. vps-apply status prints the result as `hermes sandbox proof`.
 - name: Hold every Hermes profile in the bubblewrap sandbox
   ansible.builtin.command:
     argv:
@@ -624,8 +659,29 @@
       - |
         import json, os, posixpath, stat, subprocess, sys
         import yaml
-        data, cwd, workspace = sys.argv[1], sys.argv[2], set(json.loads(sys.argv[3]))
-        WS, LINK = "/opt/data/workspace", "../../../plugins/bubblewrap"
+        data, cwd = sys.argv[1], sys.argv[2]
+        workspace, readonly = set(json.loads(sys.argv[3])), set(json.loads(sys.argv[4]))
+        WS, BW_SHA = "/opt/data/workspace", sys.argv[7]
+        def norm_abs(raw, label):
+            if not isinstance(raw, str) or not raw.startswith("/"):
+                raise SystemExit(f"Hermes {label} bind is not an absolute path")
+            p = posixpath.normpath("/" + raw.lstrip("/"))
+            if p in ("/", WS) or (label == "shared read-only" and p.startswith(WS + "/")):
+                raise SystemExit(f"Hermes {label} bind must not be /, the workspace root or under it")
+            return p
+        artifacts = [norm_abs(p, "read-only artifact") for p in json.loads(sys.argv[5])]
+        shared = [norm_abs(p, "shared read-only") for p in json.loads(sys.argv[6])]
+        both_lists = artifacts + shared
+        if len(both_lists) != len(set(both_lists)):
+            raise SystemExit("Hermes read-only binds must be unique")
+        for p in both_lists:
+            if any(p != q and p.startswith(q + "/") for q in both_lists):
+                raise SystemExit("Hermes read-only binds must not nest")
+        if len(BW_SHA) != 40 or any(c not in "0123456789abcdef" for c in BW_SHA):
+            raise SystemExit("the bubblewrap plugin pin is not a 40-character commit SHA")
+        both = sorted(n for n in workspace & readonly if n != "default")
+        if both:
+            raise SystemExit("Hermes profile cannot be both a workspace writer and a read-only reader: " + ", ".join(both))
         DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         def mode(name, fd):
             try:
@@ -664,14 +720,11 @@
             sys.exit(0)
         except OSError:
             raise SystemExit("Hermes data folder path has a symlink or a non-folder; refusing to follow it")
-        root, owner = fd, os.fstat(fd)
+        root = fd
         default = config(root, "default profile")
         if default is None:
             sys.exit(0)
-        shared = subdir("plugins", root, "plugins folder")
-        if shared is None or not stat.S_ISDIR(mode("bubblewrap", shared) or 0):
-            raise SystemExit("the shared bubblewrap plugin folder plugins/bubblewrap is missing, a symlink or not a folder")
-        subprocess.run(["docker", "exec", "hermes", "install", "-d", "-o", "hermes", "-g", "hermes", "-m", "0750", cwd],
+        subprocess.run(["docker", "exec", "hermes", "install", "-d", "-o", "hermes", "-g", "hermes", "-m", "0755", cwd],
                        check=True)
         homes = [("default", root, default, True)]
         named = subdir("profiles", root, "profiles folder")
@@ -694,26 +747,24 @@
             homes.append((name, home, doc, False))
         def hermes(name, is_root, *args):
             argv = ["docker", "exec", "-u", "hermes", "hermes", "hermes"] + ([] if is_root else ["-p", name])
-            subprocess.run(argv + list(args), check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(argv + list(args), check=True, stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
         def put(name, is_root, key, value):
             hermes(name, is_root, "config", "set", key, value if isinstance(value, str) else json.dumps(value))
             print(f"changed: {name} {key}")
         for name, home, doc, is_root in homes:
-            if not is_root:
-                plugins = subdir("plugins", home, f"profile {name} plugins folder")
-                if plugins is None:
-                    os.mkdir("plugins", 0o755, dir_fd=home)
-                    plugins = os.open("plugins", DIR, dir_fd=home)
-                    os.fchown(plugins, owner.st_uid, owner.st_gid)
-                m = mode("bubblewrap", plugins)
-                if m is None or (stat.S_ISLNK(m) and os.readlink("bubblewrap", dir_fd=plugins) != LINK):
-                    if m is not None:
-                        os.unlink("bubblewrap", dir_fd=plugins)
-                    os.symlink(LINK, "bubblewrap", dir_fd=plugins)
-                    os.chown("bubblewrap", owner.st_uid, owner.st_gid, dir_fd=plugins, follow_symlinks=False)
-                    print(f"changed: linked the bubblewrap plugin into {name}")
-                elif not (stat.S_ISLNK(m) or stat.S_ISDIR(m)):
-                    raise SystemExit(f"Hermes profile {name} plugins/bubblewrap is neither the plugin link nor a folder")
+            plugins = subdir("plugins", home, f"profile {name} plugins folder")
+            m = None if plugins is None else mode("bubblewrap", plugins)
+            if m is not None and stat.S_ISLNK(m):
+                subprocess.run(["docker", "exec", "-u", "hermes", "hermes", "rm", "-f",
+                                ("/opt/data" if is_root else f"/opt/data/profiles/{name}") + "/plugins/bubblewrap"],
+                               check=True)
+                print(f"changed: {name} removed the bubblewrap plugin symlink")
+                m = None
+            elif m is not None and not stat.S_ISDIR(m):
+                raise SystemExit(f"Hermes profile {name} plugins/bubblewrap is not a folder")
+            if m is None:
+                hermes(name, is_root, "plugins", "install", "bubblewrap", "--ref", BW_SHA, "--enable", "--yes-deps")
+                print(f"changed: {name} installed the bubblewrap plugin at its pinned SHA")
             settings = "plugins.entries.bubblewrap.settings"
             if at(doc, "terminal.backend") != "bubblewrap":
                 put(name, is_root, "terminal.backend", "bubblewrap")
@@ -725,38 +776,56 @@
             allow = allow if isinstance(allow, list) else ([] if allow is None else [allow])
             binds = at(doc, f"{settings}.binds")
             binds = binds if isinstance(binds, list) else ([] if binds is None else [binds])
-            def ws(b):
+            def src_of(b):
                 raw = b.get("src") if isinstance(b, dict) else (b if isinstance(b, str) else None)
                 if not isinstance(raw, str) or not raw:
+                    return None
+                if raw.startswith("/"):
+                    return posixpath.normpath("/" + raw.lstrip("/"))
+                return posixpath.normpath(raw)
+            writer = (not is_root) and name in workspace
+            def managed(p):
+                if not p:
                     return False
-                p = posixpath.normpath("/" + raw.lstrip("/")) if raw.startswith("/") else posixpath.normpath(raw)
-                return p == WS or p.startswith(WS + "/")
-            if (not is_root) and name in workspace:
+                if p == WS or p.startswith(WS + "/"):
+                    return True
+                return any(p == a or p.startswith(a + "/") for a in both_lists)
+            wanted = [{"src": WS, "readonly": False}] if writer else []
+            wanted += [{"src": a, "readonly": True} for a in shared]
+            if not writer and name in readonly:
+                wanted += [{"src": a, "readonly": True} for a in artifacts]
+            new_binds = [b for b in binds if not managed(src_of(b))] + wanted
+            if writer:
                 if "workspace" not in allow:
                     put(name, is_root, f"{settings}.home_allow", allow + ["workspace"])
-                if {"src": WS, "readonly": False} not in binds:
-                    put(name, is_root, f"{settings}.binds", [b for b in binds if not ws(b)] + [{"src": WS, "readonly": False}])
-            else:
-                if at(doc, f"{settings}.home_allow") not in (None, []):
-                    put(name, is_root, f"{settings}.home_allow", [])
-                if any(ws(b) for b in binds):
-                    put(name, is_root, f"{settings}.binds", [b for b in binds if not ws(b)])
+            elif at(doc, f"{settings}.home_allow") not in (None, []):
+                put(name, is_root, f"{settings}.home_allow", [])
+            if binds != new_binds:
+                put(name, is_root, f"{settings}.binds", new_binds)
             enabled = at(doc, "plugins.enabled")
-            if not (isinstance(enabled, list) and "bubblewrap" in enabled):
+            if m is not None and not (isinstance(enabled, list) and "bubblewrap" in enabled):
                 hermes(name, is_root, "plugins", "enable", "bubblewrap")
                 print(f"changed: {name} enabled the bubblewrap plugin")
             if at(doc, "plugins.entries.bubblewrap.enabled") is not True:
                 put(name, is_root, "plugins.entries.bubblewrap.enabled", "true")
+            if at(doc, "memory.provider") != "":
+                put(name, is_root, "memory.provider", '""')
       - "{{ ansible_facts.getent_passwd['hermes'][4] }}/data"
       - "{{ vps_app_host_hermes_sandbox_cwd }}"
       - "{{ vps_app_host_hermes_workspace_profiles | to_json }}"
+      - "{{ vps_app_host_hermes_readonly_profiles | to_json }}"
+      - "{{ vps_app_host_hermes_readonly_binds | to_json }}"
+      - "{{ vps_app_host_hermes_shared_readonly_binds | to_json }}"
+      - "{{ vps_app_host_hermes_bubblewrap_ref }}"
   register: vps_app_host_hermes_sandbox
   changed_when: "'changed' in (vps_app_host_hermes_sandbox.stdout | default(''))"
 
-- name: Restart Hermes's gateway after a profile's sandbox changed
+- name: Restart Hermes's gateway after a profile, plugin or sandbox changed
   ansible.builtin.command: docker exec hermes /command/s6-svc -r /run/hermes-service/gateway-default
   changed_when: true
-  when: "'changed' in (vps_app_host_hermes_sandbox.stdout | default(''))"
+  when: >-
+    ('changed' in (vps_app_host_hermes_sandbox.stdout | default(''))) or
+    ('changed:' in (vps_app_host_hermes_build.stdout | default('')))
 
 - name: Remove the build cache after Caddy's build
   ansible.builtin.command: docker builder prune -af

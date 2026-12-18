@@ -85,14 +85,15 @@
   register: vps_app_host_secrets_file
 
 # The names each app's secrets file must set before it starts: the six OmniRoute 3.8.53 reads, for OpenClaw
-# and Hermes Agent the names `vps-apply secrets` writes once it has minted their OmniRoute key, and for Paperclip
+# and Hermes Agent the names `vps-apply secrets` writes once it has minted their OmniRoute key (Hermes has no
+# OPENAI_BASE_URL: its OmniRoute route is model.base_url in config.yaml), and for Paperclip
 # its database's password and URL and its two signing secrets (D-0046 rule 20).
 - name: The names each app needs in its secrets file
   ansible.builtin.set_fact:
     vps_app_host_required_names:
       omniroute: [JWT_SECRET, API_KEY_SECRET, STORAGE_ENCRYPTION_KEY, INITIAL_PASSWORD, OMNIROUTE_WS_BRIDGE_SECRET, REDIS_URL]
       openclaw: [OPENCLAW_GATEWAY_TOKEN, OMNIROUTE_API_KEY, OPENAI_API_KEY, OPENAI_BASE_URL]
-      hermes: [OPENAI_API_KEY, OPENAI_BASE_URL]
+      hermes: [OPENAI_API_KEY]
       paperclip: [POSTGRES_PASSWORD, DATABASE_URL, BETTER_AUTH_SECRET, PAPERCLIP_AGENT_JWT_SECRET]
 
 # A secrets file from before OmniRoute's names (S5's VPS_* names) must not start it: `vps-apply secrets` migrates
