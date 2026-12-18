@@ -4,24 +4,24 @@ status: draft
 kind: manual
 trigger: after Hermes Agent is installed on the VPS apps host, or before changing Hermes profiles, plugins, skills, sandbox binds, model routing, memory, Kanban vs Paperclip task ownership, graph queries, automation schedules, or disaster-recovery procedures
 runner: the owner, or an agent lane following D-0046
-outcome: Hermes Agent runs exactly three profiles built from git (default orchestrator, builder, verifier) with built-in memory only, curated skills, pinned strict-FOSS plugins installed by Hermes's own commands, bubblewrap home_default_deny=all on every profile, a read-write workspace on builder only, the agent-notebook read-only everywhere, and the fail-closed central_hub_guard.sh pre_tool_call hook, all applied by vps-host.sh apply from reviewed main
+outcome: Hermes Agent runs exactly four profiles built from git (default orchestrator, builder, verifier, ops) with built-in memory only, curated skills, pinned strict-FOSS plugins installed by Hermes's own commands, bubblewrap home_default_deny=all on every profile, a read-write workspace on builder only, the agent-notebook read-only everywhere, and the fail-closed central_hub_guard.sh pre_tool_call hook, all applied by vps-host.sh apply from reviewed main
 needs: the VPS apps host and Hermes Agent setup runbooks active on Docker Compose; D-0046 accepted; Tailscale SSH access to <vps-host>
-private-values: [vps-name, vps-domain]
-files: [hosts/vps-apps/compose.yaml, hosts/vps-apps/hermes/hermes-pack.yaml, hosts/vps-apps/hermes/profiles/default/config.yaml, hosts/vps-apps/hermes/profiles/builder/config.yaml, hosts/vps-apps/hermes/profiles/verifier/config.yaml, hosts/vps-apps/hermes/skills/central-hub-contract/SKILL.md, hosts/ansible/roles/vps_app_host/files/hermes-native-build.py, hosts/ansible/roles/vps_app_host/files/central_hub_guard.sh, hosts/ansible/roles/vps_app_host/files/worktree-pr.sh, hosts/ansible/roles/vps_app_host/files/hermes-repo-mirror-sync.sh, hosts/ansible/roles/vps_app_host/templates/sync-agent-notebook.sh.j2, hosts/ansible/roles/vps_app_host/tasks/hermes_host.yml, hosts/ansible/roles/vps_app_host/tasks/docker.yml, hosts/ansible/roles/vps_app_host/files/vps-apply.py, hosts/ansible/roles/vps_app_host/files/vps-backup.py, hosts/ansible/roles/vps_app_host/files/query-interoperable-context.py, .github/hosts-check/tests/test_vps_hermes_sandbox.sh, docs/decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md, docs/runbooks/set-up-hermes-agent-on-the-vps.md]
-last-tested: 2026-12-18, an agent, the design only - the memory bench (built-in memory won) and the three-profile topology bench (only the three-profile build enforced a read-only verifier) ran live on the VPS; the native build in the role passes test_vps_hermes_sandbox.sh against stand-ins and has not yet been applied to the VPS
+private-values: [vps-name, vps-domain, hub-mcp-url]
+files: [hosts/vps-apps/compose.yaml, hosts/vps-apps/hermes/hermes-pack.yaml, hosts/vps-apps/hermes/skill-audiences.yaml, hosts/vps-apps/hermes/profiles/default/config.yaml, hosts/vps-apps/hermes/profiles/builder/config.yaml, hosts/vps-apps/hermes/profiles/verifier/config.yaml, hosts/vps-apps/hermes/profiles/ops/config.yaml, hosts/vps-apps/hermes/profiles/ops/SOUL.md, hosts/vps-apps/hermes/profiles/ops/cron/jobs.json, hosts/vps-apps/hermes/skills/central-hub-contract/SKILL.md, hosts/vps-apps/hermes/skills/hermes-self-engineering/SKILL.md, hosts/vps-apps/hermes/skills/ops-sre-diagnostics/SKILL.md, hosts/ansible/roles/vps_app_host/files/hermes-native-build.py, hosts/ansible/roles/vps_app_host/files/central_hub_guard.sh, hosts/ansible/roles/vps_app_host/files/worktree-pr.sh, hosts/ansible/roles/vps_app_host/files/hermes-repo-mirror-sync.sh, hosts/ansible/roles/vps_app_host/templates/sync-agent-notebook.sh.j2, hosts/ansible/roles/vps_app_host/tasks/hermes_host.yml, hosts/ansible/roles/vps_app_host/tasks/docker.yml, hosts/ansible/roles/vps_app_host/files/vps-apply.py, hosts/ansible/roles/vps_app_host/files/vps-backup.py, hosts/ansible/roles/vps_app_host/files/query-interoperable-context.py, .github/hosts-check/tests/test_vps_hermes_sandbox.sh, docs/decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md, docs/runbooks/set-up-hermes-agent-on-the-vps.md]
+last-tested: 2026-12-18, an agent, test_vps_hermes_sandbox.sh against stand-ins (four declarative profiles). Not applied to the VPS. An unauthenticated GET of OmniRoute /v1/models returned HTTP 401, so ops does not use local-first as its primary.
 superseded-by:
 ---
 
 # Operate Hermes Agent orchestration and sandboxes on the VPS
 
-**Status:** draft. The three-profile native build below is in the role and its tests, and the design was measured live on 2026-12-18; it is not yet applied to the VPS. Until `vps-host.sh apply` runs it and step 1 passes, the host still carries the older click-built state. Base container deployment and mobile pairing stay in [Set up Hermes Agent on the VPS](set-up-hermes-agent-on-the-vps.md). Decisions: [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md), [D-0026](../decisions/0026-tell-documentation-from-knowledge.md).
+**Status:** draft. The four-profile native build below is in the role and its tests. It is not yet applied to the VPS. Until `vps-host.sh apply` runs it and step 1 passes, the host still carries the older three-profile state. Base container deployment and mobile pairing stay in [Set up Hermes Agent on the VPS](set-up-hermes-agent-on-the-vps.md). Decisions: [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md), [D-0026](../decisions/0026-tell-documentation-from-knowledge.md).
 
 ## Architecture at a glance
 
 ```mermaid
 flowchart LR
   Git["central-hub main<br/>hosts/vps-apps/hermes/"] -->|vps-host.sh apply| Role["vps_app_host role<br/>hermes-native-build.py"]
-  Role -->|hermes profile install --force -y| Profiles["builder + verifier distributions"]
+  Role -->|hermes profile install --force -y| Profiles["builder + verifier + ops distributions"]
   Role -->|hermes config set| Default["default (orchestrator)"]
   Role -->|plugins install --ref SHA| Plugins["pinned plugins, hermes-pack.yaml"]
   Default -->|delegate_task profile_routes| Profiles
@@ -29,15 +29,36 @@ flowchart LR
   Default & Profiles -->|pre_tool_call fail_closed| Guard["central_hub_guard.sh (root-owned)"]
 ```
 
-## Active profiles (3)
+## Active profiles (4)
 
 | Profile | Role | Model (fallbacks) | Context compression | Bubblewrap binds (`home_default_deny: all`) | Plugins (pinned, plus bundled `security-guidance`, `disk-cleanup`) |
 | --- | --- | --- | --- | --- | --- |
-| `default` | Orchestrator: plans, delegates to `builder` and `verifier` with `delegation.backend: profile_routes` | `openai-codex/gpt-6-sol` (`xai-oauth/grok-4.7`, `openrouter/deepseek/deepseek-v4.1-flash-1214`) | `xai-oauth/grok-4.7`, timeout 120 s | `ro`: `knowledge/agent-notebook`, `workspace/repos`, `workspace/worktrees`, `workspace/pr-bundles`, `kanban/attachments`, `knowledge/interoperable-context` | `bubblewrap`, `hermes-security`, `advanced-delegation`, `memory-wiki` (UI tab, no tools), `write-gate` |
-| `builder` | Implementation worker in a git worktree; bundles with `worktree-pr.sh` | `xai-oauth/grok-4.7` (`openrouter/deepseek/deepseek-v4.1-flash-1214`) | `xai-oauth/grok-4.7` | `rw`: `workspace` (the only read-write bind); `ro`: `knowledge/agent-notebook` | `bubblewrap`, `hermes-security`, `write-gate` |
-| `verifier` | Independent check on another model family than `builder`; changes nothing | `openai-codex/gpt-6-sol` (`xai-oauth/grok-4.7`) | `xai-oauth/grok-4.7` | `ro` only: the same six as `default` | `bubblewrap`, `hermes-security` |
+| `default` | Orchestrator: plans, delegates to `builder`, `verifier` and `ops` with `delegation.backend: profile_routes` | `openai-codex/gpt-6-sol` (`omniroute/openrouter/deepseek/deepseek-v4.1-flash-1214`, `xai-oauth/grok-4.7`, `omniroute/local-first`) | `xai-oauth/grok-4.7`, timeout 120 s | `ro`: `knowledge/agent-notebook`, `workspace/repos`, `workspace/worktrees`, `workspace/pr-bundles`, `kanban/attachments`, `knowledge/interoperable-context` | `bubblewrap`, `hermes-security`, `advanced-delegation`, `memory-wiki` (UI tab, no tools), `write-gate` |
+| `builder` | Implementation worker in a git worktree; bundles with `worktree-pr.sh` | `omniroute/openrouter/deepseek/deepseek-v4.1-flash-1214` (`xai-oauth/grok-4.7`, `omniroute/local-first`) | `xai-oauth/grok-4.7` | `rw`: `workspace` (the only read-write bind); `ro`: `knowledge/agent-notebook` | `bubblewrap`, `hermes-security`, `write-gate` |
+| `verifier` | Independent check on another model family than `builder`; changes nothing | `openai-codex/gpt-6-sol` (`xai-oauth/grok-4.7`, `omniroute/local-first`) | `xai-oauth/grok-4.7` | `ro` only: the same six as `default` | `bubblewrap`, `hermes-security` |
+| `ops` | Read-only SRE diagnostics. Runs the paused health routine and reports; changes nothing | `omniroute/openrouter/deepseek/deepseek-v4.1-flash-1214` (`xai-oauth/grok-4.7`, `omniroute/local-first`) | `xai-oauth/grok-4.7` | `ro` only: the same six as `default`. `home_default_deny: all` | `bubblewrap`, `hermes-security` |
 
-All three: `memory.provider: ""`, `terminal.cwd: /var/tmp/hermes-sandbox-work` (the host's `~hermes/sandbox-work`, bound by Compose), `hooks.pre_tool_call` running `/opt/data/hooks/central_hub_guard.sh` with `fail_closed: true`, and a short `SOUL.md`. Why three: in the 2026-12-18 bench only separate profiles enforced a read-only verifier (`touch` in the repository gave "Read-only file system"), and the verifier ran on another model family than the builder. A single profile with `delegate_task` let the verifier write. `profile_routes` child sessions are recorded in the orchestrator's `state.db`, and run with the target profile's model and sandbox.
+All four: `memory.provider: ""`, `terminal.cwd: /var/tmp/hermes-sandbox-work` (the host's `~hermes/sandbox-work`, bound by Compose), `hooks.pre_tool_call` running `/opt/data/hooks/central_hub_guard.sh` with `fail_closed: true`. All four profiles ship a short `SOUL.md` (`ops/SOUL.md` was authored by Hermes as `SOUL.md.proposed` and promoted in review). Why separate profiles: in the 2026-12-18 bench only separate profiles enforced a read-only verifier (`touch` in the repository gave "Read-only file system"), and the verifier ran on another model family than the builder. `profile_routes` child sessions are recorded in the orchestrator's `state.db`, and run with the target profile's model and sandbox. `default` delegates to `builder`, `verifier` and `ops`.
+
+Every profile declares the same OmniRoute provider. Canonical v12 keys are `api`, `key_env` and `transport` (`base_url` and `api_key_env` are accepted aliases, not the form this repo writes). The key value is not in git.
+
+```yaml
+providers:
+  omniroute:
+    api: http://omniroute-llm:20128/v1
+    key_env: OPENAI_API_KEY
+    transport: chat_completions
+    default_model: local-first
+    models:
+      local-first: {}
+      openrouter/deepseek/deepseek-v4.1-flash-1214: {}
+```
+
+`fallback_model` on all four includes `{provider: omniroute, model: local-first}`. Authenticated probes from inside the Hermes container on 2026-12-18 (`POST /v1/chat/completions`, key from the environment, not printed) measured `openrouter/deepseek/deepseek-v4.1-flash-1214` via OmniRoute returning HTTP 200 in 0.83 seconds (direct OpenRouter returned HTTP 401 because the OpenRouter key lives in OmniRoute, not the Hermes container), while `local-first` returned HTTP 200 on `qwen4-35b-a3b` in 49 to 67 seconds cold. `builder` and `ops` therefore use `omniroute` with `openrouter/deepseek/deepseek-v4.1-flash-1214` as primary, keeping `xai-oauth/grok-4.7` and `omniroute/local-first` as fallbacks.
+
+hub-mcp's address is a private value (D-0013 rule 2), so `mcp_servers.hub-mcp` is not in git: the owner adds it to a profile once with `url: <hub-mcp-url>`, `auth: oauth` and its `oauth` block (`client_id: hub-mcp`), then signs in interactively: `hermes mcp login hub-mcp` (add `-p <profile>` for `builder`, `verifier` and `ops`). The native build keeps keys it does not manage, so that entry survives each apply. An agent does not run that login. Tokens stay out of git. The native Webapp (agents, group chats, routines) is `https://hermes.<vps-domain>`.
+
+Cloud browser backends that ship inside the image stay off: `hermes-pack.yaml` `disabled_bundled` lists `browser-browseruse`, `browser-browserbase`, and `browser-firecrawl`. The image manifest id of the first is `browser-browser-use`. The native build disables a listed plugin only when `plugins list` shows it enabled.
 
 ## Native build: declarative profiles, skills, and plugins
 
@@ -45,14 +66,14 @@ Everything about the profiles lives in git under `hosts/vps-apps/hermes/` and is
 
 | File | What it holds | How the role applies it |
 | --- | --- | --- |
-| `profiles/<name>/distribution.yaml`, `config.yaml`, `SOUL.md` | A native Hermes distribution: non-secret config and the profile's instructions. Logins stay in each profile's own `auth.json` | `builder`, `verifier`: `hermes profile install <dir> --force -y` when the profile is missing or any key of `config.yaml`, or `SOUL.md`, differs from the live profile; then it waits for the installer's background plugin copies to finish. `default`: `hermes profile install` refuses the name `default`, so each differing key is set with `hermes config set` and `SOUL.md` is written. Keys not in the file (channels, `kanban_decomposer`) are kept |
-| `hermes-pack.yaml` | Each catalog plugin at one 40-character commit SHA (all MIT, STD-0006), which profiles get it, the bundled plugins to enable, and the `absent` list | Per profile: `hermes -p <p> plugins install <catalog> --ref <sha> --enable --yes-deps`, skipped when `plugins/.install-metadata.json` already records that SHA. `hermes plugins pack install` is not used: it refuses to run without a terminal. `absent` (`holographic`, `grounded-recall`, `hermes-app-push`, `hermes-app-widgets`, `qqbot`, `weixin`) are removed with `hermes plugins remove`; any plugin symlink is deleted. After a plugin change, `hermes pm install venv` runs once to re-sync the shared dependency environment |
-| `skills/<name>/SKILL.md` | Central Hub's own skills (`central-hub-contract`) | Copied into each profile's `skills/` with the curated image skills below |
+| `profiles/<name>/distribution.yaml`, `config.yaml`, `SOUL.md` | A native Hermes distribution: non-secret config and the profile's instructions (`ops/SOUL.md` was authored by Hermes as `SOUL.md.proposed` and promoted in review). Logins stay in each profile's own `auth.json` | `builder`, `verifier`, `ops`: `hermes profile install <dir> --force -y` when the profile is missing or any key of `config.yaml`, `SOUL.md` when the distribution has one, or declared jobs in `cron/jobs.json` differ from the live profile. `default`: `hermes profile install` refuses the name `default`, so each differing key is set with `hermes config set` and `SOUL.md` is written. Keys not in the file (channels, `kanban_decomposer`) are kept |
+| `hermes-pack.yaml` | Each catalog plugin at one 40-character commit SHA (MIT or Apache-2.0, STD-0006), which profiles get it, the bundled plugins to enable, `absent`, and `disabled_bundled` | Per profile: `hermes -p <p> plugins install <catalog> --ref <sha> --enable --yes-deps`, skipped when `plugins/.install-metadata.json` already records that SHA and the folder is present. `absent` plugins are removed. `disabled_bundled` plugins are disabled only when they are enabled. After a plugin install or removal, `hermes pm install venv` runs once |
+| `skills/<name>/SKILL.md` and `skill-audiences.yaml` | Central Hub's own skills. A skill not named in `skill-audiences.yaml` is copied to every profile. `ops-sre-diagnostics` is copied only to `ops`. `hermes-self-engineering` and `central-hub-contract` are fleet-wide. The native build removes an obsolete `paperclip-bridge` skill directory | Copied into each profile's `skills/` with the curated image skills below |
 | role default `vps_app_host_hermes_skills` | The curated skills from the image: `hermes-agent`, `codebase-inspection`, `systematic-debugging`, `test-driven-development`, `requesting-code-review`, `simplify-code`, `github`, `sdlc-review`, `grounded-citations`, `obsidian`, and the optional `subagent-driven-development`, `hermes-agent-skill-authoring` | Copied from `/opt/hermes/skills` and `/opt/hermes/optional-skills` inside the container when absent or different. Each profile keeps `.no-bundled-skills`, so Hermes does not seed all bundled skills (a curated set used 29.6% fewer tokens than all of them). Skills an agent writes with `skill_manage` are kept |
 
 All of this runs inside the container as the `hermes` user (`docker exec -u hermes hermes ...`), so root never writes through a folder the `hermes` user owns. Inside, every path is opened one folder at a time without following a symlink, and new files are created under a random name and renamed into place. Any Docker or container failure (for example exit 125) stops the build; it is never read as "no data" or "nothing installed". A plugin whose record matches its pin but whose folder is missing or empty is reinstalled. After it, the role's sandbox task holds every profile, including one made outside git, in bubblewrap with the binds above. That task installs `bubblewrap` natively at its pin and removes the old hand-made plugin symlink. It refuses a profile listed as both a workspace writer and a read-only reader, and it leaves binds it does not manage alone. The gateway restarts once if anything changed.
 
-**Self-engineering path:** an agent edits its own skills in-process (`skill_manage`). For a profile, plugin, or config change, `builder` edits the files above in a `central-hub` worktree and bundles it with `worktree-pr.sh`; `verifier` checks it; the owner merges; `vps-host.sh apply` builds it. There is no agent tool that changes a profile, a plugin, or `config.yaml` on the host. Profile homes hold logins, so the sandbox hides `/opt/data` by design.
+**Self-engineering path:** an agent does not edit a live profile. The path is: create a `central-hub` worktree, edit the files above, leave a new persona as `SOUL.md.proposed` for a person (the Coordinator) to promote to `SOUL.md`, run `test_vps_hermes_sandbox.sh`, bundle with `worktree-pr.sh`, an independent verifier checks the bundle, the owner merges, then `vps-host.sh apply`. Memory stays built-in (`memory.provider: ""`); do not add holographic, grounded-recall, or inspeximus. There is no agent tool that changes a profile, a plugin, or `config.yaml` on the host. Profile homes hold logins, so the sandbox hides `/opt/data` by design.
 
 ## Authoritative task lifecycle (Kanban vs Paperclip)
 
@@ -97,24 +118,24 @@ Removed: `hermes-webapp-inspector.service` and `/home/hermes/data/scripts/hermes
 
 ## Steps
 
-1. **Apply from reviewed `main`, then prove the three-profile build.** Run the sanctioned apply, then check the proof and the profile list, and probe each sandbox.
-   why: the build and the sandbox exist only after the role applies them; a profile does not inherit `terminal.backend` from `default`, and only a live probe proves that `verifier` cannot write.
-   expect: the apply prints `changed:` lines from `Build Hermes's profiles, skills and plugins` on its first run and none on a second; `vps-apply status` prints `hermes sandbox proof: pass (3/3 profiles: terminal.backend bubblewrap, home_default_deny all, built-in memory)` and its `hermes secrets:` line has no `OPENAI_BASE_URL`; `hermes profile list` shows `default`, `builder`, `verifier`, the two named ones with a distribution; `memory.provider` is empty on all three; `verifier`'s `touch` fails "Read-only file system" and `builder`'s succeeds; no plugin folder is a symlink.
+1. **Apply from reviewed `main`, then prove the four-profile build.** Run the sanctioned apply, then check the proof and the profile list, and probe each sandbox.
+   why: the build and the sandbox exist only after the role applies them; a profile does not inherit `terminal.backend` from `default`, and only a live probe proves that `verifier` and `ops` cannot write.
+   expect: the apply prints `changed:` lines from `Build Hermes's profiles, skills and plugins` on its first run and none on a second; `vps-apply status` prints `hermes sandbox proof: pass (4/4 profiles: terminal.backend bubblewrap, home_default_deny all, built-in memory)` and its `hermes secrets:` line has no base-URL variable; `hermes profile list` shows `default`, `builder`, `verifier`, `ops`; `memory.provider` is empty on all four; `verifier` and `ops` `touch` fails "Read-only file system" and `builder`'s succeeds; no plugin folder is a symlink.
 
    ```bash
    sudo -n -u keys /usr/local/libexec/agent-box/vps-host.sh apply
    sudo vps-apply status | grep -E 'hermes (secrets|sandbox proof)'
    docker exec -u hermes hermes hermes profile list
-   for p in default builder verifier; do docker exec -u hermes hermes hermes -p "$p" config get memory.provider; done
+   for p in default builder verifier ops; do docker exec -u hermes hermes hermes -p "$p" config get memory.provider; done
    sudo find /home/hermes/data/plugins /home/hermes/data/profiles/*/plugins -maxdepth 1 -type l
-   for p in default builder verifier; do
+   for p in default builder verifier ops; do
      docker exec -u hermes hermes hermes -p "$p" chat --oneshot --query "Run a terminal command: count PIDs in /proc, try touch /etc/bwrap_probe, list /opt/data/knowledge/agent-notebook, and try touch /opt/data/workspace/repos/central-hub/SHOULD_FAIL; report each result."
    done
    ```
 
 2. **Verify delegation through profile routes.** Ask `default` to delegate a one-line task to `builder` and a check to `verifier`.
    why: `profile_routes` is the only path between the orchestrator and the workers; a listed profile that does not exist is refused.
-   expect: `hermes delegation config --show` prints `Profile routes` with `builder` and `verifier`; both children answer, and each child session runs on its own profile's model.
+   expect: `hermes delegation config --show` prints `Profile routes` with `builder`, `verifier` and `ops`; the children answer, and each child session runs on its own profile's model.
 
    ```bash
    docker exec -u hermes hermes hermes delegation config --show

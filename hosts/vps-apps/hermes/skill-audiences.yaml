@@ -1,0 +1,4 @@
+# Which profiles receive a skill from hosts/vps-apps/hermes/skills/. A skill not named here is
+# fleet-wide (every profile). Named skills are copied only into the listed profiles. The native build
+# removes an obsolete paperclip-bridge skill directory when it finds one; it does not install that skill.
+ops-sre-diagnostics: [ops]

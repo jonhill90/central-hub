@@ -3,8 +3,19 @@ model:
   provider: openai-codex
   default: gpt-6-sol
 fallback_model:
+  - {provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214}
   - {provider: xai-oauth, model: grok-4.7}
-  - {provider: openrouter, model: deepseek/deepseek-v4.1-flash-1214}
+  - {provider: omniroute, model: local-first}
+# OmniRoute v12 provider. key_env names the variable; the key value is not in this file.
+providers:
+  omniroute:
+    api: http://omniroute-llm:20128/v1
+    key_env: OPENAI_API_KEY
+    transport: chat_completions
+    default_model: local-first
+    models:
+      local-first: {}
+      openrouter/deepseek/deepseek-v4.1-flash-1214: {}
 auxiliary:
   compression: {provider: xai-oauth, model: grok-4.7, timeout: 120}
 # Built-in memory only: MEMORY.md, USER.md and session_search (Stage 2 bench winner A1).
@@ -36,6 +47,8 @@ delegation:
           description: Implements changes in a git worktree under /opt/data/workspace and bundles them with worktree-pr.sh.
         - name: verifier
           description: Independently re-runs tests and reviews a builder bundle, read-only, on another model family.
+        - name: ops
+          description: Read-only SRE diagnostics. Runs the health routine and reports; changes nothing.
 hooks:
   pre_tool_call:
     - matcher: terminal|read_file|write_file|patch|search_files|execute_code

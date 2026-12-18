@@ -107,7 +107,7 @@ vps_app_host_rex_bridge_path: /usr/local/bin/rex-chat-bridge.py
 # test_vps_hermes_sandbox.sh checks they do.
 vps_app_host_hermes_sandbox_cwd: /var/tmp/hermes-sandbox-work
 vps_app_host_hermes_workspace_profiles: [builder]
-vps_app_host_hermes_readonly_profiles: [default, verifier]
+vps_app_host_hermes_readonly_profiles: [default, verifier, ops]
 vps_app_host_hermes_shared_readonly_binds:
   - /opt/data/knowledge/agent-notebook
 vps_app_host_hermes_readonly_binds:
@@ -121,8 +121,9 @@ vps_app_host_hermes_bubblewrap_ref: >-
   {{ (lookup('ansible.builtin.file', vps_app_host_units_dir ~ '/hermes/hermes-pack.yaml') | from_yaml).plugins
      | selectattr('dir', 'equalto', 'bubblewrap') | map(attribute='ref') | first }}
 # The curated skills each profile gets from the Hermes image, under /opt/hermes (Stage 2: a curated set used 29.6%
-# fewer tokens than all bundled skills). Each profile keeps the bundled-skill opt-out; Central Hub's own skills come
-# from hosts/vps-apps/hermes/skills/.
+# fewer tokens than all bundled skills). A list is the fleet (every profile). The native build also accepts a mapping
+# `{"fleet": [...], "profiles": {"ops": [...]}}`. Central Hub skills in hosts/vps-apps/hermes/skills/ are fleet-wide
+# unless skill-audiences.yaml names the profiles that receive one. Each profile keeps the bundled-skill opt-out.
 vps_app_host_hermes_skills:
   - skills/autonomous-ai-agents/hermes-agent
   - skills/software-development/codebase-inspection

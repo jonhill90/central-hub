@@ -1,6 +1,7 @@
 ---
 name: central-hub-contract
 description: The owner's visual-first, strict-FOSS, honest-sourcing engineering contract for architecture reviews, tool evaluations and research.
+license: MIT
 ---
 
 # Central Hub Engineering Contract
