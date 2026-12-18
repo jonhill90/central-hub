@@ -394,8 +394,9 @@ for p in PROFILES:
 check(all(build.drift(d, d) == [] for d in dist.values()),
       "dotted model IDs (v4.1) converge with zero self-drift on all seven profiles")
 check(build.drift({"kanban": {"max_in_progress_per_profile": 1}}, {"kanban": {"max_in_progress_per_profile": True}}) ==
-      [("kanban.max_in_progress_per_profile", 1)],
-      "drift does not conflate Python bool True with int 1")
+      [("kanban.max_in_progress_per_profile", 1)] and
+      build.drift({"x": [{True: "a"}]}, {"x": [{1: "a"}]}) == [("x", [{True: "a"}])],
+      "drift does not conflate Python bool True with int 1 in values or dict keys")
 cron_live = cdata / "profiles/ops/cron/jobs.json"
 cron_doc = json.loads(cron_live.read_text())
 cron_doc["updated_at"] = "2026-12-18T05:00:00+00:00"
@@ -409,18 +410,20 @@ check(r2.returncode == 0 and "changed:" not in r2.stdout and
 mem_drift = cdata / "profiles/researcher/mem0.json"
 mem_drift.write_text('{"mode": "platform"}\n')
 cur_env = cdata / "profiles/curator/.env"
-cur_env.write_text(cur_env.read_text().replace("MEM0_TELEMETRY=false\n", "") + "MEM0_API_KEY=dummy-secret-val\nMEM0_HOST=http://cloud.invalid\n")
+cur_env.write_text(cur_env.read_text().replace("MEM0_TELEMETRY=false\n", "") +
+                   "MEM0_API_KEY=dummy-secret-val\n'MEM0_HOST'=http://cloud.invalid\n")
 r_m, calls_m = native()
 cur_env_after = cur_env.read_text()
+combined_m = r_m.stdout + "\n" + r_m.stderr
 check(r_m.returncode == 0 and mem_drift.read_text() == (hermes_dir / "profiles/researcher/mem0.json").read_text() and
       "researcher mem0.json" in r_m.stdout and "MEM0_TELEMETRY=false" in cur_env_after and
       "MEM0_API_KEY" not in cur_env_after and "MEM0_HOST" not in cur_env_after and
-      "dummy-secret-val" not in r_m.stdout and "http://cloud.invalid" not in r_m.stdout and
+      "dummy-secret-val" not in combined_m and "http://cloud.invalid" not in combined_m and
       "curator envdrop MEM0_API_KEY" in r_m.stdout and "curator envdrop MEM0_HOST" in r_m.stdout and
       "curator envset MEM0_TELEMETRY" in r_m.stdout and
       not any(c[:2] == ["profile", "install"] for c in calls_m),
-      "mem0.json drift, preexisting MEM0_API_KEY/MEM0_HOST, and dropped MEM0_TELEMETRY=false are repaired without reinstalling or printing values",
-      (r_m.stdout, r_m.stderr[-1000:]))
+      "mem0.json drift, preexisting MEM0_API_KEY/'MEM0_HOST', and dropped MEM0_TELEMETRY=false are repaired without reinstalling or printing values",
+      f"rc={r_m.returncode}")
 r_m2, calls_m2 = native()
 check(r_m2.returncode == 0 and "changed:" not in r_m2.stdout,
       "and the next native build is quiet again", r_m2.stdout)

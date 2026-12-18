@@ -318,7 +318,7 @@ elif cmd == "envdrop":
         raw_bytes = fh.read()
     text = raw_bytes.decode("utf-8", errors="replace")
     lines = text[:-1].split("\n") if text.endswith("\n") else (text.split("\n") if text else [])
-    pat = re.compile(rf"^\s*(?:export\s+)?{re.escape(var)}\s*=")
+    pat = re.compile(r"^\s*(?:export\s+)?[\x27\x22]?" + re.escape(var) + r"[\x27\x22]?\s*=")
     out = [line for line in lines if not pat.match(line)]
     if len(out) == len(lines):
         sys.exit(0)
@@ -899,7 +899,11 @@ def _same_value(a, b):
     if isinstance(a, bool) or isinstance(b, bool):
         return type(a) is type(b) and a == b
     if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(_same_value(a[k], b[k]) for k in a)
+        if len(a) != len(b):
+            return False
+        amap = {(type(k), k): v for k, v in a.items()}
+        bmap = {(type(k), k): v for k, v in b.items()}
+        return amap.keys() == bmap.keys() and all(_same_value(amap[tk], bmap[tk]) for tk in amap)
     if isinstance(a, list) and isinstance(b, list):
         return len(a) == len(b) and all(_same_value(x, y) for x, y in zip(a, b))
     return a == b
