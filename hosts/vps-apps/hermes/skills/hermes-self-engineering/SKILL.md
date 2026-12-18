@@ -14,6 +14,7 @@ metadata:
 # Hermes self-engineering
 
 Two-tier boundary:
+
 1. **Live Agents & Tool Experiments (instant, zero CI/CD):** On `default`, use `bot-forge` (`create_agent`, `create_team`, `update_agent`, `teach_agent`, `delete_agent`) and `profile-lab` (`profile_wire`, `profile_plugins`, `profile_configure`, `profile_mcp`) to build, equip, wire, and test new agents ("character sheets": persona, skills, tools, MCPs, providers, memory providers, read-only knowledge binds) directly from chat. Always call `profile_wire` after creating a new Bot so bubblewrap deny-all, the fail-closed guard hook, OmniRoute, auto-titles, 0600 `OPENAI_API_KEY`, Group Chat seating, and delegation routing are active immediately. Live forged profiles survive `vps-apply`.
 2. **Host Infra & Core Fleet Promotion (`central-hub` Git):** Change VPS host infrastructure (Docker, Caddy, Ansible, firewall, secrets) or the 7 core Git-managed profiles only through a reviewed `central-hub` worktree and PR bundle. Do not edit Paperclip or OpenClaw compose, and do not turn off the protected-instruction gate or bubblewrap sandboxing.
 
