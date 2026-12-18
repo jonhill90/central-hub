@@ -226,7 +226,7 @@ def native():
                         "m = importlib.util.module_from_spec(importlib.util.spec_from_loader('b', l)); l.exec_module(m)\n"
                         f"m.DATA, m.IMAGE, m.PYTHON = {str(cdata)!r}, {str(image)!r}, sys.executable\n"
                         f"sys.exit(m.Build({str(hermes_dir)!r}, json.loads(sys.argv[1])).run())", json.dumps(skills)],
-                       capture_output=True, text=True, env=env2)
+                       capture_output=True, text=True, env={**env2, "OPENAI_API_KEY": "test-dummy-value"})
     return r, [json.loads(x) for x in calls_log.read_text().splitlines()]
 
 r, calls = native()
@@ -298,12 +298,18 @@ check(all(st["default"][n]["status"] == "disabled" for n in ("browser-browseruse
 ops_cron = json.loads((cdata / "profiles/ops/cron/jobs.json").read_text())["jobs"][0]
 check(ops_cron["id"] == "ops-sre-health" and ops_cron["enabled"] is False,
       "ops cron/jobs.json is installed and remains paused", ops_cron)
+for p in ("default", "builder", "verifier", "ops"):
+    ef = (cdata if p == "default" else cdata / "profiles" / p) / ".env"
+    check(ef.is_file() and (ef.stat().st_mode & 0o777) == 0o600 and "OPENAI_API_KEY=test-dummy-value" in ef.read_text() and
+          "test-dummy-value" not in r.stdout,
+          f"{p}: provider key_env synced to 0600 .env without printing its value")
 check(all(build.drift(d, d) == [] for d in dist.values()),
       "dotted model IDs (v4.1) converge with zero self-drift on all four profiles")
 cron_live = cdata / "profiles/ops/cron/jobs.json"
 cron_doc = json.loads(cron_live.read_text())
 cron_doc["updated_at"] = "2026-12-18T05:00:00+00:00"
 cron_doc["jobs"][0]["created_at"] = "2026-12-18T05:00:00+00:00"
+cron_doc["jobs"][0]["schedule"] = {"kind": "cron", "expr": "*/30 * * * *", "display": "*/30 * * * *"}
 cron_live.write_text(json.dumps(cron_doc, separators=(",", ":")))
 r2, calls2 = native()
 check(r2.returncode == 0 and "changed:" not in r2.stdout and

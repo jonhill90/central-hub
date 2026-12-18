@@ -56,8 +56,9 @@ BUNDLED_DISABLE_ALIASES = {"browser-browseruse": ("browser-browseruse", "browser
 #   skills <home> <tmp> <pairs JSON>   copy each skill folder into <home>/skills/<rel> when absent or different
 #   write <home> <name>                write stdin to <home>/<name> atomically
 #   plugins <home> <names JSON>        print {name: dir|empty|missing|symlink|other} for <home>/plugins/<name>
+#   envkey <home> <VAR>                ensure <home>/.env carries <VAR> from os.environ (0600, atomic, never printed)
 FSOPS = r"""
-import json, os, secrets, shutil, stat, sys
+import json, os, re, secrets, shutil, stat, sys
 D = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 def die(msg):
     print("hermes-native-build: " + msg, file=sys.stderr)
@@ -86,9 +87,10 @@ def kind(name, fd):
     except FileNotFoundError:
         return None
     return "link" if stat.S_ISLNK(m) else "dir" if stat.S_ISDIR(m) else "file" if stat.S_ISREG(m) else "other"
-def newfile(fd, data):
+def newfile(fd, data, mode=0o644):
     tmp = f".hnb-{secrets.token_hex(8)}"
-    f = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=fd)
+    f = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=fd)
+    os.fchmod(f, mode)
     with os.fdopen(f, "wb") as out:
         out.write(data)
     return tmp
@@ -220,6 +222,52 @@ elif cmd == "skills":
                 print("changed: removed skill " + leaf)
         finally:
             os.close(sroot)
+elif cmd == "envkey":
+    var = sys.argv[3]
+    val = os.environ.get(var, "")
+    if not val:
+        sys.exit(0)
+    if any(ord(c) < 0x20 or c in "\u0085\u2028\u2029" for c in val):
+        die(f"refusing control or line-break character in value for {var}")
+    raw_bytes = b""
+    existing_mode = None
+    try:
+        f = os.open(".env", os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=hfd)
+    except FileNotFoundError:
+        f = None
+    if f is not None:
+        try:
+            st = os.fstat(f)
+            if not stat.S_ISREG(st.st_mode):
+                die(f"{home}/.env is not a regular file")
+            existing_mode = st.st_mode & 0o777
+            fh = os.fdopen(f, "rb")
+        except Exception:
+            os.close(f)
+            raise
+        with fh:
+            raw_bytes = fh.read()
+    text = raw_bytes.decode("utf-8", errors="replace")
+    lines = text[:-1].split("\n") if text.endswith("\n") else (text.split("\n") if text else [])
+    pat = re.compile(rf"^\s*(?:export\s+)?{re.escape(var)}\s*=")
+    want_line = f"{var}={val}"
+    out = []
+    found = False
+    for line in lines:
+        if pat.match(line):
+            if not found:
+                out.append(want_line)
+                found = True
+        else:
+            out.append(line)
+    if not found:
+        out.append(want_line)
+    new_text = ("\n".join(out) + "\n").encode("utf-8")
+    if existing_mode == 0o600 and raw_bytes == new_text:
+        sys.exit(0)
+    tmp = newfile(hfd, new_text, mode=0o600)
+    os.rename(tmp, ".env", src_dir_fd=hfd, dst_dir_fd=hfd)
+    print(f"changed: envkey {var}")
 else:
     die(f"unknown command {cmd}")
 """
@@ -343,6 +391,25 @@ class Build:
                 raise SystemExit(f"hermes-native-build: {name}'s plugin copies did not settle in {SETTLE_SECONDS} s")
             time.sleep(3)
 
+    def sync_provider_keys(self, profiles):
+        """Sync provider key_env vars from container env into each profile's 0600 .env
+        so Hermes's multiplexed gateway secret scope resolves custom providers (e.g. omniroute)."""
+        for name in profiles:
+            cfg = yaml.safe_load((self.root / "profiles" / name / "config.yaml").read_text()) or {}
+            providers = cfg.get("providers") or {}
+            seen = []
+            if isinstance(providers, dict):
+                for entry in providers.values():
+                    if isinstance(entry, dict):
+                        var = str(entry.get("key_env") or "").strip()
+                        if var and re.match(r"^[A-Z][A-Z0-9_]*$", var) and var not in seen:
+                            seen.append(var)
+            for var in seen:
+                r = self.fsops("envkey", self.home(name), var)
+                for line in r.stdout.decode().splitlines():
+                    if line.startswith("changed: "):
+                        self.note(f"{name} {line[len('changed: '):]}")
+
     # 2. Skills.
     def local_audience(self, profiles):
         local = self.root / "skills"
@@ -451,6 +518,7 @@ class Build:
         pack = load_pack(self.root / "hermes-pack.yaml")
         self.profiles()
         profiles = sorted(p.name for p in (self.root / "profiles").iterdir() if p.is_dir())
+        self.sync_provider_keys(profiles)
         self.seed_skills(profiles)
         self.plugins(profiles, pack)
         print(f"hermes-native-build: {len(self.changed)} change(s) on {', '.join(profiles)}")
@@ -561,7 +629,14 @@ def cron_matches(want_text, live_text):
         if not isinstance(wj, dict) or not wj.get("id"):
             return False
         lj = by_id.get(wj["id"])
-        if lj is None or any(lj.get(k) != v for k, v in wj.items()):
+        if lj is None:
+            return False
+        for k, v in wj.items():
+            lv = lj.get(k)
+            if lv == v:
+                continue
+            if k == "schedule" and isinstance(v, str) and isinstance(lv, dict) and lv.get("kind") == "cron" and lv.get("expr") == v:
+                continue
             return False
     return True
 
