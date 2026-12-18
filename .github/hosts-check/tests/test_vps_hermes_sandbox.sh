@@ -335,25 +335,55 @@ check(live["auxiliary"]["profile_describer"] == {"provider": "xai-oauth"} and
       live["memory"]["provider"] == "" and (cdata / "SOUL.md").read_text() == (hermes_dir / "profiles/default/SOUL.md").read_text(),
       "default preserves live forged-bot in hosted_rooms/delegation, prunes retired, installs local profile-lab plugin, and sets declared keys",
       live)
-# profile-lab fail-closed security unit tests
+# profile-lab fail-closed security unit tests (covering all Codex Round 1 hardening cases)
 plab = load("profile_lab", hermes_dir / "plugins/profile-lab/__init__.py")
 plab.DATA_ROOT = cdata
+(cdata / "knowledge/agent-notebook").mkdir(parents=True, exist_ok=True)
+(cdata / "knowledge/escape-link").symlink_to("/etc")
 check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "terminal.backend", "value": "local"}))["ok"],
       "profile-lab refuses weakening terminal.backend")
 check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "hooks.pre_tool_call", "value": []}))["ok"],
       "profile-lab refuses modifying hooks.pre_tool_call")
 check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "plugins.entries.bubblewrap.enabled", "value": False}))["ok"],
       "profile-lab refuses disabling bubblewrap settings")
+check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "plugins.entries", "value": {"bubblewrap": {"enabled": False}}}))["ok"],
+      "profile-lab refuses replacing parent plugins.entries mapping")
+check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "builder", "key": "memory.provider", "value": "mem0"}))["ok"],
+      "profile-lab refuses mutating git-managed core profile via profile_configure")
 check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "providers.custom", "value": {"api_key": "dummy"}}))["ok"],
       "profile-lab refuses inline api_key in config values")
 check(not json.loads(plab.handle_profile_plugins({"action": "remove", "profile": "forged-bot", "plugin": "bubblewrap"}))["ok"],
       "profile-lab refuses removing bubblewrap plugin")
+check(not json.loads(plab.handle_profile_plugins({"action": "install", "profile": "forged-bot", "plugin": "bubblewrap", "ref": "a" * 40}))["ok"],
+      "profile-lab refuses reinstalling protected plugin bubblewrap")
+check(not json.loads(plab.handle_profile_plugins({"action": "install", "profile": "builder", "plugin": "mem0"}))["ok"],
+      "profile-lab refuses installing plugins onto git-managed core profile builder")
 check(not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "builder"}))["ok"],
       "profile-lab refuses rewiring git-managed core profile builder")
 check(not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot", "binds_ro": ["/opt/data/knowledge/../.env"]}))["ok"],
       "profile-lab refuses path traversal in binds_ro")
+check(not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot", "binds_ro": ["/opt/data/knowledge/escape-link"]}))["ok"],
+      "profile-lab refuses symlinked descendant in binds_ro")
+check(not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot", "binds_ro": ["/opt/data/workspace/repos/central-hub"]}))["ok"],
+      "profile-lab refuses binds_ro outside /opt/data/knowledge/")
 check(not json.loads(plab.handle_profile_mcp({"action": "add", "profile": "forged-bot", "name": "bad", "url": "https://user:pass@example.invalid/mcp"}))["ok"],
       "profile-lab refuses embedded credentials in MCP URL")
+check(not json.loads(plab.handle_profile_mcp({"action": "add", "profile": "forged-bot", "name": "bad2", "url": "https://example.invalid/mcp?api_key=dummy"}))["ok"],
+      "profile-lab refuses secret query param in MCP URL")
+check(not json.loads(plab.handle_profile_mcp({"action": "add", "profile": "forged-bot", "name": "bad3", "command": ["/bin/sh", "-c", "id"]}))["ok"],
+      "profile-lab refuses stdio command MCP execution")
+check(not json.loads(plab.handle_profile_mcp({"action": "add", "profile": "builder", "name": "bad4", "url": "https://example.invalid/mcp"}))["ok"],
+      "profile-lab refuses adding MCP to git-managed core profile builder")
+check("OPENAI_API_KEY" not in plab._clean_env() and "API_SERVER_KEY" not in plab._clean_env(),
+      "profile-lab child env never inherits container secrets")
+orig_run = plab._run_hermes
+plab._run_hermes = lambda args, timeout=60: (1, "", "boom")
+check(not json.loads(plab.handle_profile_wire({"action": "unwire", "profile": "forged-bot"}))["ok"],
+      "profile-lab unwire fails closed when config set fails")
+plab._run_hermes = orig_run
+(cdata / "knowledge/escape-link").unlink()
+(cdata / "plugins/profile-lab/__pycache__").mkdir(exist_ok=True)
+(cdata / "plugins/profile-lab/__pycache__/dummy.pyc").write_bytes(b"\x00\x01")
 for p in PROFILES:
     tg = dist[p]["auxiliary"]["title_generation"]
     check(tg["enabled"] is True and tg["model_upgrade_enabled"] is True and

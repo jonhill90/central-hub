@@ -1,9 +1,20 @@
 """profile-lab — safe live agent character-sheet tools for Hermes default profile.
 
-Complements bot-forge so the orchestrator can equip any live forged agent with
-plugins, memory providers, non-secret model/toolset/MCP settings, bubblewrap
-sandboxing, 0600 OPENAI_API_KEY env sync (never printed), and Group Chat /
-delegation routing — directly from chat, without waiting on CI/CD.
+Complements bot-forge so the orchestrator can equip dynamically forged agents
+with plugins, memory providers, non-secret model/toolset/HTTP-MCP settings,
+bubblewrap sandboxing, 0600 OPENAI_API_KEY env sync (never printed), and
+Group Chat / delegation routing — directly from chat, without CI/CD wait.
+
+Hard fail-closed boundaries:
+- Never mutates 'default' or Git-managed core profiles (architect, builder,
+  verifier, ops, researcher, curator).
+- Never allows weakening terminal/bubblewrap/hooks or reinstalling protected
+  security plugins (bubblewrap, hermes-security, write-gate, profile-lab, bot-forge).
+- Never inherits container secret env vars into child subprocesses; scrubs
+  secret-like patterns from returned outputs.
+- HTTP(S)-only MCP registration (no arbitrary stdio command execution, no
+  embedded credentials or secret query params).
+- Realpath + symlink-checked read-only binds strictly under /opt/data/knowledge/.
 """
 
 from __future__ import annotations
@@ -17,6 +28,7 @@ import stat
 import subprocess
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlsplit
 
 import yaml
 
@@ -33,35 +45,32 @@ PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 PLUGIN_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 MCP_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+SAFE_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "UV_CACHE_DIR")
 
-PROTECTED_PLUGINS = frozenset({"bubblewrap", "hermes-security", "write-gate"})
-ALLOWED_CONFIG_PREFIXES = (
-    "memory.",
-    "model.",
+PROTECTED_PLUGINS = frozenset({"bubblewrap", "hermes-security", "write-gate", "profile-lab", "bot-forge"})
+ALLOWED_CONFIG_ROOTS = frozenset({
+    "memory",
+    "model",
     "fallback_model",
-    "auxiliary.",
-    "platform_toolsets.",
-    "skills.",
-    "providers.",
-    "plugins.entries.",
-)
-FORBIDDEN_CONFIG_PREFIXES = (
-    "terminal",
-    "hooks",
-    "plugins.entries.bubblewrap",
-    "plugins.entries.hermes-security",
-    "plugins.entries.write-gate",
-    "plugins.entries.profile-lab",
-    "plugins.entries.bot-forge",
-)
-SECRET_KEY_WORDS = ("secret", "token", "password", "api_key", "apikey", "credential", "private_key", "auth_header")
-ALLOWED_RO_BIND_ROOTS = ("/opt/data/knowledge/", "/opt/data/workspace/repos/")
+    "auxiliary",
+    "platform_toolsets",
+    "skills",
+    "providers",
+})
+SECRET_KEY_WORDS = ("secret", "token", "password", "api_key", "apikey", "credential", "private_key", "authorization", "auth_header", "cookie")
+ALLOWED_RO_BIND_ROOT = "/opt/data/knowledge"
+REDACT_RE = re.compile(r"(?i)(?:bearer\s+\S+|(?:api[_-]?key|token|password|secret|authorization)\s*[:=]\s*\S+|sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{20,})")
 
 
 def _clean_env() -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("HERMES_")}
+    """Minimal allowlisted environment — never forwards container secret env vars to child CLIs."""
+    env = {k: os.environ[k] for k in SAFE_ENV_KEYS if k in os.environ}
     env["HERMES_HOME"] = str(DATA_ROOT)
     return env
+
+
+def _scrub(text: str, limit: int = 600) -> str:
+    return REDACT_RE.sub("[redacted]", text or "")[-limit:]
 
 
 def _run_hermes(args: list[str], *, timeout: int = 60) -> tuple[int, str, str]:
@@ -76,13 +85,15 @@ def _run_hermes(args: list[str], *, timeout: int = 60) -> tuple[int, str, str]:
     return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
 
 
-def _validate_profile(profile: str, *, allow_default: bool = False) -> Path:
+def _validate_profile(profile: str, *, allow_default: bool = False, allow_core: bool = False) -> Path:
     if not isinstance(profile, str) or not PROFILE_RE.fullmatch(profile):
         raise ValueError(f"invalid profile name {profile!r}")
     if profile == "default":
         if not allow_default:
             raise ValueError("refusing to mutate 'default' through profile-lab")
         return DATA_ROOT
+    if profile in CORE_PROFILES and not allow_core:
+        raise ValueError(f"refusing to mutate git-managed core profile '{profile}'; use profile-lab on dynamic forged profiles only")
     profiles_dir = DATA_ROOT / "profiles"
     if profiles_dir.is_symlink() or not profiles_dir.is_dir():
         raise ValueError("profiles directory is missing or a symlink")
@@ -98,13 +109,38 @@ def _validate_profile(profile: str, *, allow_default: bool = False) -> Path:
 def _check_config_key(key: str) -> None:
     if not isinstance(key, str) or not key or any(c.isspace() or c in "\x00;" for c in key):
         raise ValueError(f"invalid config key {key!r}")
-    kl = key.lower()
-    if any(w in kl for w in SECRET_KEY_WORDS):
+    parts = key.split(".")
+    if any(not p for p in parts):
+        raise ValueError(f"malformed config key {key!r}")
+    if any(any(w in p.lower() for w in SECRET_KEY_WORDS) for p in parts):
         raise ValueError(f"refusing secret-bearing config key {key!r}")
-    if any(key == p or key.startswith(p + ".") for p in FORBIDDEN_CONFIG_PREFIXES):
-        raise ValueError(f"refusing to modify security-protected config key {key!r}")
-    if not any(key == p.rstrip(".") or key.startswith(p) for p in ALLOWED_CONFIG_PREFIXES):
-        raise ValueError(f"config key {key!r} is outside allowed character-sheet prefixes")
+    root = parts[0]
+    if root == "plugins":
+        # Never allow setting bare 'plugins' or 'plugins.entries' (would allow replacing bubblewrap).
+        if len(parts) < 3 or parts[1] != "entries":
+            raise ValueError(f"refusing parent plugins key {key!r}; target plugins.entries.<plugin>.<setting>")
+        if parts[2] in PROTECTED_PLUGINS:
+            raise ValueError(f"refusing to modify protected plugin config key {key!r}")
+        return
+    if root not in ALLOWED_CONFIG_ROOTS:
+        raise ValueError(f"config key {key!r} is outside allowed character-sheet keys")
+
+
+def _has_secret_key(obj: Any) -> bool:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            kl = str(k).lower()
+            if any(w in kl for w in SECRET_KEY_WORDS):
+                return True
+            if _has_secret_key(v):
+                return True
+    elif isinstance(obj, list):
+        return any(_has_secret_key(v) for v in obj)
+    elif isinstance(obj, str):
+        low = obj.lower()
+        if any(p in low for p in ("bearer ", "mem0_api_key", "sk-", "ghp_")):
+            return True
+    return False
 
 
 def _encode_config_val(value: Any) -> str:
@@ -114,7 +150,7 @@ def _encode_config_val(value: Any) -> str:
 
 
 def _sync_env_key_atomic(profile_dir: Path, var: str) -> bool:
-    """Copy a container env var (e.g. OPENAI_API_KEY) into 0600 <profile>/.env without ever reading/returning its value."""
+    """Copy a container env var (e.g. OPENAI_API_KEY) into 0600 <profile>/.env without ever returning its value."""
     val = os.environ.get(var, "")
     if not val or "\n" in val or "\r" in val or "\x00" in val:
         return False
@@ -175,14 +211,32 @@ def _sync_env_key_atomic(profile_dir: Path, var: str) -> bool:
         os.close(hfd)
 
 
-def _validate_ro_binds(extra: list[str] | None) -> list[dict[str, Any]]:
+def _validate_ro_binds(extra: list[str] | None, *, knowledge_root: Path | None = None) -> list[dict[str, Any]]:
+    """Validate read-only binds strictly under /opt/data/knowledge (resolved realpath + zero symlinks)."""
     binds = [DEFAULT_NOTEBOOK_BIND]
+    root_path = knowledge_root if knowledge_root is not None else Path(ALLOWED_RO_BIND_ROOT)
     for raw in extra or []:
         if not isinstance(raw, str) or not raw.startswith("/") or "\x00" in raw:
             raise ValueError(f"invalid read-only bind path {raw!r}")
+        if ".." in raw.split("/"):
+            raise ValueError(f"path traversal refused in bind {raw!r}")
         norm = posixpath.normpath(raw)
-        if ".." in raw.split("/") or not any(norm == r.rstrip("/") or norm.startswith(r) for r in ALLOWED_RO_BIND_ROOTS):
-            raise ValueError(f"read-only bind {raw!r} must stay under {ALLOWED_RO_BIND_ROOTS}")
+        if norm != ALLOWED_RO_BIND_ROOT and not norm.startswith(ALLOWED_RO_BIND_ROOT + "/"):
+            raise ValueError(f"read-only bind {raw!r} must stay under {ALLOWED_RO_BIND_ROOT}/")
+        rel = norm[len(ALLOWED_RO_BIND_ROOT):].lstrip("/")
+        if root_path.is_symlink() or not root_path.is_dir():
+            raise ValueError(f"knowledge root {root_path} is missing or a symlink")
+        cur = root_path
+        for seg in (rel.split("/") if rel else []):
+            cur = cur / seg
+            if cur.is_symlink():
+                raise ValueError(f"refusing symlinked path segment in bind {raw!r}")
+        if not cur.exists():
+            raise ValueError(f"read-only bind target {raw!r} does not exist")
+        real_root = os.path.realpath(str(root_path))
+        real_target = os.path.realpath(str(cur))
+        if os.path.commonpath([real_root, real_target]) != real_root:
+            raise ValueError(f"read-only bind {raw!r} resolves outside {ALLOWED_RO_BIND_ROOT}/")
         if norm not in binds:
             binds.append(norm)
     return [{"src": p, "readonly": True} for p in binds]
@@ -204,7 +258,7 @@ def handle_profile_plugins(args: dict[str, Any], **kwargs: Any) -> str:
             cmd.append(query)
         rc, out, err = _run_hermes(cmd, timeout=60)
         if rc != 0:
-            return json.dumps({"ok": False, "error": err[-400:] or out[-400:]})
+            return json.dumps({"ok": False, "error": _scrub(err or out, 400)})
         try:
             items = json.loads(out)
             if isinstance(items, dict):
@@ -216,25 +270,26 @@ def handle_profile_plugins(args: dict[str, Any], **kwargs: Any) -> str:
             ]
             return json.dumps({"ok": True, "count": len(items), "results": trimmed})
         except ValueError:
-            return json.dumps({"ok": True, "output": out[:2000]})
+            return json.dumps({"ok": True, "output": _scrub(out, 1500)})
 
     profile = str(args.get("profile") or "").strip()
+    is_read = action == "list"
     try:
-        _validate_profile(profile, allow_default=(action == "list"))
+        _validate_profile(profile, allow_default=is_read, allow_core=is_read)
     except ValueError as exc:
         return json.dumps({"ok": False, "error": str(exc)})
 
     pflag = [] if profile == "default" else ["-p", profile]
     if action == "list":
         rc, out, err = _run_hermes([*pflag, "plugins", "list", "--json"], timeout=30)
-        return json.dumps({"ok": rc == 0, "profile": profile, "output": out[:4000] if rc == 0 else err[-400:]})
+        return json.dumps({"ok": rc == 0, "profile": profile, "output": _scrub(out, 4000) if rc == 0 else _scrub(err, 400)})
 
     plugin = str(args.get("plugin") or "").strip()
     if not PLUGIN_RE.fullmatch(plugin):
         return json.dumps({"ok": False, "error": f"invalid plugin name {plugin!r}"})
 
-    if action in ("disable", "remove") and plugin in PROTECTED_PLUGINS:
-        return json.dumps({"ok": False, "error": f"refusing to {action} security plugin '{plugin}'"})
+    if plugin in PROTECTED_PLUGINS:
+        return json.dumps({"ok": False, "error": f"refusing to {action} protected security/platform plugin '{plugin}'"})
 
     if action == "install":
         cmd = [*pflag, "plugins", "install", plugin, "--yes-deps"]
@@ -247,48 +302,32 @@ def handle_profile_plugins(args: dict[str, Any], **kwargs: Any) -> str:
             cmd.append("--enable")
         rc, out, err = _run_hermes(cmd, timeout=240)
         if rc != 0:
-            return json.dumps({"ok": False, "profile": profile, "plugin": plugin, "error": (err or out)[-600:]})
-        vrc, vout, verr = _run_hermes(["pm", "install", "venv"], timeout=240)
+            return json.dumps({"ok": False, "profile": profile, "plugin": plugin, "error": _scrub(err or out, 500)})
+        vrc, _, verr = _run_hermes(["pm", "install", "venv"], timeout=240)
         return json.dumps({
             "ok": vrc == 0,
             "profile": profile,
             "plugin": plugin,
             "venv_synced": vrc == 0,
-            "output": (out or verr)[-600:],
+            "output": _scrub(out or verr, 500),
         })
 
     if action in ("enable", "disable", "remove"):
         rc, out, err = _run_hermes([*pflag, "plugins", action, plugin], timeout=90)
         if rc == 0 and action == "remove":
             _run_hermes(["pm", "install", "venv"], timeout=180)
-        return json.dumps({"ok": rc == 0, "profile": profile, "action": action, "plugin": plugin, "output": (out or err)[-500:]})
+        return json.dumps({"ok": rc == 0, "profile": profile, "action": action, "plugin": plugin, "output": _scrub(out or err, 400)})
 
     return json.dumps({"ok": False, "error": f"unsupported action {action!r}; use list, search, install, enable, disable, remove"})
-
-
-def _has_secret_key(obj: Any) -> bool:
-    if isinstance(obj, dict):
-        for k, v in obj.items():
-            kl = str(k).lower()
-            if kl in ("api_key", "apikey", "openai_api_key", "token", "password", "secret", "authorization") or kl.endswith("_api_key"):
-                return True
-            if _has_secret_key(v):
-                return True
-    elif isinstance(obj, list):
-        return any(_has_secret_key(v) for v in obj)
-    elif isinstance(obj, str):
-        low = obj.lower()
-        if "bearer " in low or "mem0_api_key" in low:
-            return True
-    return False
 
 
 def handle_profile_configure(args: dict[str, Any], **kwargs: Any) -> str:
     profile = str(args.get("profile") or "").strip()
     action = str(args.get("action") or "").strip().lower()
     key = str(args.get("key") or "").strip()
+    is_read = action == "get"
     try:
-        _validate_profile(profile, allow_default=(action == "get"))
+        _validate_profile(profile, allow_default=is_read, allow_core=is_read)
         _check_config_key(key)
     except ValueError as exc:
         return json.dumps({"ok": False, "error": str(exc)})
@@ -296,7 +335,7 @@ def handle_profile_configure(args: dict[str, Any], **kwargs: Any) -> str:
     pflag = [] if profile == "default" else ["-p", profile]
     if action == "get":
         rc, out, err = _run_hermes([*pflag, "config", "get", key], timeout=30)
-        return json.dumps({"ok": rc == 0, "profile": profile, "key": key, "value": out if rc == 0 else None, "error": "" if rc == 0 else err[-300:]})
+        return json.dumps({"ok": rc == 0, "profile": profile, "key": key, "value": _scrub(out, 1500) if rc == 0 else None, "error": "" if rc == 0 else _scrub(err, 300)})
     if action == "set":
         if "value" not in args:
             return json.dumps({"ok": False, "error": "value is required for action='set'"})
@@ -304,8 +343,19 @@ def handle_profile_configure(args: dict[str, Any], **kwargs: Any) -> str:
         if _has_secret_key(val):
             return json.dumps({"ok": False, "error": "refusing inline credentials in config.yaml"})
         rc, out, err = _run_hermes([*pflag, "config", "set", key, _encode_config_val(val)], timeout=30)
-        return json.dumps({"ok": rc == 0, "profile": profile, "key": key, "output": (out or err)[-400:]})
+        return json.dumps({"ok": rc == 0, "profile": profile, "key": key, "output": _scrub(out or err, 300)})
     return json.dumps({"ok": False, "error": f"unsupported action {action!r}; use get or set"})
+
+
+def _update_default_routes(rooms: dict[str, str], routes: list[dict[str, Any]], prev_rooms: dict[str, str]) -> tuple[bool, str]:
+    rc1, _, err1 = _run_hermes(["config", "set", "hosted_rooms.profiles", json.dumps(rooms)], timeout=30)
+    if rc1 != 0:
+        return False, f"hosted_rooms.profiles update failed: {_scrub(err1, 250)}"
+    rc2, _, err2 = _run_hermes(["config", "set", "delegation.backends.profile_routes.profiles", json.dumps(routes)], timeout=30)
+    if rc2 != 0:
+        _run_hermes(["config", "set", "hosted_rooms.profiles", json.dumps(prev_rooms)], timeout=30)
+        return False, f"delegation routes update failed (rolled back hosted_rooms): {_scrub(err2, 250)}"
+    return True, ""
 
 
 def handle_profile_wire(args: dict[str, Any], **kwargs: Any) -> str:
@@ -321,29 +371,28 @@ def handle_profile_wire(args: dict[str, Any], **kwargs: Any) -> str:
         if not PROFILE_RE.fullmatch(profile) or profile == "default" or profile in CORE_PROFILES:
             return json.dumps({"ok": False, "error": f"refusing to unwire core or invalid profile {profile!r}"})
         doc = _load_default_config()
-        rooms = dict((doc.get("hosted_rooms") or {}).get("profiles") or {})
-        rooms.pop(profile, None)
+        prev_rooms = dict((doc.get("hosted_rooms") or {}).get("profiles") or {})
+        rooms = {k: v for k, v in prev_rooms.items() if k != profile}
         routes = [
             r for r in (((doc.get("delegation") or {}).get("backends") or {}).get("profile_routes", {}).get("profiles") or [])
             if not (isinstance(r, dict) and r.get("name") == profile)
         ]
-        _run_hermes(["config", "set", "hosted_rooms.profiles", json.dumps(rooms)], timeout=30)
-        _run_hermes(["config", "set", "delegation.backends.profile_routes.profiles", json.dumps(routes)], timeout=30)
+        ok, err = _update_default_routes(rooms, routes, prev_rooms)
+        if not ok:
+            return json.dumps({"ok": False, "profile": profile, "error": err})
         return json.dumps({"ok": True, "profile": profile, "unwired": True})
 
     if action != "wire":
         return json.dumps({"ok": False, "error": f"unsupported action {action!r}; use wire, unwire, or status"})
 
-    if profile in CORE_PROFILES:
-        return json.dumps({"ok": False, "error": f"refusing to rewire git-managed core profile '{profile}'; use profile_wire on dynamic forged profiles only"})
     try:
-        pdir = _validate_profile(profile, allow_default=False)
-        binds = _validate_ro_binds(args.get("binds_ro"))
+        pdir = _validate_profile(profile, allow_default=False, allow_core=False)
+        binds = _validate_ro_binds(args.get("binds_ro"), knowledge_root=DATA_ROOT / "knowledge")
     except ValueError as exc:
         return json.dumps({"ok": False, "error": str(exc)})
 
     steps: list[str] = []
-    # 1. Ensure native bubblewrap plugin (never a symlink)
+    # 1. Ensure native bubblewrap plugin at exact pinned SHA (never a symlink)
     plugins_dir = pdir / "plugins"
     if plugins_dir.is_symlink():
         return json.dumps({"ok": False, "error": f"refusing symlinked plugins folder in profile '{profile}'"})
@@ -351,13 +400,25 @@ def handle_profile_wire(args: dict[str, Any], **kwargs: Any) -> str:
     if bw_dir.is_symlink():
         bw_dir.unlink()
         steps.append("removed_bubblewrap_symlink")
-    if not bw_dir.is_dir():
-        rc, _, err = _run_hermes(["-p", profile, "plugins", "install", "bubblewrap", "--ref", BUBBLEWRAP_SHA, "--enable", "--yes-deps"], timeout=180)
+    meta_path = plugins_dir / ".install-metadata.json"
+    meta_rev = None
+    if meta_path.is_file() and not meta_path.is_symlink():
+        try:
+            meta_rev = (json.loads(meta_path.read_text()).get("bubblewrap") or {}).get("revision")
+        except ValueError:
+            meta_rev = None
+    if not bw_dir.is_dir() or meta_rev != BUBBLEWRAP_SHA:
+        cmd = ["-p", profile, "plugins", "install", "bubblewrap", "--ref", BUBBLEWRAP_SHA, "--enable", "--yes-deps"]
+        if bw_dir.exists() or meta_rev is not None:
+            cmd.append("--force")
+        rc, _, err = _run_hermes(cmd, timeout=180)
         if rc != 0:
-            return json.dumps({"ok": False, "error": f"bubblewrap install failed: {err[-400:]}"})
-        steps.append("installed_bubblewrap")
+            return json.dumps({"ok": False, "error": f"bubblewrap install failed: {_scrub(err, 300)}"})
+        steps.append("installed_pinned_bubblewrap")
     else:
-        _run_hermes(["-p", profile, "plugins", "enable", "bubblewrap"], timeout=30)
+        rc, _, err = _run_hermes(["-p", profile, "plugins", "enable", "bubblewrap"], timeout=30)
+        if rc != 0:
+            return json.dumps({"ok": False, "error": f"bubblewrap enable failed: {_scrub(err, 300)}"})
 
     # 2. Enforce bubblewrap deny-all + guard hook + OmniRoute provider + auto-titles
     omniroute_cfg = {
@@ -395,18 +456,18 @@ def handle_profile_wire(args: dict[str, Any], **kwargs: Any) -> str:
     for k, v in settings:
         rc, _, err = _run_hermes(["-p", profile, "config", "set", k, _encode_config_val(v)], timeout=30)
         if rc != 0:
-            return json.dumps({"ok": False, "error": f"config set {k} failed: {err[-300:]}"})
+            return json.dumps({"ok": False, "error": f"config set {k} failed: {_scrub(err, 250)}"})
     steps.append("enforced_sandbox_and_omniroute")
 
     # 3. Sync OPENAI_API_KEY into 0600 .env (never printed)
     if _sync_env_key_atomic(pdir, "OPENAI_API_KEY"):
         steps.append("synced_0600_env_key")
 
-    # 4. Seat into default's hosted_rooms.profiles + delegation profile_routes
+    # 4. Seat into default's hosted_rooms.profiles + delegation profile_routes atomically with rollback
     doc = _load_default_config()
-    rooms = dict((doc.get("hosted_rooms") or {}).get("profiles") or {})
+    prev_rooms = dict((doc.get("hosted_rooms") or {}).get("profiles") or {})
+    rooms = dict(prev_rooms)
     rooms[profile] = f"/opt/data/profiles/{profile}"
-    rc1, _, err1 = _run_hermes(["config", "set", "hosted_rooms.profiles", json.dumps(rooms)], timeout=30)
 
     desc = str(args.get("description") or f"Dynamic specialist profile '{profile}' forged live by default.").strip()[:200]
     routes = [
@@ -414,9 +475,9 @@ def handle_profile_wire(args: dict[str, Any], **kwargs: Any) -> str:
         if isinstance(r, dict) and r.get("name") != profile
     ]
     routes.append({"name": profile, "description": desc})
-    rc2, _, err2 = _run_hermes(["config", "set", "delegation.backends.profile_routes.profiles", json.dumps(routes)], timeout=30)
-    if rc1 != 0 or rc2 != 0:
-        return json.dumps({"ok": False, "error": f"routing update failed: {(err1 + ' ' + err2)[-300:]}"})
+    ok, err = _update_default_routes(rooms, routes, prev_rooms)
+    if not ok:
+        return json.dumps({"ok": False, "error": err})
     steps.append("seated_group_chats_and_delegation")
 
     return json.dumps({"ok": True, "profile": profile, "steps": steps, "binds_ro": [b["src"] for b in binds]})
@@ -425,42 +486,43 @@ def handle_profile_wire(args: dict[str, Any], **kwargs: Any) -> str:
 def handle_profile_mcp(args: dict[str, Any], **kwargs: Any) -> str:
     profile = str(args.get("profile") or "").strip()
     action = str(args.get("action") or "list").strip().lower()
+    is_read = action in ("list", "test")
     try:
-        _validate_profile(profile, allow_default=(action in ("list", "get", "test")))
+        _validate_profile(profile, allow_default=is_read, allow_core=is_read)
     except ValueError as exc:
         return json.dumps({"ok": False, "error": str(exc)})
 
     pflag = [] if profile == "default" else ["-p", profile]
     if action == "list":
         rc, out, err = _run_hermes([*pflag, "mcp", "list"], timeout=30)
-        return json.dumps({"ok": rc == 0, "profile": profile, "output": (out or err)[-2000:]})
+        return json.dumps({"ok": rc == 0, "profile": profile, "output": _scrub(out or err, 1500)})
 
     name = str(args.get("name") or "").strip()
     if not MCP_NAME_RE.fullmatch(name):
         return json.dumps({"ok": False, "error": f"invalid MCP server name {name!r}"})
 
-    if action in ("get", "test", "remove", "enable", "disable"):
+    if action in ("test", "remove", "enable", "disable"):
         rc, out, err = _run_hermes([*pflag, "mcp", action, name], timeout=45)
-        return json.dumps({"ok": rc == 0, "profile": profile, "action": action, "name": name, "output": (out or err)[-1000:]})
+        return json.dumps({"ok": rc == 0, "profile": profile, "action": action, "name": name, "output": _scrub(out or err, 800)})
 
     if action == "add":
+        if "command" in args and args["command"] is not None:
+            return json.dumps({"ok": False, "error": "stdio command MCP registration is refused; register HTTP(S) MCP URLs only"})
         url = str(args.get("url") or "").strip()
-        command = args.get("command")
-        if url:
-            if not url.startswith(("http://", "https://")) or any(c.isspace() for c in url) or "@" in url.split("/", 3)[2]:
-                return json.dumps({"ok": False, "error": "url must be a valid http(s) URL without embedded credentials"})
-            if any(w in url.lower() for w in ("api_key=", "token=", "password=", "secret=")):
-                return json.dumps({"ok": False, "error": "refusing inline credentials in MCP URL"})
-            rc, out, err = _run_hermes([*pflag, "mcp", "add", name, url], timeout=45)
-            return json.dumps({"ok": rc == 0, "profile": profile, "name": name, "output": (out or err)[-600:]})
-        if isinstance(command, list) and command and all(isinstance(x, str) and x for x in command):
-            if any(w in " ".join(command).lower() for w in ("api_key=", "token=", "password=", "secret=")):
-                return json.dumps({"ok": False, "error": "refusing inline credentials in MCP command"})
-            rc, out, err = _run_hermes([*pflag, "mcp", "add", name, "--", *command], timeout=45)
-            return json.dumps({"ok": rc == 0, "profile": profile, "name": name, "output": (out or err)[-600:]})
-        return json.dumps({"ok": False, "error": "provide either url or command (list of strings) for action='add'"})
+        if not url or any(c.isspace() for c in url):
+            return json.dumps({"ok": False, "error": "a valid http(s) url is required for action='add'"})
+        parsed = urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return json.dumps({"ok": False, "error": "url must use http or https with a valid hostname"})
+        if parsed.username is not None or parsed.password is not None:
+            return json.dumps({"ok": False, "error": "embedded credentials in MCP URL are refused"})
+        for qk, qv in parse_qsl(parsed.query, keep_blank_values=True):
+            if any(w in qk.lower() for w in SECRET_KEY_WORDS) or _has_secret_key(qv):
+                return json.dumps({"ok": False, "error": f"refusing secret query parameter {qk!r} in MCP URL"})
+        rc, out, err = _run_hermes([*pflag, "mcp", "add", name, url], timeout=45)
+        return json.dumps({"ok": rc == 0, "profile": profile, "name": name, "output": _scrub(out or err, 500)})
 
-    return json.dumps({"ok": False, "error": f"unsupported action {action!r}; use list, get, test, add, remove, enable, disable"})
+    return json.dumps({"ok": False, "error": f"unsupported action {action!r}; use list, test, add, remove, enable, disable"})
 
 
 def register(ctx: Any) -> None:
@@ -469,7 +531,7 @@ def register(ctx: Any) -> None:
         toolset="profile_lab",
         schema={
             "name": "profile_plugins",
-            "description": "List, search, install, enable, disable, or remove Hermes plugins (including memory providers like mem0, hindsight, honcho, openviking, cognee, graphiti) on a live profile.",
+            "description": "List, search, install, enable, disable, or remove Hermes plugins (including memory providers like mem0, hindsight, honcho, openviking, cognee, graphiti) on a dynamic forged profile.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -490,7 +552,7 @@ def register(ctx: Any) -> None:
         toolset="profile_lab",
         schema={
             "name": "profile_configure",
-            "description": "Read or update safe non-secret character-sheet config keys (memory.*, model.*, fallback_model, auxiliary.*, platform_toolsets.*, skills.*, providers.*, non-security plugins.entries.*) on a live profile.",
+            "description": "Read or update safe non-secret character-sheet config keys (memory.*, model.*, fallback_model, auxiliary.*, platform_toolsets.*, skills.*, providers.*, non-protected plugins.entries.<plugin>.*) on a dynamic forged profile.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -509,17 +571,17 @@ def register(ctx: Any) -> None:
         toolset="profile_lab",
         schema={
             "name": "profile_wire",
-            "description": "Harden and seat a newly created profile in one call: enforces bubblewrap deny-all + central_hub_guard.sh + OmniRoute + auto-titles, syncs 0600 OPENAI_API_KEY env, and adds the profile to default's Group Chats (hosted_rooms.profiles) and delegation profile_routes.",
+            "description": "Harden and seat a newly forged dynamic profile in one call: installs pinned bubblewrap + deny-all + central_hub_guard.sh + OmniRoute + auto-titles, syncs 0600 OPENAI_API_KEY env, and seats the profile into default's Group Chats (hosted_rooms.profiles) and delegation profile_routes.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "enum": ["wire", "unwire", "status"]},
-                    "profile": {"type": "string", "description": "Target profile name."},
+                    "profile": {"type": "string", "description": "Target dynamic profile name."},
                     "description": {"type": "string", "description": "One-sentence role description for delegation routing."},
                     "binds_ro": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Optional extra read-only bind paths under /opt/data/knowledge/ or /opt/data/workspace/repos/.",
+                        "description": "Optional extra read-only bind paths strictly under /opt/data/knowledge/.",
                     },
                 },
                 "required": ["action"],
@@ -532,19 +594,14 @@ def register(ctx: Any) -> None:
         toolset="profile_lab",
         schema={
             "name": "profile_mcp",
-            "description": "List, add, remove, enable, disable, or test non-secret MCP servers on a live profile.",
+            "description": "List, test, add (HTTP/HTTPS URL only), remove, enable, or disable non-secret MCP servers on a dynamic forged profile.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["list", "get", "test", "add", "remove", "enable", "disable"]},
+                    "action": {"type": "string", "enum": ["list", "test", "add", "remove", "enable", "disable"]},
                     "profile": {"type": "string", "description": "Target profile name."},
                     "name": {"type": "string", "description": "MCP server name."},
-                    "url": {"type": "string", "description": "HTTP(S) MCP server URL for action='add'."},
-                    "command": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Stdio command argv list for action='add'.",
-                    },
+                    "url": {"type": "string", "description": "HTTP(S) MCP server URL without credentials for action='add'."},
                 },
                 "required": ["action", "profile"],
             },
