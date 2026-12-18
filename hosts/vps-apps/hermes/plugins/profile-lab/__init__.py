@@ -28,7 +28,7 @@ import stat
 import subprocess
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -212,10 +212,10 @@ def _sync_env_key_atomic(profile_dir: Path, var: str) -> bool:
 
 
 def _validate_ro_binds(extra: list[str] | None, *, knowledge_root: Path | None = None) -> list[dict[str, Any]]:
-    """Validate read-only binds strictly under /opt/data/knowledge (resolved realpath + zero symlinks)."""
-    binds = [DEFAULT_NOTEBOOK_BIND]
+    """Validate all read-only binds (including default agent-notebook) strictly under /opt/data/knowledge (realpath + zero symlinks)."""
+    binds: list[str] = []
     root_path = knowledge_root if knowledge_root is not None else Path(ALLOWED_RO_BIND_ROOT)
-    for raw in extra or []:
+    for raw in [DEFAULT_NOTEBOOK_BIND, *(extra or [])]:
         if not isinstance(raw, str) or not raw.startswith("/") or "\x00" in raw:
             raise ValueError(f"invalid read-only bind path {raw!r}")
         if ".." in raw.split("/"):
@@ -264,7 +264,11 @@ def handle_profile_plugins(args: dict[str, Any], **kwargs: Any) -> str:
             if isinstance(items, dict):
                 items = items.get("plugins") or items.get("results") or []
             trimmed = [
-                {"name": it.get("name"), "repo": it.get("repo"), "description": (it.get("description") or "")[:140]}
+                {
+                    "name": _scrub(str(it.get("name") or ""), 120),
+                    "repo": _scrub(str(it.get("repo") or ""), 200),
+                    "description": _scrub(str(it.get("description") or ""), 140),
+                }
                 for it in items[:25]
                 if isinstance(it, dict)
             ]
@@ -353,8 +357,10 @@ def _update_default_routes(rooms: dict[str, str], routes: list[dict[str, Any]], 
         return False, f"hosted_rooms.profiles update failed: {_scrub(err1, 250)}"
     rc2, _, err2 = _run_hermes(["config", "set", "delegation.backends.profile_routes.profiles", json.dumps(routes)], timeout=30)
     if rc2 != 0:
-        _run_hermes(["config", "set", "hosted_rooms.profiles", json.dumps(prev_rooms)], timeout=30)
-        return False, f"delegation routes update failed (rolled back hosted_rooms): {_scrub(err2, 250)}"
+        rb_rc, _, rb_err = _run_hermes(["config", "set", "hosted_rooms.profiles", json.dumps(prev_rooms)], timeout=30)
+        if rb_rc == 0:
+            return False, f"delegation routes update failed (rolled back hosted_rooms): {_scrub(err2, 250)}"
+        return False, f"delegation routes update failed AND hosted_rooms rollback failed ({_scrub(rb_err, 120)}): {_scrub(err2, 200)}"
     return True, ""
 
 
@@ -516,9 +522,8 @@ def handle_profile_mcp(args: dict[str, Any], **kwargs: Any) -> str:
             return json.dumps({"ok": False, "error": "url must use http or https with a valid hostname"})
         if parsed.username is not None or parsed.password is not None:
             return json.dumps({"ok": False, "error": "embedded credentials in MCP URL are refused"})
-        for qk, qv in parse_qsl(parsed.query, keep_blank_values=True):
-            if any(w in qk.lower() for w in SECRET_KEY_WORDS) or _has_secret_key(qv):
-                return json.dumps({"ok": False, "error": f"refusing secret query parameter {qk!r} in MCP URL"})
+        if parsed.query or parsed.fragment:
+            return json.dumps({"ok": False, "error": "query parameters and fragments in MCP URL are refused; provide a clean base endpoint URL"})
         rc, out, err = _run_hermes([*pflag, "mcp", "add", name, url], timeout=45)
         return json.dumps({"ok": rc == 0, "profile": profile, "name": name, "output": _scrub(out or err, 500)})
 

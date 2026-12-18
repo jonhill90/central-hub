@@ -380,8 +380,50 @@ orig_run = plab._run_hermes
 plab._run_hermes = lambda args, timeout=60: (1, "", "boom")
 check(not json.loads(plab.handle_profile_wire({"action": "unwire", "profile": "forged-bot"}))["ok"],
       "profile-lab unwire fails closed when config set fails")
+# Verify rollback failure is reported honestly instead of claiming rollback succeeded
+rb_seq = iter([(0, "", ""), (1, "", "deleg fail"), (1, "", "rb fail")])
+plab._run_hermes = lambda args, timeout=60: next(rb_seq)
+rb_ok, rb_msg = plab._update_default_routes({}, [], {})
+check((not rb_ok) and "rollback failed" in rb_msg, "profile-lab reports when hosted_rooms rollback itself fails", rb_msg)
+# Verify plugins search scrubs secret-like patterns in descriptions
+plab._run_hermes = lambda args, timeout=60: (0, json.dumps([{"name": "x", "repo": "r", "description": "token=dummy-val"}]), "")
+srch = json.loads(plab.handle_profile_plugins({"action": "search"}))
+check(srch["ok"] and "dummy-val" not in json.dumps(srch) and "[redacted]" in json.dumps(srch),
+      "profile-lab plugins search scrubs secret patterns", srch)
+# Verify implicit default agent-notebook bind is validated against missing/symlinked knowledge root
+try:
+    plab._validate_ro_binds([], knowledge_root=cdata / "no-such-knowledge")
+    check(False, "profile-lab validates implicit default agent-notebook bind against knowledge root")
+except ValueError:
+    check(True, "profile-lab validates implicit default agent-notebook bind against knowledge root")
+# Verify bubblewrap pin mismatch triggers pinned reinstall and enable failure stops wire
+bw_calls = []
+(cdata / "profiles/forged-bot/plugins/bubblewrap").mkdir(parents=True, exist_ok=True)
+(cdata / "profiles/forged-bot/plugins/.install-metadata.json").write_text(json.dumps({"bubblewrap": {"revision": "0" * 40}}))
+def fake_pin_run(args, timeout=60):
+    bw_calls.append(args)
+    return (1, "", "stop")
+plab._run_hermes = fake_pin_run
+res_pin = json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot"}))
+check((not res_pin["ok"]) and bw_calls and "--ref" in bw_calls[0] and plab.BUBBLEWRAP_SHA in bw_calls[0] and "--force" in bw_calls[0],
+      "profile-lab wire reinstalls bubblewrap at exact BUBBLEWRAP_SHA on pin mismatch", (res_pin, bw_calls))
+(cdata / "profiles/forged-bot/plugins/.install-metadata.json").write_text(json.dumps({"bubblewrap": {"revision": plab.BUBBLEWRAP_SHA}}))
+bw_calls.clear()
+res_en = json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot"}))
+check((not res_en["ok"]) and "enable failed" in res_en.get("error", ""),
+      "profile-lab wire fails closed when bubblewrap enable returns non-zero", res_en)
+# Verify query params (api-key/key/signature/any query) are refused on MCP URL
+check(not json.loads(plab.handle_profile_mcp({"action": "add", "profile": "forged-bot", "name": "badq", "url": "https://example.invalid/mcp?signature=dummy"}))["ok"],
+      "profile-lab refuses query parameters in MCP URL")
 plab._run_hermes = orig_run
 (cdata / "knowledge/escape-link").unlink()
+(cdata / "plugins/profile-lab/__pycache__").mkdir(exist_ok=True)
+(cdata / "plugins/profile-lab/__pycache__/dummy.pyc").write_bytes(b"\x00\x01")
+# Also verify a symlinked .pyc triggers local plugin replacement (never ignored)
+(cdata / "plugins/profile-lab/evil.pyc").symlink_to("/etc/passwd")
+r_sym_pyc, _ = native()
+check(r_sym_pyc.returncode == 0 and "local plugin profile-lab" in r_sym_pyc.stdout and not (cdata / "plugins/profile-lab/evil.pyc").exists(),
+      "a symlinked .pyc inside local plugin is detected and replaced atomically", r_sym_pyc.stdout)
 (cdata / "plugins/profile-lab/__pycache__").mkdir(exist_ok=True)
 (cdata / "plugins/profile-lab/__pycache__/dummy.pyc").write_bytes(b"\x00\x01")
 for p in PROFILES:

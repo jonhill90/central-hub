@@ -108,9 +108,10 @@ def newfile(fd, data, mode=0o644):
     return tmp
 def same(src, dfd):
     # True when the real folder at dfd holds exactly src's files and folders, byte for byte, with no symlink.
-    # Runtime Python bytecode (__pycache__ / .pyc) is ignored unless symlinked.
-    if kind("__pycache__", dfd) == "link":
-        return False
+    # Regular runtime Python bytecode (__pycache__ / .pyc) is ignored, but symlinked bytecode is never ignored.
+    for entry in os.listdir(dfd):
+        if (entry == "__pycache__" or entry.endswith(".pyc")) and kind(entry, dfd) == "link":
+            return False
     want = sorted(n for n in os.listdir(src) if n != "__pycache__" and not n.endswith(".pyc"))
     got = sorted(n for n in os.listdir(dfd) if n != "__pycache__" and not n.endswith(".pyc"))
     if got != want:
@@ -138,11 +139,11 @@ def same(src, dfd):
     return True
 def copy(src, dfd):
     for n in sorted(os.listdir(src)):
-        if n == "__pycache__" or n.endswith(".pyc"):
-            continue
         sp = os.path.join(src, n)
         if os.path.islink(sp):
             die(f"the skill source {sp} is a symlink")
+        if n == "__pycache__" or n.endswith(".pyc"):
+            continue
         if os.path.isdir(sp):
             os.mkdir(n, 0o755, dir_fd=dfd)
             sub = os.open(n, D, dir_fd=dfd)
