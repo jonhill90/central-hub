@@ -480,8 +480,12 @@ find, hand, up, again, prove = (names.index(n) for n in (
     "Every container runs and every proof passes"))
 check(find < hand < up < again < prove and docker[find].get("changed_when") is False and
       docker[hand].get("when") == docker[again].get("when") == "vps_app_host_hermes_foreign.stdout | default('') | length > 0" and
-      isinstance(cmds[hand], dict) and cmds[hand].get("argv", [])[:2] == ["find", "/home/hermes/data"] and
-      "chown" in cmds[hand].get("argv", []) and "-h" in cmds[hand].get("argv", []) and "hermes:hermes" in cmds[hand].get("argv", []) and
+      cmds[hand] == {"argv": [
+          "find", "/home/hermes/data", "(", "-path", "/home/hermes/data/hooks", "-o",
+          "-path", "/home/hermes/data/workspace/bin/worktree-pr.sh", ")", "-prune", "-o",
+          "(", "!", "-user", "hermes", "-o", "!", "-group", "hermes", ")",
+          "-exec", "chown", "-h", "hermes:hermes", "{}", "+",
+      ]} and
       cmds[again].endswith("up -d --no-deps --force-recreate hermes"),
       "a Docker host whose Hermes data has a file the hermes user does not own hands it over before the project comes up, "
       "and only then makes Hermes's container again, before the proofs", names)

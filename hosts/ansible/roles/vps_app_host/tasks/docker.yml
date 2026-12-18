@@ -634,6 +634,12 @@
     group: root
     mode: "0755"
 
+- name: Check whether Hermes has initialized its config.yaml
+  ansible.builtin.stat:
+    path: "{{ ansible_facts.getent_passwd['hermes'][4] }}/data/config.yaml"
+    follow: false
+  register: vps_app_host_hermes_config
+
 - name: Build Hermes's profiles, skills and plugins from git with Hermes's own commands
   ansible.builtin.command:
     argv:
@@ -644,6 +650,7 @@
       - "{{ vps_app_host_hermes_skills | to_json }}"
   register: vps_app_host_hermes_build
   changed_when: "'changed:' in (vps_app_host_hermes_build.stdout | default(''))"
+  when: vps_app_host_hermes_config.stat.exists and (vps_app_host_hermes_config.stat.isreg | default(false))
 
 # A Hermes profile does not inherit terminal.backend from the default profile, so each one (data/ and every
 # data/profiles/<name>/) gets the bubblewrap backend, the shared sandbox cwd, home_default_deny: all and the plugin
