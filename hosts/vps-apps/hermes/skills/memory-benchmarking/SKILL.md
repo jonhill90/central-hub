@@ -23,14 +23,14 @@ Evaluate strict-FOSS memory providers against the built-in baseline without touc
 
 ## Experiment setup
 
-1. Create an isolated probe profile or worktree: `worktree-pr.sh create central-hub <branch>`. Probe configs and memory stores stay inside that probe path, never in live `/opt/data/profiles` or `/opt/data/plugins`.
+1. Have `builder` (the only `rw` workspace profile, via `default` delegation) create the isolated probe distribution or worktree (`worktree-pr.sh create central-hub <branch>`). `researcher` and `curator` stay read-only and read the worktree/bundle binds. Probe configs and memory stores stay inside that probe path, never in live `/opt/data/profiles` or `/opt/data/plugins`.
 2. Pin the candidate provider to a 40-character commit SHA and record its license (MIT or Apache-2.0 only). Reject unlicensed, open-core paywalled, or unpinned code.
 3. Keep the built-in baseline arm (`memory.provider: ""`) alongside every candidate. Do not modify the fleet's declared baseline `config.yaml` for an experiment.
 4. Make the benchmark non-ceiling: run tasks that the baseline does not fully pass. Stop and redesign when baseline scores 100%.
 
 ## Measures
 
-Record per arm and per task, with raw outputs in the probe worktree:
+Have `builder` record per-arm and per-task raw outputs in the probe worktree; `researcher` and `curator` read and grade them from their read-only binds:
 
 | Measure | What to report |
 | --- | --- |
