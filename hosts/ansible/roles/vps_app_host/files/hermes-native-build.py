@@ -493,10 +493,11 @@ class Build:
                 for line in rd.stdout.decode().splitlines():
                     if line.startswith("changed: "):
                         self.note(f"{name} {line[len('changed: '):]}")
-            r = self.fsops("envset", home, "MEM0_TELEMETRY", "false")
-            for line in r.stdout.decode().splitlines():
-                if line.startswith("changed: "):
-                    self.note(f"{name} {line[len('changed: '):]}")
+            for env_var, env_val in (("MEM0_TELEMETRY", "false"), ("MEM0_DIR", f"{home}/.mem0")):
+                r = self.fsops("envset", home, env_var, env_val)
+                for line in r.stdout.decode().splitlines():
+                    if line.startswith("changed: "):
+                        self.note(f"{name} {line[len('changed: '):]}")
 
     def load_memory_configs(self):
         """Read and validate every profile's declared mem0.json before any profile is changed. A profile that

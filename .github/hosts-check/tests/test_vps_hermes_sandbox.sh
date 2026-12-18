@@ -382,15 +382,17 @@ for p in MEM0_PROFILES:
     env_file = home / ".env"
     env_text = env_file.read_text()
     check(mem_live.is_file() and mem_live.read_text() == mem_src and (mem_live.stat().st_mode & 0o777) == 0o600 and
-          "MEM0_TELEMETRY=false" in env_text and (env_file.stat().st_mode & 0o777) == 0o600 and
+          "MEM0_TELEMETRY=false" in env_text and f"MEM0_DIR={home}/.mem0" in env_text and
+          (env_file.stat().st_mode & 0o777) == 0o600 and
           "MEM0_API_KEY" not in env_text and "MEM0_HOST" not in env_text,
-          f"{p}: native build writes mem0.json 0600 (installer treats it as user/credential path) and MEM0_TELEMETRY=false, no cloud keys",
+          f"{p}: native build writes mem0.json 0600, MEM0_TELEMETRY=false and per-profile MEM0_DIR, no cloud keys",
           [line.split("=", 1)[0] for line in env_text.splitlines() if "=" in line])
 for p in PROFILES:
     if p in MEM0_PROFILES:
         continue
     home = cdata if p == "default" else cdata / "profiles" / p
-    check(not (home / "mem0.json").exists() and "MEM0_TELEMETRY" not in (home / ".env").read_text(),
+    check(not (home / "mem0.json").exists() and "MEM0_TELEMETRY" not in (home / ".env").read_text() and
+          "MEM0_DIR" not in (home / ".env").read_text(),
           f"{p}: stays on built-in memory with no mem0.json or mem0 env")
 check(all(build.drift(d, d) == [] for d in dist.values()),
       "dotted model IDs (v4.1) converge with zero self-drift on all seven profiles")
