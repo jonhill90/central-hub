@@ -19,7 +19,7 @@ Evaluate strict-FOSS memory providers against the built-in baseline without touc
 
 - A candidate memory provider needs a fair comparison with built-in memory (`MEMORY.md`, `USER.md`, `session_search`).
 - `researcher`, `curator`, or `builder` plans a memory experiment or checks whether a benchmark can still show a difference.
-- Don't use for: enabling a provider on a live fleet profile, editing `SOUL.md`, or benchmarking on a saturated suite.
+- Don't use for: enabling a provider on a live fleet profile, editing `SOUL.md`, or benchmarking on a saturated suite. (The Stage 7 limited Mem0 OSS rollout on `researcher` and `curator` is an owner-directed exception; wider promotion still follows this contract.)
 
 ## Experiment setup
 

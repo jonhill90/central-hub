@@ -16,6 +16,7 @@ providers:
       openrouter/deepseek/deepseek-v4.1-flash-1214: {}
 auxiliary:
   compression: {provider: xai-oauth, model: grok-4.7, timeout: 120}
+  title_generation: {enabled: true, model_upgrade_enabled: true, provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214, timeout: 30}
 memory:
   provider: ""
 terminal:

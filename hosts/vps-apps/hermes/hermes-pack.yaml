@@ -1,6 +1,6 @@
 # The Hermes plugin set, pinned (runbook hermes-orchestration-and-sandboxes.md). The `plugins` list is the native
 # `hermes plugins pack` shape: each catalog plugin at one 40-character commit SHA, read from the live catalog cache and
-# checked upstream (all MIT, STD-0006). `hermes plugins pack install` has no non-interactive mode, so role
+# checked upstream (MIT or Apache-2.0, STD-0006). `hermes plugins pack install` has no non-interactive mode, so role
 # vps_app_host reads this file and runs `hermes -p <profile> plugins install <catalog> --ref <ref> --enable --yes-deps`
 # per entry instead. `catalog` is the catalog entry name; `dir` is the folder it installs to; `profiles` says which
 # profiles get it. `bundled` plugins ship inside the Hermes image (pinned by its digest) and are only enabled.
@@ -10,7 +10,7 @@
 # `hermes plugins list` shows it enabled. `browser-browseruse` is also the image manifest id `browser-browser-use`.
 name: central-hub
 description: Central Hub's Hermes plugins, pinned for the default, architect, builder, verifier, ops, researcher and curator profiles.
-version: 1.2.0
+version: 1.3.0
 plugins:
   - repo: NousResearch/hermes-official-plugins
     ref: e4bebe24b33aabd1680aec8409b6d79699b3a8d0
@@ -36,6 +36,12 @@ plugins:
     catalog: hermes-memory-wiki
     dir: memory-wiki
     profiles: [default, curator]
+  - repo: mem0ai/mem0
+    ref: 43849c6e9d4d773b83a8144b6373aedc67241a5d
+    subdir: integrations/hermes-plugin-mem0
+    catalog: mem0
+    dir: mem0
+    profiles: [researcher, curator]
   - repo: 2vic1/hermes-write-gate
     ref: dedc9220d9bce5fb395fe61a8ab0c0cdcf85f6b6
     catalog: write-gate

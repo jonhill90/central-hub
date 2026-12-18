@@ -1,0 +1,27 @@
+{
+  "mode": "oss",
+  "agent_id": "researcher",
+  "oss": {
+    "llm": {
+      "provider": "openai",
+      "config": {
+        "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+        "openai_base_url": "http://omniroute-llm:20128/v1"
+      }
+    },
+    "embedder": {
+      "provider": "openai",
+      "config": {
+        "model": "openrouter/baai/bge-m3",
+        "embedding_dims": 1024,
+        "openai_base_url": "http://omniroute-llm:20128/v1"
+      }
+    },
+    "vector_store": {
+      "provider": "qdrant",
+      "config": {
+        "path": "/opt/data/profiles/researcher/mem0_qdrant"
+      }
+    }
+  }
+}

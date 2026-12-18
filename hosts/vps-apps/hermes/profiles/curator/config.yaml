@@ -17,9 +17,12 @@ providers:
       openrouter/deepseek/deepseek-v4.1-flash-1214: {}
 auxiliary:
   compression: {provider: xai-oauth, model: grok-4.7, timeout: 120}
-# Built-in memory baseline; the Memory Experiment and Promotion Contract allows reviewed probes.
+  title_generation: {enabled: true, model_upgrade_enabled: true, provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214, timeout: 30}
+  memory_query_rewrite: {provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214, timeout: 8}
+# Stage 7 limited rollout: Mem0 OSS only (mode oss, local Qdrant, OmniRoute); settings in mem0.json, no cloud key.
+# Default and the other five profiles stay on the built-in baseline until a non-ceiling A/B is reviewed.
 memory:
-  provider: ""
+  provider: mem0
 terminal:
   backend: bubblewrap
   cwd: /var/tmp/hermes-sandbox-work

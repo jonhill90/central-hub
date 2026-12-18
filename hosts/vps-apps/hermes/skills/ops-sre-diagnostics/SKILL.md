@@ -28,7 +28,7 @@ The distribution ships `cron/jobs.json` job `ops-sre-health` (`*/30 * * * *`, `d
 For each check below, record pass, fail, or blocked, the command, and the status text. Stop that check when it would need a secret.
 
 1. Profile set. Expect `default`, `architect`, `builder`, `verifier`, `ops`, `researcher`, and `curator` only. Done when the count is 7.
-2. Memory. The declared baseline `memory.provider` is empty on all seven; a reviewed experiment may run in an isolated probe under the Memory Experiment and Promotion Contract. Done when each fleet profile's baseline value is `""`.
+2. Memory. The declared baseline `memory.provider` is empty on `default`, `architect`, `builder`, `verifier` and `ops`; the Stage 7 limited rollout selects `mem0` on `researcher` and `curator` (OSS mode only; `mem0.json` and `MEM0_TELEMETRY=false`; not yet proven at runtime). A wider promotion waits for a non-ceiling A/B and verifier PASS under the Memory Experiment and Promotion Contract. Done when baseline is `""` on those five and `mem0` only on those two.
 3. Sandbox. Expect `hermes sandbox proof: pass (7/7 profiles: terminal.backend bubblewrap, home_default_deny all)` and `terminal.backend` `bubblewrap` with `home_default_deny: all`. Done when the proof line says pass.
 4. Guard. The pre-tool hook is `/opt/data/hooks/central_hub_guard.sh` with `fail_closed: true`. Done when the config key matches.
 5. Notebook. `/opt/data/knowledge/agent-notebook` is mounted read-only. Done when a write fails and a list of the notebook root succeeds.

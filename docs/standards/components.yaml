@@ -793,6 +793,18 @@ components:
     sources: []
     not-detected: named as owner/repo with a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml and fetched by Hermes's own plugin installer; the scanner reads no plugin pins
     checked: 2026-12-18
+  - name: Mem0 Hermes memory plugin
+    kind: software
+    used-for: "the limited-rollout memory provider plugin on the VPS Hermes Agent's researcher and curator profiles only, pinned to commit 43849c6e9d4d773b83a8144b6373aedc67241a5d in hosts/vps-apps/hermes/hermes-pack.yaml and configured by each profile's mem0.json for OSS mode (local Qdrant, OmniRoute OpenAI-compatible LLM and embeddings); default and the other five profiles stay on the built-in baseline"
+    licence: "Apache-2.0 AND MIT (Mem0's repository root and plugin LICENSE are Apache-2.0; the plugin pyproject declares Apache-2.0 AND MIT for the standalone provider code included from Nous Research under MIT)"
+    licence-source: https://github.com/mem0ai/mem0/blob/43849c6e9d4d773b83a8144b6373aedc67241a5d/integrations/hermes-plugin-mem0/LICENSE
+    paid-edition: "Mem0 also sells a hosted Platform cloud service with proprietary optimizations and platform-only reranking; this deployment runs only the Apache-2.0 OSS plugin in mode oss against self-hosted OmniRoute and local Qdrant and never calls the Platform or enters a cloud key"
+    paid-edition-source: https://github.com/mem0ai/mem0/blob/43849c6e9d4d773b83a8144b6373aedc67241a5d/integrations/hermes-plugin-mem0/README.md
+    verdict: pass
+    exit-path: "disable the mem0 plugin and set memory.provider to empty on researcher and curator; the built-in MEMORY.md, USER.md and session_search baseline remains, and provider state is only local Qdrant files under each profile home"
+    sources: []
+    not-detected: "named as mem0ai/mem0 with a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml and fetched by Hermes's own plugin installer; the scanner reads no plugin pins"
+    checked: 2026-12-18
   - name: Bubblewrap
     kind: software
     used-for: unprivileged Linux namespace sandboxing (bwrap) inside the VPS Hermes Agent container (hosts/vps-apps/hermes/Dockerfile, D-0046)
