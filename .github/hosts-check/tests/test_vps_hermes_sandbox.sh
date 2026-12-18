@@ -280,7 +280,8 @@ check(r.returncode == 0 and "no Hermes data yet" in r.stdout and calls == [], "a
       (r.stdout, r.stderr))
 cdata.mkdir()
 (cdata / "config.yaml").write_text("model:\n  provider: openai-codex\n  default: gpt-6-sol\nmemory:\n  provider: holographic\n"
-                                   "auxiliary:\n  profile_describer: {provider: xai-oauth}\n")
+                                   "auxiliary:\n  profile_describer: {provider: xai-oauth}\n"
+                                   "hosted_rooms:\n  profiles:\n    retired: /opt/data/profiles/retired\n")
 (cdata / "plugins/bubblewrap").mkdir(parents=True)
 (cdata / "plugins/bubblewrap/plugin.yaml").write_text("name: bubblewrap\n")
 (cdata / "plugins/.install-metadata.json").write_text(json.dumps({
@@ -318,8 +319,9 @@ check(not build.drift(dist["default"], live) and live["auxiliary"]["profile_desc
       live["auxiliary"]["group_router"]["provider"] == "omniroute" and
       live["auxiliary"]["kanban_decomposer"]["provider"] == "omniroute" and
       live["kanban"]["dispatch_in_gateway"] is True and live["kanban"]["review_dispatch"] is True and
+      live["hosted_rooms"]["profiles"] == {p: f"/opt/data/profiles/{p}" for p in sorted(set(PROFILES) - {"default"})} and
       live["memory"]["provider"] == "" and (cdata / "SOUL.md").read_text() == (hermes_dir / "profiles/default/SOUL.md").read_text(),
-      "default gets each distribution key with config set (memory.provider \"\", title_generation, group_router, kanban), keeps its other keys, and its SOUL.md",
+      "default gets each distribution key with config set (memory.provider \"\", title_generation, group_router, kanban, hosted_rooms.profiles), keeps its other keys, and its SOUL.md",
       live)
 for p in PROFILES:
     tg = dist[p]["auxiliary"]["title_generation"]
@@ -381,15 +383,17 @@ for p in MEM0_PROFILES:
     env_file = home / ".env"
     env_text = env_file.read_text()
     check(mem_live.is_file() and mem_live.read_text() == mem_src and (mem_live.stat().st_mode & 0o777) == 0o600 and
-          "MEM0_TELEMETRY=false" in env_text and (env_file.stat().st_mode & 0o777) == 0o600 and
+          "MEM0_TELEMETRY=false" in env_text and f"MEM0_DIR={home}/.mem0" in env_text and
+          (env_file.stat().st_mode & 0o777) == 0o600 and
           "MEM0_API_KEY" not in env_text and "MEM0_HOST" not in env_text,
-          f"{p}: native build writes mem0.json 0600 (installer treats it as user/credential path) and MEM0_TELEMETRY=false, no cloud keys",
+          f"{p}: native build writes mem0.json 0600, MEM0_TELEMETRY=false and per-profile MEM0_DIR, no cloud keys",
           [line.split("=", 1)[0] for line in env_text.splitlines() if "=" in line])
 for p in PROFILES:
     if p in MEM0_PROFILES:
         continue
     home = cdata if p == "default" else cdata / "profiles" / p
-    check(not (home / "mem0.json").exists() and "MEM0_TELEMETRY" not in (home / ".env").read_text(),
+    check(not (home / "mem0.json").exists() and "MEM0_TELEMETRY" not in (home / ".env").read_text() and
+          "MEM0_DIR" not in (home / ".env").read_text(),
           f"{p}: stays on built-in memory with no mem0.json or mem0 env")
 check(all(build.drift(d, d) == [] for d in dist.values()),
       "dotted model IDs (v4.1) converge with zero self-drift on all seven profiles")

@@ -493,10 +493,11 @@ class Build:
                 for line in rd.stdout.decode().splitlines():
                     if line.startswith("changed: "):
                         self.note(f"{name} {line[len('changed: '):]}")
-            r = self.fsops("envset", home, "MEM0_TELEMETRY", "false")
-            for line in r.stdout.decode().splitlines():
-                if line.startswith("changed: "):
-                    self.note(f"{name} {line[len('changed: '):]}")
+            for env_var, env_val in (("MEM0_TELEMETRY", "false"), ("MEM0_DIR", f"{home}/.mem0")):
+                r = self.fsops("envset", home, env_var, env_val)
+                for line in r.stdout.decode().splitlines():
+                    if line.startswith("changed: "):
+                        self.note(f"{name} {line[len('changed: '):]}")
 
     def load_memory_configs(self):
         """Read and validate every profile's declared mem0.json before any profile is changed. A profile that
@@ -874,12 +875,15 @@ def cron_matches(want_text, live_text):
     return True
 
 
+EXACT_MAPPINGS = frozenset({"hosted_rooms.profiles"})
+
+
 def leaves(doc, prefix=""):
-    """Each non-mapping value of a mapping at its dotted key; lists and mappings with dotted child keys are one value."""
+    """Each non-mapping value of a mapping at its dotted key; lists, EXACT_MAPPINGS, and mappings with dotted child keys are one value."""
     out = {}
     for k, v in (doc or {}).items():
         key = f"{prefix}{k}"
-        if isinstance(v, dict) and v and not any("." in str(ck) for ck in v):
+        if isinstance(v, dict) and v and key not in EXACT_MAPPINGS and not any("." in str(ck) for ck in v):
             out.update(leaves(v, key + "."))
         else:
             out[key] = v

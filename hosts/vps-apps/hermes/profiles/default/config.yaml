@@ -33,6 +33,15 @@ kanban:
   max_in_progress_per_profile: 1
   default_assignee: builder
   orchestrator_profile: default
+# Seat all six named specialist profiles in Webapp Group Chat rooms hosted by default (gateway/session_hosted_members.py).
+hosted_rooms:
+  profiles:
+    architect: /opt/data/profiles/architect
+    builder: /opt/data/profiles/builder
+    verifier: /opt/data/profiles/verifier
+    ops: /opt/data/profiles/ops
+    researcher: /opt/data/profiles/researcher
+    curator: /opt/data/profiles/curator
 # Built-in memory only: MEMORY.md, USER.md and session_search (Stage 2 bench winner A1).
 memory:
   provider: ""
