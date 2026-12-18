@@ -731,6 +731,22 @@ r, _ = run(path=link_data)
 check(r.returncode != 0 and "refusing to follow" in r.stderr, "and stops the task", r.stderr)
 check(apply_.hermes_sandbox_proof(data).startswith("pass (4/4"), "every profile holds again", apply_.hermes_sandbox_proof(data))
 
+# Native Hermes profile delete tombstones live under profiles/.deleted/; both sandbox task and proof skip it,
+# while still refusing a symlinked .deleted entry.
+deldir = data / "profiles/.deleted"
+deldir.mkdir()
+(deldir / "retired-probe").write_text("deleted\n")
+r, _ = run()
+check(r.returncode == 0, "the sandbox task skips native profiles/.deleted tombstones", r.stderr)
+check(apply_.hermes_sandbox_proof(data).startswith("pass (4/4"), "the proof skips native profiles/.deleted tombstones", apply_.hermes_sandbox_proof(data))
+(deldir / "retired-probe").unlink()
+deldir.rmdir()
+deldir.symlink_to(t)
+r, _ = run()
+check(r.returncode != 0 and "symlink" in r.stderr, "a symlinked profiles/.deleted is still refused by the sandbox task", r.stderr)
+check(".deleted: symlink" in apply_.hermes_sandbox_proof(data), "and fails the proof", apply_.hermes_sandbox_proof(data))
+deldir.unlink()
+
 # (d) Under Docker, vps-backup proofs needs `hermes sandbox proof: pass`, read from vps-apply status.
 backup.runtime, backup.manifest_local_state, backup.say = (lambda: "docker"), (lambda: "bootstrap"), (lambda msg: None)
 backup.manifest_expected = lambda lines=None: False

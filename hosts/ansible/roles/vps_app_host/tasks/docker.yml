@@ -754,6 +754,8 @@
                 raise SystemExit(f"Hermes profile folder {name} is a symlink; refusing to follow it")
             if m is None or not stat.S_ISDIR(m):
                 continue
+            if name == ".deleted":
+                continue
             if name == "default":
                 raise SystemExit("Hermes profile folder default collides with the root profile")
             home = os.open(name, DIR, dir_fd=named)

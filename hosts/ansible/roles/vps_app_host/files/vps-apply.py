@@ -1668,6 +1668,8 @@ def hermes_sandbox_proof(data=None):
             if stat.S_ISLNK(os.stat(name, dir_fd=named, follow_symlinks=False).st_mode):
                 bad.append(f"{safe(name)}: symlink")
                 total += 1
+            elif name == ".deleted":
+                continue
             elif isinstance(home := opendir(name, named), int):
                 homes.append((name, home, False))
                 total += 1
