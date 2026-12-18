@@ -50,6 +50,20 @@ terminal:
   cwd: /var/tmp/hermes-sandbox-work
 plugins:
   entries:
+    bot-forge:
+      enabled: true
+      settings:
+        inherit_model: true
+        fallback_model: {provider: omniroute, default: openrouter/deepseek/deepseek-v4.1-flash-1214}
+        install_gateway: false
+        allow_delete: true
+        backup_before_delete: true
+        adopt_bots: false
+        notify_email: "false"
+        workspace_survey: true
+        workspace_roots: [/opt/data/workspace/repos, /opt/data/knowledge/agent-notebook]
+    profile-lab:
+      enabled: true
     bubblewrap:
       enabled: true
       settings:
