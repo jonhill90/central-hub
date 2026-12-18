@@ -10,16 +10,20 @@ Hermes image ships, as paths under /opt/hermes such as "skills/software-developm
 
 Role vps_app_host runs this as root on the VPS. Everything that changes Hermes runs inside the container as the
 hermes user (`docker exec -u hermes hermes ...`), so root never writes through a folder the hermes user owns.
-  1. Profiles. builder and verifier are installed with `hermes profile install <dir> --force -y` when the profile is
-     missing or any key of the distribution's config.yaml, or its SOUL.md, differs from the live one; then this waits
-     for the installer's background plugin copies (plugins/.install-*, not its .install-metadata.json) to finish. `hermes profile install` refuses
+  1. Profiles. builder, verifier and ops are installed with `hermes profile install <dir> --force -y` when the profile is
+     missing or any key of the distribution's config.yaml, or its SOUL.md, differs from the live one. A profile that
+     ships SOUL.md.proposed and no SOUL.md is installed without writing SOUL.md (a person promotes the proposal). Then
+     this waits for the installer's background plugin copies (plugins/.install-*, not its .install-metadata.json) to finish. `hermes profile install` refuses
      the name default, so default gets each differing key with `hermes config set` and its SOUL.md written.
-  2. Skills. Every profile keeps the bundled-skill opt-out (.no-bundled-skills) and gets the curated image skills
-     and Central Hub's own skills copied in when absent or different. Other skills (an agent's own) are kept.
+  2. Skills. Every profile keeps the bundled-skill opt-out (.no-bundled-skills). A skills JSON list is the fleet.
+     A mapping {"fleet": [...], "profiles": {name: [...]}} adds per-profile image skills. skill-audiences.yaml limits
+     a Central Hub skill to named profiles; unlisted skills are fleet-wide. An obsolete paperclip-bridge directory
+     is removed when it is a real folder. Other skills (an agent's own) are kept.
   3. Plugins. Plugin symlinks (the old hand-made bubblewrap link) are removed; each pack plugin a profile gets is
      installed at its pinned SHA with `hermes -p <p> plugins install <catalog> --ref <sha> --enable --yes-deps`,
      unless .install-metadata.json already records that SHA (then it is only enabled when needed); bundled plugins
-     are enabled; `absent` plugins are removed. After any plugin change, `hermes pm install venv` runs once.
+     are enabled; `absent` plugins are removed; `disabled_bundled` plugins are disabled only when they are enabled.
+     After any plugin install or removal, `hermes pm install venv` runs once.
 Prints `changed: ...` for each change (the role restarts the gateway on one) and never prints a value from a
 profile's config. Exits 0 with nothing done when Hermes has no data yet (a host before its first start).
 """
@@ -43,6 +47,8 @@ IMAGE = "/opt/hermes"
 PYTHON = IMAGE + "/.venv/bin/python3"
 OPT_OUT = ("This profile opted out of bundled-skill seeding (`hermes skills opt-out`).\n"
            "Written by role vps_app_host: Central Hub seeds a curated set instead.\n")
+# Pack names whose image manifest id differs. Disable every id that is actually enabled.
+BUNDLED_DISABLE_ALIASES = {"browser-browseruse": ("browser-browseruse", "browser-browser-use")}
 
 # Runs inside the container as the hermes user. Every path below a profile home is opened one component at a time
 # with O_NOFOLLOW (dir_fd), so a symlinked folder anywhere on the way is refused, never followed; new files are made
@@ -164,6 +170,7 @@ elif cmd == "plugins":
     print(json.dumps(out))
 elif cmd == "skills":
     tmp, pairs = sys.argv[3], json.loads(sys.argv[4])
+    removals = json.loads(sys.argv[5]) if len(sys.argv) > 5 else ["paperclip-bridge"]
     k = kind(".no-bundled-skills", hfd)
     if k == "link" or k == "other" or k == "dir":
         die(f"{home}/.no-bundled-skills is a symlink or not a file")
@@ -197,6 +204,22 @@ elif cmd == "skills":
             shutil.rmtree(leaf, dir_fd=pfd)
         os.rename(stage, leaf, src_dir_fd=pfd, dst_dir_fd=pfd)
         print("changed: skill " + rel)
+    # Obsolete or excluded skills are removed only when they are real folders. A symlink is refused, never followed.
+    sroot = walk(home + "/skills")
+    if sroot is not None:
+        try:
+            for leaf in removals:
+                if not leaf or "/" in leaf or leaf in (".", ".."):
+                    die(f"bad skill removal name {leaf!r}")
+                k = kind(leaf, sroot)
+                if k is None:
+                    continue
+                if k != "dir":
+                    die(home + "/skills/" + leaf + " is a symlink or not a folder; refusing to remove it")
+                shutil.rmtree(leaf, dir_fd=sroot)
+                print("changed: removed skill " + leaf)
+        finally:
+            os.close(sroot)
 else:
     die(f"unknown command {cmd}")
 """
@@ -253,29 +276,53 @@ class Build:
 
     # 1. Profiles.
     def profiles(self):
-        names = sorted(p.name for p in (self.root / "profiles").iterdir() if p.is_dir())
+        pdir = self.root / "profiles"
+        if pdir.is_symlink() or not pdir.is_dir():
+            raise SystemExit("hermes-native-build: profiles must be a real directory")
+        names = []
+        for p in sorted(pdir.iterdir()):
+            if p.is_symlink():
+                raise SystemExit(f"hermes-native-build: {p} is a symlink")
+            if p.is_dir():
+                names.append(p.name)
         if "default" not in names:
             raise SystemExit("hermes-native-build: profiles/default is missing")
         for name in names:
             if not NAME.match(name):
                 raise SystemExit(f"hermes-native-build: bad profile folder name {name!r}")
-            src = self.root / "profiles" / name
+            src = pdir / name
+            for sub in src.rglob("*"):
+                if sub.is_symlink():
+                    raise SystemExit(f"hermes-native-build: {sub} is a symlink")
             manifest = yaml.safe_load((src / "distribution.yaml").read_text())
             if not isinstance(manifest, dict) or manifest.get("name") != name:
                 raise SystemExit(f"hermes-native-build: profiles/{name}/distribution.yaml must name {name}")
             want = yaml.safe_load((src / "config.yaml").read_text()) or {}
-            soul = (src / "SOUL.md").read_text()
+            soul_path = src / "SOUL.md"
+            proposal = src / "SOUL.md.proposed"
+            if name == "default" and not soul_path.is_file():
+                raise SystemExit("hermes-native-build: profiles/default/SOUL.md is missing")
+            if not soul_path.is_file() and not proposal.is_file() and name != "default":
+                raise SystemExit(f"hermes-native-build: profiles/{name} needs SOUL.md or SOUL.md.proposed")
+            # A proposal is not installed. A person promotes SOUL.md.proposed to SOUL.md; the gate stays on.
+            soul = soul_path.read_text() if soul_path.is_file() else None
+            cron_path = src / "cron" / "jobs.json"
+            cron_want = cron_path.read_text() if cron_path.is_file() else None
             live_text = self.read(f"{self.home(name)}/config.yaml")
             live = (yaml.safe_load(live_text) or {}) if live_text is not None else None
             if name == "default":
                 for key, value in drift(want, live or {}):
                     self.hermes("default", "config", "set", key, encode(value))
                     self.note(f"default {key}")
-                if self.read(f"{DATA}/SOUL.md") != soul:
+                if soul is None or self.read(f"{DATA}/SOUL.md") != soul:
+                    if soul is None:
+                        raise SystemExit("hermes-native-build: profiles/default/SOUL.md is missing")
                     self.fsops("write", DATA, "SOUL.md", stdin=soul.encode())
                     self.note("default SOUL.md")
                 continue
-            if live is not None and not drift(want, live) and self.read(f"{self.home(name)}/SOUL.md") == soul:
+            soul_ok = True if soul is None else self.read(f"{self.home(name)}/SOUL.md") == soul
+            cron_ok = True if cron_want is None else cron_matches(cron_want, self.read(f"{self.home(name)}/cron/jobs.json"))
+            if live is not None and not drift(want, live) and soul_ok and cron_ok:
                 continue
             # `--force` replaces the profile folder: first refuse a symlink at profiles/ or profiles/<name>.
             self.fsops("guard", self.home(name))
@@ -297,15 +344,53 @@ class Build:
             time.sleep(3)
 
     # 2. Skills.
-    def seed_skills(self, profiles):
+    def local_audience(self, profiles):
         local = self.root / "skills"
-        names = sorted(p.name for p in local.iterdir() if p.is_dir()) if local.is_dir() else []
-        pairs = [[f"{IMAGE}/{s}", s.split("/", 1)[1]] for s in self.skills] + [[f"@tmp/{n}", n] for n in names]
+        if local.is_symlink():
+            raise SystemExit("hermes-native-build: skills must not be a symlink")
+        names = []
+        if local.is_dir():
+            for p in sorted(local.iterdir()):
+                if p.is_symlink():
+                    raise SystemExit(f"hermes-native-build: {p} is a symlink")
+                if p.is_dir():
+                    names.append(p.name)
+        path = self.root / "skill-audiences.yaml"
+        if path.is_symlink():
+            raise SystemExit("hermes-native-build: skill-audiences.yaml must not be a symlink")
+        if not path.exists():
+            return names, {}
+        if not path.is_file():
+            raise SystemExit("hermes-native-build: skill-audiences.yaml must be a regular file")
+        raw = load_unique_yaml(path.read_text(), "skill-audiences.yaml")
+        if not isinstance(raw, dict) or not raw:
+            raise SystemExit("hermes-native-build: skill-audiences.yaml must be a non-empty mapping")
+        valid_profiles = set(profiles)
+        audience = {}
+        for skill, who in raw.items():
+            if skill not in names:
+                raise SystemExit(f"hermes-native-build: skill-audiences.yaml names unknown skill {skill}")
+            if not isinstance(who, list) or not who or not all(isinstance(x, str) and x for x in who):
+                raise SystemExit(f"hermes-native-build: skill-audiences.yaml {skill} needs a non-empty list of profiles")
+            unknown = set(who) - valid_profiles
+            if unknown:
+                raise SystemExit(f"hermes-native-build: skill-audiences.yaml {skill} names unknown profile(s): "
+                                 + ", ".join(sorted(unknown)))
+            audience[skill] = who
+        return names, audience
+
+    def seed_skills(self, profiles):
+        names, audience = self.local_audience(profiles)
+        image = skill_targets(self.skills, profiles)
+        local = self.root / "skills"
         blob = tar_of(local, names) if names else tar_of(self.root, [])
         for name in profiles:
-            r = self.sh('d=$(mktemp -d) && tar -x -C "$d" && OPT_OUT="$2" "$1" -I -c "$3" skills "$4" "$d" "$5"; rc=$?; '
+            pairs = [[f"{IMAGE}/{s}", skill_rel(s)] for s in image[name]]
+            pairs += [[f"@tmp/{n}", n] for n in names if name in audience.get(n, profiles)]
+            removals = ["paperclip-bridge"] + [n for n in names if name not in audience.get(n, profiles)]
+            r = self.sh('d=$(mktemp -d) && tar -x -C "$d" && OPT_OUT="$2" "$1" -I -c "$3" skills "$4" "$d" "$5" "$6"; rc=$?; '
                         'rm -rf "$d"; exit $rc',
-                        PYTHON, OPT_OUT, FSOPS, self.home(name), json.dumps(pairs), stdin=blob)
+                        PYTHON, OPT_OUT, FSOPS, self.home(name), json.dumps(pairs), json.dumps(removals), stdin=blob)
             for line in r.stdout.decode().splitlines():
                 if line.startswith("changed: "):
                     self.note(f"{name} {line[len('changed: '):]}")
@@ -349,6 +434,11 @@ class Build:
                 if name in b["profiles"] and (listed.get(b["name"]) or {}).get("status") != "enabled":
                     self.hermes(name, "plugins", "enable", b["name"])
                     self.note(f"{name} enabled bundled plugin {b['name']}")
+            for gone in pack.get("disabled_bundled") or []:
+                for alias in BUNDLED_DISABLE_ALIASES.get(gone, (gone,)):
+                    if (listed.get(alias) or {}).get("status") == "enabled":
+                        self.hermes(name, "plugins", "disable", alias)
+                        self.note(f"{name} disabled bundled plugin {alias}")
         if self.venv:
             self.hermes("default", "pm", "install", "venv")
             self.note("dependency environment re-synced (hermes pm install venv)")
@@ -381,15 +471,107 @@ def load_pack(path):
     seen |= {b["name"] for b in bundled}
     if seen & set(absent):
         raise SystemExit("hermes-pack.yaml: a plugin is both wanted and absent: " + ", ".join(sorted(seen & set(absent))))
-    return {"plugins": plugins, "bundled": bundled, "absent": absent}
+    disabled = pack.get("disabled_bundled") or []
+    if not isinstance(disabled, list) or not all(isinstance(x, str) and x for x in disabled):
+        raise SystemExit("hermes-pack.yaml: disabled_bundled must be a list of names")
+    def expand(items):
+        out = set()
+        for item in items:
+            out.update(BUNDLED_DISABLE_ALIASES.get(item, (item,)))
+        return out
+    overlap = expand(seen | set(absent)) & expand(disabled)
+    if overlap:
+        raise SystemExit("hermes-pack.yaml: a plugin is both wanted and disabled: " + ", ".join(sorted(overlap)))
+    return {"plugins": plugins, "bundled": bundled, "absent": absent, "disabled_bundled": disabled}
+
+
+def skill_rel(path):
+    """``skills/group/name`` or ``optional-skills/group/name`` -> ``group/name``."""
+    parts = str(path).split("/", 1)
+    if len(parts) != 2 or not parts[1] or parts[1].startswith("/"):
+        raise SystemExit(f"hermes-native-build: bad skill path {path!r}")
+    return parts[1]
+
+
+def skill_targets(spec, profiles):
+    """Image skill paths per profile. A list is the fleet. A mapping may hold ``fleet`` (or ``*``)
+    and ``profiles: {name: [paths]}``."""
+    profiles = list(profiles)
+    if isinstance(spec, list):
+        for s in spec:
+            skill_rel(s)
+        return {p: list(spec) for p in profiles}
+    if not isinstance(spec, dict):
+        raise SystemExit("hermes-native-build: skills JSON must be a list or a mapping")
+    fleet = spec.get("fleet", spec.get("*", []))
+    per = spec.get("profiles", {})
+    if not isinstance(fleet, list) or not isinstance(per, dict):
+        raise SystemExit("hermes-native-build: skills JSON fleet must be a list and profiles a mapping")
+    unknown = set(per) - set(profiles)
+    if unknown:
+        raise SystemExit("hermes-native-build: skills JSON names an unknown profile: " + ", ".join(sorted(unknown)))
+    out = {}
+    for p in profiles:
+        extra = per.get(p, [])
+        if not isinstance(extra, list):
+            raise SystemExit(f"hermes-native-build: skills for {p} must be a list")
+        seen, paths = set(), []
+        for s in list(fleet) + extra:
+            if not isinstance(s, str) or not s:
+                raise SystemExit("hermes-native-build: a skill path must be a non-empty string")
+            skill_rel(s)
+            if s not in seen:
+                seen.add(s)
+                paths.append(s)
+        out[p] = paths
+    return out
+
+
+def load_unique_yaml(text, label):
+    """Load YAML mapping while refusing duplicate keys (fail closed)."""
+    class UniqueLoader(yaml.SafeLoader):
+        pass
+    def construct_mapping(loader, node, deep=False):
+        seen = set()
+        for key_node, _ in node.value:
+            key = loader.construct_object(key_node, deep=deep)
+            if key in seen:
+                raise SystemExit(f"hermes-native-build: {label} has duplicate key {key!r}")
+            seen.add(key)
+        return yaml.SafeLoader.construct_mapping(loader, node, deep=deep)
+    UniqueLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, construct_mapping)
+    return yaml.load(text, Loader=UniqueLoader)
+
+
+def cron_matches(want_text, live_text):
+    """True when live cron/jobs.json holds every declared job with matching declared fields."""
+    if live_text is None:
+        return False
+    try:
+        want = json.loads(want_text)
+        live = json.loads(live_text)
+    except (ValueError, TypeError):
+        return False
+    w_jobs = (want or {}).get("jobs")
+    l_jobs = (live or {}).get("jobs")
+    if not isinstance(w_jobs, list) or not isinstance(l_jobs, list):
+        return False
+    by_id = {j.get("id"): j for j in l_jobs if isinstance(j, dict) and j.get("id")}
+    for wj in w_jobs:
+        if not isinstance(wj, dict) or not wj.get("id"):
+            return False
+        lj = by_id.get(wj["id"])
+        if lj is None or any(lj.get(k) != v for k, v in wj.items()):
+            return False
+    return True
 
 
 def leaves(doc, prefix=""):
-    """Each non-mapping value of a mapping at its dotted key; a list is one value."""
+    """Each non-mapping value of a mapping at its dotted key; lists and mappings with dotted child keys are one value."""
     out = {}
     for k, v in (doc or {}).items():
         key = f"{prefix}{k}"
-        if isinstance(v, dict) and v:
+        if isinstance(v, dict) and v and not any("." in str(ck) for ck in v):
             out.update(leaves(v, key + "."))
         else:
             out[key] = v
@@ -424,6 +606,10 @@ def tar_of(folder, names):
             p = Path(folder) / n
             if p.is_symlink():
                 raise SystemExit(f"hermes-native-build: {p} is a symlink")
+            if p.is_dir():
+                for sub in p.rglob("*"):
+                    if sub.is_symlink():
+                        raise SystemExit(f"hermes-native-build: {sub} is a symlink")
             tar.add(p, arcname=n, filter=lambda t: None if t.issym() or t.islnk() else t)
     return buf.getvalue()
 

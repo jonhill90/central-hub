@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The native Hermes build (runbook hermes-orchestration-and-sandboxes.md), run for real against stand-ins:
-#  (a) the declarative files: three distributions (default, builder, verifier) with memory.provider "", the guard hook,
-#      bubblewrap and the read-only/read-write split; hermes-pack.yaml pins every plugin to a 40-character SHA, keeps
-#      the unlicensed and replaced plugins absent; Compose binds sandbox-work; Hermes has no OPENAI_BASE_URL anywhere.
+#  (a) the declarative files: four distributions (default, builder, verifier, ops) with memory.provider "", the guard hook,
+#      bubblewrap and the read-only/read-write split; every profile ships a promoted SOUL.md; hermes-pack.yaml pins
+#      every catalog plugin to a 40-character SHA, keeps the unlicensed and replaced plugins absent, and disables the
+#      cloud browser plugins only when they are enabled; Compose binds sandbox-work; Hermes has no OPENAI_BASE_URL anywhere.
 #  (b) files/hermes-native-build.py with a `docker` stand-in that runs each container step on this machine and a
 #      `hermes` stand-in: it installs builder and verifier from their distributions, sets default's keys, seeds the
 #      curated skills, removes plugin symlinks and absent plugins, installs each plugin at its pin, re-syncs the
@@ -41,43 +42,72 @@ def load(name, path):
 NB, WS, CWD = "/opt/data/knowledge/agent-notebook", "/opt/data/workspace", "/var/tmp/hermes-sandbox-work"
 defaults = yaml.safe_load((role / "defaults/main.yml").read_text())
 hermes_dir = apps / "hermes"
-dist = {p: yaml.safe_load((hermes_dir / "profiles" / p / "config.yaml").read_text()) for p in ("default", "builder", "verifier")}
+dist = {p: yaml.safe_load((hermes_dir / "profiles" / p / "config.yaml").read_text()) for p in ("default", "builder", "verifier", "ops")}
 pack = yaml.safe_load((hermes_dir / "hermes-pack.yaml").read_text())
 
 # (a) The declarative files.
-check(sorted(p.name for p in (hermes_dir / "profiles").iterdir()) == ["builder", "default", "verifier"],
-      "exactly three profiles: default, builder, verifier")
+check(sorted(p.name for p in (hermes_dir / "profiles").iterdir()) == ["builder", "default", "ops", "verifier"],
+      "exactly four profiles: default, builder, verifier, ops")
 for p, doc in dist.items():
     man = yaml.safe_load((hermes_dir / "profiles" / p / "distribution.yaml").read_text())
     bw = doc["plugins"]["entries"]["bubblewrap"]
     hook = doc["hooks"]["pre_tool_call"][0]
-    check(man["name"] == p and man["license"] == "MIT" and (hermes_dir / "profiles" / p / "SOUL.md").stat().st_size > 200 and
+    persona = hermes_dir / "profiles" / p / "SOUL.md"
+    check(man["name"] == p and man["license"] == "MIT" and persona.is_file() and persona.stat().st_size > 200 and
+          not (hermes_dir / "profiles" / p / "SOUL.md.proposed").exists() and
           doc["memory"] == {"provider": ""} and doc["terminal"] == {"backend": "bubblewrap", "cwd": CWD} and
           bw["enabled"] is True and bw["settings"]["home_default_deny"] == "all" and
           hook["command"] == "/opt/data/hooks/central_hub_guard.sh" and hook["fail_closed"] is True and
           doc["hooks_auto_accept"] is True and doc["auxiliary"]["compression"]["model"] == "grok-4.7" and
           not any(f.is_symlink() for f in (hermes_dir / "profiles" / p).rglob("*")),
-          f"{p}: built-in memory only, bubblewrap deny-all, the fail-closed guard, a SOUL.md, no symlink")
+          f"{p}: built-in memory only, bubblewrap deny-all, the fail-closed guard, a persona file, no symlink")
 binds = {p: d["plugins"]["entries"]["bubblewrap"]["settings"]["binds"] for p, d in dist.items()}
 check([b for b in binds["builder"] if not b["readonly"]] == [{"src": WS, "readonly": False}] and
-      all(b["readonly"] for p in ("default", "verifier") for b in binds[p]) and
-      all({"src": NB, "readonly": True} in binds[p] for p in binds),
+      all(b["readonly"] for p in ("default", "verifier", "ops") for b in binds[p]) and
+      all({"src": NB, "readonly": True} in binds[p] for p in binds) and binds["ops"] == binds["verifier"],
       "only builder has a read-write bind (the workspace); every profile reads the agent-notebook read-only", binds)
+fast_ds = {"provider": "omniroute", "default": "openrouter/deepseek/deepseek-v4.1-flash-1214"}
 check(dist["default"]["model"]["default"] == dist["verifier"]["model"]["default"] == "gpt-6-sol" and
-      dist["builder"]["model"]["default"] == "grok-4.7" and
+      dist["builder"]["model"] == fast_ds and
+      dist["ops"]["model"] == fast_ds and
       dist["default"]["delegation"]["backend"] == "profile_routes" and
-      [r["name"] for r in dist["default"]["delegation"]["backends"]["profile_routes"]["profiles"]] == ["builder", "verifier"] and
-      "delegation" not in dist["builder"] and "delegation" not in dist["verifier"],
-      "default routes to builder and verifier; the verifier is another model family than builder")
+      [r["name"] for r in dist["default"]["delegation"]["backends"]["profile_routes"]["profiles"]] == ["builder", "verifier", "ops"] and
+      "delegation" not in dist["builder"] and "delegation" not in dist["verifier"] and "delegation" not in dist["ops"],
+      "default routes to builder, verifier and ops; builder and ops use OmniRoute DeepSeek; verifier is another family")
+omni = {"api": "http://omniroute-llm:20128/v1", "key_env": "OPENAI_API_KEY", "transport": "chat_completions",
+        "default_model": "local-first",
+        "models": {"local-first": {}, "openrouter/deepseek/deepseek-v4.1-flash-1214": {}}}
+check(all(d["providers"]["omniroute"] == omni and
+          {"provider": "omniroute", "model": "local-first"} in d["fallback_model"] and
+          "mcp_servers" not in d
+          for d in dist.values()),
+      "every profile declares OmniRoute v12 with local-first and DeepSeek models; hub-mcp stays out of git (D-0013)")
+for skill in ("hermes-self-engineering", "ops-sre-diagnostics"):
+    fm = yaml.safe_load((hermes_dir / "skills" / skill / "SKILL.md").read_text().split("---", 2)[1])
+    check(fm["license"] == "MIT" and fm["platforms"] == ["linux", "macos", "windows"] and
+          len(fm["description"]) <= 60 and str(fm["description"]).endswith("."),
+          f"{skill}: MIT, linux/macos/windows, description within 60 characters", fm.get("description"))
+check(yaml.safe_load((hermes_dir / "skill-audiences.yaml").read_text()) == {"ops-sre-diagnostics": ["ops"]},
+      "ops-sre-diagnostics is copied only onto the ops profile")
+health = json.loads((hermes_dir / "profiles/ops/cron/jobs.json").read_text())["jobs"][0]
+check(health["id"] == "ops-sre-health" and health["enabled"] is False and health["schedule"] == "*/30 * * * *" and
+      health["skill"] == "ops-sre-diagnostics", "ops ships a paused SRE diagnostics health routine")
+decl = "\n".join(p.read_text() for p in hermes_dir.rglob("*") if p.is_file())
+check("OPENAI_BASE_URL" not in decl and ".ts.net" not in decl and
+      not re.search(r"\b(?:10|100)\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", decl),
+      "Hermes declarative files name no private address, tailnet name, or OPENAI_BASE_URL")
 refs = {p["dir"]: p for p in pack["plugins"]}
 check(all(re.fullmatch(r"[0-9a-f]{40}", p["ref"]) for p in pack["plugins"]) and
       set(pack["absent"]) >= {"holographic", "grounded-recall", "hermes-app-push", "hermes-app-widgets", "qqbot", "weixin"} and
       not set(refs) & set(pack["absent"]) and
       {d for d, p in refs.items() if "verifier" in p["profiles"]} == {"bubblewrap", "hermes-security"} and
+      {d for d, p in refs.items() if "ops" in p["profiles"]} == {"bubblewrap", "hermes-security"} and
       {d for d, p in refs.items() if "builder" in p["profiles"]} == {"bubblewrap", "hermes-security", "write-gate"} and
       {d for d, p in refs.items() if "default" in p["profiles"]} == {"bubblewrap", "hermes-security", "write-gate",
                                                                     "advanced-delegation", "memory-wiki"} and
-      {b["name"] for b in pack["bundled"]} == {"security-guidance", "disk-cleanup"},
+      {b["name"] for b in pack["bundled"]} == {"security-guidance", "disk-cleanup"} and
+      all("ops" in b["profiles"] for b in pack["bundled"]) and
+      pack["disabled_bundled"] == ["browser-browseruse", "browser-browserbase", "browser-firecrawl"],
       "every plugin is pinned to a 40-character SHA, per profile, and the absent set is removed", refs)
 compose = yaml.safe_load((apps / "compose.yaml").read_text())
 check("${HERMES_HOME:?}/sandbox-work:/var/tmp/hermes-sandbox-work" in compose["services"]["hermes"]["volumes"],
@@ -100,6 +130,10 @@ check(all(s in glue for s in ("central_hub_guard.sh", "worktree-pr.sh", "sync-ag
 
 # (b) files/hermes-native-build.py with stand-ins.
 build = load("hermes_native_build", role / "files/hermes-native-build.py")
+check(build.skill_targets(["skills/a/b"], ["default", "ops"]) == {"default": ["skills/a/b"], "ops": ["skills/a/b"]} and
+      build.skill_targets({"fleet": ["skills/a/b"], "profiles": {"ops": ["skills/c/d"]}}, ["default", "ops"]) ==
+      {"default": ["skills/a/b"], "ops": ["skills/a/b", "skills/c/d"]},
+      "curated image skills accept a fleet list or a per-profile mapping")
 cdata, image, state = t / "cdata", t / "image", t / "plugin-state.json"
 build.DATA, build.IMAGE, build.PYTHON = str(cdata), str(image), sys.executable
 skills = defaults["vps_app_host_hermes_skills"]
@@ -153,8 +187,10 @@ elif a[:2] == ["profile", "install"]:
     assert a[3:] == ["--force", "-y"], a
     dst = data / "profiles" / man["name"]
     dst.mkdir(parents=True, exist_ok=True)
-    for f in ("config.yaml", "SOUL.md", "distribution.yaml"):
-        shutil.copy(src / f, dst / f)
+    for f in ("config.yaml", "SOUL.md", "distribution.yaml", "cron/jobs.json"):
+        if (src / f).is_file():
+            (dst / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(src / f, dst / f)
 elif a[:3] == ["plugins", "list", "--json"]:
     out = [{{"name": n, "source": v["source"], "status": v["status"]}} for n, v in mine.items()]
     print(json.dumps(out))
@@ -168,6 +204,8 @@ elif a[:2] == ["plugins", "install"]:
     save()
 elif a[:2] == ["plugins", "enable"]:
     mine.setdefault(a[2], {{"source": "bundled"}})["status"] = "enabled"; save()
+elif a[:2] == ["plugins", "disable"]:
+    mine[a[2]]["status"] = "disabled"; save()
 elif a[:2] == ["plugins", "remove"]:
     mine.pop(a[2], None); shutil.rmtree(home / "plugins" / a[2], ignore_errors=True)
     meta(lambda m: m.pop(a[2], None)); save()
@@ -205,16 +243,24 @@ cdata.mkdir()
 state.write_text(json.dumps({"default": {"bubblewrap": {"source": "catalog:official@e4bebe24", "status": "enabled"},
                                          "holographic": {"source": "catalog:x", "status": "enabled"},
                                          "hermes-app-push": {"source": "git", "status": "enabled"},
-                                         "disk-cleanup": {"source": "bundled", "status": "not enabled"}}}))
+                                         "disk-cleanup": {"source": "bundled", "status": "not enabled"},
+                                         "browser-browseruse": {"source": "bundled", "status": "enabled"},
+                                         "browser-browser-use": {"source": "bundled", "status": "enabled"},
+                                         "browser-browserbase": {"source": "bundled", "status": "enabled"},
+                                         "browser-firecrawl": {"source": "bundled", "status": "enabled"}}}))
+(cdata / "skills/paperclip-bridge").mkdir(parents=True)
+(cdata / "skills/paperclip-bridge/SKILL.md").write_text("obsolete\n")
+(cdata / "skills/ops-sre-diagnostics").mkdir(parents=True)
+(cdata / "skills/ops-sre-diagnostics/SKILL.md").write_text("stale on default\n")
 (cdata / "profiles/verifier/plugins").mkdir(parents=True)
 (cdata / "profiles/verifier/plugins/bubblewrap").symlink_to("../../../plugins/bubblewrap")
 (cdata / "profiles/verifier/config.yaml").write_text("model: {default: old}\n")
 r, calls = native()
 live = yaml.safe_load((cdata / "config.yaml").read_text())
 check(r.returncode == 0, "the native build runs", r.stderr[-3000:])
-check(sum(c[:2] == ["profile", "install"] and c[3:] == ["--force", "-y"] for c in calls) == 2,
-      "builder and verifier go through `hermes profile install <dir> --force -y`", calls)
-for p in ("builder", "verifier"):
+check(sum(c[:2] == ["profile", "install"] and c[3:] == ["--force", "-y"] for c in calls) == 3,
+      "builder, verifier and ops go through `hermes profile install <dir> --force -y`", calls)
+for p in ("builder", "verifier", "ops"):
     got = yaml.safe_load((cdata / "profiles" / p / "config.yaml").read_text())
     check(not build.drift(dist[p], got) and (cdata / "profiles" / p / "SOUL.md").read_text() ==
           (hermes_dir / "profiles" / p / "SOUL.md").read_text(), f"{p} is installed from its distribution", got)
@@ -226,7 +272,7 @@ check(not any(c[:2] == ["profile", "install"] and "default" in json.dumps(c) for
 check(not (cdata / "profiles/verifier/plugins/bubblewrap").is_symlink() and
       (cdata / "profiles/verifier/plugins/bubblewrap").is_dir(), "the old plugin symlink is replaced by a native install")
 st = json.loads(state.read_text())
-for p in ("default", "builder", "verifier"):
+for p in ("default", "builder", "verifier", "ops"):
     home = cdata if p == "default" else cdata / "profiles" / p
     meta = json.loads((home / "plugins/.install-metadata.json").read_text())
     want = {d for d, x in refs.items() if p in x["profiles"]}
@@ -236,7 +282,8 @@ for p in ("default", "builder", "verifier"):
           not set(st[p]) & set(pack["absent"]) and not set(meta) & set(pack["absent"]),
           f"{p}: each pack plugin at its pin and enabled, bundled ones enabled, absent ones removed", (meta, st[p]))
     sk = sorted(str(x.parent.relative_to(home / "skills")) for x in (home / "skills").rglob("SKILL.md"))
-    check(sk == sorted([s.split("/", 1)[1] for s in skills] + ["central-hub-contract"]) and
+    local = ["central-hub-contract", "hermes-self-engineering"] + (["ops-sre-diagnostics"] if p == "ops" else [])
+    check(sk == sorted([s.split("/", 1)[1] for s in skills] + local) and "paperclip-bridge" not in sk and
           (home / ".no-bundled-skills").is_file(), f"{p}: the curated skills and the bundled-skill opt-out", sk)
 check(["pm", "install", "venv"] in calls and sum(c == ["pm", "install", "venv"] for c in calls) == 1 and
       all("--ref" in c and c[c.index("--ref") + 1] in {x["ref"] for x in refs.values()} and "--yes-deps" in c
@@ -244,10 +291,29 @@ check(["pm", "install", "venv"] in calls and sum(c == ["pm", "install", "venv"] 
       "every plugin install names its pin and --yes-deps; the dependency env re-syncs once", calls)
 check("holographic" not in json.dumps(json.loads(state.read_text())["default"]) and "changed:" in r.stdout,
       "holographic is removed from default")
+check(all(st["default"][n]["status"] == "disabled" for n in ("browser-browseruse", "browser-browser-use", "browser-browserbase", "browser-firecrawl")) and
+      sum(c[:2] == ["plugins", "disable"] for c in calls) == 4 and
+      not (cdata / "skills/paperclip-bridge").exists() and not (cdata / "skills/ops-sre-diagnostics").exists(),
+      "cloud browser plugins are disabled once when enabled, and paperclip-bridge + excluded ops skill are removed", calls)
+ops_cron = json.loads((cdata / "profiles/ops/cron/jobs.json").read_text())["jobs"][0]
+check(ops_cron["id"] == "ops-sre-health" and ops_cron["enabled"] is False,
+      "ops cron/jobs.json is installed and remains paused", ops_cron)
+check(all(build.drift(d, d) == [] for d in dist.values()),
+      "dotted model IDs (v4.1) converge with zero self-drift on all four profiles")
+cron_live = cdata / "profiles/ops/cron/jobs.json"
+cron_doc = json.loads(cron_live.read_text())
+cron_doc["updated_at"] = "2026-12-18T05:00:00+00:00"
+cron_doc["jobs"][0]["created_at"] = "2026-12-18T05:00:00+00:00"
+cron_live.write_text(json.dumps(cron_doc, separators=(",", ":")))
 r2, calls2 = native()
 check(r2.returncode == 0 and "changed:" not in r2.stdout and
       not any(c[:2] == ["profile", "install"] or "install" in c or c[:2] == ["config", "set"] for c in calls2),
-      "a second native build changes nothing", (r2.stdout, calls2))
+      "a second native build changes nothing (even with reformatted cron metadata)", (r2.stdout, calls2))
+try:
+    build.load_unique_yaml("ops-sre-diagnostics: [ops]\nops-sre-diagnostics: [default]\n", "skill-audiences.yaml")
+    check(False, "duplicate keys in skill-audiences.yaml are refused")
+except SystemExit as e:
+    check("duplicate key" in str(e), "duplicate keys in skill-audiences.yaml are refused", e)
 (cdata / "profiles/builder/plugins/.install-metadata.json.lock").write_text("")
 (cdata / "profiles/builder/SOUL.md").write_text("edited by hand\n")
 r3, calls3 = native()
@@ -261,6 +327,14 @@ try:
     check(False, "an unpinned plugin is refused")
 except SystemExit as e:
     check("40-character" in str(e), "an unpinned plugin is refused", e)
+bad_alias = t / "badalias.yaml"
+bad_alias.write_text(yaml.safe_dump({"plugins": [], "bundled": [{"name": "browser-browser-use", "profiles": ["default"]}],
+                                     "absent": [], "disabled_bundled": ["browser-browseruse"]}))
+try:
+    build.load_pack(bad_alias)
+    check(False, "alias overlap between wanted and disabled_bundled is refused")
+except SystemExit as e:
+    check("both wanted and disabled" in str(e), "alias overlap between wanted and disabled_bundled is refused", e)
 
 
 # Regression tests for the review fixes (Codex review of PR #1251).
@@ -554,10 +628,10 @@ check(names.index("Restart Hermes after enabling gateway Webapp") < names.index(
 code = argv[3]
 check("symlink(" not in code and "../../../plugins/bubblewrap" not in code, "the sandbox task makes no plugin symlink")
 check(defaults["vps_app_host_hermes_sandbox_cwd"] == CWD and defaults["vps_app_host_hermes_workspace_profiles"] == ["builder"]
-      and defaults["vps_app_host_hermes_readonly_profiles"] == ["default", "verifier"] and
+      and defaults["vps_app_host_hermes_readonly_profiles"] == ["default", "verifier", "ops"] and
       defaults["vps_app_host_hermes_shared_readonly_binds"] == [NB] and
       "hermes-pack.yaml" in defaults["vps_app_host_hermes_bubblewrap_ref"],
-      "defaults: builder writes the workspace, default and verifier read, everyone reads the notebook")
+      "defaults: builder writes the workspace, default, verifier and ops read, everyone reads the notebook")
 BW = refs["bubblewrap"]["ref"]
 data, log, bin_ = t / "data", t / "docker.log", t / "bin"
 bin_.mkdir()

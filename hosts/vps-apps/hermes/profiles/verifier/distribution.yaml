@@ -1,7 +1,7 @@
 # Installed by role vps_app_host with `hermes profile install <this folder> --force -y` whenever a key here differs
 # from the live profile (runbook hermes-orchestration-and-sandboxes.md).
 name: verifier
-version: 1.0.0
+version: 1.1.0
 description: Central Hub independent verifier. Another model family than builder, read-only everywhere.
 hermes_requires: ">=1.0.0"
 author: central-hub

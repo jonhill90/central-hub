@@ -4,6 +4,16 @@ model:
   default: gpt-6-sol
 fallback_model:
   - {provider: xai-oauth, model: grok-4.7}
+  - {provider: omniroute, model: local-first}
+providers:
+  omniroute:
+    api: http://omniroute-llm:20128/v1
+    key_env: OPENAI_API_KEY
+    transport: chat_completions
+    default_model: local-first
+    models:
+      local-first: {}
+      openrouter/deepseek/deepseek-v4.1-flash-1214: {}
 auxiliary:
   compression: {provider: xai-oauth, model: grok-4.7, timeout: 120}
 memory:

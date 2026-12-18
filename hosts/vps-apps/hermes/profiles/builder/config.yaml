@@ -1,9 +1,19 @@
 # Non-secret settings only; logins are shared from the root profile. Every key here is enforced on each apply.
 model:
-  provider: xai-oauth
-  default: grok-4.7
+  provider: omniroute
+  default: openrouter/deepseek/deepseek-v4.1-flash-1214
 fallback_model:
-  - {provider: openrouter, model: deepseek/deepseek-v4.1-flash-1214}
+  - {provider: xai-oauth, model: grok-4.7}
+  - {provider: omniroute, model: local-first}
+providers:
+  omniroute:
+    api: http://omniroute-llm:20128/v1
+    key_env: OPENAI_API_KEY
+    transport: chat_completions
+    default_model: local-first
+    models:
+      local-first: {}
+      openrouter/deepseek/deepseek-v4.1-flash-1214: {}
 auxiliary:
   compression: {provider: xai-oauth, model: grok-4.7, timeout: 120}
 memory:
