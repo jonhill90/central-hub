@@ -72,6 +72,7 @@ Every profile has a failover chain across at least two providers, shown in the t
 | Profiles | Setting | Value |
 | --- | --- | --- |
 | all seven | `goals.max_turns` | 150 |
+| all seven | `agent.max_turns` | 150 |
 | all seven | `loops.max_ticks` | 0 (no tick cap) |
 | all seven | `compression.max_attempts` | 6 |
 | all seven | `tool_output.max_bytes` | 200000 |

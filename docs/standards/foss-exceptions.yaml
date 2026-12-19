@@ -25,8 +25,8 @@ exceptions:
     state: pending
     listed: 2026-11-14, from the FOSS check of every central-hub piece
   - component: Claude Code CLI
-    state: pending
-    listed: 2026-12-19, with the Stage 9 Hermes change that adds it to the VPS Hermes Agent image; the CLI is proprietary, so STD-0006 rule 4 keeps it out until the owner's go is named here (rule 5)
+    state: kept
+    decided: the owner chose to keep the official Claude Code CLI for ToS-compliant Claude Pro subscription routing in Hermes ("yea and then when do i talk to hermes?"), 2026-12-19 09:06 UTC (chat conversation 4e080de7-29bc-4625-9266-f94e92dafa8f); swappable via fallback_model
   - component: Graphify
-    state: pending
-    listed: 2026-12-19, with the Stage 9 Hermes change that adds it to the VPS Hermes Agent image; the code is Apache-2.0, but its company sells editions that hold features back (STD-0006 test 2), so it waits for the owner's go
+    state: kept
+    decided: the owner chose to keep the Apache-2.0 Graphify CLI in the Hermes image ("yea and then when do i talk to hermes?"), 2026-12-19 09:06 UTC (chat conversation 4e080de7-29bc-4625-9266-f94e92dafa8f); isolated in /opt/graphify-venv with trivial exit path

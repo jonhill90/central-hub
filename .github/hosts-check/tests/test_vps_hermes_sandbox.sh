@@ -100,7 +100,7 @@ check(all(dist[p]["model"] == brain and
       "each profile has its exact primary model and failover chain",
       {p: (d["model"], d["fallback_model"]) for p, d in dist.items()})
 check(all(d["goals"] == {"max_turns": 150} and d["loops"] == {"max_ticks": 0} and d["compression"] == {"max_attempts": 6} and
-          d["tool_output"] == {"max_bytes": 200000} and d["agent"] == {"gateway_timeout": 3600} and
+          d["tool_output"] == {"max_bytes": 200000} and d["agent"] == {"gateway_timeout": 3600, "max_turns": 150} and
           d["context"] == {"engine": "lcm-x"} and d["plugins"]["entries"]["hermes-lcm-x"] == {"enabled": True} and
           (d["plugins"]["entries"].get("claude-subscription-directsdk-experimental") == ({"enabled": True} if p in CLAUDE_PROFILES else None))
           for p, d in dist.items()),
@@ -463,6 +463,8 @@ def clone(name, mem0=None, engine="lcm-x", lcm=True):
         (pdir / "plugins" / x).mkdir()
         (pdir / "plugins" / x / "plugin.yaml").write_text(f"name: {x}\n")
     doc = copy.deepcopy(dist["default"])
+    doc["agent"] = {"gateway_timeout": 3600, "max_turns": 24}
+    doc["goals"] = {"max_turns": 24}
     doc["context"] = {"engine": engine}
     doc["plugins"]["enabled"] = ["bubblewrap", "bot-forge", "profile-lab"]
     (pdir / "config.yaml").write_text(yaml.safe_dump(doc))
@@ -497,7 +499,7 @@ check(res["ok"] and not (pdir / "plugins/bot-forge").exists() and not (pdir / "p
       all(got["plugins"]["entries"][x]["enabled"] is False for x in ("bot-forge", "profile-lab")) and
       {"removed_admin_plugin_bot-forge", "removed_admin_plugin_profile-lab"} <= set(res["steps"]),
       "wire takes bot-forge and profile-lab off a forged clone of default", (res, got["plugins"]))
-check(got["goals"]["max_turns"] == 150 and got["loops"]["max_ticks"] == 0 and got["tool_output"]["max_bytes"] == 200000 and
+check(got["goals"]["max_turns"] == 150 and got["agent"]["max_turns"] == 150 and got["loops"]["max_ticks"] == 0 and got["tool_output"]["max_bytes"] == 200000 and
       got["context"]["engine"] == "lcm-x" and got["plugins"]["entries"]["hermes-lcm-x"]["enabled"] is True and
       got["plugins"]["entries"]["bubblewrap"]["settings"]["home_default_deny"] == "all",
       "wire gives a forged profile LCM-X and the raised limits, still under bubblewrap deny-all", got)
