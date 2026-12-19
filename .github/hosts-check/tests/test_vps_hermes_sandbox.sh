@@ -595,6 +595,320 @@ check(r_en_lp.returncode == 0 and "default enabled local plugin profile-lab" in 
       "re-enabling an unchanged local plugin also triggers pm install venv", (r_en_lp.stdout, en_lp_calls))
 (cdata / "plugins/profile-lab/__pycache__").mkdir(exist_ok=True)
 (cdata / "plugins/profile-lab/__pycache__/dummy.pyc").write_bytes(b"\x00\x01")
+# profile_rooms: default-only Group Chat room management over the canonical gateway.
+import types
+check("profile_rooms" in (plab_manifest.get("provides_tools") or []) and
+      plab_manifest.get("license") == "MIT" and plab_manifest.get("version") == "1.2.0" and
+      plab_manifest.get("python_dependencies") == ["PyYAML>=6,<7"],
+      "profile-lab 1.2.0 declares profile_rooms in provides_tools with MIT license and only PyYAML dependency",
+      plab_manifest)
+check(set(plab._ROOM_TOOL_SCHEMA["parameters"]["properties"]) ==
+      {"action", "room_id", "name", "members", "member", "profile", "handle", "display_name",
+       "purpose", "notes", "routing", "lead_member_id", "include_disbanded"} and
+      plab._ROOM_TOOL_SCHEMA["parameters"]["required"] == ["action"] and
+      plab._ROOM_TOOL_SCHEMA["parameters"]["properties"]["action"]["enum"] ==
+      ["list", "get", "create", "add_member", "remove_member", "rename", "set_context"],
+      "profile_rooms schema exposes only least-privilege room actions and supported fields", plab._ROOM_TOOL_SCHEMA)
+orig_profile, orig_home = os.environ.get("HERMES_PROFILE"), os.environ.get("HERMES_HOME")
+os.environ["HERMES_PROFILE"], os.environ["HERMES_HOME"] = "default", str(cdata)
+plab.DATA_ROOT = cdata
+
+def room_register_names():
+    tools = {}
+    class RoomCtx:
+        def register_tool(self, **kw):
+            tools[kw["name"]] = kw
+    plab.register(RoomCtx())
+    return tools
+reg_default = room_register_names()
+check("profile_rooms" in reg_default and reg_default["profile_rooms"]["toolset"] == "profile_lab" and
+      reg_default["profile_rooms"]["handler"] is plab.handle_profile_rooms and
+      reg_default["profile_rooms"]["schema"]["name"] == "profile_rooms",
+      "profile_rooms registers under toolset profile_lab on default only", sorted(reg_default))
+os.environ["HERMES_PROFILE"] = "builder"
+check("profile_rooms" not in room_register_names(),
+      "profile_rooms is not registered when HERMES_PROFILE=builder")
+os.environ["HERMES_PROFILE"], os.environ["HERMES_HOME"] = "default", str(cdata / "profiles" / "forged-bot")
+check("profile_rooms" not in room_register_names(),
+      "profile_rooms is not registered when HERMES_HOME is under profiles/")
+os.environ["HERMES_PROFILE"], os.environ["HERMES_HOME"] = "default", str(cdata)
+
+rpc_calls = []
+seat_a = {"member_id": "architect", "profile": "architect", "handle": "architect", "display_name": "Architect",
+          "target": {"kind": "local", "profile": "architect"}}
+seat_b = {"member_id": "builder", "profile": "builder", "handle": "builder", "target": {"kind": "local", "profile": "builder"}}
+seat_v = {"member_id": "verifier", "profile": "verifier", "handle": "verifier", "target": {"kind": "local", "profile": "verifier"}}
+room_profiles = ["architect", "builder", "verifier", "ops", "researcher", "curator", "forged-bot"]
+fake = {
+    "driver": True,
+    "seatable": sorted(room_profiles),
+    "state": {"room": {"room_id": "room-1", "name": "Room One", "revision": 4, "members": copy.deepcopy([seat_a, seat_b])},
+              "context": {"purpose": "Plan", "notes": "", "routing": "everyone", "lead_member_id": ""},
+              "driver_status": {"running": True}},
+    "listing": {"rooms": [{"room_id": "room-1", "name": "Room One", "revision": 4}], "next_offset": 3},
+    "error": None,
+}
+def fake_room_rpc(method, params, *, timeout=20.0):
+    rpc_calls.append((method, params))
+    if fake["error"] is not None:
+        raise fake["error"]
+    if method == "groups.capabilities":
+        return {"protocol_version": 1, "driver": fake["driver"], "seatable_profiles": list(fake["seatable"])}
+    if method == "groups.list":
+        return copy.deepcopy(fake["listing"])
+    if method == "groups.state":
+        return copy.deepcopy(fake["state"])
+    if method == "groups.create":
+        return {"room": {"room_id": params["room_id"], "name": params["name"],
+                         "members": copy.deepcopy(params["members"]), "revision": 1}}
+    if method == "groups.members.update":
+        return {"room": {"room_id": params["room_id"], "members": copy.deepcopy(params["members"]),
+                         "revision": params["expected_revision"] + 1}}
+    if method == "groups.rename":
+        return {"room": {"room_id": params["room_id"], "name": params["name"], "revision": 5}}
+    if method == "groups.context":
+        return {"context": {k: v for k, v in params.items() if k in ("purpose", "notes", "routing", "lead_member_id")},
+                "event": {"event_id": params["event_id"]}}
+    raise AssertionError(f"unexpected room RPC {method}")
+orig_room_rpc = plab._gateway_rpc
+plab._gateway_rpc = fake_room_rpc
+
+def room_call(payload):
+    rpc_calls.clear()
+    return json.loads(plab.handle_profile_rooms(payload)), list(rpc_calls)
+
+os.environ["HERMES_PROFILE"] = "builder"
+res_block, calls_block = room_call({"action": "list"})
+check(not res_block["ok"] and not calls_block,
+      "profile_rooms fails closed on HERMES_PROFILE=builder without invoking the gateway", res_block)
+os.environ["HERMES_PROFILE"], os.environ["HERMES_HOME"] = "default", str(cdata / "profiles" / "forged-bot")
+res_block, calls_block = room_call({"action": "list"})
+check(not res_block["ok"] and not calls_block,
+      "profile_rooms fails closed when HERMES_HOME is under profiles/", res_block)
+plab.DATA_ROOT = cdata / "profiles" / "forged-bot"
+res_block, calls_block = room_call({"action": "list"})
+check(not res_block["ok"] and not calls_block,
+      "profile_rooms fails closed when DATA_ROOT is under profiles/", res_block)
+plab.DATA_ROOT = cdata
+os.environ["HERMES_PROFILE"], os.environ["HERMES_HOME"] = "default", str(cdata)
+
+res_list, calls_list = room_call({"action": "list", "limit": 25, "offset": 2, "include_disbanded": True})
+check(res_list["ok"] and [m for m, _ in calls_list] == ["groups.list", "groups.capabilities"] and
+      calls_list[0][1] == {"limit": 25, "offset": 2, "include_disbanded": True} and
+      calls_list[1][1] == {} and res_list["rooms"] == fake["listing"]["rooms"] and
+      res_list["next_offset"] == 3 and res_list["seatable_profiles"] == sorted(room_profiles) and
+      res_list["driver"] is True,
+      "profile_rooms list paginates groups.list (bounded) and returns rooms plus seatable profiles and driver",
+      (res_list, calls_list))
+res_bad_limit, calls_bad_limit = room_call({"action": "list", "limit": 501})
+check(not res_bad_limit["ok"] and not calls_bad_limit,
+      "profile_rooms list refuses an unbounded limit before RPC", res_bad_limit)
+
+res_get, calls_get = room_call({"action": "get", "room_id": "room-1"})
+check(res_get["ok"] and calls_get == [("groups.state", {"room_id": "room-1"})] and
+      res_get["room"]["room_id"] == "room-1" and res_get["context"]["purpose"] == "Plan" and
+      res_get["driver_status"] == {"running": True},
+      "profile_rooms get returns room, context and driver status", (res_get, calls_get))
+bad_ids = ["../bad", "", "a" * 129]
+bad_get_ok = all(not room_call({"action": "get", "room_id": rid})[0]["ok"] and
+                 not room_call({"action": "get", "room_id": rid})[1] for rid in bad_ids)
+check(bad_get_ok, "profile_rooms get rejects invalid or traversal room_id before RPC")
+
+res_create, calls_create = room_call({"action": "create", "name": "Planning Room", "members": ["architect", "builder"]})
+create_methods = [m for m, _ in calls_create]
+create_params = dict(calls_create).get("groups.create", {})
+check(res_create["ok"] and create_methods == ["groups.capabilities", "groups.create"] and
+      plab.ROOM_ID_RE.fullmatch(create_params.get("room_id", "")) and
+      create_params["room_id"].startswith("room-") and create_params["name"] == "Planning Room" and
+      [m["member_id"] for m in create_params["members"]] == ["architect", "builder"] and
+      all(m["target"] == {"kind": "local", "profile": m["profile"]} and m["handle"] == m["profile"]
+          for m in create_params["members"]),
+      "profile_rooms create accepts profile shorthand, auto-generates room_id and emits local-only seats",
+      (res_create, calls_create))
+res_create2, calls_create2 = room_call({
+    "action": "create", "room_id": "team-1", "name": "Team One",
+    "members": [{"profile": "architect", "handle": "arch", "display_name": "Architect"}, {"profile": "builder"}],
+})
+create2_params = dict(calls_create2).get("groups.create", {})
+check(res_create2["ok"] and create2_params["members"][0] ==
+      {"member_id": "architect", "profile": "architect", "handle": "arch", "display_name": "Architect",
+       "target": {"kind": "local", "profile": "architect"}} and
+      "display_name" not in create2_params["members"][1],
+      "profile_rooms create accepts dict members with handle/display_name and validates explicit room_id",
+      (res_create2, calls_create2))
+bounds_ok = all(not room_call({"action": "create", "name": "Bad", "members": ms})[0]["ok"] and
+                not any(m == "groups.create" for m, _ in room_call({"action": "create", "name": "Bad", "members": ms})[1])
+                for ms in ([], ["architect"], ["architect", "builder", "verifier", "ops", "researcher", "curator", "forged-bot"]))
+check(bounds_ok, "profile_rooms create refuses 0, 1 or 7 members before invoking groups.create")
+res_unseated, calls_unseated = room_call({"action": "create", "name": "Bad", "members": ["architect", "ghost-bot"]})
+check(not res_unseated["ok"] and not any(m == "groups.create" for m, _ in calls_unseated),
+      "profile_rooms create refuses unseated profiles", res_unseated)
+fake["driver"] = False
+res_nodriver, calls_nodriver = room_call({"action": "create", "name": "Bad", "members": ["architect", "builder"]})
+check(not res_nodriver["ok"] and not any(m == "groups.create" for m, _ in calls_nodriver),
+      "profile_rooms create refuses when the room driver is unavailable", res_nodriver)
+fake["driver"] = True
+
+bad_rosters = [
+    ["architect", "architect"],
+    [{"profile": "architect", "handle": "same"}, {"profile": "builder", "handle": "SAME"}],
+    [{"profile": "architect", "handle": "ALL"}, {"profile": "builder"}],
+    [{"profile": "architect", "handle": "everyone"}, {"profile": "builder"}],
+    [{"profile": "architect", "target": {"kind": "peer"}}, {"profile": "builder"}],
+    [{"profile": "architect", "peer_id": "p1"}, {"profile": "builder"}],
+    [{"profile": "architect", "connection_id": "c1"}, {"profile": "builder"}],
+]
+bad_roster_ok = True
+for roster in bad_rosters:
+    r_bad, c_bad = room_call({"action": "create", "name": "Bad", "members": roster})
+    bad_roster_ok = bad_roster_ok and (not r_bad["ok"]) and not any(m == "groups.create" for m, _ in c_bad)
+check(bad_roster_ok, "profile_rooms create refuses duplicate profiles, duplicate/reserved handles and remote member fields")
+
+bad_text_ok = True
+for bad_name in ("", "   ", "x" * 201, "bad\nname", "bad\rname", "bad\x00name", "Bearer abc", "sk-abcdefghijklmnop", "ghp_" + "a" * 24):
+    r_txt, c_txt = room_call({"action": "create", "name": bad_name, "members": ["architect", "builder"]})
+    bad_text_ok = bad_text_ok and (not r_txt["ok"]) and not any(m == "groups.create" for m, _ in c_txt)
+    r_rn, c_rn = room_call({"action": "rename", "room_id": "room-1", "name": bad_name})
+    bad_text_ok = bad_text_ok and (not r_rn["ok"]) and not c_rn
+check(bad_text_ok, "profile_rooms create/rename refuse blank, overlong, control-char and secret-bearing names before RPC")
+
+fake["state"]["room"]["members"] = copy.deepcopy([seat_a, seat_b])
+fake["state"]["room"]["revision"] = 4
+res_add, calls_add = room_call({"action": "add_member", "room_id": "room-1",
+                                "member": {"profile": "verifier", "handle": "ver", "display_name": "Verifier"}})
+add_methods = [m for m, _ in calls_add]
+add_params = dict(calls_add).get("groups.members.update", {})
+check(res_add["ok"] and add_methods == ["groups.capabilities", "groups.state", "groups.members.update"] and
+      add_params["expected_revision"] == 4 and add_params["event_id"].startswith("plab-") and
+      len("members:" + add_params["event_id"]) <= 128 and
+      add_params["members"][:2] == copy.deepcopy([seat_a, seat_b]) and
+      add_params["members"][2] == {"member_id": "verifier", "profile": "verifier", "handle": "ver",
+                                   "display_name": "Verifier", "target": {"kind": "local", "profile": "verifier"}},
+      "profile_rooms add_member preserves existing seats byte-identically and CAS-updates the roster",
+      (res_add, calls_add))
+six_seats = [{"member_id": p, "profile": p, "handle": p, "target": {"kind": "local", "profile": p}}
+             for p in ["architect", "builder", "verifier", "ops", "researcher", "curator"]]
+fake["state"]["room"]["members"] = copy.deepcopy(six_seats)
+fake["state"]["room"]["revision"] = 7
+res_seventh, calls_seventh = room_call({"action": "add_member", "room_id": "room-1", "member": "forged-bot"})
+fake["state"]["room"]["members"] = copy.deepcopy([seat_a, seat_b])
+res_dup, calls_dup = room_call({"action": "add_member", "room_id": "room-1", "member": "architect"})
+res_duph, calls_duph = room_call({"action": "add_member", "room_id": "room-1", "member": {"profile": "verifier", "handle": "architect"}})
+res_unseat_add, calls_unseat_add = room_call({"action": "add_member", "room_id": "room-1", "member": "ghost-bot"})
+fake["driver"] = False
+res_add_nodriver, calls_add_nodriver = room_call({"action": "add_member", "room_id": "room-1", "member": "verifier"})
+fake["driver"] = True
+check(all(not r["ok"] for r in (res_seventh, res_dup, res_duph, res_unseat_add, res_add_nodriver)) and
+      all(not any(m == "groups.members.update" for m, _ in c)
+          for c in (calls_seventh, calls_dup, calls_duph, calls_unseat_add, calls_add_nodriver)),
+      "profile_rooms add_member refuses a 7th member, duplicate profile/handle, unseated profile and missing driver",
+      (res_seventh, res_dup, res_duph, res_unseat_add, res_add_nodriver))
+
+fake["state"]["room"]["members"] = copy.deepcopy([seat_a, seat_b, seat_v])
+fake["state"]["room"]["revision"] = 5
+fake["state"]["context"] = {"purpose": "Plan", "notes": "", "routing": "everyone", "lead_member_id": ""}
+res_rm, calls_rm = room_call({"action": "remove_member", "room_id": "room-1", "member": "verifier"})
+rm_params = dict(calls_rm).get("groups.members.update", {})
+check(res_rm["ok"] and [m for m, _ in calls_rm] == ["groups.capabilities", "groups.state", "groups.members.update"] and
+      rm_params["expected_revision"] == 5 and rm_params["event_id"].startswith("plab-") and
+      len("members:" + rm_params["event_id"]) <= 128 and
+      rm_params["members"] == copy.deepcopy([seat_a, seat_b]),
+      "profile_rooms remove_member preserves remaining seats byte-identically and CAS-updates the roster",
+      (res_rm, calls_rm))
+fake["state"]["room"]["members"] = copy.deepcopy([seat_a, seat_b])
+res_rm_short, calls_rm_short = room_call({"action": "remove_member", "room_id": "room-1", "member": "builder"})
+fake["state"]["room"]["members"] = copy.deepcopy([seat_a, seat_b, seat_v])
+res_rm_missing, calls_rm_missing = room_call({"action": "remove_member", "room_id": "room-1", "member": "ops"})
+peer_seat = {"member_id": "remote-x", "profile": "remote-x", "handle": "remote-x",
+             "target": {"kind": "peer", "peer_id": "p1", "installation_id": "i1", "profile": "remote-x",
+                        "capability_digest": "a" * 64}}
+fake["state"]["room"]["members"] = copy.deepcopy([seat_a, seat_b, peer_seat])
+res_rm_peer, calls_rm_peer = room_call({"action": "remove_member", "room_id": "room-1", "member": "remote-x"})
+fake["state"]["room"]["members"] = copy.deepcopy([seat_a, seat_b, seat_v])
+fake["state"]["context"] = {"purpose": "Plan", "notes": "", "routing": "lead", "lead_member_id": "architect"}
+res_rm_lead, calls_rm_lead = room_call({"action": "remove_member", "room_id": "room-1", "member": "architect"})
+check(all(not r["ok"] for r in (res_rm_short, res_rm_missing, res_rm_peer, res_rm_lead)) and
+      all(not any(m == "groups.members.update" for m, _ in c)
+          for c in (calls_rm_short, calls_rm_missing, calls_rm_peer, calls_rm_lead)),
+      "profile_rooms remove_member refuses under-2 rosters, missing members, peer seats and the active lead",
+      (res_rm_short, res_rm_missing, res_rm_peer, res_rm_lead))
+fake["state"]["context"] = {"purpose": "Plan", "notes": "", "routing": "everyone", "lead_member_id": ""}
+
+res_ren, calls_ren = room_call({"action": "rename", "room_id": "room-1", "name": "Renamed Room"})
+ren_params = dict(calls_ren).get("groups.rename", {})
+check(res_ren["ok"] and [m for m, _ in calls_ren] == ["groups.rename"] and
+      ren_params["name"] == "Renamed Room" and ren_params["event_id"].startswith("plab-") and
+      len(ren_params["event_id"]) <= 128 and res_ren["room"]["name"] == "Renamed Room",
+      "profile_rooms rename validates room_id/name and calls groups.rename with a fresh event_id",
+      (res_ren, calls_ren))
+
+fake["state"]["room"]["members"] = copy.deepcopy([seat_a, seat_b])
+res_ctx, calls_ctx = room_call({"action": "set_context", "room_id": "room-1", "purpose": "  Plan   the work ",
+                                "notes": "  shared notes ", "routing": "lead", "lead_member_id": "architect"})
+ctx_calls = dict(calls_ctx).get("groups.context", {})
+check(res_ctx["ok"] and [m for m, _ in calls_ctx] == ["groups.state", "groups.context"] and
+      ctx_calls["purpose"] == "Plan the work" and ctx_calls["notes"] == "shared notes" and
+      ctx_calls["routing"] == "lead" and ctx_calls["lead_member_id"] == "architect" and
+      ctx_calls["event_id"].startswith("plab-") and len(ctx_calls["event_id"]) <= 128,
+      "profile_rooms set_context normalizes purpose/notes and validates a seated lead for lead routing",
+      (res_ctx, calls_ctx))
+res_ctx2, calls_ctx2 = room_call({"action": "set_context", "room_id": "room-1", "purpose": "Keep", "notes": ""})
+ctx2_calls = dict(calls_ctx2).get("groups.context", {})
+check(res_ctx2["ok"] and "routing" not in ctx2_calls and "lead_member_id" not in ctx2_calls,
+      "profile_rooms set_context omitting routing preserves current routing", ctx2_calls)
+fake["state"]["context"] = {"purpose": "Plan", "notes": "", "routing": "everyone", "lead_member_id": ""}
+bad_ctx_ok = True
+for payload in (
+    {"action": "set_context", "room_id": "room-1", "purpose": "x" * 501, "notes": ""},
+    {"action": "set_context", "room_id": "room-1", "purpose": "", "notes": "x" * 4097},
+    {"action": "set_context", "room_id": "room-1", "purpose": "", "notes": "", "routing": "bogus"},
+    {"action": "set_context", "room_id": "room-1", "purpose": "", "notes": "", "routing": "lead"},
+    {"action": "set_context", "room_id": "room-1", "purpose": "", "notes": "", "routing": "lead", "lead_member_id": "ops"},
+    {"action": "set_context", "room_id": "room-1", "purpose": "Bearer abc", "notes": ""},
+    {"action": "set_context", "room_id": "room-1", "purpose": "", "notes": "sk-abcdefghijklmnop"},
+):
+    r_ctx, c_ctx = room_call(payload)
+    bad_ctx_ok = bad_ctx_ok and (not r_ctx["ok"]) and not any(m == "groups.context" for m, _ in c_ctx)
+check(bad_ctx_ok, "profile_rooms set_context refuses oversized/secret text, invalid routing and unseated/missing leads")
+
+excluded_results = [room_call({"action": a}) for a in ("disband", "send", "approve", "peer_register", "")]
+check(all(not r["ok"] and not c for r, c in excluded_results),
+      "profile_rooms refuses excluded and unsupported actions without invoking the gateway",
+      [r for r, _ in excluded_results])
+fake["error"] = RuntimeError("token=leakvalue")
+res_err, _ = room_call({"action": "list"})
+check(not res_err["ok"] and "leakvalue" not in json.dumps(res_err) and "[redacted]" in res_err["error"],
+      "profile_rooms scrubs secret patterns from gateway error strings", res_err)
+for reason_name in ("room_membership_busy", "room_membership_conflict"):
+    fake["error"] = RuntimeError(reason_name)
+    res_rpc_err, _ = room_call({"action": "list"})
+    check(not res_rpc_err["ok"] and res_rpc_err.get("reason") == reason_name and "error" in res_rpc_err,
+          f"profile_rooms returns structured error/reason for gateway refusal {reason_name}", res_rpc_err)
+fake["error"] = plab.RoomGatewayError("owner_unavailable", "gateway not ready")
+res_unavail, _ = room_call({"action": "list"})
+check(not res_unavail["ok"] and res_unavail.get("reason") == "owner_unavailable" and
+      "gateway not ready" in res_unavail.get("error", ""),
+      "profile_rooms returns structured error/reason when the gateway is unavailable", res_unavail)
+fake["error"] = None
+orig_disc = plab._room_gateway_discovery
+plab._gateway_rpc = orig_room_rpc
+plab._room_gateway_discovery = lambda: types.SimpleNamespace(
+    state="inaccessible", endpoint=None, reason_code="owner_unavailable", detail="")
+try:
+    plab._gateway_rpc("groups.list", {})
+    disc_refused = False
+except plab.RoomGatewayError as exc:
+    disc_refused = exc.reason == "owner_unavailable"
+plab._room_gateway_discovery = orig_disc
+check(disc_refused, "profile_rooms _gateway_rpc refuses discovery state != ready before dialing")
+plab._gateway_rpc = orig_room_rpc
+os.environ["HERMES_PROFILE"] = orig_profile if orig_profile is not None else ""
+os.environ["HERMES_HOME"] = orig_home if orig_home is not None else ""
+if orig_profile is None:
+    os.environ.pop("HERMES_PROFILE", None)
+if orig_home is None:
+    os.environ.pop("HERMES_HOME", None)
+plab.DATA_ROOT = cdata
 for p in PROFILES:
     tg = dist[p]["auxiliary"]["title_generation"]
     check(tg["enabled"] is True and tg["model_upgrade_enabled"] is True and

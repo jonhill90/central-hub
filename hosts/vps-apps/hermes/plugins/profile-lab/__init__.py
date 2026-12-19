@@ -634,6 +634,628 @@ def handle_profile_mcp(args: dict[str, Any], **kwargs: Any) -> str:
     return json.dumps({"ok": False, "error": f"unsupported action {action!r}; use list, test, add, remove, enable, disable"})
 
 
+# --- profile_rooms: default-only Group Chat room management over the canonical gateway ---
+# Every addition for this tool lives in this block so it rebases cleanly onto parallel edits.
+
+import asyncio as _asyncio
+import uuid as _uuid
+from concurrent.futures import ThreadPoolExecutor as _ThreadPoolExecutor
+
+ROOM_ACTIONS = ("list", "get", "create", "add_member", "remove_member", "rename", "set_context")
+ROOM_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+ROOM_HANDLE_RE = ROOM_ID_RE
+ROOM_MEMBER_FIELDS = frozenset({"profile", "handle", "display_name"})
+ROOM_RESERVED_HANDLES = frozenset({"all", "everyone"})
+ROOM_ROUTING_MODES = ("everyone", "lead", "auto")
+ROOM_MIN_MEMBERS, ROOM_MAX_MEMBERS = 2, 6
+ROOM_MAX_NAME_CHARS = 200
+ROOM_MAX_PURPOSE_CHARS = 500
+ROOM_MAX_NOTES_BYTES = 4096
+ROOM_MAX_LABEL_CHARS = 200
+
+
+class RoomGatewayError(RuntimeError):
+    """A bounded, caller-safe refusal or transport failure from the local gateway."""
+
+    def __init__(self, reason: str, detail: str = "") -> None:
+        self.reason = str(reason)[:80] or "gateway_error"
+        self.detail = str(detail)[:400]
+        super().__init__(self.detail or self.reason)
+
+
+def _active_hermes_home() -> Path | None:
+    try:
+        from hermes_constants import get_hermes_home
+
+        home = get_hermes_home()
+    except Exception:
+        home = os.environ.get("HERMES_HOME")
+    return Path(str(home)).expanduser() if home else None
+
+
+def _is_default_runtime() -> bool:
+    """True only for the live default Hermes profile (never a named or forged profile)."""
+    env_profile = (os.environ.get("HERMES_PROFILE") or "").strip()
+    if env_profile and env_profile != "default":
+        return False
+    data = Path(DATA_ROOT)
+    if data.name == "profiles" or data.parent.name == "profiles":
+        return False
+    home = _active_hermes_home()
+    if home is not None:
+        if home.name == "profiles" or home.parent.name == "profiles":
+            return False
+        try:
+            from hermes_constants import profile_name_for_home
+
+            name = profile_name_for_home(home)
+        except Exception:
+            name = None
+        if name not in (None, "default"):
+            return False
+    return True
+
+
+def _require_default_caller() -> None:
+    if not _is_default_runtime():
+        raise ValueError("profile_rooms is available on the default profile only")
+
+
+def _run_coroutine(coro: Any) -> Any:
+    try:
+        _asyncio.get_running_loop()
+    except RuntimeError:
+        return _asyncio.run(coro)
+    with _ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(_asyncio.run, coro).result()
+
+
+def _room_gateway_discovery() -> Any:
+    from hermes_cli.gateway_runtime import discover_gateway_endpoint
+
+    return discover_gateway_endpoint(Path(DATA_ROOT), timeout=5)
+
+
+def _room_exception_reason(exc: BaseException) -> str:
+    reason = getattr(exc, "reason", None)
+    if isinstance(reason, str) and reason:
+        return reason[:80]
+    text = str(exc).strip()
+    if re.fullmatch(r"[A-Za-z0-9_]{1,80}", text):
+        return text
+    return type(exc).__name__
+
+
+def _gateway_rpc(method: str, params: dict[str, Any], *, timeout: float = 20.0) -> Any:
+    """One JSON-RPC call over the canonical local gateway socket + loopback WebSocket."""
+    discovery = _room_gateway_discovery()
+    endpoint = getattr(discovery, "endpoint", None)
+    if getattr(discovery, "state", None) != "ready" or endpoint is None:
+        reason = getattr(discovery, "reason_code", None) or getattr(discovery, "state", None) or "gateway_unavailable"
+        raise RoomGatewayError(str(reason), str(getattr(discovery, "detail", "") or ""))
+    try:
+        from gateway.session_contract import CANONICAL_GATEWAY_PROTOCOL
+        from hermes_cli.gateway_client import (
+            GatewayClient,
+            _session_ticket,
+            gateway_owner_keepalive,
+            gateway_ws_target,
+        )
+        from websockets.asyncio.client import connect
+
+        ticket = _session_ticket(Path(DATA_ROOT), endpoint, scope="host")
+        url, protocols = gateway_ws_target(endpoint, ticket)
+
+        async def call() -> Any:
+            keepalive = gateway_owner_keepalive(url)
+            async with connect(
+                url,
+                subprotocols=protocols,
+                open_timeout=10,
+                proxy=None,
+                **keepalive,
+            ) as ws:
+                if getattr(ws, "subprotocol", None) != CANONICAL_GATEWAY_PROTOCOL:
+                    raise RoomGatewayError("gateway_protocol_mismatch", "Gateway protocol mismatch; update/restart required")
+                async with GatewayClient(ws) as client:
+                    return await client.rpc(method, _timeout=timeout, **params)
+
+        return _run_coroutine(call())
+    except RoomGatewayError:
+        raise
+    except Exception as exc:
+        raise RoomGatewayError(_room_exception_reason(exc), "") from exc
+
+
+def _has_control_chars(value: str, *, allow_newlines: bool = False) -> bool:
+    for ch in value:
+        if ch == "\x00":
+            return True
+        if allow_newlines and ch in "\t\n\r":
+            continue
+        if ch in "\r\n" or ord(ch) < 32 or ord(ch) == 127:
+            return True
+    return False
+
+
+def _validate_room_id(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("room_id must be a string")
+    room_id = value.strip()
+    if not ROOM_ID_RE.fullmatch(room_id):
+        raise ValueError("invalid room_id; expected ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+    return room_id
+
+
+def _validate_room_name(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("name must be a string")
+    name = value.strip()
+    if not name or len(name) > ROOM_MAX_NAME_CHARS:
+        raise ValueError(f"name must be 1..{ROOM_MAX_NAME_CHARS} characters")
+    if _has_control_chars(name):
+        raise ValueError("name must not contain control characters")
+    if _has_secret_key(name):
+        raise ValueError("name must not contain secret-like material")
+    return name
+
+
+def _validate_room_purpose(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("purpose must be a string")
+    if "\x00" in value or any(ord(ch) < 32 and ch not in "\t\n\r" for ch in value):
+        raise ValueError("purpose must not contain control characters")
+    purpose = " ".join(value.split())
+    if len(purpose) > ROOM_MAX_PURPOSE_CHARS:
+        raise ValueError(f"purpose must be at most {ROOM_MAX_PURPOSE_CHARS} characters")
+    if _has_secret_key(purpose):
+        raise ValueError("purpose must not contain secret-like material")
+    return purpose
+
+
+def _validate_room_notes(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("notes must be a string")
+    notes = value.strip()
+    if "\x00" in notes:
+        raise ValueError("notes must not contain NUL characters")
+    if len(notes.encode("utf-8")) > ROOM_MAX_NOTES_BYTES:
+        raise ValueError(f"notes must be at most {ROOM_MAX_NOTES_BYTES} bytes")
+    if _has_secret_key(notes):
+        raise ValueError("notes must not contain secret-like material")
+    return notes
+
+
+def _normalize_room_member(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, str):
+        raw = {"profile": raw}
+    if not isinstance(raw, dict):
+        raise ValueError("member must be a profile name or an object")
+    unknown = set(raw) - ROOM_MEMBER_FIELDS
+    if unknown:
+        raise ValueError(f"member has unsupported fields: {', '.join(sorted(str(k) for k in unknown))}")
+    profile_raw = raw.get("profile")
+    if not isinstance(profile_raw, str):
+        raise ValueError("member profile must be a string")
+    profile = profile_raw.strip()
+    if not PROFILE_RE.fullmatch(profile):
+        raise ValueError("invalid member profile name")
+    handle_raw = raw.get("handle")
+    handle = profile if handle_raw is None else handle_raw
+    if not isinstance(handle, str):
+        raise ValueError("member handle must be a string")
+    handle = handle.strip()
+    if not ROOM_HANDLE_RE.fullmatch(handle):
+        raise ValueError("invalid member handle")
+    if handle.casefold() in ROOM_RESERVED_HANDLES:
+        raise ValueError("member handle cannot be @all or @everyone")
+    if _has_control_chars(handle) or _has_secret_key(handle):
+        raise ValueError("invalid member handle")
+    display_raw = raw.get("display_name", "")
+    if display_raw is None:
+        display_raw = ""
+    if not isinstance(display_raw, str):
+        raise ValueError("member display_name must be a string")
+    display_name = display_raw.strip()
+    if len(display_name) > ROOM_MAX_LABEL_CHARS:
+        raise ValueError(f"member display_name must be at most {ROOM_MAX_LABEL_CHARS} characters")
+    if _has_control_chars(display_name) or _has_secret_key(display_name):
+        raise ValueError("invalid member display_name")
+    member: dict[str, Any] = {
+        "member_id": profile,
+        "profile": profile,
+        "handle": handle,
+        "target": {"kind": "local", "profile": profile},
+    }
+    if display_name:
+        member["display_name"] = display_name
+    return member
+
+
+def _normalize_room_roster(raw_members: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_members, list):
+        raise ValueError("members must be a list of 2..6 local profiles")
+    if not ROOM_MIN_MEMBERS <= len(raw_members) <= ROOM_MAX_MEMBERS:
+        raise ValueError(f"members must contain between {ROOM_MIN_MEMBERS} and {ROOM_MAX_MEMBERS} entries")
+    members: list[dict[str, Any]] = []
+    profiles: set[str] = set()
+    handles: set[str] = set(ROOM_RESERVED_HANDLES)
+    for raw in raw_members:
+        member = _normalize_room_member(raw)
+        if member["profile"].casefold() in profiles:
+            raise ValueError("member profiles must be unique")
+        if member["handle"].casefold() in handles:
+            raise ValueError("member handles must be unique and cannot reserve @all or @everyone")
+        profiles.add(member["profile"].casefold())
+        handles.add(member["handle"].casefold())
+        members.append(member)
+    return members
+
+
+def _room_member_input(args: dict[str, Any]) -> dict[str, Any]:
+    raw = args.get("member")
+    if raw is None:
+        raw = args.get("profile")
+    if isinstance(raw, dict):
+        obj = dict(raw)
+        for key in ("handle", "display_name"):
+            if args.get(key) is not None and key not in obj:
+                obj[key] = args.get(key)
+        return _normalize_room_member(obj)
+    if raw is None:
+        raw = ""
+    if not isinstance(raw, str):
+        raise ValueError("member must be a profile name or an object")
+    obj: dict[str, Any] = {"profile": raw}
+    if args.get("handle") is not None:
+        obj["handle"] = args.get("handle")
+    if args.get("display_name") is not None:
+        obj["display_name"] = args.get("display_name")
+    return _normalize_room_member(obj)
+
+
+def _room_capabilities() -> dict[str, Any]:
+    caps = _gateway_rpc("groups.capabilities", {}, timeout=20.0)
+    if not isinstance(caps, dict):
+        raise RoomGatewayError("invalid_gateway_response", "gateway returned an invalid capabilities answer")
+    return caps
+
+
+def _room_seatable_profiles(caps: dict[str, Any]) -> set[str]:
+    values = caps.get("seatable_profiles")
+    if not isinstance(values, list):
+        raise RoomGatewayError("invalid_gateway_response", "gateway capabilities did not include seatable_profiles")
+    return {str(v) for v in values if isinstance(v, str)}
+
+
+def _require_room_driver(caps: dict[str, Any]) -> None:
+    if not caps.get("driver"):
+        raise RoomGatewayError("room_driver_unavailable", "Group Chat room driver is not available on this gateway")
+
+
+def _room_state(room_id: str, *, include_disbanded: bool = False) -> dict[str, Any]:
+    params: dict[str, Any] = {"room_id": room_id}
+    if include_disbanded:
+        params["include_disbanded"] = True
+    state = _gateway_rpc("groups.state", params, timeout=20.0)
+    if not isinstance(state, dict) or not isinstance(state.get("room"), dict):
+        raise RoomGatewayError("invalid_gateway_response", "gateway returned no room state")
+    return state
+
+
+def _room_event_id() -> str:
+    return f"plab-{_uuid.uuid4().hex}"
+
+
+def _handle_room_action(action: str, args: dict[str, Any]) -> dict[str, Any]:
+    if action == "list":
+        include_disbanded = args.get("include_disbanded", False)
+        if not isinstance(include_disbanded, bool):
+            raise ValueError("include_disbanded must be a boolean")
+        limit = args.get("limit", 100)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("limit must be an integer between 1 and 500")
+        offset = args.get("offset", 0)
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+        params: dict[str, Any] = {"limit": limit, "offset": offset}
+        if include_disbanded:
+            params["include_disbanded"] = True
+        listing = _gateway_rpc("groups.list", params, timeout=20.0)
+        if not isinstance(listing, dict) or not isinstance(listing.get("rooms"), list):
+            raise RoomGatewayError("invalid_gateway_response", "gateway returned an invalid room list")
+        caps = _room_capabilities()
+        return {
+            "rooms": listing.get("rooms", []),
+            "next_offset": listing.get("next_offset"),
+            "seatable_profiles": sorted(_room_seatable_profiles(caps)),
+            "driver": bool(caps.get("driver")),
+        }
+
+    if action == "get":
+        room_id = _validate_room_id(args.get("room_id"))
+        include_disbanded = args.get("include_disbanded", False)
+        if not isinstance(include_disbanded, bool):
+            raise ValueError("include_disbanded must be a boolean")
+        state = _room_state(room_id, include_disbanded=include_disbanded)
+        return {
+            "room": state.get("room"),
+            "context": state.get("context"),
+            "driver_status": state.get("driver_status"),
+        }
+
+    if action == "create":
+        name = _validate_room_name(args.get("name"))
+        raw_room_id = args.get("room_id")
+        room_id = f"room-{_uuid.uuid4().hex[:12]}" if raw_room_id is None else _validate_room_id(raw_room_id)
+        members = _normalize_room_roster(args.get("members"))
+        caps = _room_capabilities()
+        _require_room_driver(caps)
+        seatable = _room_seatable_profiles(caps)
+        missing = [m["profile"] for m in members if m["profile"] not in seatable]
+        if missing:
+            raise ValueError(f"profile not seatable on this gateway: {', '.join(missing)}")
+        result = _gateway_rpc(
+            "groups.create",
+            {"room_id": room_id, "name": name, "members": members},
+            timeout=20.0,
+        )
+        if not isinstance(result, dict):
+            raise RoomGatewayError("invalid_gateway_response", "gateway returned an invalid create answer")
+        return {"room": result.get("room")}
+
+    if action == "add_member":
+        room_id = _validate_room_id(args.get("room_id"))
+        member = _room_member_input(args)
+        caps = _room_capabilities()
+        _require_room_driver(caps)
+        seatable = _room_seatable_profiles(caps)
+        if member["profile"] not in seatable:
+            raise ValueError(f"profile not seatable on this gateway: {member['profile']}")
+        state = _room_state(room_id)
+        room = state["room"]
+        existing = room.get("members")
+        if not isinstance(existing, list):
+            raise RoomGatewayError("invalid_gateway_response", "gateway returned a room without members")
+        existing_profiles = {str(m.get("profile") or "").casefold() for m in existing if isinstance(m, dict)}
+        existing_ids = {str(m.get("member_id") or "").casefold() for m in existing if isinstance(m, dict)}
+        existing_handles = {str(m.get("handle") or "").casefold() for m in existing if isinstance(m, dict)}
+        if member["profile"].casefold() in existing_profiles or member["member_id"].casefold() in existing_ids:
+            raise ValueError("member profile is already seated in this room")
+        if member["handle"].casefold() in existing_handles:
+            raise ValueError("member handle is already seated in this room")
+        if len(existing) >= ROOM_MAX_MEMBERS:
+            raise ValueError(f"room cannot have more than {ROOM_MAX_MEMBERS} members")
+        revision = room.get("revision")
+        if isinstance(revision, bool) or not isinstance(revision, int):
+            raise RoomGatewayError("invalid_gateway_response", "gateway returned a room without a revision")
+        updated_members = [*existing, member]
+        if len(updated_members) < ROOM_MIN_MEMBERS:
+            raise ValueError(f"room must keep at least {ROOM_MIN_MEMBERS} members")
+        result = _gateway_rpc(
+            "groups.members.update",
+            {
+                "room_id": room_id,
+                "event_id": _room_event_id(),
+                "expected_revision": revision,
+                "members": updated_members,
+            },
+            timeout=20.0,
+        )
+        if not isinstance(result, dict):
+            raise RoomGatewayError("invalid_gateway_response", "gateway returned an invalid members answer")
+        return {"room": result.get("room")}
+
+    if action == "remove_member":
+        room_id = _validate_room_id(args.get("room_id"))
+        raw_member = args.get("member")
+        if raw_member is None:
+            raw_member = args.get("profile")
+        if isinstance(raw_member, dict):
+            unknown = set(raw_member) - ROOM_MEMBER_FIELDS
+            if unknown:
+                raise ValueError(f"member has unsupported fields: {', '.join(sorted(str(k) for k in unknown))}")
+            raw_member = raw_member.get("profile")
+        if not isinstance(raw_member, str):
+            raise ValueError("member profile must be a string")
+        target_profile = raw_member.strip()
+        if not PROFILE_RE.fullmatch(target_profile):
+            raise ValueError("invalid member profile name")
+        caps = _room_capabilities()
+        _require_room_driver(caps)
+        state = _room_state(room_id)
+        room = state["room"]
+        existing = room.get("members")
+        if not isinstance(existing, list):
+            raise RoomGatewayError("invalid_gateway_response", "gateway returned a room without members")
+        found_index = None
+        for index, seat in enumerate(existing):
+            if not isinstance(seat, dict):
+                continue
+            if str(seat.get("profile") or "").casefold() == target_profile.casefold() or str(
+                seat.get("member_id") or ""
+            ).casefold() == target_profile.casefold():
+                found_index = index
+                break
+        if found_index is None:
+            raise ValueError("member is not seated in this room")
+        seat = existing[found_index]
+        if (seat.get("target") or {}).get("kind") != "local":
+            raise ValueError("refusing to remove a non-local or peer seat")
+        remaining = [m for i, m in enumerate(existing) if i != found_index]
+        if len(remaining) < ROOM_MIN_MEMBERS:
+            raise ValueError(f"room must keep at least {ROOM_MIN_MEMBERS} members")
+        context = state.get("context") or {}
+        if isinstance(context, dict) and context.get("routing") == "lead":
+            lead = str(context.get("lead_member_id") or "").casefold()
+            if lead and lead in {
+                str(seat.get("member_id") or "").casefold(),
+                target_profile.casefold(),
+            }:
+                raise ValueError("refusing to remove the active room lead while routing='lead'")
+        revision = room.get("revision")
+        if isinstance(revision, bool) or not isinstance(revision, int):
+            raise RoomGatewayError("invalid_gateway_response", "gateway returned a room without a revision")
+        result = _gateway_rpc(
+            "groups.members.update",
+            {
+                "room_id": room_id,
+                "event_id": _room_event_id(),
+                "expected_revision": revision,
+                "members": remaining,
+            },
+            timeout=20.0,
+        )
+        if not isinstance(result, dict):
+            raise RoomGatewayError("invalid_gateway_response", "gateway returned an invalid members answer")
+        return {"room": result.get("room")}
+
+    if action == "rename":
+        room_id = _validate_room_id(args.get("room_id"))
+        name = _validate_room_name(args.get("name"))
+        result = _gateway_rpc(
+            "groups.rename",
+            {"room_id": room_id, "name": name, "event_id": _room_event_id()},
+            timeout=20.0,
+        )
+        if not isinstance(result, dict):
+            raise RoomGatewayError("invalid_gateway_response", "gateway returned an invalid rename answer")
+        return {"room": result.get("room")}
+
+    if action == "set_context":
+        room_id = _validate_room_id(args.get("room_id"))
+        purpose = _validate_room_purpose(args.get("purpose", ""))
+        notes = _validate_room_notes(args.get("notes", ""))
+        routing = args.get("routing")
+        if routing is not None and routing not in ROOM_ROUTING_MODES:
+            raise ValueError("routing must be 'everyone', 'lead' or 'auto'")
+        params: dict[str, Any] = {
+            "room_id": room_id,
+            "event_id": _room_event_id(),
+            "purpose": purpose,
+            "notes": notes,
+        }
+        if routing is not None:
+            params["routing"] = routing
+        if routing == "lead":
+            lead = args.get("lead_member_id")
+            if not isinstance(lead, str) or not lead.strip():
+                raise ValueError("lead_member_id is required when routing='lead'")
+            lead = lead.strip()
+            if not ROOM_ID_RE.fullmatch(lead):
+                raise ValueError("invalid lead_member_id")
+            state = _room_state(room_id)
+            seated = {
+                str(m.get("member_id") or "")
+                for m in (state["room"].get("members") or [])
+                if isinstance(m, dict)
+            }
+            if lead not in seated:
+                raise ValueError("lead_member_id is not a seated member of this room")
+            params["lead_member_id"] = lead
+        result = _gateway_rpc("groups.context", params, timeout=20.0)
+        if not isinstance(result, dict):
+            raise RoomGatewayError("invalid_gateway_response", "gateway returned an invalid context answer")
+        return {"context": result.get("context"), "event": result.get("event")}
+
+    raise ValueError(f"unsupported action {action!r}; use {', '.join(ROOM_ACTIONS)}")
+
+
+def handle_profile_rooms(args: dict[str, Any], **kwargs: Any) -> str:
+    try:
+        _require_default_caller()
+    except ValueError as exc:
+        return json.dumps({"ok": False, "error": str(exc)})
+    if not isinstance(args, dict):
+        return json.dumps({"ok": False, "error": "args must be an object"})
+    action = str(args.get("action") or "").strip().lower()
+    if action not in ROOM_ACTIONS:
+        return json.dumps({"ok": False, "error": f"unsupported action {action!r}; use {', '.join(ROOM_ACTIONS)}"})
+    try:
+        result = _handle_room_action(action, args)
+    except (ValueError, RoomGatewayError) as exc:
+        payload: dict[str, Any] = {"ok": False, "error": _scrub(str(exc), 400)}
+        if isinstance(exc, RoomGatewayError):
+            payload["reason"] = exc.reason
+        return json.dumps(payload)
+    except Exception as exc:
+        return json.dumps({
+            "ok": False,
+            "error": _scrub(str(exc), 400),
+            "reason": _room_exception_reason(exc),
+        })
+    return json.dumps({"ok": True, **result})
+
+
+_ROOM_TOOL_SCHEMA = {
+    "name": "profile_rooms",
+    "description": (
+        "Default-only management of Hermes Bot Mode Group Chats (server-hosted rooms) through the local gateway: "
+        "list, get, create, add_member, remove_member, rename or set_context. Seats only 2-6 local profiles that are "
+        "live and seatable on this gateway; never disband, send, approve or register peer/remote seats."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": list(ROOM_ACTIONS),
+            },
+            "room_id": {
+                "type": "string",
+                "description": "Room identifier (^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$); required for get/add_member/remove_member/rename/set_context, optional idempotency key for create (auto-generated as room-<12hex> when omitted).",
+            },
+            "name": {
+                "type": "string",
+                "description": "Group chat name (1-200 chars) for action='create' or 'rename'.",
+            },
+            "members": {
+                "type": "array",
+                "items": {},
+                "description": "2-6 local seated profiles for action='create' (each item: profile name string or {profile, handle?, display_name?}).",
+            },
+            "member": {
+                "description": "Target profile name for action='add_member' or 'remove_member' (accepts string or {profile, handle?, display_name?} for add_member).",
+            },
+            "profile": {
+                "type": "string",
+                "description": "Alias for target profile name on action='add_member' or 'remove_member' when member is omitted.",
+            },
+            "handle": {
+                "type": "string",
+                "description": "Optional @handle override for action='add_member' (defaults to profile; cannot be 'all' or 'everyone').",
+            },
+            "display_name": {
+                "type": "string",
+                "description": "Optional display label (<=200 chars) for action='add_member'.",
+            },
+            "purpose": {
+                "type": "string",
+                "description": "Room purpose (<=500 chars) for action='set_context'.",
+            },
+            "notes": {
+                "type": "string",
+                "description": "Shared room notes (<=4096 UTF-8 bytes) for action='set_context'.",
+            },
+            "routing": {
+                "type": "string",
+                "enum": list(ROOM_ROUTING_MODES),
+                "description": "Optional routing mode for action='set_context'. Omitting preserves current routing.",
+            },
+            "lead_member_id": {
+                "type": "string",
+                "description": "Seated member_id to act as room lead when routing='lead' for action='set_context'.",
+            },
+            "include_disbanded": {
+                "type": "boolean",
+                "description": "Include disbanded rooms for action='list' or 'get' (default false).",
+            },
+        },
+        "required": ["action"],
+    },
+}
+
+
 def register(ctx: Any) -> None:
     ctx.register_tool(
         name="profile_plugins",
@@ -717,3 +1339,10 @@ def register(ctx: Any) -> None:
         },
         handler=handle_profile_mcp,
     )
+    if _is_default_runtime():
+        ctx.register_tool(
+            name="profile_rooms",
+            toolset="profile_lab",
+            schema=_ROOM_TOOL_SCHEMA,
+            handler=handle_profile_rooms,
+        )
