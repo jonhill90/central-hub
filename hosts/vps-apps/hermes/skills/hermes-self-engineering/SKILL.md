@@ -87,7 +87,7 @@ Claude by subscription is provider `claude-subscription-directsdk-experimental`,
 
 ## Autonomy limits
 
-All seven profiles: `goals.max_turns: 150`, `loops.max_ticks: 0` (no cap), `compression.max_attempts: 6`, `tool_output.max_bytes: 200000`, `agent.gateway_timeout: 3600`. `default` also raises group chat, bot-loop, API server, delegation and Kanban limits; the runbook has the table. Change them in git, not live.
+All seven profiles: `goals.max_turns: 150`, `agent.max_turns: 150`, `loops.max_ticks: 0` (no cap), `compression.max_attempts: 6`, `tool_output.max_bytes: 200000`, `agent.gateway_timeout: 3600`. `default` also raises group chat, bot-loop, API server, delegation and Kanban limits; the runbook has the table. Change them in git, not live.
 
 ## hub-mcp
 

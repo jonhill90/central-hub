@@ -540,6 +540,7 @@ def handle_profile_wire(args: dict[str, Any], **kwargs: Any) -> str:
         ("providers.omniroute", omniroute_cfg),
         ("auxiliary.title_generation", title_cfg),
         ("goals.max_turns", 150),
+        ("agent.max_turns", 150),
         ("loops.max_ticks", 0),
         ("tool_output.max_bytes", 200000),
     ]

@@ -24,7 +24,7 @@ goals: {max_turns: 150}
 loops: {max_ticks: 0}
 compression: {max_attempts: 6}
 tool_output: {max_bytes: 200000}
-agent: {gateway_timeout: 3600}
+agent: {gateway_timeout: 3600, max_turns: 150}
 # LCM-X (plugin hermes-lcm-x, hermes-pack.yaml) runs the context window; auxiliary.compression writes its summaries.
 context: {engine: lcm-x}
 terminal:
