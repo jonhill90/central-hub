@@ -74,6 +74,27 @@ check(len(names) == 6 and any(n.endswith("caddy.env") for n in names) and any(n.
 check(not leaked(out) and "pass (2 tables counted)" in out, "backup prints names, sizes and pass only, no value", out)
 check(any("docker exec -i paperclip-db pg_dump" in e for e in host.events), "under Docker it dumps inside the container")
 
+# Mem0's Qdrant folder, once it exists: paused while tar reads it, and running again after, even when tar fails.
+store = host.home("hermes") / "qdrant"
+(store / "collections").mkdir(parents=True)
+(store / "collections/wal.bin").write_bytes(b"qdrant data")
+host.docker_containers.add("hermes-qdrant")
+n = len(host.events)
+fq, out = quiet(m.backup, "qdrant")
+seen = [e for e in host.events[n:] if "hermes-qdrant" in e and "inspect" not in e]
+with __import__("tarfile").open(fq / "hermes-qdrant.tar") as tf:
+    held = any(x.endswith("collections/wal.bin") for x in tf.getnames())
+check(held and "hermes-qdrant.tar" in m.manifest(fq)["files"] and len(seen) == 3 and seen[0] == "docker pause hermes-qdrant" and
+      seen[1].startswith("tar ") and seen[2] == "docker unpause hermes-qdrant",
+      "under Docker it pauses Qdrant, copies its folder, and lets it run again", seen)
+host.fail_on = {"hermes-qdrant.tar"}
+r, out = quiet(m.backup, "qdrantfail")
+check(isinstance(r, m.Fail) and str(r) == "hermes qdrant" and host.events[-1] == "docker unpause hermes-qdrant",
+      "a failed Qdrant copy fails the backup and still unpauses Qdrant", (r, host.events[-2:]))
+host.fail_on = set()
+host.docker_containers.clear()
+__import__("shutil").rmtree(store)
+
 (m.WORK / "runtime").unlink()
 host.volume("paperclip-data").mkdir(parents=True)
 (host.volume("paperclip-data") / "uploads.bin").write_bytes(b"podman volume data")
@@ -202,7 +223,7 @@ mf_sec = host.home("manifest") / ".config/vps-apps/secrets.env"
 mf_sec.parent.mkdir(parents=True, exist_ok=True)
 mf_valid_env = f"POSTGRES_PASSWORD={'a' * 64}\nMANIFEST_ENCRYPTION_KEY={'b' * 64}\n"
 mf_sec.write_text(mf_valid_env)
-host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "hermes sandbox", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway", "caddy")]
+host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes-qdrant", "hermes", "hermes sandbox", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway", "caddy")]
 r, out = quiet(m.proofs, 0)
 check(r is None and "caddy" in out and "manifest-gateway" in out, "proofs passes when every app's proof, Manifest and Caddy under Docker, passed", out)
 for label, status in (("missing", [x for x in host.status if not x.startswith("hermes proof")]),
@@ -230,7 +251,7 @@ check(isinstance(r, m.Fail) and str(r) == "proofs: no pass for manifest-db, mani
 host.status += ["manifest-db: off (no manifest secrets.env yet)", "manifest-gateway: off (no manifest secrets.env yet)"]
 r, out = quiet(m.proofs, 0)
 check(r is None, "before first bootstrap (no secrets.env, empty db, and positive off lines), Manifest proofs are not required", out)
-pass_status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "hermes sandbox", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
+pass_status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes-qdrant", "hermes", "hermes sandbox", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
 off_status = list(host.status)
 for content, kind in (("", "empty"), ("POSTGRES_PASSWORD=short\nMANIFEST_ENCRYPTION_KEY=short\n", "truncated")):
     mf_sec.write_text(content)
@@ -378,7 +399,7 @@ owner = ["chown", "-R", "hermes:hermes", str(host.home("hermes") / "data")]
 up_call = next((c for c in host.calls if c[:6] == [*m.COMPOSE, "up", "-d"] and "--wait" not in c), None)
 check(r is None and m.runtime() == "docker" and owner in host.calls and up_call is not None and
       host.calls.index(owner) < host.calls.index(up_call) and
-      up_call == [*m.COMPOSE, "up", "-d", "valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"],
+      up_call == [*m.COMPOSE, "up", "-d", "valkey", "omniroute", "openclaw", "hermes-qdrant", "hermes", "paperclip-db", "paperclip"],
       "the cutover hands Hermes's data folder to the hermes user before the project starts and skips Manifest without secrets",
       (r, up_call, host.calls[-12:]))
 (m.WORK / "runtime").unlink()
@@ -445,7 +466,7 @@ check(isinstance(r, m.Fail) and str(r) == "manifest secrets" and m.runtime() == 
       "cutover fails closed after starting Docker (before runtime flip or compose up) when docker inspect fails",
       (r, m.runtime(), host.events[-6:]))
 mf_sec.write_text(mf_valid_env)
-host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes", "hermes sandbox", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
+host.status = [f"{n} proof: pass (stand-in)" for n in ("valkey", "omniroute", "openclaw", "hermes-qdrant", "hermes", "hermes sandbox", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
 host.calls.clear()
 r, out = quiet(m.to_docker)
 up_full = next((c for c in host.calls if c == [*m.COMPOSE, "up", "-d"]), None)

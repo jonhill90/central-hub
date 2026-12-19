@@ -1,10 +1,11 @@
 # Non-secret settings only; logins are shared from the root profile. Every key here is enforced on each apply.
 model:
-  provider: openai-codex
-  default: gpt-6-sol
+  provider: claude-subscription-directsdk-experimental
+  default: sonnet
 fallback_model:
+  - {provider: openai-codex, model: gpt-6-sol}
+  - {provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214}
   - {provider: xai-oauth, model: grok-4.7}
-  - {provider: omniroute, model: local-first}
 providers:
   omniroute:
     api: http://omniroute-llm:20128/v1
@@ -15,15 +16,27 @@ providers:
       local-first: {}
       openrouter/deepseek/deepseek-v4.1-flash-1214: {}
 auxiliary:
-  compression: {provider: xai-oauth, model: grok-4.7, timeout: 120}
+  compression: {provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214, timeout: 120}
   title_generation: {enabled: true, model_upgrade_enabled: true, provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214, timeout: 30}
 memory:
   provider: ""
+# Autonomy limits, raised in Stage 9 from Hermes's own audit of /opt/hermes. loops.max_ticks 0 means no tick cap.
+goals: {max_turns: 150}
+loops: {max_ticks: 0}
+compression: {max_attempts: 6}
+tool_output: {max_bytes: 200000}
+agent: {gateway_timeout: 3600}
+# LCM-X (plugin hermes-lcm-x, hermes-pack.yaml) runs the context window; auxiliary.compression writes its summaries.
+context: {engine: lcm-x}
 terminal:
   backend: bubblewrap
   cwd: /var/tmp/hermes-sandbox-work
 plugins:
   entries:
+    hermes-lcm-x:
+      enabled: true
+    claude-subscription-directsdk-experimental:
+      enabled: true
     bubblewrap:
       enabled: true
       settings:

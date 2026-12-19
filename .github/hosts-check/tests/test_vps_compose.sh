@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # hosts/vps-apps/compose.yaml, the VPS apps' Docker Compose project (docs/specs/0011-vps-docker-compose-caddy.md):
-# the seven services; every pulled image pinned by digest and Caddy's built under a localhost/ name; every service a
-# memory cap equal to its swap cap (12,544 MiB in all), a PID limit, no-new-privileges, cap_drop ALL and rotated logs,
+# the eleven services; every pulled image pinned by digest and Caddy's built under a localhost/ name; every service a
+# memory cap equal to its swap cap (13,312 MiB in all), a PID limit, no-new-privileges, cap_drop ALL and rotated logs,
 # with capabilities added back to Hermes Agent's init only; off 127.0.0.1 only Caddy's 443, OmniRoute's 20128,
 # OpenClaw's 18789 and Paperclip's 3100 (spec 0023) are published, each on ${TAILNET_IPV4} only, and nothing on
 # 0.0.0.0 or with no address; Paperclip's allowed origin is that address; no Docker socket; only Caddy and OmniRoute on `egress`;
@@ -12,7 +12,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
 python3 -I - hosts/vps-apps/compose.yaml <<'P'
-import re, sys
+import hashlib, re, sys
 import yaml
 
 doc = yaml.safe_load(open(sys.argv[1]))
@@ -27,13 +27,13 @@ def check(cond, msg, detail=""):
     ok(msg) if cond else bad(f"{msg}: {detail}")
 
 names = {"valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway",
-         "matrix", "caddy"}
+         "matrix", "caddy", "hermes-qdrant"}
 hermes = s["hermes"]
 check({k: v for k, v in hermes["environment"].items() if k.startswith("API_SERVER_")} ==
       {"API_SERVER_ENABLED": "true", "API_SERVER_HOST": "0.0.0.0", "API_SERVER_PORT": "8642"} and
       "ports" not in hermes and "network_mode" not in hermes,
       "Hermes API uses the container network and gets its key only from env_file")
-check(doc.get("name") == "vps-apps" and set(s) == names, "project vps-apps has exactly the ten services", sorted(s))
+check(doc.get("name") == "vps-apps" and set(s) == names, "project vps-apps has exactly the eleven services", sorted(s))
 
 pulled = {n: v["image"] for n, v in s.items() if "build" not in v}
 check(set(pulled) == names - {"caddy", "hermes"} and all(re.search(r"@sha256:[0-9a-f]{64}$", i) for i in pulled.values()),
@@ -51,13 +51,20 @@ h_froms = re.findall(r"^FROM (\S+)", h_docker, re.M)
 check(len(h_froms) == 1 and re.fullmatch(r"docker\.io/nousresearch/hermes-agent@sha256:[0-9a-f]{64}", h_froms[0]) and
       "bubblewrap" in h_docker,
       "hosts/vps-apps/hermes/Dockerfile pins upstream hermes-agent by digest and installs bubblewrap", h_froms)
+h_sum = hashlib.sha256(open("hosts/vps-apps/hermes/Dockerfile", "rb").read()).hexdigest()[:12]
+check(h["image"].endswith("-" + h_sum),
+      "Hermes's image tag ends in its Dockerfile's hash, so a changed Dockerfile is a missing tag that `up` builds, and an unchanged one builds nothing",
+      f"{h['image']}; want a tag ending in -{h_sum}")
+check("@anthropic-ai/claude-code@2.1.353" in h_docker and "graphifyy==0.9.131" in h_docker and
+      "/usr/bin/python3 -m venv /opt/graphify-venv" in h_docker and "/opt/hermes/.venv/bin" not in h_docker,
+      "the Claude Code CLI and Graphify are pinned to exact versions, Graphify in a venv apart from Hermes's own")
 
 def mib(v):
     m = re.fullmatch(r"(\d+)([mg])", str(v))
     return int(m.group(1)) * (1024 if m.group(2) == "g" else 1) if m else None
 caps = {n: (mib(v.get("mem_limit")), mib(v.get("memswap_limit"))) for n, v in s.items()}
 check(all(a and a == b for a, b in caps.values()), "every service has a memory cap equal to its swap cap", caps)
-check(sum(a for a, _ in caps.values() if a) == 12800, "the memory caps add up to 12,800 MiB",
+check(sum(a for a, _ in caps.values() if a) == 13312, "the memory caps add up to 13,312 MiB, the 13 GiB D-0046 rule 17 allows",
       sum(a for a, _ in caps.values() if a))
 check(all(isinstance(v.get("pids_limit"), int) and v["pids_limit"] > 0 for v in s.values()),
       "every service has a PID limit")
@@ -76,7 +83,7 @@ users = {n: v.get("user") for n, v in s.items() if n != "hermes"}
 want_users = {n: f"${{{k}_UID:?}}:${{{k}_GID:?}}" for n, k in
               {"valkey": "VALKEY", "omniroute": "OMNIROUTE", "openclaw": "OPENCLAW", "paperclip-db": "PAPERCLIP",
                "paperclip": "PAPERCLIP", "manifest-db": "MANIFEST", "manifest-gateway": "MANIFEST",
-               "matrix": "MATRIX", "caddy": "CADDY"}.items()}
+               "matrix": "MATRIX", "caddy": "CADDY", "hermes-qdrant": "HERMES"}.items()}
 check(users == want_users and "user" not in s["hermes"] and
       s["hermes"]["environment"].get("HERMES_UID") == "${HERMES_UID:?}" and
       s["hermes"]["environment"].get("HERMES_GID") == "${HERMES_GID:?}" and
@@ -128,7 +135,8 @@ pairs = {"valkey": {"valkey", "omniroute"}, "paperclip-db": {"paperclip-db", "pa
          "edge-openclaw": {"caddy", "openclaw"}, "edge-hermes": {"caddy", "hermes"},
          "edge-paperclip": {"caddy", "paperclip"}, "edge-matrix": {"caddy", "matrix"},
          "paperclip-hermes": {"paperclip", "hermes"}, "paperclip-openclaw": {"paperclip", "openclaw"},
-         "matrix-hermes": {"matrix", "hermes"}, "matrix-openclaw": {"matrix", "openclaw"}}
+         "matrix-hermes": {"matrix", "hermes"}, "matrix-openclaw": {"matrix", "openclaw"},
+         "hermes-qdrant": {"hermes-qdrant", "hermes"}}
 internal = {n for n, v in nets.items() if (v or {}).get("internal") is True}
 check(internal == set(pairs) and all(members.get(n) == p for n, p in pairs.items()),
       "each internal network has exactly the two members the layout names",
@@ -171,8 +179,15 @@ check(not pc & {"valkey", "llm-openclaw", "llm-hermes", "manifest-db", "edge-her
 check(set(s["openclaw"]["networks"]) == {"egress", "llm-openclaw", "manifest-openclaw", "edge-openclaw",
                                          "paperclip-openclaw", "matrix-openclaw"} and
       set(s["hermes"]["networks"]) == {"egress", "llm-hermes", "manifest-hermes", "edge-hermes",
-                                       "paperclip-hermes", "matrix-hermes"},
-      "OpenClaw and Hermes join egress, OmniRoute, Manifest, Caddy edge, Paperclip worker, and Matrix internal networks")
+                                       "paperclip-hermes", "matrix-hermes", "hermes-qdrant"},
+      "OpenClaw and Hermes join egress, OmniRoute, Manifest, Caddy edge, Paperclip worker, and Matrix internal networks, and Hermes its Qdrant")
+q = s["hermes-qdrant"]
+check("ports" not in q and "env_file" not in q and q["networks"] == ["hermes-qdrant"] and
+      q["volumes"] == ["${HERMES_HOME:?}/qdrant:/qdrant/storage"] and
+      q["environment"]["QDRANT__STORAGE__SNAPSHOTS_PATH"].startswith("/qdrant/storage/") and
+      q["environment"]["QDRANT_INIT_FILE_PATH"].startswith("/qdrant/storage/") and
+      q["environment"]["QDRANT__TELEMETRY_DISABLED"] == "true" and "/readyz" in q["healthcheck"]["test"][-1],
+      "hermes-qdrant publishes no port, joins its internal network only, writes only its one folder and is checked on /readyz", q)
 check("ports" not in s["manifest-db"] and set(s["manifest-db"]["networks"]) == {"manifest-db"} and
       s["manifest-gateway"]["ports"] == ["127.0.0.1:2099:2099"],
       "manifest-db publishes zero host ports on its internal network only, and manifest-gateway binds 127.0.0.1:2099 only",

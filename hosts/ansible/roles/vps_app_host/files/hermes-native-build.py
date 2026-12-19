@@ -26,8 +26,9 @@ hermes user (`docker exec -u hermes hermes ...`), so root never writes through a
      After any plugin install or removal, `hermes pm install venv` runs once.
   4. Memory provider config. Hermes classifies mem0.json as a credential path, so `hermes profile install` never
      copies it. When a profile's config.yaml selects `memory.provider: mem0`, the build validates the profile's
-     declared mem0.json (mode oss, OmniRoute OpenAI-compatible LLM and embedder, local Qdrant whose config carries
-     exactly `path` and no url/host/api_key or other remote selector, no cloud key or host) and writes it to the
+     declared mem0.json (mode oss, OmniRoute OpenAI-compatible LLM and embedder, Qdrant at exactly the internal
+     hermes-qdrant host and port or the profile's own local path, in collection hermes_<profile>, no cloud key or host, no
+     other selector) and writes it to the
      profile home as 0600 through FSOPS, then sets non-secret MEM0_TELEMETRY=false in the profile .env. An
      existing mem0.json is rewritten when its bytes differ or its mode is not exactly 0600. A missing, invalid
      or inconsistent file stops the build before any write (fail closed).
@@ -601,8 +602,6 @@ class Build:
             if path.is_symlink() or (path.exists() and not path.is_file()):
                 raise SystemExit(f"hermes-native-build: profiles/{src.name}/mem0.json must be a regular file")
             if provider == "mem0":
-                if src.name == "default":
-                    raise SystemExit("hermes-native-build: the default profile cannot select memory.provider mem0")
                 if not path.is_file():
                     raise SystemExit(f"hermes-native-build: profiles/{src.name} selects mem0 but has no mem0.json")
                 text = path.read_text()
@@ -778,6 +777,8 @@ class Build:
 
 
 OMNIROUTE_V1 = "http://omniroute-llm:20128/v1"
+# compose.yaml's hermes-qdrant service, on an internal network only Hermes shares.
+HERMES_QDRANT_HOST, HERMES_QDRANT_PORT = "hermes-qdrant", 6333
 ALLOWED_MEM0_EMBEDDERS = {
     "openrouter/baai/bge-m3": 1024,
 }
@@ -785,8 +786,8 @@ ALLOWED_MEM0_EMBEDDERS = {
 
 def validate_mem0_config(text, profile):
     """Validate a profile's declarative mem0.json against the pinned plugin's OSS schema. Fail closed: only
-    mode oss with OmniRoute's OpenAI-compatible LLM/embedder and local Qdrant under the profile is accepted,
-    exact allowlists at every object level, no duplicate JSON keys, and no cloud key/host/credential anywhere."""
+    mode oss with OmniRoute's OpenAI-compatible LLM/embedder and Qdrant (the internal hermes-qdrant server, or a
+    local path under the profile) is accepted, in the profile's own collection: exact allowlists at every object level, no duplicate JSON keys, and no cloud key/host/credential anywhere."""
     import json
 
     label = f"profiles/{profile}/mem0.json"
@@ -812,6 +813,8 @@ def validate_mem0_config(text, profile):
                 path = f"{base}{k}"
                 kl = str(k).lower()
                 if kl in ("api_key", "apikey", "openai_api_key", "host", "token", "secret") or kl.endswith("_api_key"):
+                    if path == "oss.vector_store.config.host" and v == HERMES_QDRANT_HOST:
+                        continue
                     raise SystemExit(f"hermes-native-build: {label} must not set {path}; cloud and self-hosted keys/hosts are refused")
                 no_secrets(v, path + ".")
         elif isinstance(obj, list):
@@ -862,25 +865,39 @@ def validate_mem0_config(text, profile):
                 raise SystemExit(f"hermes-native-build: {label} oss.embedder.config.embedding_dims must be {want_dims} for {model}")
     vector = oss.get("vector_store")
     if not isinstance(vector, dict) or vector.get("provider") != "qdrant" or not isinstance(vector.get("config"), dict):
-        raise SystemExit(f"hermes-native-build: {label} oss.vector_store must be local qdrant with a config")
+        raise SystemExit(f"hermes-native-build: {label} oss.vector_store must be qdrant with a config")
     # The pinned plugin reads any of host+port, url or api_key in vector_store.config as a remote selector
-    # (OSSBackend.remote), so local-only means an exact allowlist: only `path`, no selector or option key.
+    # (OSSBackend.remote), so the config is an exact allowlist: one store, either the shared internal server by its
+    # pinned host and port (Mem0's QdrantConfig refuses a url without an api_key) or a local path, plus the profile's own collection and the embedder's dimensions. Nothing else.
     extra = sorted(str(k) for k in vector if k not in ("provider", "config"))
     if extra:
         raise SystemExit(f"hermes-native-build: {label} oss.vector_store has unsupported key(s): {', '.join(extra)};"
-                         " local qdrant allows only provider and config")
+                         " qdrant allows only provider and config")
     vconf = vector["config"]
-    extra = sorted(str(k) for k in vconf if k != "path")
+    extra = sorted(str(k) for k in vconf if k not in ("path", "host", "port", "collection_name", "embedding_model_dims"))
     if extra:
         raise SystemExit(f"hermes-native-build: {label} oss.vector_store.config has unsupported key(s): {', '.join(extra)};"
-                         " local qdrant allows only path")
+                         " qdrant allows only path or host and port, collection_name and embedding_model_dims")
     if not NAME.match(profile):
         raise SystemExit(f"hermes-native-build: {label} has an invalid profile name")
-    want_path = f"/opt/data/profiles/{profile}/mem0_qdrant"
-    path = vconf.get("path")
-    if (not isinstance(path, str) or not path or "\x00" in path or "~" in path or not path.startswith("/")
-            or ".." in path.split("/") or path != want_path):
-        raise SystemExit(f"hermes-native-build: {label} oss.vector_store.config.path must be the absolute local path {want_path}")
+    server = "host" in vconf or "port" in vconf
+    if ("path" in vconf) == server:
+        raise SystemExit(f"hermes-native-build: {label} oss.vector_store.config needs exactly one of path or host and port")
+    if server:
+        port = vconf.get("port")
+        if vconf.get("host") != HERMES_QDRANT_HOST or type(port) is not int or port != HERMES_QDRANT_PORT:
+            raise SystemExit(f"hermes-native-build: {label} oss.vector_store.config server must be host "
+                             f"{HERMES_QDRANT_HOST} and port {HERMES_QDRANT_PORT}")
+    else:
+        want_path = f"{DATA}/mem0_qdrant" if profile == "default" else f"{DATA}/profiles/{profile}/mem0_qdrant"
+        if vconf["path"] != want_path:
+            raise SystemExit(f"hermes-native-build: {label} oss.vector_store.config.path must be the absolute local path {want_path}")
+    # Every profile shares one server, so the collection name is what keeps their memories apart.
+    if vconf.get("collection_name") != f"hermes_{profile}":
+        raise SystemExit(f"hermes-native-build: {label} oss.vector_store.config.collection_name must be hermes_{profile}")
+    vdims, edims = vconf.get("embedding_model_dims"), oss["embedder"]["config"]["embedding_dims"]
+    if not isinstance(vdims, int) or isinstance(vdims, bool) or vdims != edims:
+        raise SystemExit(f"hermes-native-build: {label} oss.vector_store.config.embedding_model_dims must be {edims}")
 
 
 def load_pack(path):

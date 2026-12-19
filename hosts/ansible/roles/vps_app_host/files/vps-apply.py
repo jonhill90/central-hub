@@ -129,8 +129,8 @@ APP_FAIL_LABELS = ("openclaw key", "hermes key", "openclaw restart", "hermes res
 # Docker mode (the spec): the Compose project, its containers in start order, and Caddy's private file.
 COMPOSE = ["docker", "compose", "--project-directory", "/opt/vps-apps"]
 COMPOSE_ENV = Path("/opt/vps-apps/.env")
-CONTAINERS = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db",
-              "manifest-gateway", "caddy")
+CONTAINERS = ("valkey", "omniroute", "openclaw", "hermes-qdrant", "hermes", "paperclip-db", "paperclip",
+              "manifest-db", "manifest-gateway", "caddy")
 CADDY_ENV = Path("/etc/vps-apps/caddy.env")
 # Opt-in SOPS + age at-rest -> RAM-only tmpfs secrets (D-0038 rule 10, D-0046 rules 4 and 7).
 SOPS_CONFIG = Path("/etc/vps-apps/sops-secrets.json")
@@ -211,12 +211,12 @@ TASK_NAME = re.compile(r"""^\s*(?:-\s+)?name:[ \t]*(?:"([^"\n]+)"|'([^'\n]+)'|([
 BACKUP_FAIL = re.compile(r"vps-backup: FAIL: ([^\"\\\n]+)")
 # Every label vps-backup.py's Fail carries (its `run()` labels and its own raises); keep in step with it.
 BACKUP_WRITERS = ("paperclip", "openclaw", "hermes", "omniroute")
-BACKUP_PROOFS = ("valkey", "omniroute", "openclaw", "hermes", "hermes sandbox", "paperclip-db", "paperclip",
-                 "manifest-db", "manifest-gateway", "caddy")
+BACKUP_PROOFS = ("valkey", "omniroute", "openclaw", "hermes-qdrant", "hermes", "hermes sandbox", "paperclip-db",
+                 "paperclip", "manifest-db", "manifest-gateway", "caddy")
 BACKUP_FAIL_LABELS = frozenset({
     "valkey auth", "valkey lastsave", "valkey bgsave", "valkey info", "valkey password", "valkey bgsave not finished",
     "row counts", "row counts differ", "podman volume", "pg_dump", "pg_restore --list", "pg_restore", "pg_isready",
-    "paperclip-db not ready", "paperclip data", "paperclip data owner", "hermes data owner", "secrets", "manifest secrets", "status", "compose", "guard",
+    "paperclip-db not ready", "paperclip data", "paperclip data owner", "hermes data owner", "hermes qdrant", "secrets", "manifest secrets", "status", "compose", "guard",
     "valkey stop", "valkey start", "docker start", "docker stop",
     "no owner-run backup that passed in the last six hours; run `vps-backup backup` first",
     *(f"{a} data" for a in BACKUP_WRITERS),
@@ -1461,7 +1461,8 @@ def status():
         print(f"vps-apply: valkey proof: {valkey_proof()}")
     units = [(c, c) for c in CONTAINERS[1:]] if docker else \
         [(app, unit) for app in APPS for unit in APP_UNITS.get(app, (app,))]
-    proofs = {OMNIROUTE_USER: omniroute_proof, "openclaw": openclaw_proof, "hermes": hermes_proof,
+    proofs = {OMNIROUTE_USER: omniroute_proof, "openclaw": openclaw_proof,
+              "hermes-qdrant": hermes_qdrant_proof, "hermes": hermes_proof,
               "paperclip-db": paperclip_db_proof, PAPERCLIP_USER: paperclip_proof,
               "manifest-db": manifest_db_proof, "manifest-gateway": manifest_gateway_proof, "caddy": caddy_proof}
     caddy_path = active_secret_path("caddy")
@@ -1784,6 +1785,12 @@ def paperclip_proof(base=None):
         authenticated = False
     return "pass (health 200, authenticated mode)" if code == 200 and authenticated else \
         f"FAIL (health {int(code)}, authenticated mode: {authenticated}; want 200 and True)"
+
+
+def hermes_qdrant_proof():
+    """hermes-qdrant publishes no host port (internal network only), so its proof is its Docker health status."""
+    health = docker_inspect("hermes-qdrant", "{{.State.Health.Status}}")
+    return "pass (healthy)" if health == "healthy" else f"FAIL (health {health or 'none'})"
 
 
 def manifest_db_proof():

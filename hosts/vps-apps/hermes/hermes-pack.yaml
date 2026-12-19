@@ -10,7 +10,7 @@
 # `hermes plugins list` shows it enabled. `browser-browseruse` is also the image manifest id `browser-browser-use`.
 name: central-hub
 description: Central Hub's Hermes plugins, pinned for the default, architect, builder, verifier, ops, researcher and curator profiles.
-version: 1.4.0
+version: 1.5.0
 plugins:
   - repo: NousResearch/hermes-official-plugins
     ref: e4bebe24b33aabd1680aec8409b6d79699b3a8d0
@@ -41,7 +41,18 @@ plugins:
     subdir: integrations/hermes-plugin-mem0
     catalog: mem0
     dir: mem0
-    profiles: [researcher, curator]
+    profiles: [default, researcher, curator]
+  - repo: electricsheephq/lcm-x
+    ref: 11bea3e71236142124579dcbbe88f80b372032e8
+    catalog: electricsheephq/lcm-x
+    dir: hermes-lcm-x
+    profiles: [default, architect, builder, verifier, ops, researcher, curator]
+  - repo: NousResearch/hermes-official-plugins
+    ref: 53b5b5b543e65c27c110bb985a7b36117d85274e
+    subdir: claude-subscription-directsdk
+    catalog: claude-subscription-directsdk
+    dir: claude-subscription-directsdk-experimental
+    profiles: [default, architect, verifier]
   - repo: 2vic1/hermes-write-gate
     ref: dedc9220d9bce5fb395fe61a8ab0c0cdcf85f6b6
     catalog: write-gate

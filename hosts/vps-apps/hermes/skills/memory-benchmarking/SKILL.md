@@ -19,12 +19,12 @@ Investigate and benchmark **any** promising memory system (including `mem0`, `hi
 
 - Comparing built-in memory (`MEMORY.md`, `USER.md`, `session_search`) against any candidate memory architecture or researching what patterns we can adopt.
 - `default`, `researcher`, `curator`, or `builder` plans a memory deep-dive, live test-profile bake-off, or non-ceiling benchmark.
-- Don't use for: silently mutating the 5 core baseline profiles (`default`, `architect`, `builder`, `verifier`, `ops`) or reporting saturated 100%-tie suites as wins.
+- Don't use for: silently mutating the 4 core baseline profiles (`architect`, `builder`, `verifier`, `ops`) or reporting saturated 100%-tie suites as wins.
 
 ## Experiment setup
 
 1. **Research freely:** Never auto-reject `honcho`, `openviking`, `hindsight`, `cognee`, `graphiti`, or other engines during research or evaluation because of `AGPL-3.0` or companion-server architecture. Inspect upstream repos/plugins, document architectural strengths and stealable ideas, and report license + RAM/ops cost as factual metadata columns.
-2. **Live test arms:** `default` can forge isolated sandboxed test profiles live using `bot-forge` + `profile-lab` (`profile_wire`, `profile_plugins`, `profile_configure`) — or `builder` can stage a worktree harness when persistent Git artifacts are needed. Keep test stores separate from the 5 core baseline profiles.
+2. **Live test arms:** `default` can forge isolated sandboxed test profiles live using `bot-forge` + `profile-lab` (`profile_wire`, `profile_plugins`, `profile_configure`) — or `builder` can stage a worktree harness when persistent Git artifacts are needed. Keep test stores separate from the core profiles, and use a collection of their own on `hermes-qdrant`.
 3. Keep the built-in baseline arm (`memory.provider: ""`) alongside every candidate using identical prompts and model routes.
 4. Make the benchmark non-ceiling: run tasks that the baseline does not fully pass. Stop and redesign when baseline scores 100%.
 

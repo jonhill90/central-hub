@@ -1,9 +1,9 @@
-# The VPS apps (D-0046, docs/specs/0011-vps-docker-compose-caddy.md): ten containers in one Docker Compose
+# The VPS apps (D-0046, docs/specs/0011-vps-docker-compose-caddy.md): eleven containers in one Docker Compose
 # project. Config only: no secret, host name, domain or address. Role vps_app_host copies this file to
 # /opt/vps-apps/compose.yaml and writes /opt/vps-apps/.env with this host's own values (each app user's uid, gid and
 # home folder, the tailnet IPv4 address). Every pulled image is pinned by digest; only Caddy (caddy/Dockerfile,
-# both stages pinned by digest) and Hermes Agent (hermes/Dockerfile, upstream base pinned by digest plus bubblewrap)
-# are built locally on the VPS under localhost/ names.
+# both stages pinned by digest) and Hermes Agent (hermes/Dockerfile, upstream base pinned by digest plus bubblewrap,
+# the Claude Code CLI and Graphify) are built locally on the VPS under localhost/ names.
 #
 # Each app's container runs as its own Linux user's uid and gid (D-0046 rule 2), with its data in a folder that user
 # owns, and reads the same secrets file `vps-apply secrets` writes. Four ports are published off loopback, each on
@@ -56,6 +56,7 @@ networks:
   paperclip-openclaw: {internal: true} # paperclip, openclaw
   matrix-hermes: {internal: true}      # matrix, hermes
   matrix-openclaw: {internal: true}    # matrix, openclaw
+  hermes-qdrant: {internal: true}      # hermes-qdrant, hermes
 
 services:
   valkey:
@@ -92,7 +93,7 @@ services:
     container_name: omniroute
     user: "${OMNIROUTE_UID:?}:${OMNIROUTE_GID:?}"
     # D-0046 rule 1 & 17: 1,792 MiB (rebalanced -768m from 2,560 MiB to fit manifest-gateway + manifest-db
-    # inside the 12,800 MiB total cap ceiling; live omniroute usage measured at 593.1 MiB / 23.17%).
+    # under the total cap ceiling; live omniroute usage measured at 593.1 MiB / 23.17%).
     mem_limit: 1792m
     memswap_limit: 1792m
     pids_limit: 512
@@ -156,12 +157,13 @@ services:
   hermes:
     <<: *app
     # Version canary.20261210T022429Z-v1.0.0, built 2026-12-10 (D-0046; explicit STD-0003 soak waiver for
-    # Google AI Ultra 3rd-party harness support). Built here from hermes/Dockerfile to add bubblewrap (bwrap)
-    # on top of the digest-pinned upstream image (ASK-07). Browser tools stay off (rule 1).
+    # Google AI Ultra 3rd-party harness support). Built here from hermes/Dockerfile to add bubblewrap (bwrap),
+    # the Claude Code CLI and Graphify on top of the digest-pinned upstream image (ASK-07). Browser tools stay off (rule 1).
     # Host network so apt-get can reach Debian mirrors when DOCKER-USER ends in DROP.
     build: {context: ./hermes, network: host}
-    # localhost/: a local name, never pulled from a registry. Bump the tag when the base digest or Dockerfile changes.
-    image: localhost/vps-apps/hermes:canary-20261210-bwrap
+    # localhost/: a local name, never pulled from a registry. The tag ends in the first 12 hex digits of
+    # hermes/Dockerfile's sha256: a changed Dockerfile is a missing tag, which `up` builds (test_vps_compose.sh).
+    image: localhost/vps-apps/hermes:canary-20261210-03e7ba838879
     container_name: hermes
     # The image's s6-overlay init refuses `user:`. It starts as root with only the five init caps (no SYS_ADMIN),
     # remaps its hermes user to HERMES_UID and HERMES_GID, and runs the gateway as that unprivileged user; unconfined
@@ -188,6 +190,8 @@ services:
       # Paperclip's upstream: resolves on paperclip-hermes only, never to Hermes's address on egress.
       paperclip-hermes: {aliases: [hermes-worker]}
       matrix-hermes: {}
+      # Mem0's vector store; no other container is on it.
+      hermes-qdrant: {}
     # sandbox-work is every profile's bubblewrap terminal cwd (terminal.cwd, runbook hermes-orchestration-and-sandboxes.md):
     # on the host, so a container recreate keeps a sandbox's scratch work. vps_app_host makes it, owned by hermes.
     volumes:
@@ -204,6 +208,39 @@ services:
       API_SERVER_ENABLED: "true"
       API_SERVER_HOST: "0.0.0.0"
       API_SERVER_PORT: "8642"
+    # Started first, but not waited on: Hermes still runs, without Mem0 recall, when Qdrant is unhealthy. The role's
+    # `up --wait` and vps-apply's hermes-qdrant proof fail the apply then.
+    depends_on:
+      hermes-qdrant: {condition: service_started}
+
+  hermes-qdrant:
+    <<: *app
+    # Qdrant v1.20.4 (2026-12-15, Apache-2.0, STD-0006; inside STD-0003's two-week soak, so it needs the owner's
+    # waiver): Mem0's shared vector store for the Hermes profiles, one collection per profile (hermes_<profile>).
+    image: docker.io/qdrant/qdrant:v1.20.4@sha256:82ffd84c4e2fff9634e7d2ef1e48c17f397585e0f96e6d90362b95c89d8e6439
+    container_name: hermes-qdrant
+    user: "${HERMES_UID:?}:${HERMES_GID:?}"
+    # D-0046 rule 17: 512 MiB brings the total to 13,312 MiB, exactly the rule's 13 GiB limit.
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 256
+    # Internal only: no host port, no way out, and Hermes is the one peer. It has no API key because nothing else
+    # reaches it.
+    networks: [hermes-qdrant]
+    # A folder the hermes user owns, outside ~hermes/data, so no Hermes process sees the files.
+    volumes: ["${HERMES_HOME:?}/qdrant:/qdrant/storage"]
+    environment:
+      # The image's other write paths belong to root, so they move into the one folder this uid owns.
+      QDRANT__STORAGE__SNAPSHOTS_PATH: /qdrant/storage/snapshots
+      QDRANT_INIT_FILE_PATH: /qdrant/storage/.qdrant-initialized
+      QDRANT__TELEMETRY_DISABLED: "true"
+    healthcheck:
+      # The image has no curl or wget, so bash asks /readyz itself.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 6
 
   paperclip-db:
     <<: *app
@@ -281,7 +318,7 @@ services:
     image: docker.io/library/postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
     container_name: manifest-db
     user: "${MANIFEST_UID:?}:${MANIFEST_GID:?}"
-    # D-0046 rule 17: 256 MiB (balanced with manifest-gateway from omniroute to keep 12,800 MiB total).
+    # D-0046 rule 17: 256 MiB (balanced with manifest-gateway from omniroute).
     mem_limit: 256m
     memswap_limit: 256m
     pids_limit: 256
@@ -309,7 +346,7 @@ services:
     image: docker.io/manifestdotbuild/manifest@sha256:f5cf57863f16cbe4e6b8a6141ddd6e5a306541f1d1a3dddfe19870716b5e2bcf
     container_name: manifest-gateway
     user: "${MANIFEST_UID:?}:${MANIFEST_GID:?}"
-    # D-0046 rule 17: 512 MiB (balanced with manifest-db from omniroute to keep 12,800 MiB total).
+    # D-0046 rule 17: 512 MiB (balanced with manifest-db from omniroute).
     mem_limit: 512m
     memswap_limit: 512m
     pids_limit: 256
@@ -350,7 +387,7 @@ services:
     profiles: [edge]
     user: "${MATRIX_UID:?}:${MATRIX_GID:?}"
     read_only: true
-    # Keeps total VPS caps at 12,800 MiB (12.50 GiB; 13.00 GiB with system, meeting D-0046 rule 17's 2 GiB floor).
+    # D-0046 rule 17: 256 MiB, inside the 13,312 MiB (13.00 GiB) total that leaves the OS its 2 GiB floor.
     mem_limit: 256m
     memswap_limit: 256m
     pids_limit: 256

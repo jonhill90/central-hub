@@ -142,7 +142,7 @@ for port in 20128 18789 3100; do
 done
 
 # 4
-for c in valkey paperclip-db manifest-db matrix; do
+for c in valkey paperclip-db manifest-db matrix hermes-qdrant; do
   get "$c" "$outside:8080" && bad "$c reaches the outside host" || ok "$c reaches no outside host"
 done
 for c in omniroute manifest-gateway openclaw hermes paperclip; do
@@ -167,6 +167,10 @@ get caddy paperclip-edge:3100 && ok "caddy reaches paperclip by its alias on edg
 get caddy matrix-edge:6167 && ok "caddy reaches matrix by its alias on edge-matrix" || bad "caddy cannot reach matrix-edge"
 get hermes matrix-server:6167 && ok "hermes reaches matrix by its alias on matrix-hermes" || bad "hermes cannot reach matrix-server"
 get openclaw matrix-server:6167 && ok "openclaw reaches matrix by its alias on matrix-openclaw" || bad "openclaw cannot reach matrix-server"
+get hermes hermes-qdrant:6333 && ok "hermes reaches its Qdrant on hermes-qdrant" || bad "hermes cannot reach hermes-qdrant"
+for c in omniroute openclaw paperclip manifest-gateway caddy matrix; do
+  get "$c" hermes-qdrant:6333 && bad "$c reaches hermes-qdrant" || ok "$c does not reach hermes-qdrant"
+done
 get omniroute valkey:6379 && ok "omniroute reaches valkey" || bad "omniroute cannot reach valkey"
 get manifest-gateway valkey:6379 && bad "manifest-gateway reaches valkey" || ok "manifest-gateway does not reach valkey"
 get manifest-gateway paperclip-db-internal:5432 && bad "manifest-gateway reaches paperclip-db" || ok "manifest-gateway does not reach paperclip-db"
