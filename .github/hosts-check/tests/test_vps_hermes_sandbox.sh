@@ -158,7 +158,7 @@ check(all(re.fullmatch(r"[0-9a-f]{40}", p["ref"]) for p in pack["plugins"]) and
                                                                     "advanced-delegation", "memory-wiki", "bot-forge", "mem0",
                                                                     "hermes-lcm-x", "claude-subscription-directsdk-experimental"} and
       pack.get("version") == "1.5.0" and
-      refs["hermes-lcm-x"] == {"repo": "electricsheephq/lcm-x", "ref": "11bea3e71236142124579dcbbe88f80b372032e8",
+      refs["hermes-lcm-x"] == {"repo": "electricsheephq/lcm-x", "ref": "4508e0dd582a884f2eaea9a64434c7dc7b9a1c9c",
                                "catalog": "electricsheephq/lcm-x", "dir": "hermes-lcm-x", "profiles": list(PROFILES)} and
       refs["claude-subscription-directsdk-experimental"] == {
           "repo": "NousResearch/hermes-official-plugins", "ref": "53b5b5b543e65c27c110bb985a7b36117d85274e",
