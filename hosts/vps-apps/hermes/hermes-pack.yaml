@@ -43,7 +43,7 @@ plugins:
     dir: mem0
     profiles: [default, researcher, curator]
   - repo: electricsheephq/lcm-x
-    ref: 11bea3e71236142124579dcbbe88f80b372032e8
+    ref: 4508e0dd582a884f2eaea9a64434c7dc7b9a1c9c
     catalog: electricsheephq/lcm-x
     dir: hermes-lcm-x
     profiles: [default, architect, builder, verifier, ops, researcher, curator]

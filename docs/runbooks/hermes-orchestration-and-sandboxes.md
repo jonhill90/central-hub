@@ -63,7 +63,7 @@ Every profile has a failover chain across at least two providers, shown in the t
 
 **Claude by subscription.** `claude-subscription-directsdk` (`NousResearch/hermes-official-plugins@53b5b5b543e6`) adds the provider `claude-subscription-directsdk-experimental` on `default`, `architect` and `verifier`. It uses the official `claude` command line, which the image installs at 2.1.353 and which does not update itself. The owner signs in once, interactively, inside the container; an agent does not run that login, and no Claude key or token goes in git. Sign-in is the subscription's own, never a token copied into another client.
 
-**Context.** Every profile sets `context.engine: lcm-x` (plugin `hermes-lcm-x`, `electricsheephq/lcm-x@11bea3e71236`). `auxiliary.compression` on OmniRoute DeepSeek writes its summaries.
+**Context.** Every profile sets `context.engine: lcm-x` (plugin `hermes-lcm-x`, `electricsheephq/lcm-x@4508e0dd1236`). `auxiliary.compression` on OmniRoute DeepSeek writes its summaries.
 
 **Graphify.** `/usr/local/bin/graphify` (PyPI `graphifyy` 0.9.131, in its own venv `/opt/graphify-venv`) builds a code graph of a repository. Use it on the repos a profile can already read, and write the output to the sandbox's working folder.
 

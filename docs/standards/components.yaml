@@ -819,9 +819,9 @@ components:
     checked: 2026-12-19
   - name: LCM-X Hermes context plugin
     kind: software
-    used-for: "the lcm-x context engine on all seven VPS Hermes Agent profiles (plugin hermes-lcm-x), pinned to commit 11bea3e71236142124579dcbbe88f80b372032e8 of electricsheephq/lcm-x in hosts/vps-apps/hermes/hermes-pack.yaml (D-0046)"
+    used-for: "the lcm-x context engine on all seven VPS Hermes Agent profiles (plugin hermes-lcm-x), pinned to commit 4508e0dd582a884f2eaea9a64434c7dc7b9a1c9c of electricsheephq/lcm-x in hosts/vps-apps/hermes/hermes-pack.yaml (D-0046)"
     licence: "MIT, Copyright (c) 2026 Stephen Schoettler"
-    licence-source: https://github.com/electricsheephq/lcm-x/blob/11bea3e71236142124579dcbbe88f80b372032e8/LICENSE
+    licence-source: https://github.com/electricsheephq/lcm-x/blob/4508e0dd582a884f2eaea9a64434c7dc7b9a1c9c/LICENSE
     paid-edition: "none found; the repository's README names no paid edition"
     paid-edition-source: https://github.com/electricsheephq/lcm-x
     verdict: pass
