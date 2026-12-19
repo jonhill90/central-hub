@@ -9,7 +9,7 @@ RUN apt-get update -qq \
 # The official Claude Code CLI, for the claude-subscription-directsdk plugin. Root owns it and it does not update itself,
 # so the pin holds. Proprietary: docs/standards/foss-exceptions.yaml.
 ENV DISABLE_AUTOUPDATER=1
-RUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.353 \
+RUN npm install -g --no-audit --no-fund --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.353 \
     && npm cache clean --force \
     && claude --version
 # Graphify (Apache-2.0) in its own venv on Debian's Python, so its dependencies never meet /opt/hermes/.venv.
