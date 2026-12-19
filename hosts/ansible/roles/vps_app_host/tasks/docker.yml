@@ -268,6 +268,7 @@
       OMNIROUTE_SECRETS_FILE={{ vps_app_host_sops_tmpfs_dir }}/omniroute.env
       OPENCLAW_SECRETS_FILE={{ vps_app_host_sops_tmpfs_dir }}/openclaw.env
       HERMES_SECRETS_FILE={{ vps_app_host_sops_tmpfs_dir }}/hermes.env
+      HERMES_QDRANT_SECRETS_FILE={{ vps_app_host_sops_tmpfs_dir }}/hermes-qdrant.env
       PAPERCLIP_SECRETS_FILE={{ vps_app_host_sops_tmpfs_dir }}/paperclip.env
       MANIFEST_SECRETS_FILE={{ vps_app_host_sops_tmpfs_dir }}/manifest.env
       {% endif %}
@@ -659,6 +660,10 @@
       - /usr/local/sbin/hermes-native-build
       - "{{ vps_app_host_units_dir }}/hermes"
       - "{{ vps_app_host_hermes_skills | to_json }}"
+      - >-
+        {{ (vps_app_host_sops_tmpfs_dir ~ '/hermes-qdrant.env')
+           if (vps_app_host_sops_secrets_enabled | bool)
+           else (ansible_facts.getent_passwd['hermes'][4] ~ '/.config/vps-apps/qdrant.env') }}
   register: vps_app_host_hermes_build
   changed_when: "'changed:' in (vps_app_host_hermes_build.stdout | default(''))"
   when: vps_app_host_hermes_config.stat.exists and (vps_app_host_hermes_config.stat.isreg | default(false))

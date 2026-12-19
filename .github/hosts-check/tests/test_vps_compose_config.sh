@@ -59,7 +59,7 @@ else bad "compose.yaml failed without manifest secrets.env: $(cat "$t/no-manifes
 mkdir -p "$t/tmpfs"
 printf 'requirepass tmpfs-valkey-stub\n' > "$t/tmpfs/valkey.conf"
 printf 'CF_DNS_API_TOKEN=stub-cf\nVPS_DOMAIN=stub.example\n' > "$t/tmpfs/caddy.env"
-for app in omniroute openclaw hermes paperclip manifest; do
+for app in omniroute openclaw hermes paperclip manifest hermes-qdrant; do
   printf 'SOPS_TMPFS_MARKER=%s-from-tmpfs\n' "$app" > "$t/tmpfs/${app}.env"
 done
 cp "$t/stub/env" "$t/sops.env"
@@ -69,6 +69,7 @@ CADDY_ENV_FILE=$t/tmpfs/caddy.env
 OMNIROUTE_SECRETS_FILE=$t/tmpfs/omniroute.env
 OPENCLAW_SECRETS_FILE=$t/tmpfs/openclaw.env
 HERMES_SECRETS_FILE=$t/tmpfs/hermes.env
+HERMES_QDRANT_SECRETS_FILE=$t/tmpfs/hermes-qdrant.env
 PAPERCLIP_SECRETS_FILE=$t/tmpfs/paperclip.env
 MANIFEST_SECRETS_FILE=$t/tmpfs/manifest.env
 EOF
@@ -81,8 +82,11 @@ assert any(v.get("source") == f"{tmpfs}/valkey.conf" and v.get("target") == "/et
            for v in doc["valkey"]["volumes"]), doc["valkey"]["volumes"]
 for svc, app in (("omniroute", "omniroute"), ("openclaw", "openclaw"), ("hermes", "hermes"),
                  ("paperclip-db", "paperclip"), ("paperclip", "paperclip"),
-                 ("manifest-db", "manifest"), ("manifest-gateway", "manifest")):
+                 ("manifest-db", "manifest"), ("manifest-gateway", "manifest"),
+                 ("hermes-qdrant", "hermes-qdrant")):
     assert doc[svc]["environment"].get("SOPS_TMPFS_MARKER") == f"{app}-from-tmpfs", (svc, doc[svc]["environment"])
+assert doc["hermes"]["environment"].get("SOPS_TMPFS_MARKER") == "hermes-from-tmpfs", doc["hermes"]["environment"]
+assert "hermes-qdrant-from-tmpfs" not in json.dumps(doc["hermes"]), doc["hermes"]["environment"]
 assert doc["caddy"]["environment"].get("VPS_DOMAIN") == "stub.example", doc["caddy"]["environment"]
 P
   then ok "compose.yaml renders SOPS tmpfs secret overrides for every service with zero warnings"

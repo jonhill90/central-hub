@@ -227,11 +227,14 @@ services:
     mem_limit: 512m
     memswap_limit: 512m
     pids_limit: 256
-    # Internal only: no host port, no way out, and Hermes is the one peer. It has no API key because nothing else
-    # reaches it.
+    # Internal only: no host port, no way out, and Hermes is the one peer. QDRANT__SERVICE__API_KEY is minted by
+    # `vps-apply secrets` into a 0600 file attached only to this container: the hermes container env never sees it,
+    # so no bubblewrap sandbox inherits it. Optional only so `docker compose config` passes before first
+    # `vps-apply secrets`; hermes-native-build and vps-apply status fail closed without a valid 64-hex key.
     networks: [hermes-qdrant]
     # A folder the hermes user owns, outside ~hermes/data, so no Hermes process sees the files.
     volumes: ["${HERMES_HOME:?}/qdrant:/qdrant/storage"]
+    env_file: [{path: "${HERMES_QDRANT_SECRETS_FILE:-${HERMES_HOME:?}/.config/vps-apps/qdrant.env}", required: false}]
     environment:
       # The image's other write paths belong to root, so they move into the one folder this uid owns.
       QDRANT__STORAGE__SNAPSHOTS_PATH: /qdrant/storage/snapshots

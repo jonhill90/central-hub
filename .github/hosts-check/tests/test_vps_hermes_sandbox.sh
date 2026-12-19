@@ -228,9 +228,10 @@ check(need["ansible.builtin.set_fact"]["vps_app_host_required_names"]["hermes"] 
       "Hermes's start gate needs OPENAI_API_KEY only, no OPENAI_BASE_URL")
 apply_ = load("vps_apply", role / "files/vps-apply.py")
 backup = load("vps_backup", role / "files/vps-backup.py")
-check("OPENAI_BASE_URL" not in apply_.APP_NAMES["hermes"] and apply_.APP_DROPPED["hermes"] == ("OPENAI_BASE_URL",) and
+check("OPENAI_BASE_URL" not in apply_.APP_NAMES["hermes"] and
+      apply_.APP_DROPPED["hermes"] == ("OPENAI_BASE_URL", "QDRANT_API_KEY", "QDRANT__SERVICE__API_KEY") and
       "OPENAI_BASE_URL" in apply_.APP_NAMES["openclaw"] and backup.ADDRESS["hermes"][0] is None,
-      "vps-apply mints no OPENAI_BASE_URL for Hermes and drops a stale one; vps-backup checks none")
+      "vps-apply mints no OPENAI_BASE_URL for Hermes and drops stale OPENAI_BASE_URL/QDRANT* names; vps-backup checks none")
 check(defaults["vps_app_host_hermes_network_profiles"] == ["ops", "researcher"] and
       set(apply_.HERMES_SANDBOX_WORKSPACE_PROFILES) == set(defaults["vps_app_host_hermes_workspace_profiles"]) and
       set(apply_.HERMES_SANDBOX_NETWORK_PROFILES) == set(defaults["vps_app_host_hermes_network_profiles"]) and
@@ -248,6 +249,10 @@ check(all(s in glue for s in ("central_hub_guard.sh", "worktree-pr.sh", "sync-ag
 
 # (b) files/hermes-native-build.py with stand-ins.
 build = load("hermes_native_build", role / "files/hermes-native-build.py")
+QDRANT_KEY = "ab" * 32
+qenv = t / "qdrant.env"
+qenv.write_text(f"QDRANT__SERVICE__API_KEY={QDRANT_KEY}\n")
+os.chmod(qenv, 0o600)
 check(build.skill_targets(["skills/a/b"], ["default", "ops"]) == {"default": ["skills/a/b"], "ops": ["skills/a/b"]} and
       build.skill_targets({"fleet": ["skills/a/b"], "profiles": {"ops": ["skills/c/d"]}}, ["default", "ops"]) ==
       {"default": ["skills/a/b"], "ops": ["skills/a/b", "skills/c/d"]},
@@ -337,14 +342,15 @@ for f in ("docker", "hermes"):
     (bin2 / f).chmod(0o755)
 env2 = {**os.environ, "PATH": f"{bin2}:{os.environ.get('PATH', '')}"}
 
-def native():
+def native(qenv_path=None):
     calls_log.write_text("")
+    qp = str(qenv if qenv_path is None else qenv_path)
     r = subprocess.run([sys.executable, "-I", "-c",
                         "import sys, json, importlib.machinery, importlib.util\n"
                         f"l = importlib.machinery.SourceFileLoader('b', {str(role / 'files/hermes-native-build.py')!r})\n"
                         "m = importlib.util.module_from_spec(importlib.util.spec_from_loader('b', l)); l.exec_module(m)\n"
                         f"m.DATA, m.IMAGE, m.PYTHON = {str(cdata)!r}, {str(image)!r}, sys.executable\n"
-                        f"sys.exit(m.Build({str(hermes_dir)!r}, json.loads(sys.argv[1])).run())", json.dumps(skills)],
+                        f"sys.exit(m.Build({str(hermes_dir)!r}, json.loads(sys.argv[1]), {qp!r}).run())", json.dumps(skills)],
                        capture_output=True, text=True, env={**env2, "OPENAI_API_KEY": "test-dummy-value"})
     return r, [json.loads(x) for x in calls_log.read_text().splitlines()]
 
@@ -995,13 +1001,23 @@ for p in MEM0_PROFILES:
     home = cdata if p == "default" else cdata / "profiles" / p
     mem_src = (hermes_dir / "profiles" / p / "mem0.json").read_text()
     mem_live = home / "mem0.json"
+    mem_live_doc = json.loads(mem_live.read_text())
     env_file = home / ".env"
     env_text = env_file.read_text()
-    check(mem_live.is_file() and mem_live.read_text() == mem_src and (mem_live.stat().st_mode & 0o777) == 0o600 and
+    check(mem_live.is_file() and (mem_live.stat().st_mode & 0o777) == 0o600 and
+          mem_live_doc["oss"]["vector_store"]["config"] == {
+              "url": "http://hermes-qdrant:6333", "api_key": QDRANT_KEY,
+              "collection_name": f"hermes_{p}", "embedding_model_dims": 1024} and
+          "\"host\"" not in mem_live.read_text() and "\"port\"" not in mem_live.read_text() and
+          "\"api_key\"" not in mem_src and "\"url\"" not in mem_src and
+          json.loads(mem_src)["oss"]["vector_store"]["config"] == {
+              "host": "hermes-qdrant", "port": 6333, "collection_name": f"hermes_{p}",
+              "embedding_model_dims": 1024} and
           "MEM0_TELEMETRY=false" in env_text and f"MEM0_DIR={home}/.mem0" in env_text and
           (env_file.stat().st_mode & 0o777) == 0o600 and
-          "MEM0_API_KEY" not in env_text and "MEM0_HOST" not in env_text,
-          f"{p}: native build writes mem0.json 0600, MEM0_TELEMETRY=false and per-profile MEM0_DIR, no cloud keys",
+          "MEM0_API_KEY" not in env_text and "MEM0_HOST" not in env_text and
+          "QDRANT_API_KEY" not in env_text and "QDRANT__SERVICE__API_KEY" not in env_text,
+          f"{p}: native build injects url+api_key into 0600 mem0.json (Git file secret-free), MEM0_TELEMETRY=false and per-profile MEM0_DIR, no QDRANT*/cloud keys",
           [line.split("=", 1)[0] for line in env_text.splitlines() if "=" in line])
 for p in PROFILES:
     if p in MEM0_PROFILES:
@@ -1030,18 +1046,31 @@ mem_drift = cdata / "profiles/researcher/mem0.json"
 mem_drift.write_text('{"mode": "platform"}\n')
 cur_env = cdata / "profiles/curator/.env"
 cur_env.write_text(cur_env.read_text().replace("MEM0_TELEMETRY=false\n", "") +
-                   "MEM0_API_KEY=dummy-secret-val\n'MEM0_HOST'=http://cloud.invalid\n")
+                   "MEM0_API_KEY=dummy-secret-val\n'MEM0_HOST'=http://cloud.invalid\n"
+                   "QDRANT_API_KEY=dummy-qdrant-plain\nQDRANT__SERVICE__API_KEY=dummy-qdrant-double\n")
+builder_env = cdata / "profiles/builder/.env"
+builder_env.write_text(builder_env.read_text() +
+                       "QDRANT_API_KEY=dummy-builder-qdrant\nQDRANT__SERVICE__API_KEY=dummy-builder-double\n")
 r_m, calls_m = native()
 cur_env_after = cur_env.read_text()
+builder_env_after = builder_env.read_text()
 combined_m = r_m.stdout + "\n" + r_m.stderr
-check(r_m.returncode == 0 and mem_drift.read_text() == (hermes_dir / "profiles/researcher/mem0.json").read_text() and
+mem_expected = build.render_mem0_config((hermes_dir / "profiles/researcher/mem0.json").read_text(),
+                                        "researcher", QDRANT_KEY)
+check(r_m.returncode == 0 and mem_drift.read_text() == mem_expected and
+      "\"api_key\": \"" + QDRANT_KEY + "\"" in mem_drift.read_text() and
       "researcher mem0.json" in r_m.stdout and "MEM0_TELEMETRY=false" in cur_env_after and
       "MEM0_API_KEY" not in cur_env_after and "MEM0_HOST" not in cur_env_after and
+      "QDRANT_API_KEY" not in cur_env_after and "QDRANT__SERVICE__API_KEY" not in cur_env_after and
+      "QDRANT_API_KEY" not in builder_env_after and "QDRANT__SERVICE__API_KEY" not in builder_env_after and
       "dummy-secret-val" not in combined_m and "http://cloud.invalid" not in combined_m and
+      QDRANT_KEY not in combined_m and "dummy-qdrant" not in combined_m and "dummy-builder" not in combined_m and
       "curator envdrop MEM0_API_KEY" in r_m.stdout and "curator envdrop MEM0_HOST" in r_m.stdout and
+      "curator envdrop QDRANT_API_KEY" in r_m.stdout and "curator envdrop QDRANT__SERVICE__API_KEY" in r_m.stdout and
+      "builder envdrop QDRANT_API_KEY" in r_m.stdout and "builder envdrop QDRANT__SERVICE__API_KEY" in r_m.stdout and
       "curator envset MEM0_TELEMETRY" in r_m.stdout and
       not any(c[:2] == ["profile", "install"] for c in calls_m),
-      "mem0.json drift, preexisting MEM0_API_KEY/'MEM0_HOST', and dropped MEM0_TELEMETRY=false are repaired without reinstalling or printing values",
+      "mem0.json drift, preexisting MEM0_*/QDRANT* env names, and dropped MEM0_TELEMETRY=false are repaired without reinstalling or printing values",
       f"rc={r_m.returncode}")
 r_m2, calls_m2 = native()
 check(r_m2.returncode == 0 and "changed:" not in r_m2.stdout,
@@ -1052,7 +1081,7 @@ for bad_mode in (0o644, 0o640, 0o660, 0o604):
     r_perm, calls_perm = native()
     check(r_perm.returncode == 0 and
           (mem_drift.stat().st_mode & 0o777) == 0o600 and
-          mem_drift.read_text() == (hermes_dir / "profiles/researcher/mem0.json").read_text() and
+          mem_drift.read_text() == mem_expected and
           "researcher mem0.json" in r_perm.stdout and
           not any(c[:2] == ["profile", "install"] for c in calls_perm),
           f"an identical mem0.json left at {bad_mode:04o} is repaired to 0600 without reinstalling the profile",
@@ -1061,6 +1090,84 @@ r_perm2, calls_perm2 = native()
 check(r_perm2.returncode == 0 and "changed:" not in r_perm2.stdout and
       (mem_drift.stat().st_mode & 0o777) == 0o600,
       "and the next native build is quiet again after the mode repair", r_perm2.stdout)
+# Key rotation: a new QDRANT__SERVICE__API_KEY in qdrant.env is re-injected into every remote mem0.json (0600).
+ROTATED_KEY = "cd" * 32
+qenv.write_text(f"QDRANT__SERVICE__API_KEY={ROTATED_KEY}\n")
+os.chmod(qenv, 0o600)
+r_rot, calls_rot = native()
+rot_out = r_rot.stdout + "\n" + r_rot.stderr
+rot_live = {}
+for p in MEM0_PROFILES:
+    home = cdata if p == "default" else cdata / "profiles" / p
+    live_file = home / "mem0.json"
+    rot_live[p] = (json.loads(live_file.read_text())["oss"]["vector_store"]["config"],
+                   live_file.stat().st_mode & 0o777)
+check(r_rot.returncode == 0 and all(cfg == {"url": "http://hermes-qdrant:6333", "api_key": ROTATED_KEY,
+                                            "collection_name": f"hermes_{p}", "embedding_model_dims": 1024} and
+                                     mode == 0o600 for p, (cfg, mode) in rot_live.items()) and
+      all(f"{p} mem0.json" in r_rot.stdout for p in MEM0_PROFILES) and
+      QDRANT_KEY not in rot_out and "\"api_key\"" not in (hermes_dir / "profiles/default/mem0.json").read_text(),
+      "rotating qdrant.env rewrites all three runtime mem0.json 0600 with the new key, Git mem0.json unchanged",
+      (r_rot.stdout, r_rot.stderr[-800:]))
+qenv.write_text(f"QDRANT__SERVICE__API_KEY={QDRANT_KEY}\n")
+os.chmod(qenv, 0o600)
+r_rest, _ = native()
+check(r_rest.returncode == 0 and
+      all(json.loads((cdata if p == "default" else cdata / "profiles" / p).joinpath("mem0.json").read_text())
+          ["oss"]["vector_store"]["config"]["api_key"] == QDRANT_KEY for p in MEM0_PROFILES),
+      "restoring qdrant.env re-injects the original key into all mem0.json", r_rest.stderr[-800:])
+# Negative fail-closed: missing/short/non-hex/non-0600/symlinked qdrant.env stops before any profile is changed.
+sentinel_text = mem_expected.replace(QDRANT_KEY, "0" * 64)
+mem_drift.write_text(sentinel_text)
+os.chmod(mem_drift, 0o600)
+short_q = t / "short-qdrant.env"
+short_q.write_text("QDRANT__SERVICE__API_KEY=" + ("a" * 32) + "\n")
+os.chmod(short_q, 0o600)
+nonhex_q = t / "nonhex-qdrant.env"
+nonhex_q.write_text("QDRANT__SERVICE__API_KEY=" + ("g" * 64) + "\n")
+os.chmod(nonhex_q, 0o600)
+mode_q = t / "mode-qdrant.env"
+mode_q.write_text(f"QDRANT__SERVICE__API_KEY={QDRANT_KEY}\n")
+os.chmod(mode_q, 0o644)
+sym_q = t / "sym-qdrant.env"
+sym_q.symlink_to(qenv)
+bad_qcases = (("missing", t / "no-such-qdrant.env", ""), ("short", short_q, ""),
+              ("non-hex", nonhex_q, ""), ("non-0600", mode_q, ""), ("symlinked", sym_q, ""))
+for label, path, _ in bad_qcases:
+    r_badq, calls_badq = native(path)
+    check(r_badq.returncode != 0 and "changed:" not in r_badq.stdout and
+          mem_drift.read_text() == sentinel_text and
+          "Qdrant secrets file" in r_badq.stderr and QDRANT_KEY not in r_badq.stdout + r_badq.stderr and
+          not any(c[:2] == ["profile", "install"] for c in calls_badq),
+          f"a {label} qdrant.env fails closed before any profile mutation", (r_badq.stdout, r_badq.stderr[-400:]))
+r_fix, _ = native()
+check(r_fix.returncode == 0 and mem_drift.read_text() == mem_expected and
+      (mem_drift.stat().st_mode & 0o777) == 0o600,
+      "once qdrant.env is valid again the runtime mem0.json is repaired", r_fix.stderr[-600:])
+# central_hub_guard.sh boundary: live mem0.json and qdrant.env are blocked; Git profiles/*/mem0.json stays readable.
+guard_script = role / "files/central_hub_guard.sh"
+def guard_run(tool, field, value):
+    payload = {"hook_event_name": "pre_tool_call", "tool_name": tool, "tool_input": {field: value}}
+    return subprocess.run(["bash", str(guard_script)], input=json.dumps(payload), capture_output=True, text=True,
+                          env={**os.environ, "HERMES_PYTHON": sys.executable})
+for blocked_path in ("/opt/data/mem0.json", "/opt/data/profiles/researcher/mem0.json",
+                     "/home/hermes/data/mem0.json", "/home/hermes/data/profiles/researcher/mem0.json",
+                     "/home/hermes/.config/vps-apps/qdrant.env", "qdrant.env"):
+    g = guard_run("read_file", "path", blocked_path)
+    check(g.returncode == 2 and "central_hub_guard blocked" in g.stdout,
+          f"central_hub_guard blocks live secret path {blocked_path}", (g.returncode, g.stdout, g.stderr))
+for allowed_path in ("hosts/vps-apps/hermes/profiles/default/mem0.json",
+                     "/opt/data/workspace/repos/central-hub/hosts/vps-apps/hermes/profiles/default/mem0.json"):
+    g = guard_run("read_file", "path", allowed_path)
+    check(g.returncode == 0 and not g.stdout.strip(),
+          f"central_hub_guard allows repo mem0.json {allowed_path}", (g.returncode, g.stdout, g.stderr))
+for blocked_cmd in ("cat /home/hermes/.config/vps-apps/qdrant.env", "cat /opt/data/profiles/researcher/mem0.json"):
+    g = guard_run("terminal", "command", blocked_cmd)
+    check(g.returncode == 2 and "central_hub_guard blocked" in g.stdout,
+          f"central_hub_guard blocks command referencing {blocked_cmd}", (g.returncode, g.stdout))
+g = guard_run("terminal", "command", "cat hosts/vps-apps/hermes/profiles/default/mem0.json")
+check(g.returncode == 0 and not g.stdout.strip(),
+      "central_hub_guard allows a read-only command on the Git profiles mem0.json", (g.returncode, g.stdout))
 try:
     build.load_unique_yaml("ops-sre-diagnostics: [ops]\nops-sre-diagnostics: [default]\n", "skill-audiences.yaml")
     check(False, "duplicate keys in skill-audiences.yaml are refused")
@@ -1169,13 +1276,13 @@ import shutil
 shutil.copytree(hermes_dir, bad_root)
 (bad_root / "profiles/researcher/mem0.json").unlink()
 try:
-    build.Build(str(bad_root), skills).load_memory_configs()
+    build.Build(str(bad_root), skills, str(qenv)).load_memory_configs()
     check(False, "a profile selecting mem0 with no mem0.json is refused")
 except SystemExit as e:
     check("selects mem0 but has no mem0.json" in str(e), "a profile selecting mem0 with no mem0.json is refused", e)
 shutil.copy2(hermes_dir / "profiles/researcher/mem0.json", bad_root / "profiles/builder/mem0.json")
 try:
-    build.Build(str(bad_root), skills).load_memory_configs()
+    build.Build(str(bad_root), skills, str(qenv)).load_memory_configs()
     check(False, "mem0.json on a baseline profile is refused")
 except SystemExit as e:
     check("memory.provider is not mem0" in str(e), "mem0.json on a baseline profile is refused", e)
@@ -1184,14 +1291,14 @@ mut_url = json.loads(json.dumps(base_mem))
 mut_url["oss"]["vector_store"]["config"]["port"] = 6334
 (bad_root / "profiles/researcher/mem0.json").write_text(json.dumps(mut_url))
 try:
-    build.Build(str(bad_root), skills).load_memory_configs()
+    build.Build(str(bad_root), skills, str(qenv)).load_memory_configs()
     check(False, "a mem0.json with another qdrant port is refused before any profile changes")
 except SystemExit as e:
     check("server must be host hermes-qdrant and port 6333" in str(e),
           "a mem0.json with another qdrant port is refused before any profile changes", e)
 shutil.copy2(hermes_dir / "profiles/researcher/mem0.json", bad_root / "profiles/researcher/mem0.json")
 bad_pack_mem = build.load_pack(hermes_dir / "hermes-pack.yaml")
-bm = build.Build(str(bad_root), skills)
+bm = build.Build(str(bad_root), skills, str(qenv))
 bm.memory = bm.load_memory_configs()
 bad_pack_mem["plugins"] = [p for p in bad_pack_mem["plugins"] if p["dir"] != "mem0"]
 try:
@@ -1489,8 +1596,13 @@ check(argv[:3] == ["python3", "-I", "-c"] and argv[4].endswith("/data") and argv
       "the sandbox task runs its own code with the role's bind lists, the bubblewrap pin, memory_mb and the network profile list", argv[5:])
 check(names.index("Restart Hermes after enabling gateway Webapp") < names.index(nb["name"]) < names.index(task["name"])
       < names.index(restart["name"]) < names.index("Every container runs and every proof passes") and
-      nb["ansible.builtin.command"]["argv"][2] == "/usr/local/sbin/hermes-native-build",
-      "the native build, then the sandbox task, then one gateway restart on a change, before the proofs")
+      nb["ansible.builtin.command"]["argv"][2] == "/usr/local/sbin/hermes-native-build" and
+      len(nb["ansible.builtin.command"]["argv"]) == 6 and
+      "hermes-qdrant.env" in nb["ansible.builtin.command"]["argv"][5] and
+      "/.config/vps-apps/qdrant.env" in nb["ansible.builtin.command"]["argv"][5] and
+      "HERMES_QDRANT_SECRETS_FILE={{ vps_app_host_sops_tmpfs_dir }}/hermes-qdrant.env"
+      in (role / "tasks/docker.yml").read_text(),
+      "the native build receives the host-side qdrant.env path, then the sandbox task and one gateway restart run before proofs")
 code = argv[3]
 check("symlink(" not in code and "../../../plugins/bubblewrap" not in code, "the sandbox task makes no plugin symlink")
 check(defaults["vps_app_host_hermes_sandbox_cwd"] == CWD and defaults["vps_app_host_hermes_sandbox_memory_mb"] == 2048 and

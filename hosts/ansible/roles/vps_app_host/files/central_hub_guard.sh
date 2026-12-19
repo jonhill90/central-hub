@@ -57,7 +57,9 @@ SECRET_PATH_RE = re.compile(
     r"(?:^|/)(?:\.env(?:\.[^/\s]+)?|secrets\.env|auth\.json|id_rsa(?:\.pub)?|id_ed25519(?:\.pub)?|"
     r"central-hub-k8s|paperclip-[a-z0-9_-]*-token|log_hash_salt|age\.key|shadow|gshadow)(?:$|[/:,\s\"`])|"
     r"\.(?:pem|key|p12|pfx|jks|age)(?:$|[/:,\s\"`])|"
-    r"(?:^|/)vault/|/\.config/vps-apps/secrets\.env|/proc/(?:self|\d+)/environ",
+    r"(?:^|/)vault/|/\.config/vps-apps/secrets\.env|/proc/(?:self|\d+)/environ|"
+    r"(?:^|/)qdrant\.env(?:$|[/:,\s\"`])|/\.config/vps-apps/qdrant\.env(?:$|[/:,\s\"`])|"
+    r"(?:^|/)(?:opt/data|home/hermes/data)(?:/profiles/[^/\s]+)?/mem0\.json(?:$|[/:,\s\"`])",
     re.I,
 )
 

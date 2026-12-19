@@ -74,7 +74,7 @@ OPENCLAW_URL = "http://127.0.0.1:18789"
 APP_NAMES = {"openclaw": ("OMNIROUTE_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENCLAW_GATEWAY_TOKEN"),
              "hermes": ("OPENAI_API_KEY", "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", "HERMES_DASHBOARD_BASIC_AUTH_SECRET")}
 # Names an app's secrets file must not hold; make_app_secrets removes them on its next run.
-APP_DROPPED = {"hermes": ("OPENAI_BASE_URL",)}
+APP_DROPPED = {"hermes": ("OPENAI_BASE_URL", "QDRANT_API_KEY", "QDRANT__SERVICE__API_KEY")}
 # First-start config, written only when the file does not exist. No secret is in either: OpenClaw reads
 # its gateway token from OPENCLAW_GATEWAY_TOKEN when gateway.auth.token is unset and substitutes
 # ${OMNIROUTE_API_KEY} from its environment; Hermes reads the key named by model.key_env. Tools stay off
@@ -125,7 +125,27 @@ APPS = ("omniroute", "openclaw", "hermes", "paperclip")
 APP_UNITS = {"paperclip": ("paperclip-db", "paperclip")}
 # The only words a failed `secrets` run records or prints about the agent apps: fixed labels, never a value.
 APP_FAIL_LABELS = ("openclaw key", "hermes key", "openclaw restart", "hermes restart", "paperclip restart",
-                   "paperclip health", "manifest secrets", "manifest-gateway restart", "manifest-gateway health")
+                   "paperclip health", "manifest secrets", "manifest-gateway restart", "manifest-gateway health",
+                   "hermes-qdrant secrets", "hermes-qdrant restart", "hermes-qdrant health")
+# Qdrant's own API key: a dedicated 0600 file attached only to hermes-qdrant, never to the hermes container env.
+HERMES_QDRANT_SECRET_NAME = "qdrant.env"
+HERMES_QDRANT_NAMES = ("QDRANT__SERVICE__API_KEY",)
+HERMES_QDRANT_HEX_KEY = re.compile(r"^[0-9a-f]{64}$")
+HERMES_QDRANT_WAIT = 30
+# Runs inside hermes-qdrant with the key on stdin only (never argv or env): prints "<unauth> <authed>" HTTP codes.
+HERMES_QDRANT_PROBE_SCRIPT = r"""
+read -r key
+probe() {
+  local hdr="$1" line code
+  exec 3<>/dev/tcp/127.0.0.1/6333 || { echo 000; return; }
+  printf 'GET /collections HTTP/1.0\r\nHost: localhost\r\n%s\r\n' "$hdr" >&3
+  IFS= read -r line <&3 || line=""
+  exec 3<&- 3>&-
+  code=$(printf '%s' "$line" | awk '{print $2}')
+  case "$code" in [0-9][0-9][0-9]) printf '%s\n' "$code";; *) echo 000;; esac
+}
+printf '%s %s\n' "$(probe "")" "$(probe "api-key: $key")"
+"""
 # Docker mode (the spec): the Compose project, its containers in start order, and Caddy's private file.
 COMPOSE = ["docker", "compose", "--project-directory", "/opt/vps-apps"]
 COMPOSE_ENV = Path("/opt/vps-apps/.env")
@@ -148,6 +168,7 @@ SOPS_TARGETS = {
     "omniroute": ("omniroute.sops.env", "omniroute.env", "dotenv", "dotenv", "root", "root", 0o600),
     "openclaw": ("openclaw.sops.env", "openclaw.env", "dotenv", "dotenv", "root", "root", 0o600),
     "hermes": ("hermes.sops.env", "hermes.env", "dotenv", "dotenv", "root", "root", 0o600),
+    "hermes-qdrant": ("hermes-qdrant.sops.env", "hermes-qdrant.env", "dotenv", "dotenv", "root", "root", 0o600),
     "paperclip": ("paperclip.sops.env", "paperclip.env", "dotenv", "dotenv", "root", "root", 0o600),
     "manifest": ("manifest.sops.env", "manifest.env", "dotenv", "dotenv", "root", "root", 0o600),
     "caddy": ("caddy.sops.env", "caddy.env", "dotenv", "dotenv", "root", "root", 0o600),
@@ -611,6 +632,11 @@ def sops_legacy_path(target):
         return VALKEY_SECRET
     if target == "caddy":
         return CADDY_ENV
+    if target == "hermes-qdrant":
+        try:
+            return app_home("hermes") / ".config/vps-apps" / HERMES_QDRANT_SECRET_NAME
+        except KeyError:
+            return None
     try:
         return app_home(target) / ".config/vps-apps/secrets.env"
     except KeyError:
@@ -760,6 +786,12 @@ def sops_legacy_target(target):
         return VALKEY_SECRET, "root", "valkey", 0o640
     if target == "caddy":
         return CADDY_ENV, "root", "root", 0o600
+    if target == "hermes-qdrant":
+        try:
+            return (app_home("hermes") / ".config/vps-apps" / HERMES_QDRANT_SECRET_NAME,
+                    "hermes", "hermes", 0o600)
+        except KeyError:
+            return None
     try:
         return app_home(target) / ".config/vps-apps/secrets.env", target, target, 0o600
     except KeyError:
@@ -1002,7 +1034,7 @@ def make_secrets(rotate):
         print(f"vps-apply: {OMNIROUTE_USER}: restarted")
         restarted = True
     failed = make_app_secrets(rotate, restarted, mobile_api_key) + make_paperclip_secrets(rotate) + \
-        make_manifest_secrets(rotate)
+        make_manifest_secrets(rotate) + make_hermes_qdrant_secrets(rotate)
     # Only the fixed labels are recorded or printed, whatever the list holds.
     labels = ", ".join(label for label in APP_FAIL_LABELS if label in failed)
     if failed:
@@ -1213,6 +1245,59 @@ def make_manifest_secrets(rotate):
         print(f"vps-apply: manifest-db proof: {manifest_db_proof()}")
     if app_state("manifest-gateway") == "active":
         print(f"vps-apply: manifest-gateway proof: {manifest_gateway_proof()}")
+    return failed
+
+
+def make_hermes_qdrant_secrets(rotate):
+    """Qdrant's own 64-hex API key in a dedicated 0600 qdrant.env under the hermes user's config folder (or SOPS
+    tmpfs). Attached only to hermes-qdrant, never to hermes's container env. Returns fixed failure labels only."""
+    if runtime() != "docker":
+        return []
+    try:
+        home = app_home("hermes")
+    except KeyError:
+        print("vps-apply: hermes-qdrant secrets: FAIL (hermes user missing under docker)", file=sys.stderr)
+        return ["hermes-qdrant secrets"]
+    legacy_path = home / ".config/vps-apps" / HERMES_QDRANT_SECRET_NAME
+    path = active_secret_path("hermes-qdrant")
+    try:
+        old = read_env(path)
+    except OSError:
+        print("vps-apply: hermes-qdrant secrets: FAIL (qdrant.env unreadable or non-regular; refusing to overwrite)",
+              file=sys.stderr)
+        return ["hermes-qdrant secrets"]
+    have = {} if rotate else old
+    prev = have.get("QDRANT__SERVICE__API_KEY")
+    key = prev if isinstance(prev, str) and HERMES_QDRANT_HEX_KEY.fullmatch(prev) else secrets.token_hex(32)
+    want = {"QDRANT__SERVICE__API_KEY": key}
+    # Names from the fixed list only, never read out of a dict that holds values.
+    made = [k for k in HERMES_QDRANT_NAMES if old.get(k) != want[k]]
+    kept = [k for k in HERMES_QDRANT_NAMES if k not in made]
+    if want != old:
+        if not sops_mode_enabled():
+            ensure_owned_directory(home / ".config", "hermes", "hermes")
+            ensure_owned_directory(legacy_path.parent, "hermes", "hermes")
+        save_target_secret("hermes-qdrant", "".join(f"{k}={v}\n" for k, v in want.items()),
+                           legacy_path, "hermes", "hermes", 0o600)
+    print(f"vps-apply: hermes-qdrant secrets: made {', '.join(made) or 'none'}; kept {', '.join(kept) or 'none'}")
+    failed = []
+    if want != old and app_state("hermes-qdrant") == "active":
+        r = restart_app("hermes-qdrant")
+        if r is None or r.returncode != 0:
+            print("vps-apply: hermes-qdrant: restart FAIL", file=sys.stderr)
+            return ["hermes-qdrant restart"]
+        print("vps-apply: hermes-qdrant: restarted")
+        deadline = time.monotonic() + HERMES_QDRANT_WAIT
+        while True:
+            if hermes_qdrant_proof().startswith("pass"):
+                break
+            if time.monotonic() >= deadline:
+                print("vps-apply: hermes-qdrant: health FAIL after restart", file=sys.stderr)
+                failed.append("hermes-qdrant health")
+                break
+            time.sleep(2)
+    if app_state("hermes-qdrant") == "active":
+        print(f"vps-apply: hermes-qdrant proof: {hermes_qdrant_proof()}")
     return failed
 
 
@@ -1444,7 +1529,7 @@ def status():
     print(f"vps-apply: valkey password file: {'present' if valkey_present else 'absent'}")
     print(f"vps-apply: omniroute secrets: {', '.join(names) or 'none'}")
     docker = runtime() == "docker"
-    for app in (*APP_NAMES, PAPERCLIP_USER, *((MANIFEST_USER,) if docker else ())):
+    for app in (*APP_NAMES, PAPERCLIP_USER, *((MANIFEST_USER, "hermes-qdrant") if docker else ())):
         try:
             sec_path = active_secret_path(app)
             names = ["no such user"] if sec_path is None else sorted(read_env(sec_path))
@@ -1797,9 +1882,30 @@ def paperclip_proof(base=None):
 
 
 def hermes_qdrant_proof():
-    """hermes-qdrant publishes no host port (internal network only), so its proof is its Docker health status."""
+    """hermes-qdrant publishes no host port: healthy, unauthenticated /collections 401/403, and authenticated 200.
+    The key travels on stdin to a bash /dev/tcp probe inside the container; it is never in argv, env or output."""
     health = docker_inspect("hermes-qdrant", "{{.State.Health.Status}}")
-    return "pass (healthy)" if health == "healthy" else f"FAIL (health {health or 'none'})"
+    if health != "healthy":
+        return f"FAIL (health {health or 'none'})"
+    try:
+        env = read_env(active_secret_path("hermes-qdrant"))
+    except (KeyError, OSError):
+        return "FAIL (healthy, qdrant secrets unreadable)"
+    key = env.get("QDRANT__SERVICE__API_KEY", "")
+    if not isinstance(key, str) or not HERMES_QDRANT_HEX_KEY.fullmatch(key):
+        return "FAIL (healthy, missing or invalid QDRANT__SERVICE__API_KEY)"
+    try:
+        r = subprocess.run(["docker", "exec", "-i", "hermes-qdrant", "bash", "-c", HERMES_QDRANT_PROBE_SCRIPT],
+                           input=f"{key}\n", capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"FAIL (healthy, probe: {type(e).__name__})"
+    m = re.fullmatch(r"(\d{3}) (\d{3})", (r.stdout or "").strip()) if r.returncode == 0 else None
+    if not m:
+        return "FAIL (healthy, probe gave no answer)"
+    u, a = m.group(1), m.group(2)
+    if u in ("401", "403") and a == "200":
+        return f"pass (healthy, unauth /collections {u}, authed /collections {a})"
+    return f"FAIL (healthy, unauth /collections {u}, authed /collections {a}; want 401/403 and 200)"
 
 
 def manifest_db_proof():

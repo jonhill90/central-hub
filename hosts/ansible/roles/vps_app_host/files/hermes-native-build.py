@@ -2,11 +2,13 @@
 """Build Hermes's profiles, skills and plugins from git with Hermes's own commands (runbook
 hermes-orchestration-and-sandboxes.md, "Native build").
 
-  hermes-native-build.py <hermes dir> <skills JSON>
+  hermes-native-build.py <hermes dir> <skills JSON> [<qdrant secrets file>]
 
 <hermes dir> is hosts/vps-apps/hermes: profiles/<name>/ (distribution.yaml, config.yaml, SOUL.md), skills/<name>/
 (Central Hub's own skills) and hermes-pack.yaml (the pinned plugins). <skills JSON> lists the curated skills the
-Hermes image ships, as paths under /opt/hermes such as "skills/software-development/github".
+Hermes image ships, as paths under /opt/hermes such as "skills/software-development/github". <qdrant secrets file>
+is the host-side 0600 qdrant.env holding QDRANT__SERVICE__API_KEY; it is read on the host and written only into
+each remote-Mem0 profile's 0600 mem0.json (never printed, never in a container or sandbox env).
 
 Role vps_app_host runs this as root on the VPS. Everything that changes Hermes runs inside the container as the
 hermes user (`docker exec -u hermes hermes ...`), so root never writes through a folder the hermes user owns.
@@ -49,6 +51,7 @@ import yaml
 CONTAINER = "hermes"
 DATA = "/opt/data"
 SHA = re.compile(r"^[0-9a-f]{40}$")
+QDRANT_KEY_RE = re.compile(r"^[0-9a-f]{64}$")
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 SETTLE_SECONDS = 180
 IMAGE = "/opt/hermes"
@@ -417,9 +420,10 @@ else:
 
 
 class Build:
-    def __init__(self, root, skills):
+    def __init__(self, root, skills, qdrant_secrets_file=None):
         self.root = Path(root)
         self.skills = skills
+        self.qdrant_secrets_file = qdrant_secrets_file
         self.changed = []
         self.venv = False
         self.memory = {}
@@ -565,6 +569,11 @@ class Build:
                 for line in r.stdout.decode().splitlines():
                     if line.startswith("changed: "):
                         self.note(f"{name} {line[len('changed: '):]}")
+            for drop_var in ("QDRANT_API_KEY", "QDRANT__SERVICE__API_KEY"):
+                rd = self.fsops("envdrop", self.home(name), drop_var)
+                for line in rd.stdout.decode().splitlines():
+                    if line.startswith("changed: "):
+                        self.note(f"{name} {line[len('changed: '):]}")
 
     def sync_memory_configs(self):
         """Write each selected profile's validated mem0.json (Hermes treats it as a credential store, so the
@@ -576,7 +585,7 @@ class Build:
             if self.read(path) != text or self.file_mode(path) != "0600":
                 self.fsops("write", home, "mem0.json", "0600", stdin=text.encode())
                 self.note(f"{name} mem0.json")
-            for drop_var in ("MEM0_API_KEY", "MEM0_HOST"):
+            for drop_var in ("MEM0_API_KEY", "MEM0_HOST", "QDRANT_API_KEY", "QDRANT__SERVICE__API_KEY"):
                 rd = self.fsops("envdrop", home, drop_var)
                 for line in rd.stdout.decode().splitlines():
                     if line.startswith("changed: "):
@@ -589,9 +598,11 @@ class Build:
 
     def load_memory_configs(self):
         """Read and validate every profile's declared mem0.json before any profile is changed. A profile that
-        selects mem0 must ship a valid mem0.json; a profile that does not select it must not ship one."""
+        selects mem0 must ship a valid mem0.json; a profile that does not select it must not ship one. When any
+        profile uses the shared hermes-qdrant server, the host-side 0600 Qdrant key is read once and injected into
+        the runtime mem0.json only (the Git file stays secret-free)."""
         pdir = self.root / "profiles"
-        out = {}
+        declared = {}
         for src in sorted(pdir.iterdir()):
             if src.is_symlink() or not src.is_dir():
                 continue
@@ -606,10 +617,19 @@ class Build:
                     raise SystemExit(f"hermes-native-build: profiles/{src.name} selects mem0 but has no mem0.json")
                 text = path.read_text()
                 validate_mem0_config(text, src.name)
-                out[src.name] = text
+                declared[src.name] = text
             elif path.exists():
                 raise SystemExit(f"hermes-native-build: profiles/{src.name}/mem0.json exists but memory.provider is not mem0")
-        return out
+        remote = [name for name, text in declared.items()
+                  if "host" in json.loads(text)["oss"]["vector_store"]["config"]]
+        key = None
+        if remote:
+            if not self.qdrant_secrets_file:
+                raise SystemExit("hermes-native-build: missing QDRANT__SERVICE__API_KEY secrets file for remote mem0 "
+                                 "(run 'vps-apply secrets' first)")
+            key = read_qdrant_api_key(self.qdrant_secrets_file)
+        return {name: render_mem0_config(text, name, key if name in remote else None)
+                for name, text in declared.items()}
 
     def check_memory_pack(self, pack):
         """The pinned mem0 plugin must be listed for exactly the profiles that select memory.provider mem0."""
@@ -900,6 +920,83 @@ def validate_mem0_config(text, profile):
         raise SystemExit(f"hermes-native-build: {label} oss.vector_store.config.embedding_model_dims must be {edims}")
 
 
+def read_qdrant_api_key(path):
+    """Read QDRANT__SERVICE__API_KEY on the host from an absolute, symlink-free, regular 0600 file.
+    Fails closed with SystemExit and never echoes the file's contents or the key."""
+    import os
+    import stat as stat_mod
+
+    label = "hermes-native-build: Qdrant secrets file"
+    if not path:
+        raise SystemExit(f"{label} is not configured; run 'vps-apply secrets' first")
+    p = Path(path)
+    if not p.is_absolute():
+        raise SystemExit(f"{label} must be an absolute path")
+    parts = [x for x in str(p).split("/") if x]
+    if not parts or any(x in (".", "..") for x in parts):
+        raise SystemExit(f"{label} has an invalid path")
+    D = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = None
+    try:
+        fd = os.open("/", D)
+        for part in parts[:-1]:
+            nfd = os.open(part, D, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+        f = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=fd)
+    except OSError:
+        raise SystemExit(f"{label} is missing, symlinked or unreadable") from None
+    finally:
+        if fd is not None:
+            os.close(fd)
+    try:
+        st = os.fstat(f)
+        if not stat_mod.S_ISREG(st.st_mode):
+            raise SystemExit(f"{label} is not a regular file")
+        if (st.st_mode & 0o777) != 0o600:
+            raise SystemExit(f"{label} must have mode 0600")
+        with os.fdopen(f, "rb") as fh:
+            raw = fh.read(65536)
+    except SystemExit:
+        raise
+    except OSError:
+        raise SystemExit(f"{label} is unreadable") from None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise SystemExit(f"{label} is not valid UTF-8") from None
+    key = None
+    for line in text.splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            if k.strip() == "QDRANT__SERVICE__API_KEY":
+                key = v.strip()
+    if not isinstance(key, str) or not QDRANT_KEY_RE.fullmatch(key):
+        raise SystemExit(f"{label} is missing a valid 64-hex QDRANT__SERVICE__API_KEY")
+    return key
+
+
+def render_mem0_config(text, profile, qdrant_api_key=None):
+    """Validate the declarative mem0.json and, for the shared hermes-qdrant server, rewrite only the runtime
+    vector_store.config to url + api_key (dropping host/port so every client stays plain HTTP). A local path store
+    is returned unchanged. The Git file is never modified."""
+    validate_mem0_config(text, profile)
+    cfg = json.loads(text)
+    vconf = cfg["oss"]["vector_store"]["config"]
+    if "host" not in vconf:
+        return text
+    if not isinstance(qdrant_api_key, str) or not QDRANT_KEY_RE.fullmatch(qdrant_api_key):
+        raise SystemExit("hermes-native-build: missing or invalid QDRANT__SERVICE__API_KEY for remote mem0 "
+                         "(run 'vps-apply secrets' first)")
+    cfg["oss"]["vector_store"]["config"] = {
+        "url": f"http://{HERMES_QDRANT_HOST}:{HERMES_QDRANT_PORT}",
+        "api_key": qdrant_api_key,
+        "collection_name": vconf["collection_name"],
+        "embedding_model_dims": vconf["embedding_model_dims"],
+    }
+    return json.dumps(cfg, indent=2) + "\n"
+
+
 def load_pack(path):
     pack = yaml.safe_load(Path(path).read_text()) or {}
     plugins, bundled, absent = pack.get("plugins") or [], pack.get("bundled") or [], pack.get("absent") or []
@@ -1115,6 +1212,6 @@ def tar_of(folder, names):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         raise SystemExit(__doc__.split("\n\n")[1])
-    sys.exit(Build(sys.argv[1], json.loads(sys.argv[2])).run())
+    sys.exit(Build(sys.argv[1], json.loads(sys.argv[2]), sys.argv[3] if len(sys.argv) == 4 else None).run())
