@@ -36,6 +36,7 @@ DATA_ROOT = Path(os.environ.get("HERMES_HOME") or "/opt/data")
 BUBBLEWRAP_SHA = "e4bebe24b33aabd1680aec8409b6d79699b3a8d0"
 OMNIROUTE_V1 = "http://omniroute-llm:20128/v1"
 DEEPSEEK_MODEL = "openrouter/deepseek/deepseek-v4.1-flash-1214"
+SANDBOX_PROFILE = "restricted"
 SANDBOX_CWD = "/var/tmp/hermes-sandbox-work"
 SANDBOX_MEMORY_MB = 2048
 WEB_BACKEND = "parallel"
@@ -535,6 +536,7 @@ def handle_profile_wire(args: dict[str, Any], **kwargs: Any) -> str:
         ("terminal.backend", "bubblewrap"),
         ("terminal.cwd", SANDBOX_CWD),
         ("plugins.entries.bubblewrap.enabled", True),
+        ("plugins.entries.bubblewrap.settings.profile", SANDBOX_PROFILE),
         ("plugins.entries.bubblewrap.settings.home_default_deny", "all"),
         ("plugins.entries.bubblewrap.settings.memory_mb", SANDBOX_MEMORY_MB),
         ("plugins.entries.bubblewrap.settings.home_allow", []),
@@ -1302,7 +1304,7 @@ def register(ctx: Any) -> None:
         toolset="profile_lab",
         schema={
             "name": "profile_wire",
-            "description": "Harden and seat a newly forged dynamic profile in one call: installs pinned bubblewrap + deny-all + central_hub_guard.sh + OmniRoute + auto-titles + raised autonomy limits, takes admin plugins (bot-forge, profile-lab) off it, turns on the LCM-X context engine where installed, syncs 0600 OPENAI_API_KEY env, and seats the profile into default's Group Chats (hosted_rooms.profiles) and delegation profile_routes.",
+            "description": "Harden and seat a newly forged dynamic profile in one call: installs pinned bubblewrap in the restricted (--unshare-net) profile + deny-all + central_hub_guard.sh + OmniRoute + auto-titles + raised autonomy limits, takes admin plugins (bot-forge, profile-lab) off it, turns on the LCM-X context engine where installed, syncs 0600 OPENAI_API_KEY env, and seats the profile into default's Group Chats (hosted_rooms.profiles) and delegation profile_routes.",
             "parameters": {
                 "type": "object",
                 "properties": {

@@ -59,6 +59,12 @@ argument_specs:
         type: list
         elements: str
         description: "Hermes profiles, including default, that receive the distinct read-only artifact binds and never the workspace root."
+      vps_app_host_hermes_network_profiles:
+        type: list
+        elements: str
+        description: >-
+          Hermes profiles that keep bubblewrap's network profile (--share-net). default is never a
+          network profile and a name must not be a workspace profile.
       vps_app_host_hermes_readonly_binds:
         type: list
         elements: path
