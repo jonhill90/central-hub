@@ -33,6 +33,9 @@ check({k: v for k, v in hermes["environment"].items() if k.startswith("API_SERVE
       {"API_SERVER_ENABLED": "true", "API_SERVER_HOST": "0.0.0.0", "API_SERVER_PORT": "8642"} and
       "ports" not in hermes and "network_mode" not in hermes,
       "Hermes API uses the container network and gets its key only from env_file")
+check(hermes["environment"].get("HERMES_WRITE_SAFE_ROOT") == "/opt/data:/var/tmp/hermes-sandbox-work",
+      "Hermes adds only the mounted sandbox cwd to HERMES_WRITE_SAFE_ROOT",
+      hermes["environment"].get("HERMES_WRITE_SAFE_ROOT"))
 check(doc.get("name") == "vps-apps" and set(s) == names, "project vps-apps has exactly the eleven services", sorted(s))
 
 pulled = {n: v["image"] for n, v in s.items() if "build" not in v}

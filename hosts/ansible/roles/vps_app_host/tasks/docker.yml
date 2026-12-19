@@ -710,6 +710,12 @@
                 raise SystemExit("Hermes read-only binds must not nest")
         if len(BW_SHA) != 40 or any(c not in "0123456789abcdef" for c in BW_SHA):
             raise SystemExit("the bubblewrap plugin pin is not a 40-character commit SHA")
+        raw_mb = sys.argv[8] if len(sys.argv) > 8 else ""
+        if not raw_mb.isdigit():
+            raise SystemExit("Hermes sandbox memory_mb is not a whole number")
+        memory_mb = int(raw_mb)
+        if memory_mb < 512 or memory_mb > 3072:
+            raise SystemExit("Hermes sandbox memory_mb must be between 512 and 3072 MiB")
         both = sorted(n for n in workspace & readonly if n != "default")
         if both:
             raise SystemExit("Hermes profile cannot be both a workspace writer and a read-only reader: " + ", ".join(both))
@@ -805,6 +811,8 @@
                 put(name, is_root, "terminal.cwd", cwd)
             if at(doc, f"{settings}.home_default_deny") != "all":
                 put(name, is_root, f"{settings}.home_default_deny", "all")
+            if at(doc, f"{settings}.memory_mb") != memory_mb:
+                put(name, is_root, f"{settings}.memory_mb", memory_mb)
             allow = at(doc, f"{settings}.home_allow")
             allow = allow if isinstance(allow, list) else ([] if allow is None else [allow])
             binds = at(doc, f"{settings}.binds")
@@ -848,6 +856,7 @@
       - "{{ vps_app_host_hermes_readonly_binds | to_json }}"
       - "{{ vps_app_host_hermes_shared_readonly_binds | to_json }}"
       - "{{ vps_app_host_hermes_bubblewrap_ref }}"
+      - "{{ vps_app_host_hermes_sandbox_memory_mb }}"
   register: vps_app_host_hermes_sandbox
   changed_when: "'changed' in (vps_app_host_hermes_sandbox.stdout | default(''))"
 

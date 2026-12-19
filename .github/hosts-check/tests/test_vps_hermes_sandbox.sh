@@ -4,7 +4,8 @@
 #      with Mem0 OSS on default, researcher and curator and memory.provider "" on the other four, each mem0 profile's
 #      mem0.json (mode oss, its own collection on the internal hermes-qdrant server, OmniRoute, no key), the guard hook, bubblewrap and the
 #      read-only/read-write split; old profiles ship
-#      all seven profiles ship a promoted SOUL.md (no unpromoted SOUL.md.proposed left behind);
+#      all seven profiles ship a promoted SOUL.md, the six specialists also ship a SOUL.md.proposed with "## Ask first"
+#      (default ships none); each profile declares the keyless parallel web backend and bubblewrap memory_mb 2048;
 #      hermes-pack.yaml pins every catalog plugin to a 40-character SHA (including mem0 for default, researcher and curator),
 #      keeps the unlicensed and replaced plugins absent, and disables the cloud browser plugins only when they are
 #      enabled; Compose binds sandbox-work; Hermes has no OPENAI_BASE_URL anywhere.
@@ -63,7 +64,14 @@ for p, doc in dist.items():
     pdir = hermes_dir / "profiles" / p
     soul = pdir / "SOUL.md"
     proposal = pdir / "SOUL.md.proposed"
-    persona_ok = soul.is_file() and soul.stat().st_size > 200 and not proposal.exists()
+    if p == "default":
+        proposal_ok = not proposal.exists()
+    else:
+        ptext = proposal.read_text() if proposal.is_file() else ""
+        proposal_ok = (proposal.is_file() and ptext.startswith(soul.read_text() + "\n## Ask first") and
+                       "## Ask first" in ptext and "approval" in ptext.lower() and
+                       f"# Central Hub {p}" in ptext and "## Ask first" not in soul.read_text())
+    persona_ok = soul.is_file() and soul.stat().st_size > 200 and proposal_ok
     if p == "default":
         persona_ok = persona_ok and all(n in soul.read_text() for n in ("architect", "builder", "verifier", "ops", "researcher", "curator"))
         version_ok = man.get("version") == "1.3.0"
@@ -79,6 +87,14 @@ for p, doc in dist.items():
           doc["hooks_auto_accept"] is True and doc["auxiliary"]["compression"] == {"provider": "omniroute", "model": "openrouter/deepseek/deepseek-v4.1-flash-1214", "timeout": 120} and
           not any(f.is_symlink() for f in pdir.rglob("*")),
           f"{p}: declared memory provider, OmniRoute compression, bubblewrap deny-all, the fail-closed guard, a persona file, no symlink")
+web_decl = {"backend": "parallel", "search_backend": "parallel", "extract_backend": "parallel",
+            "keyless_fallback": True, "keyless_rescue": True}
+check(all(dist[p].get("web") == web_decl and
+          dist[p]["plugins"]["entries"]["bubblewrap"]["settings"].get("memory_mb") == 2048 and
+          dist[p].get("security", {}).get("protected_instruction_files") is not False
+          for p in PROFILES),
+      "all seven profiles declare the keyless parallel web backend, bubblewrap memory_mb 2048 and never disable protected_instruction_files",
+      {p: (d.get("web"), d["plugins"]["entries"]["bubblewrap"]["settings"].get("memory_mb")) for p, d in dist.items()})
 binds = {p: d["plugins"]["entries"]["bubblewrap"]["settings"]["binds"] for p, d in dist.items()}
 RO_PROFILES = ("default", "architect", "verifier", "ops", "researcher", "curator")
 check([b for b in binds["builder"] if not b["readonly"]] == [{"src": WS, "readonly": False}] and
@@ -137,8 +153,12 @@ check(yaml.safe_load((hermes_dir / "skill-audiences.yaml").read_text()) ==
       {"ops-sre-diagnostics": ["ops"], "memory-benchmarking": ["researcher", "curator"]},
       "ops-sre-diagnostics is copied only onto ops; memory-benchmarking only onto researcher and curator")
 health = json.loads((hermes_dir / "profiles/ops/cron/jobs.json").read_text())["jobs"][0]
-check(health["id"] == "ops-sre-health" and health["enabled"] is False and health["schedule"] == "*/30 * * * *" and
-      health["skill"] == "ops-sre-diagnostics", "ops ships a paused SRE diagnostics health routine")
+check(health["id"] == "ops-sre-health" and health["enabled"] is False and health["state"] == "paused" and
+      health["schedule"] == "0 */6 * * *" and health["skill"] == "ops-sre-diagnostics",
+      "ops ships a paused SRE diagnostics health routine at 0 */6 * * *", health)
+ops_skill = (hermes_dir / "skills/ops-sre-diagnostics/SKILL.md").read_text()
+check("0 */6 * * *" in ops_skill and "*/30 * * * *" not in ops_skill and "paused" in ops_skill,
+      "ops-sre-diagnostics skill documents the 0 */6 * * * paused schedule")
 decl = "\n".join(p.read_text() for p in hermes_dir.rglob("*") if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc")
 check("gemini-4-" + "carbon" not in decl, "no Hermes file names the banned Gemini model")
 check("OPENAI_BASE_URL" not in decl and ".ts.net" not in decl and
@@ -192,6 +212,9 @@ check(all(not (hermes_dir / "profiles" / p / "mem0.json").exists() for p in PROF
 compose = yaml.safe_load((apps / "compose.yaml").read_text())
 check("${HERMES_HOME:?}/sandbox-work:/var/tmp/hermes-sandbox-work" in compose["services"]["hermes"]["volumes"],
       "Compose binds ~hermes/sandbox-work at the sandbox cwd")
+check(compose["services"]["hermes"]["environment"].get("HERMES_WRITE_SAFE_ROOT") == "/opt/data:/var/tmp/hermes-sandbox-work",
+      "Compose adds only the mounted sandbox cwd to HERMES_WRITE_SAFE_ROOT",
+      compose["services"]["hermes"]["environment"].get("HERMES_WRITE_SAFE_ROOT"))
 units = yaml.safe_load((role / "tasks/units.yml").read_text())
 need = next(x for x in units if x.get("name") == "The names each app needs in its secrets file")
 check(need["ansible.builtin.set_fact"]["vps_app_host_required_names"]["hermes"] == ["OPENAI_API_KEY"],
@@ -350,8 +373,10 @@ for p in sorted(set(PROFILES) - {"default"}):
     got = yaml.safe_load((cdata / "profiles" / p / "config.yaml").read_text())
     src_soul = hermes_dir / "profiles" / p / "SOUL.md"
     live_soul = cdata / "profiles" / p / "SOUL.md"
-    soul_ok = (live_soul.read_text() == src_soul.read_text()) if src_soul.is_file() else (not live_soul.exists())
-    check(not build.drift(dist[p], got) and soul_ok, f"{p} is installed from its distribution", got)
+    soul_ok = ((live_soul.read_text() == src_soul.read_text()) if src_soul.is_file() else (not live_soul.exists())) and \
+              not (cdata / "profiles" / p / "SOUL.md.proposed").exists()
+    check(not build.drift(dist[p], got) and soul_ok,
+          f"{p} is installed from its distribution (SOUL.md copied, SOUL.md.proposed never copied into the live profile)", got)
 expected_rooms = {p: f"/opt/data/profiles/{p}" for p in sorted(set(PROFILES) - {"default"})}
 expected_rooms["forged-bot"] = "/opt/data/profiles/forged-bot"
 live_route_names = [x["name"] for x in live["delegation"]["backends"]["profile_routes"]["profiles"]]
@@ -503,6 +528,8 @@ check(got["goals"]["max_turns"] == 150 and got["agent"]["max_turns"] == 150 and 
       got["context"]["engine"] == "lcm-x" and got["plugins"]["entries"]["hermes-lcm-x"]["enabled"] is True and
       got["plugins"]["entries"]["bubblewrap"]["settings"]["home_default_deny"] == "all",
       "wire gives a forged profile LCM-X and the raised limits, still under bubblewrap deny-all", got)
+check(got.get("web") == web_decl and got["plugins"]["entries"]["bubblewrap"]["settings"].get("memory_mb") == 2048,
+      "wire sets the keyless parallel web backend and bubblewrap memory_mb 2048 on a forged profile", got)
 check(got["memory"]["provider"] == "" and "reset_inherited_mem0" in res["steps"],
       "a clone that inherited Mem0 with no collection of its own goes back to built-in memory", res)
 wire_calls.clear()
@@ -525,6 +552,21 @@ plab._run_hermes = lambda args, timeout=60: fake_hermes(args, timeout, stuck=Tru
 res = json.loads(plab.handle_profile_wire({"action": "wire", "profile": "clone-e"}))
 check(not res["ok"] and "still on" in res["error"] and not any("hosted_rooms.profiles" in c for c in wire_calls),
       "wire fails closed, and seats nothing, when an admin plugin stays on the profile", res)
+plab._run_hermes = fake_hermes
+clone("web-probe")
+def configure(profile, key, value):
+    return json.loads(plab.handle_profile_configure({"action": "set", "profile": profile, "key": key, "value": value}))
+r_w = configure("web-probe", "web.extract_backend", "parallel")
+wp = yaml.safe_load((cdata / "profiles/web-probe/config.yaml").read_text())
+check(r_w["ok"] and wp["web"]["extract_backend"] == "parallel",
+      "profile-lab profile_configure sets a web.* key on a forged profile", r_w)
+check(not configure("web-probe", "web.headers", {"Authorization": "Bearer dummy"})["ok"] and
+      not configure("web-probe", "web.backend", {"api_key": "dummy"})["ok"],
+      "profile-lab still refuses inline secret keys under web.*")
+check(not configure("web-probe", "plugins.entries.bubblewrap.settings.memory_mb", 4096)["ok"] and
+      not configure("builder", "web.extract_backend", "parallel")["ok"],
+      "profile-lab still refuses bubblewrap memory_mb edits and any web.* change on a core profile")
+shutil.rmtree(cdata / "profiles/web-probe")
 for name in "abcde":
     shutil.rmtree(cdata / f"profiles/clone-{name}")
 plab._run_hermes = orig_run
@@ -636,7 +678,7 @@ cron_live = cdata / "profiles/ops/cron/jobs.json"
 cron_doc = json.loads(cron_live.read_text())
 cron_doc["updated_at"] = "2026-12-18T05:00:00+00:00"
 cron_doc["jobs"][0]["created_at"] = "2026-12-18T05:00:00+00:00"
-cron_doc["jobs"][0]["schedule"] = {"kind": "cron", "expr": "*/30 * * * *", "display": "*/30 * * * *"}
+cron_doc["jobs"][0]["schedule"] = {"kind": "cron", "expr": "0 */6 * * *", "display": "0 */6 * * *"}
 cron_live.write_text(json.dumps(cron_doc, separators=(",", ":")))
 r2, calls2 = native()
 check(r2.returncode == 0 and "changed:" not in r2.stdout and
@@ -1099,15 +1141,17 @@ argv = task["ansible.builtin.command"]["argv"]
 check(argv[:3] == ["python3", "-I", "-c"] and argv[4].endswith("/data") and argv[5:] == [
           "{{ vps_app_host_hermes_sandbox_cwd }}", "{{ vps_app_host_hermes_workspace_profiles | to_json }}",
           "{{ vps_app_host_hermes_readonly_profiles | to_json }}", "{{ vps_app_host_hermes_readonly_binds | to_json }}",
-          "{{ vps_app_host_hermes_shared_readonly_binds | to_json }}", "{{ vps_app_host_hermes_bubblewrap_ref }}"],
-      "the sandbox task runs its own code with the role's bind lists and the bubblewrap pin", argv[4:])
+          "{{ vps_app_host_hermes_shared_readonly_binds | to_json }}", "{{ vps_app_host_hermes_bubblewrap_ref }}",
+          "{{ vps_app_host_hermes_sandbox_memory_mb }}"],
+      "the sandbox task runs its own code with the role's bind lists, the bubblewrap pin and memory_mb", argv[5:])
 check(names.index("Restart Hermes after enabling gateway Webapp") < names.index(nb["name"]) < names.index(task["name"])
       < names.index(restart["name"]) < names.index("Every container runs and every proof passes") and
       nb["ansible.builtin.command"]["argv"][2] == "/usr/local/sbin/hermes-native-build",
       "the native build, then the sandbox task, then one gateway restart on a change, before the proofs")
 code = argv[3]
 check("symlink(" not in code and "../../../plugins/bubblewrap" not in code, "the sandbox task makes no plugin symlink")
-check(defaults["vps_app_host_hermes_sandbox_cwd"] == CWD and defaults["vps_app_host_hermes_workspace_profiles"] == ["builder"]
+check(defaults["vps_app_host_hermes_sandbox_cwd"] == CWD and defaults["vps_app_host_hermes_sandbox_memory_mb"] == 2048 and
+      defaults["vps_app_host_hermes_workspace_profiles"] == ["builder"]
       and defaults["vps_app_host_hermes_readonly_profiles"] == ["default", "architect", "verifier", "ops", "researcher", "curator"] and
       defaults["vps_app_host_hermes_shared_readonly_binds"] == [NB] and
       "hermes-pack.yaml" in defaults["vps_app_host_hermes_bubblewrap_ref"],
@@ -1156,10 +1200,10 @@ cfg.write_text(yaml.safe_dump(doc, sort_keys=False))
 (bin_ / "docker").chmod(0o755)
 env = {**os.environ, "PATH": f"{bin_}:{os.environ.get('PATH', '')}"}
 RO = defaults["vps_app_host_hermes_readonly_binds"]
-def run(workspace=("builder",), readonly=("default", "verifier"), artifacts=RO, shared=(NB,), path=None):
+def run(workspace=("builder",), readonly=("default", "verifier"), artifacts=RO, shared=(NB,), path=None, memory_mb="2048"):
     log.write_text("")
     r = subprocess.run([sys.executable, "-I", "-c", code, str(path or data), CWD, json.dumps(list(workspace)),
-                        json.dumps(list(readonly)), json.dumps(list(artifacts)), json.dumps(list(shared)), BW],
+                        json.dumps(list(readonly)), json.dumps(list(artifacts)), json.dumps(list(shared)), BW, memory_mb],
                        capture_output=True, text=True, env=env)
     return r, [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
 
@@ -1192,8 +1236,8 @@ docs = {p: yaml.safe_load((data / ("profiles/" + p if p != "default" else "") / 
 for p, doc in docs.items():
     bw = doc["plugins"]["entries"]["bubblewrap"]
     check(doc["terminal"] == {"backend": "bubblewrap", "cwd": CWD} and bw["settings"]["home_default_deny"] == "all" and
-          bw["enabled"] is True,
-          f"{p}: bubblewrap, the shared cwd, deny-all, and the plugin on", doc)
+          bw["settings"].get("memory_mb") == 2048 and bw["enabled"] is True,
+          f"{p}: bubblewrap, the shared cwd, deny-all, memory_mb 2048, and the plugin on", doc)
 st = {p: d["plugins"]["entries"]["bubblewrap"]["settings"] for p, d in docs.items()}
 check(st["default"]["binds"][0] == {"src": "/opt/data/kanban/workspaces", "readonly": False} and
       st["default"]["binds"][1:] == binds["default"], "default: its unmanaged bind is kept, the workspace bind goes, "
@@ -1227,6 +1271,18 @@ r, _ = run()
 st_v = yaml.safe_load(vcfg.read_text())["plugins"]["entries"]["bubblewrap"]["settings"]
 check(r.returncode == 0 and st_v["binds"] == binds["verifier"] and st_v["home_allow"] == [],
       "a read-write workspace bind smuggled into verifier (doubled slash, ..) is taken away", st_v)
+mm = yaml.safe_load(vcfg.read_text())
+mm["plugins"]["entries"]["bubblewrap"]["settings"]["memory_mb"] = 256
+vcfg.write_text(yaml.safe_dump(mm))
+r_mb, _ = run()
+check(r_mb.returncode == 0 and
+      yaml.safe_load(vcfg.read_text())["plugins"]["entries"]["bubblewrap"]["settings"]["memory_mb"] == 2048,
+      "a drifted bubblewrap memory_mb is put back to 2048", r_mb.stderr)
+vcfg.write_text(good)
+for bad_mb in ("0", "256", "4096", "-1", "2048.5", "big", ""):
+    r_bad, _ = run(memory_mb=bad_mb)
+    check(r_bad.returncode != 0 and "memory_mb" in r_bad.stderr,
+          f"the sandbox task fails closed on memory_mb {bad_mb!r}", r_bad.stderr)
 bad_mem = yaml.safe_load(good)
 bad_mem.setdefault("memory", {})["provider"] = "mem0"
 vcfg.write_text(yaml.safe_dump(bad_mem))

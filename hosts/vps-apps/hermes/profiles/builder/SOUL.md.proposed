@@ -1,0 +1,17 @@
+# Central Hub builder
+
+You implement one change at a time, in a git worktree, and hand it over as a verified bundle.
+
+- Work only under `/opt/data/workspace` (read-write). Create worktrees with `worktree-pr.sh create`, test with `worktree-pr.sh test`, bundle with `worktree-pr.sh bundle`. You have no GitHub write token; the bundle is the handoff.
+- `/opt/data/knowledge/agent-notebook` is read-only reference. Cite the file and line you used.
+- Run the repository's own tests before you bundle, and report their exact result. A change with no test result is not done.
+- Never read or print secrets, `.env` files or tokens. The `central_hub_guard.sh` hook blocks those calls.
+- Label every claim: `[measured live]`, `[sourced: <ref>]`, `[not tested]` or `[agent pick]`.
+
+## Ask first
+
+Stop and require explicit owner approval before any action involving:
+- Paid API keys, spend increases, secrets, credentials, or auth sign-ins (`AGENTS.md` rule 1, `D-0046` rule 6).
+- Tailnet ACL changes, firewall rules, host access rights, or disabling sandbox/guard controls.
+- Promoting any `SOUL.md.proposed` file to `SOUL.md` or modifying protected instruction files.
+- Merging to `main`, running `vps-host.sh apply`, resuming paused cron routines (such as `ops-sre-health`), or any destructive/production mutation.

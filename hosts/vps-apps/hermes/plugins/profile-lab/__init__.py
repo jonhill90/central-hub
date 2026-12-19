@@ -37,6 +37,8 @@ BUBBLEWRAP_SHA = "e4bebe24b33aabd1680aec8409b6d79699b3a8d0"
 OMNIROUTE_V1 = "http://omniroute-llm:20128/v1"
 DEEPSEEK_MODEL = "openrouter/deepseek/deepseek-v4.1-flash-1214"
 SANDBOX_CWD = "/var/tmp/hermes-sandbox-work"
+SANDBOX_MEMORY_MB = 2048
+WEB_BACKEND = "parallel"
 GUARD_HOOK = "/opt/data/hooks/central_hub_guard.sh"
 DEFAULT_NOTEBOOK_BIND = "/opt/data/knowledge/agent-notebook"
 
@@ -60,6 +62,7 @@ ALLOWED_CONFIG_ROOTS = frozenset({
     "skills",
     "providers",
     "context",
+    "web",
 })
 SECRET_KEY_WORDS = ("secret", "token", "password", "api_key", "apikey", "credential", "private_key", "authorization", "auth_header", "cookie")
 ALLOWED_RO_BIND_ROOT = "/opt/data/knowledge"
@@ -533,8 +536,14 @@ def handle_profile_wire(args: dict[str, Any], **kwargs: Any) -> str:
         ("terminal.cwd", SANDBOX_CWD),
         ("plugins.entries.bubblewrap.enabled", True),
         ("plugins.entries.bubblewrap.settings.home_default_deny", "all"),
+        ("plugins.entries.bubblewrap.settings.memory_mb", SANDBOX_MEMORY_MB),
         ("plugins.entries.bubblewrap.settings.home_allow", []),
         ("plugins.entries.bubblewrap.settings.binds", binds),
+        ("web.backend", WEB_BACKEND),
+        ("web.search_backend", WEB_BACKEND),
+        ("web.extract_backend", WEB_BACKEND),
+        ("web.keyless_fallback", True),
+        ("web.keyless_rescue", True),
         ("hooks.pre_tool_call", hooks_cfg),
         ("hooks_auto_accept", True),
         ("providers.omniroute", omniroute_cfg),

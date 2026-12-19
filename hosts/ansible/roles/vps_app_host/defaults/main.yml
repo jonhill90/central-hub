@@ -106,6 +106,9 @@ vps_app_host_rex_bridge_path: /usr/local/bin/rex-chat-bridge.py
 # hermes-orchestration-and-sandboxes.md). These must match the binds in hosts/vps-apps/hermes/profiles/*/config.yaml;
 # test_vps_hermes_sandbox.sh checks they do.
 vps_app_host_hermes_sandbox_cwd: /var/tmp/hermes-sandbox-work
+# Bubblewrap's RLIMIT_AS budget in MiB (0 disables it and is refused). 2048 MiB leaves Go binaries enough
+# virtual address space while staying finite and bounded well inside the 4 GiB container cap.
+vps_app_host_hermes_sandbox_memory_mb: 2048
 vps_app_host_hermes_workspace_profiles: [builder]
 vps_app_host_hermes_readonly_profiles: [default, architect, verifier, ops, researcher, curator]
 vps_app_host_hermes_shared_readonly_binds:

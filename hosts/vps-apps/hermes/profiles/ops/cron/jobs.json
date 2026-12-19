@@ -4,7 +4,7 @@
       "id": "ops-sre-health",
       "name": "SRE diagnostics health",
       "prompt": "Run the ops-sre-diagnostics health routine. Stay read-only. Report each check as pass, fail, or blocked with the command and the status only. Do not read or print secrets, environment files, or tokens. Do not write files. Name services, never private addresses.",
-      "schedule": "*/30 * * * *",
+      "schedule": "0 */6 * * *",
       "deliver": "local",
       "skill": "ops-sre-diagnostics",
       "skills": ["ops-sre-diagnostics"],
