@@ -42,6 +42,7 @@ openbao:
     - external-secrets
     - facts-db
     - headlamp
+    - hermes-agent
     - hill90-app
     - hub-mcp
     - identity

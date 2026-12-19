@@ -521,6 +521,10 @@ EOF
   bash "$here/tests/test_loop_engine_openbao_vault.sh" "$work/rendered"
   # The store's web UI sign-in (openbaoRoute): nothing new off, the exact routes and policies on, the Keycloak client's callback.
   bash "$here/tests/test_openbao_route.sh" "$work/rendered"
+  # Hermes Agent on Kubernetes (Slice 1): the c1 app entry gate, shared hardened base, c1 and GKE overlays,
+  # SQLite backup CronJob and secret-store namespace allowance. Render checks run when helm is runnable and
+  # write both overlays into rendered/ for kubeconform; values invariants always run.
+  bash "$here/tests/test_hermes_agent_k8s.sh" "$work/rendered"
   # Vaultwarden (apps/vaultwarden): the digest pin, non-root, signups off, the two network policies and the routes.
   bash "$here/tests/test_vaultwarden_chart.sh" "$work/rendered"
   # One Keycloak realm name (ssoRealm): no realm lab written out under hosts/ beyond the allowlist, and every sign-in URL

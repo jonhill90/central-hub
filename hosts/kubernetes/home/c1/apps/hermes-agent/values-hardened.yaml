@@ -1,0 +1,126 @@
+# Shared hardened baseline for Hermes Agent on Kubernetes (chart: jyje/hermes-agent-helm 1.33.0, MIT;
+# image: docker.io/nousresearch/hermes-agent:v1.0.7, MIT). Both c1 (values-c1.yaml) and the GKE Autopilot
+# overlay (hosts/kubernetes/gcp/gke-autopilot/hermes-agent/values-gke.yaml) stack on this file.
+#
+# Zero private hostnames, addresses, zones or secrets (D-0013). The image tag carries the verified
+# multi-arch manifest digest (STD-0003 / D-0054): docker.io/nousresearch/hermes-agent:v1.0.7 resolved
+# 2026-12-19 to manifest sha256:23c880e74ba785f7a6a39455a712bf2a1d4c798d63aa29034919a1464383c68f
+# (amd64 sha256:b0e5bdb038494622edd69233e3878742acd71a76627f5af0539528a54511b650,
+#  arm64 sha256:e8e330cb85d273f2863e521b8a3d36c58eb91e78c85eaa835e8014d1d30163a3).
+#
+# Helm replaces array values wholesale across stacked -f files rather than merging their elements. The
+# `extraVolumes` and `extraVolumeMounts` lists below are the only ones: overlays must leave both lists
+# untouched (or repeat the full list) or /run and /tmp vanish under readOnlyRootFilesystem and s6-overlay
+# does not boot. .github/hosts-check/tests/test_hermes_agent_k8s.sh fails if an overlay declares them.
+
+controller:
+  type: deployment # With persistence.enabled=true the chart forces strategy.type: Recreate.
+
+replicaCount: 1 # Single-writer SQLite state (state.db, lcm.db, kanban.db) on a ReadWriteOnce volume.
+
+image:
+  repository: docker.io/nousresearch/hermes-agent
+  tag: "v1.0.7@sha256:23c880e74ba785f7a6a39455a712bf2a1d4c798d63aa29034919a1464383c68f"
+  pullPolicy: IfNotPresent
+
+args: ["gateway", "run"]
+
+serviceAccount:
+  create: true
+  automountServiceAccountToken: false # The pod never calls the Kubernetes API.
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10000
+  runAsGroup: 10000
+  fsGroup: 10000
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+# Writable+executable RAM-backed tmpfs for s6-overlay (/run) and agent tooling (/tmp), size-bounded so a
+# readOnlyRootFilesystem pod has no unbounded memory-exhaustion vector.
+extraVolumes:
+  - name: run-tmpfs
+    emptyDir:
+      medium: Memory
+      sizeLimit: 16Mi
+  - name: tmp-tmpfs
+    emptyDir:
+      medium: Memory
+      sizeLimit: 64Mi
+
+extraVolumeMounts:
+  - name: run-tmpfs
+    mountPath: /run
+  - name: tmp-tmpfs
+    mountPath: /tmp
+
+persistence:
+  enabled: true
+  accessModes: [ReadWriteOnce]
+  size: 10Gi
+  mountPath: /opt/data
+  # prepare-hermes-home (UID 10000, umask 077, chmod 0700) creates and asserts this directory, so the
+  # hostPath-backed local-path volume on c1 and the CSI ext4 disk on GKE end up with the same ownership.
+  subPath: hermes-home
+  annotations:
+    helm.sh/resource-policy: keep
+
+bootstrap:
+  enabled: true
+  overwrite: false # Preserves runtime skills/auth/config edits on the volume across chart upgrades.
+
+config:
+  model:
+    provider: openrouter
+    default: deepseek/deepseek-chat
+  terminal:
+    backend: local # Pod-as-sandbox; Jumpbox SSH is deferred to Slice 2.
+    ssh_sync_files: false # Defense in depth: never upload local state to a remote SSH host.
+    ssh_passthrough_env: false
+  memory:
+    provider: "" # Built-in baseline (MEMORY.md, USER.md, state.db FTS5).
+  database:
+    journal_mode: wal # Safe on block-backed local-path (c1) and pd-balanced ext4 (GKE).
+    synchronous: FULL
+  runtime:
+    malloc_arena_max: 4 # Bounds glibc thread arena RSS growth on the long-running gateway.
+    disk_reserve_mb: 16
+  agent:
+    gateway_timeout: 1800
+
+team:
+  enabled: false
+  sharedVolume:
+    permissions:
+      enabled: false # Its ownership init container needs root, which PSS restricted forbids.
+
+dashboard:
+  enabled: false # Outbound-only gateway Day-1; zero inbound attack surface.
+
+service:
+  enabled: false
+
+networkPolicy:
+  enabled: true
+  allowDns: true
+  blockPrivateEgress: true
+  extraEgress: []
+  extraIngress: []
+
+# Schema-required placeholder only. c1 renders the ExternalSecret target (values-c1.yaml); GKE reads the
+# out-of-band hermes-agent-secrets Secret through extraEnvFrom (values-gke.yaml). No secret in Git.
+env:
+  OPENAI_API_KEY: "set-via-secret-store"
+
+terminationGracePeriodSeconds: 45
+
+tests:
+  enabled: true
+  doctorStrict: false
