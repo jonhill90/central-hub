@@ -163,7 +163,7 @@ services:
     build: {context: ./hermes, network: host}
     # localhost/: a local name, never pulled from a registry. The tag ends in the first 12 hex digits of
     # hermes/Dockerfile's sha256: a changed Dockerfile is a missing tag, which `up` builds (test_vps_compose.sh).
-    image: localhost/vps-apps/hermes:canary-20261210-9f4b838aa8aa
+    image: localhost/vps-apps/hermes:canary-20261210-41baeb7ba571
     container_name: hermes
     # The image's s6-overlay init refuses `user:`. It starts as root with only the five init caps (no SYS_ADMIN),
     # remaps its hermes user to HERMES_UID and HERMES_GID, and runs the gateway as that unprivileged user; unconfined

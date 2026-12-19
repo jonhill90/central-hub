@@ -11,6 +11,7 @@ RUN apt-get update -qq \
 ENV DISABLE_AUTOUPDATER=1
 RUN npm install -g --no-audit --no-fund --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.353 \
     && npm cache clean --force \
+    && ln -sf "$(npm prefix -g)/bin/claude" /usr/local/bin/claude \
     && claude --version
 # Graphify (Apache-2.0) in its own venv on Debian's Python, so its dependencies never meet /opt/hermes/.venv.
 RUN /usr/bin/python3 -m venv /opt/graphify-venv \
