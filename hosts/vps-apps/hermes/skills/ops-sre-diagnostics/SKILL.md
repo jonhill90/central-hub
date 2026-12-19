@@ -23,7 +23,7 @@ Read-only health checks for the Central Hub VPS apps. This skill does not restar
 
 ## Health routine
 
-The distribution ships `cron/jobs.json` job `ops-sre-health` (`*/30 * * * *`, `deliver: local`, this skill). Profile install merges it paused. Leave it paused unless a person resumes it.
+The distribution ships `cron/jobs.json` job `ops-sre-health` (`0 */6 * * *`, `deliver: local`, this skill). Profile install merges it paused. Leave it paused unless a person resumes it.
 
 For each check below, record pass, fail, or blocked, the command, and the status text. Stop that check when it would need a secret.
 

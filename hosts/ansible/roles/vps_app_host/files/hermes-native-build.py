@@ -531,7 +531,7 @@ class Build:
             # `--force` replaces the profile folder: first refuse a symlink at profiles/ or profiles/<name>.
             self.fsops("guard", self.home(name))
             self.sh('d=$(mktemp -d) && tar -x -C "$d" && hermes profile install "$d" --force -y; rc=$?; '
-                    'rm -rf "$d"; exit $rc', stdin=tar_of(src, (p.name for p in sorted(src.iterdir()))))
+                    'rm -rf "$d"; exit $rc', stdin=tar_of(src, (p.name for p in sorted(src.iterdir()) if p.name != "SOUL.md.proposed")))
             self.note(f"{name} installed from its distribution")
             self.settle(name)
 

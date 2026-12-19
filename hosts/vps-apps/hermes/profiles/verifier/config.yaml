@@ -31,6 +31,14 @@ context: {engine: lcm-x}
 terminal:
   backend: bubblewrap
   cwd: /var/tmp/hermes-sandbox-work
+# Keyless parallel web backend: search and extract both use the MIT parallel plugin (no paid keys;
+# exit path searxng or ddgs), so openai-native (search-only) never breaks web_extract.
+web:
+  backend: parallel
+  search_backend: parallel
+  extract_backend: parallel
+  keyless_fallback: true
+  keyless_rescue: true
 plugins:
   entries:
     hermes-lcm-x:
@@ -41,6 +49,7 @@ plugins:
       enabled: true
       settings:
         home_default_deny: all
+        memory_mb: 2048
         home_allow: []
         binds:
           - {src: /opt/data/knowledge/agent-notebook, readonly: true}

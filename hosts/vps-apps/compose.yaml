@@ -208,6 +208,9 @@ services:
       API_SERVER_ENABLED: "true"
       API_SERVER_HOST: "0.0.0.0"
       API_SERVER_PORT: "8642"
+      # The bubblewrap terminal cwd (/var/tmp/hermes-sandbox-work) must also be writable by write_file: add only
+      # the mounted sandbox cwd to the data root; credential, guard and protected-instruction rules stay in force.
+      HERMES_WRITE_SAFE_ROOT: "/opt/data:/var/tmp/hermes-sandbox-work"
     # Started first, but not waited on: Hermes still runs, without Mem0 recall, when Qdrant is unhealthy. The role's
     # `up --wait` and vps-apply's hermes-qdrant proof fail the apply then.
     depends_on:
