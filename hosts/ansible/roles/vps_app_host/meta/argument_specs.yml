@@ -45,6 +45,7 @@ argument_specs:
       vps_app_host_rex_bridge_enabled: {type: bool, description: "Install the Rex <-> Matrix unified thread bridge script."}
       vps_app_host_rex_bridge_path: {type: path, description: "Where rex-chat-bridge.py is installed."}
       vps_app_host_hermes_sandbox_cwd: {type: path, description: "Every Hermes profile's bubblewrap working folder (container)."}
+      vps_app_host_hermes_sandbox_memory_mb: {type: int, required: false, description: "Bubblewrap's RLIMIT_AS ceiling in MiB for every Hermes profile's sandbox; bounded 512..3072 (0, which disables it, is refused)."}
       vps_app_host_hermes_workspace_profiles:
         type: list
         elements: str
