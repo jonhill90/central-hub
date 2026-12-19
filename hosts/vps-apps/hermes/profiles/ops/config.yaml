@@ -47,6 +47,7 @@ plugins:
     bubblewrap:
       enabled: true
       settings:
+        profile: network
         home_default_deny: all
         memory_mb: 2048
         home_allow: []

@@ -102,6 +102,13 @@ check([b for b in binds["builder"] if not b["readonly"]] == [{"src": WS, "readon
       all({"src": NB, "readonly": True} in binds[p] for p in binds) and binds["ops"] == binds["verifier"] and
       all(binds[p] == binds["verifier"] for p in ("architect", "researcher", "curator")),
       "only builder has a read-write bind (the workspace); every profile reads the agent-notebook read-only", binds)
+BWRAP_PROFILE = {"default": "restricted", "architect": "restricted", "verifier": "restricted",
+                 "curator": "restricted", "builder": "workspace", "ops": "network", "researcher": "network"}
+check({p: d["plugins"]["entries"]["bubblewrap"]["settings"].get("profile") for p, d in dist.items()} == BWRAP_PROFILE,
+      "each profile locks its bubblewrap network/cwd isolation profile: restricted, workspace on builder, network on ops/researcher",
+      {p: d["plugins"]["entries"]["bubblewrap"]["settings"].get("profile") for p, d in dist.items()})
+check(all((d.get("security") or {}).get("protected_instruction_files") is not False for d in dist.values()),
+      "every profile keeps security.protected_instruction_files enabled")
 fast_ds = {"provider": "omniroute", "default": "openrouter/deepseek/deepseek-v4.1-flash-1214"}
 ds = {"provider": "omniroute", "model": "openrouter/deepseek/deepseek-v4.1-flash-1214"}
 claude_p, grok = "claude-subscription-directsdk-experimental", {"provider": "xai-oauth", "model": "grok-4.7"}
@@ -224,6 +231,14 @@ backup = load("vps_backup", role / "files/vps-backup.py")
 check("OPENAI_BASE_URL" not in apply_.APP_NAMES["hermes"] and apply_.APP_DROPPED["hermes"] == ("OPENAI_BASE_URL",) and
       "OPENAI_BASE_URL" in apply_.APP_NAMES["openclaw"] and backup.ADDRESS["hermes"][0] is None,
       "vps-apply mints no OPENAI_BASE_URL for Hermes and drops a stale one; vps-backup checks none")
+check(defaults["vps_app_host_hermes_network_profiles"] == ["ops", "researcher"] and
+      set(apply_.HERMES_SANDBOX_WORKSPACE_PROFILES) == set(defaults["vps_app_host_hermes_workspace_profiles"]) and
+      set(apply_.HERMES_SANDBOX_NETWORK_PROFILES) == set(defaults["vps_app_host_hermes_network_profiles"]) and
+      {p for p, v in BWRAP_PROFILE.items() if v == "workspace"} == set(apply_.HERMES_SANDBOX_WORKSPACE_PROFILES) and
+      {p for p, v in BWRAP_PROFILE.items() if v == "network"} == set(apply_.HERMES_SANDBOX_NETWORK_PROFILES) and
+      "default" not in defaults["vps_app_host_hermes_network_profiles"] and
+      "default" not in apply_.HERMES_SANDBOX_NETWORK_PROFILES,
+      "role defaults, vps-apply proof constants and the seven distributions agree on workspace and network profiles")
 glue = (role / "tasks/hermes_host.yml").read_text()
 check(all(s in glue for s in ("central_hub_guard.sh", "worktree-pr.sh", "sync-agent-notebook.sh.j2",
                               "hermes-repo-mirror-sync.sh", "hermes-webapp-inspector.service",
@@ -396,6 +411,8 @@ check(live["auxiliary"]["profile_describer"] == {"provider": "xai-oauth"} and
 # profile-lab fail-closed security unit tests (covering all Codex Round 1 hardening cases)
 plab = load("profile_lab", hermes_dir / "plugins/profile-lab/__init__.py")
 plab.DATA_ROOT = cdata
+check(plab.SANDBOX_PROFILE == "restricted",
+      "profile-lab defaults dynamically forged profiles to the restricted bubblewrap isolation profile")
 (cdata / "knowledge/agent-notebook").mkdir(parents=True, exist_ok=True)
 (cdata / "knowledge/escape-link").symlink_to("/etc")
 check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "terminal.backend", "value": "local"}))["ok"],
@@ -404,6 +421,9 @@ check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": 
       "profile-lab refuses modifying hooks.pre_tool_call")
 check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "plugins.entries.bubblewrap.enabled", "value": False}))["ok"],
       "profile-lab refuses disabling bubblewrap settings")
+check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "plugins.entries.bubblewrap.settings.profile", "value": "network"}))["ok"] and
+      not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "plugins.entries.bubblewrap.settings.profile", "value": "workspace"}))["ok"],
+      "profile-lab refuses changing the bubblewrap isolation profile on a forged profile via profile_configure")
 check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "plugins.entries", "value": {"bubblewrap": {"enabled": False}}}))["ok"],
       "profile-lab refuses replacing parent plugins.entries mapping")
 check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "builder", "key": "memory.provider", "value": "mem0"}))["ok"],
@@ -488,6 +508,7 @@ def clone(name, mem0=None, engine="lcm-x", lcm=True):
         (pdir / "plugins" / x).mkdir()
         (pdir / "plugins" / x / "plugin.yaml").write_text(f"name: {x}\n")
     doc = copy.deepcopy(dist["default"])
+    doc["plugins"]["entries"]["bubblewrap"]["settings"]["profile"] = "network"
     doc["agent"] = {"gateway_timeout": 3600, "max_turns": 24}
     doc["goals"] = {"max_turns": 24}
     doc["context"] = {"engine": engine}
@@ -532,6 +553,10 @@ check(got.get("web") == web_decl and got["plugins"]["entries"]["bubblewrap"]["se
       "wire sets the keyless parallel web backend and bubblewrap memory_mb 2048 on a forged profile", got)
 check(got["memory"]["provider"] == "" and "reset_inherited_mem0" in res["steps"],
       "a clone that inherited Mem0 with no collection of its own goes back to built-in memory", res)
+check(got["plugins"]["entries"]["bubblewrap"]["settings"]["profile"] == "restricted" and
+      ["-p", "clone-a", "config", "set", "plugins.entries.bubblewrap.settings.profile", "restricted"] in wire_calls,
+      "profile_wire converges a forged clone to the restricted bubblewrap isolation profile",
+      got["plugins"]["entries"]["bubblewrap"]["settings"])
 wire_calls.clear()
 res = json.loads(plab.handle_profile_wire({"action": "wire", "profile": "clone-a"}))
 check(res["ok"] and not any("plugins" in c[2:3] and c[3] in ("remove", "disable") for c in wire_calls) and
@@ -546,6 +571,9 @@ check(after["clone-b"]["memory"]["provider"] == "" and after["clone-c"]["memory"
       "a clone holding default's own mem0.json is reset; one with its own collection keeps Mem0")
 check(after["clone-c"]["context"]["engine"] == "other" and not after["clone-d"]["context"]["engine"],
       "wire leaves a chosen context engine alone, and sets no LCM-X where the plugin is not installed")
+check(all(after[n]["plugins"]["entries"]["bubblewrap"]["settings"]["profile"] == "restricted"
+          for n in ("clone-b", "clone-c", "clone-d")),
+      "profile_wire writes the restricted bubblewrap isolation profile on every forged clone")
 clone("clone-e")
 wire_calls.clear()
 plab._run_hermes = lambda args, timeout=60: fake_hermes(args, timeout, stuck=True)
@@ -1456,8 +1484,9 @@ check(argv[:3] == ["python3", "-I", "-c"] and argv[4].endswith("/data") and argv
           "{{ vps_app_host_hermes_sandbox_cwd }}", "{{ vps_app_host_hermes_workspace_profiles | to_json }}",
           "{{ vps_app_host_hermes_readonly_profiles | to_json }}", "{{ vps_app_host_hermes_readonly_binds | to_json }}",
           "{{ vps_app_host_hermes_shared_readonly_binds | to_json }}", "{{ vps_app_host_hermes_bubblewrap_ref }}",
-          "{{ vps_app_host_hermes_sandbox_memory_mb }}"],
-      "the sandbox task runs its own code with the role's bind lists, the bubblewrap pin and memory_mb", argv[5:])
+          "{{ vps_app_host_hermes_sandbox_memory_mb }}",
+          "{{ vps_app_host_hermes_network_profiles | to_json }}"],
+      "the sandbox task runs its own code with the role's bind lists, the bubblewrap pin, memory_mb and the network profile list", argv[5:])
 check(names.index("Restart Hermes after enabling gateway Webapp") < names.index(nb["name"]) < names.index(task["name"])
       < names.index(restart["name"]) < names.index("Every container runs and every proof passes") and
       nb["ansible.builtin.command"]["argv"][2] == "/usr/local/sbin/hermes-native-build",
@@ -1467,9 +1496,10 @@ check("symlink(" not in code and "../../../plugins/bubblewrap" not in code, "the
 check(defaults["vps_app_host_hermes_sandbox_cwd"] == CWD and defaults["vps_app_host_hermes_sandbox_memory_mb"] == 2048 and
       defaults["vps_app_host_hermes_workspace_profiles"] == ["builder"]
       and defaults["vps_app_host_hermes_readonly_profiles"] == ["default", "architect", "verifier", "ops", "researcher", "curator"] and
+      defaults["vps_app_host_hermes_network_profiles"] == ["ops", "researcher"] and
       defaults["vps_app_host_hermes_shared_readonly_binds"] == [NB] and
       "hermes-pack.yaml" in defaults["vps_app_host_hermes_bubblewrap_ref"],
-      "defaults: builder writes the workspace, default/architect/verifier/ops/researcher/curator read, everyone reads the notebook")
+      "defaults: builder writes the workspace and keeps network only on ops/researcher; default/architect/verifier/ops/researcher/curator read; everyone reads the notebook")
 BW = refs["bubblewrap"]["ref"]
 data, log, bin_ = t / "data", t / "docker.log", t / "bin"
 bin_.mkdir()
@@ -1514,10 +1544,12 @@ cfg.write_text(yaml.safe_dump(doc, sort_keys=False))
 (bin_ / "docker").chmod(0o755)
 env = {**os.environ, "PATH": f"{bin_}:{os.environ.get('PATH', '')}"}
 RO = defaults["vps_app_host_hermes_readonly_binds"]
-def run(workspace=("builder",), readonly=("default", "verifier"), artifacts=RO, shared=(NB,), path=None, memory_mb="2048"):
+def run(workspace=("builder",), readonly=("default", "verifier"), artifacts=RO, shared=(NB,), path=None,
+        memory_mb="2048", network=("ops", "researcher")):
     log.write_text("")
+    net_arg = network if isinstance(network, str) else json.dumps(list(network))
     r = subprocess.run([sys.executable, "-I", "-c", code, str(path or data), CWD, json.dumps(list(workspace)),
-                        json.dumps(list(readonly)), json.dumps(list(artifacts)), json.dumps(list(shared)), BW, memory_mb],
+                        json.dumps(list(readonly)), json.dumps(list(artifacts)), json.dumps(list(shared)), BW, memory_mb, net_arg],
                        capture_output=True, text=True, env=env)
     return r, [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
 
@@ -1525,7 +1557,7 @@ def run(workspace=("builder",), readonly=("default", "verifier"), artifacts=RO, 
 (data / "config.yaml").write_text("model:\n  default: m\nplugins:\n  enabled:\n  - google\n  entries:\n    bubblewrap:\n"
                                   "      settings:\n        binds:\n        - {src: /opt/data/kanban/workspaces, readonly: false}\n"
                                   "        - {src: /opt/data/workspace, readonly: false}\n")
-for p in ("builder", "verifier"):
+for p in ("builder", "verifier", "researcher", "forged"):
     (data / "profiles" / p).mkdir(parents=True)
     (data / "profiles" / p / "config.yaml").write_text("model:\n  default: m\n")
 (data / "profiles/bench-mem-empty").mkdir()
@@ -1535,7 +1567,7 @@ ops = data / "profiles/ops"
 (ops / "config.yaml").write_text("terminal:\n  backend: bubblewrap\n  cwd: /var/tmp/hermes-sandbox-work\n")
 
 before = apply_.hermes_sandbox_proof(data)
-check(before.startswith("FAIL (0/5 profiles;") and "bench-mem-empty: no config" in before and "/var/tmp" not in before,
+check(before.startswith("FAIL (0/7 profiles;") and "bench-mem-empty: no config" in before and "/var/tmp" not in before,
       "the proof fails before the task, naming each profile, never a value", before)
 r, calls = run()
 check(r.returncode == 0, "the task runs", r.stderr)
@@ -1546,12 +1578,17 @@ check(not (ops / "plugins/bubblewrap").is_symlink() and (ops / "plugins/bubblewr
       not any(os.path.islink(p) for p in data.rglob("*")),
       "an old plugin symlink is removed and bubblewrap installed natively at its pin; no symlink is left")
 docs = {p: yaml.safe_load((data / ("profiles/" + p if p != "default" else "") / "config.yaml").read_text())
-        for p in ("default", "builder", "verifier", "ops")}
+        for p in ("default", "builder", "verifier", "ops", "researcher", "forged")}
 for p, doc in docs.items():
     bw = doc["plugins"]["entries"]["bubblewrap"]
     check(doc["terminal"] == {"backend": "bubblewrap", "cwd": CWD} and bw["settings"]["home_default_deny"] == "all" and
           bw["settings"].get("memory_mb") == 2048 and bw["enabled"] is True,
           f"{p}: bubblewrap, the shared cwd, deny-all, memory_mb 2048, and the plugin on", doc)
+check({p: d["plugins"]["entries"]["bubblewrap"]["settings"].get("profile") for p, d in docs.items()} ==
+      {"default": "restricted", "builder": "workspace", "verifier": "restricted", "ops": "network",
+       "researcher": "network", "forged": "restricted"},
+      "the task converges each profile's bubblewrap isolation profile: restricted, workspace or network",
+      {p: d["plugins"]["entries"]["bubblewrap"]["settings"].get("profile") for p, d in docs.items()})
 st = {p: d["plugins"]["entries"]["bubblewrap"]["settings"] for p, d in docs.items()}
 check(st["default"]["binds"][0] == {"src": "/opt/data/kanban/workspaces", "readonly": False} and
       st["default"]["binds"][1:] == binds["default"], "default: its unmanaged bind is kept, the workspace bind goes, "
@@ -1562,11 +1599,28 @@ for p in ("builder", "verifier"):
 check(st["ops"]["binds"] == [{"src": NB, "readonly": True}] and not st["ops"].get("home_allow"),
       "a profile outside both lists reads only the agent-notebook", st["ops"])
 proof = apply_.hermes_sandbox_proof(data)
-check(proof == "pass (4/4 profiles: terminal.backend bubblewrap, home_default_deny all)",
+check(proof == "pass (6/6 profiles: terminal.backend bubblewrap, home_default_deny all, profile parity)",
       "the proof passes after the task", proof)
 r2, calls2 = run()
 check(r2.returncode == 0 and "changed" not in r2.stdout and all(c[:2] == ["exec", "hermes"] for c in calls2),
       "a second run changes nothing", (r2.stdout, calls2))
+# Drift: verifier drifted to network, builder lost its profile -> the task repairs both and is quiet afterwards.
+v_doc = yaml.safe_load((data / "profiles/verifier/config.yaml").read_text())
+v_doc["plugins"]["entries"]["bubblewrap"]["settings"]["profile"] = "network"
+(data / "profiles/verifier/config.yaml").write_text(yaml.safe_dump(v_doc))
+b_doc = yaml.safe_load((data / "profiles/builder/config.yaml").read_text())
+del b_doc["plugins"]["entries"]["bubblewrap"]["settings"]["profile"]
+(data / "profiles/builder/config.yaml").write_text(yaml.safe_dump(b_doc))
+r_dr, calls_dr = run()
+check(r_dr.returncode == 0 and
+      yaml.safe_load((data / "profiles/verifier/config.yaml").read_text())["plugins"]["entries"]["bubblewrap"]["settings"]["profile"] == "restricted" and
+      yaml.safe_load((data / "profiles/builder/config.yaml").read_text())["plugins"]["entries"]["bubblewrap"]["settings"]["profile"] == "workspace" and
+      any(c[-2:] == ["plugins.entries.bubblewrap.settings.profile", "restricted"] for c in calls_dr) and
+      any(c[-2:] == ["plugins.entries.bubblewrap.settings.profile", "workspace"] for c in calls_dr),
+      "the task repairs a drifted bubblewrap profile (network -> restricted) and a missing profile (builder -> workspace)",
+      (r_dr.stdout, r_dr.stderr))
+r_dr2, _ = run()
+check(r_dr2.returncode == 0 and "changed" not in r_dr2.stdout, "and the next run is quiet again", r_dr2.stdout)
 r, _ = run(workspace=("builder", "verifier"))
 check(r.returncode != 0 and "both a workspace writer and a read-only reader: verifier" in r.stderr,
       "a profile in both lists is refused", r.stderr)
@@ -1574,6 +1628,16 @@ r, _ = run(artifacts=["/opt/data/workspace/repos", "/opt/data/workspace/repos/x"
 check(r.returncode != 0 and "must not nest" in r.stderr, "nested read-only binds are refused", r.stderr)
 r, _ = run(shared=["/opt/data/workspace/notes"])
 check(r.returncode != 0 and "workspace root or under it" in r.stderr, "a shared bind under the workspace is refused", r.stderr)
+r, _ = run(network=("default", "ops"))
+check(r.returncode != 0 and "default profile must not be a network profile" in r.stderr,
+      "the default profile is refused as a network profile", r.stderr)
+r, _ = run(workspace=("builder",), network=("builder", "ops"))
+check(r.returncode != 0 and "both a workspace writer and a network profile: builder" in r.stderr,
+      "a profile in both the workspace and network lists is refused", r.stderr)
+for bad_net in ("ops", [], '{"ops": true}', "[1]"):
+    r, _ = run(network=bad_net)
+    check(r.returncode != 0 and "network profiles must be a list of profile names" in r.stderr,
+          f"a non-list or empty network profile input is refused ({bad_net!r})", r.stderr)
 vcfg = data / "profiles/verifier/config.yaml"
 good = vcfg.read_text()
 doc = yaml.safe_load(good)
@@ -1600,7 +1664,7 @@ for bad_mb in ("0", "256", "4096", "-1", "2048.5", "big", ""):
 bad_mem = yaml.safe_load(good)
 bad_mem.setdefault("memory", {})["provider"] = "mem0"
 vcfg.write_text(yaml.safe_dump(bad_mem))
-check(apply_.hermes_sandbox_proof(data) == "pass (4/4 profiles: terminal.backend bubblewrap, home_default_deny all)",
+check(apply_.hermes_sandbox_proof(data) == "pass (6/6 profiles: terminal.backend bubblewrap, home_default_deny all, profile parity)",
       "a non-empty memory.provider passes the proof during a reviewed memory experiment",
       apply_.hermes_sandbox_proof(data))
 run()
@@ -1610,19 +1674,43 @@ vcfg.write_text(good)
 bad_home = yaml.safe_load(good)
 bad_home["plugins"]["entries"]["bubblewrap"]["settings"]["home_default_deny"] = "none"
 vcfg.write_text(yaml.safe_dump(bad_home))
-check(apply_.hermes_sandbox_proof(data) == "FAIL (3/4 profiles; verifier: home_default_deny)",
+check(apply_.hermes_sandbox_proof(data) == "FAIL (5/6 profiles; verifier: home_default_deny)",
       "a broken home_default_deny fails the proof", apply_.hermes_sandbox_proof(data))
 bad_bw = yaml.safe_load(good)
 bad_bw["terminal"]["backend"] = "local"
 vcfg.write_text(yaml.safe_dump(bad_bw))
-check(apply_.hermes_sandbox_proof(data) == "FAIL (3/4 profiles; verifier: backend)",
+check(apply_.hermes_sandbox_proof(data) == "FAIL (5/6 profiles; verifier: backend)",
       "a broken bubblewrap backend fails the proof", apply_.hermes_sandbox_proof(data))
 vcfg.write_text(good)
 (ops / "plugins/bubblewrap").rmdir()
 (ops / "plugins/bubblewrap").symlink_to("../../../plugins/bubblewrap")
-check(apply_.hermes_sandbox_proof(data) == "FAIL (3/4 profiles; ops: plugin)", "a plugin symlink fails the proof")
+check(apply_.hermes_sandbox_proof(data) == "FAIL (5/6 profiles; ops: plugin)", "a plugin symlink fails the proof")
 (ops / "plugins/bubblewrap").unlink()
 (ops / "plugins/bubblewrap").mkdir()
+# The proof fails closed on any bubblewrap isolation profile drift, naming the profile and never the value.
+def set_sandbox_profile(p, value):
+    home = data if p == "default" else data / "profiles" / p
+    cfgp = home / "config.yaml"
+    doc = yaml.safe_load(cfgp.read_text())
+    s = doc["plugins"]["entries"]["bubblewrap"]["settings"]
+    if value is None:
+        s.pop("profile", None)
+    else:
+        s["profile"] = value
+    cfgp.write_text(yaml.safe_dump(doc))
+PROFILE_OK = {"default": "restricted", "builder": "workspace", "verifier": "restricted", "ops": "network",
+              "researcher": "network", "forged": "restricted"}
+for p, val in (("default", "network"), ("verifier", "network"), ("forged", "network"), ("builder", "network"),
+               ("default", None), ("verifier", None), ("forged", None), ("builder", None),
+               ("verifier", "workspace"), ("builder", "restricted"),
+               ("ops", "restricted"), ("researcher", "restricted"), ("ops", None), ("researcher", None)):
+    set_sandbox_profile(p, val)
+    got = apply_.hermes_sandbox_proof(data)
+    check(got == f"FAIL (5/6 profiles; {p}: profile)",
+          f"the proof fails closed when {p}'s bubblewrap profile is {val or 'missing'}", got)
+    set_sandbox_profile(p, PROFILE_OK[p])
+check(apply_.hermes_sandbox_proof(data) == "pass (6/6 profiles: terminal.backend bubblewrap, home_default_deny all, profile parity)",
+      "every profile's isolation profile holds again", apply_.hermes_sandbox_proof(data))
 
 # Nothing is followed through a symlink.
 outside = t / "outside"
@@ -1632,7 +1720,7 @@ outside = t / "outside"
 r, calls = run()
 check(r.returncode != 0 and "evil is a symlink" in r.stderr and not any("evil" in json.dumps(c) for c in calls) and
       (outside / "config.yaml").read_text() == "model:\n  default: m\n", "a symlinked profile folder stops the task", r.stderr)
-check(apply_.hermes_sandbox_proof(data) == "FAIL (4/5 profiles; evil: symlink)", "and fails the proof")
+check(apply_.hermes_sandbox_proof(data) == "FAIL (6/7 profiles; evil: symlink)", "and fails the proof")
 (data / "profiles/evil").unlink()
 bp = data / "profiles/builder"
 (bp / "plugins").rename(t / "builder-plugins")
@@ -1648,7 +1736,7 @@ bc.symlink_to(outside / "b.yaml")
 r, calls = run()
 check(r.returncode != 0 and "builder config.yaml is a symlink" in r.stderr and
       not any(c[5:7] == ["-p", "builder"] for c in calls), "a symlinked config.yaml stops the task", r.stderr)
-check(apply_.hermes_sandbox_proof(data) == "FAIL (3/4 profiles; builder: config symlink)", "and fails the proof")
+check(apply_.hermes_sandbox_proof(data) == "FAIL (5/6 profiles; builder: config symlink)", "and fails the proof")
 bc.unlink()
 (outside / "b.yaml").rename(bc)
 pdef = data / "profiles/default"
@@ -1661,14 +1749,14 @@ pdef.rmdir()
 inj = data / "profiles" / "evil\nvps-apply: hermes sandbox proof: pass"
 inj.mkdir()
 got = apply_.hermes_sandbox_proof(data)
-check("\n" not in got and got.startswith("FAIL (4/5 profiles; "), "a newline in a profile name cannot inject a line", got)
+check("\n" not in got and got.startswith("FAIL (6/7 profiles; "), "a newline in a profile name cannot inject a line", got)
 inj.rmdir()
 link_data = t / "data-link"
 link_data.symlink_to(data)
 check(apply_.hermes_sandbox_proof(link_data).startswith("FAIL (no data folder"), "a symlinked data folder fails the proof")
 r, _ = run(path=link_data)
 check(r.returncode != 0 and "refusing to follow" in r.stderr, "and stops the task", r.stderr)
-check(apply_.hermes_sandbox_proof(data).startswith("pass (4/4"), "every profile holds again", apply_.hermes_sandbox_proof(data))
+check(apply_.hermes_sandbox_proof(data).startswith("pass (6/6"), "every profile holds again", apply_.hermes_sandbox_proof(data))
 
 # Native Hermes profile delete tombstones live under profiles/.deleted/; both sandbox task and proof skip it,
 # while still refusing a symlinked .deleted entry.
@@ -1677,7 +1765,7 @@ deldir.mkdir()
 (deldir / "retired-probe").write_text("deleted\n")
 r, _ = run()
 check(r.returncode == 0, "the sandbox task skips native profiles/.deleted tombstones", r.stderr)
-check(apply_.hermes_sandbox_proof(data).startswith("pass (4/4"), "the proof skips native profiles/.deleted tombstones", apply_.hermes_sandbox_proof(data))
+check(apply_.hermes_sandbox_proof(data).startswith("pass (6/6"), "the proof skips native profiles/.deleted tombstones", apply_.hermes_sandbox_proof(data))
 (deldir / "retired-probe").unlink()
 deldir.rmdir()
 deldir.symlink_to(t)
@@ -1705,6 +1793,11 @@ check(backup.required_proofs() == ["valkey", "omniroute", "openclaw", "hermes-qd
 check(backup_proofs() is None, "vps-backup proofs passes when the sandbox proof passes")
 bc.write_text(bc.read_text().replace("backend: bubblewrap", "backend: local"))
 check(backup_proofs() == "proofs: no pass for hermes sandbox", "and fails when it fails", backup_proofs())
+bc.write_text(bc.read_text().replace("backend: local", "backend: bubblewrap"))
+set_sandbox_profile("verifier", "network")
+check(backup_proofs() == "proofs: no pass for hermes sandbox",
+      "and fails when a bubblewrap isolation profile drifts", backup_proofs())
+set_sandbox_profile("verifier", "restricted")
 backup.runtime = lambda: "podman"
 check("hermes sandbox" not in backup.required_proofs(), "under Podman (no sandbox task) it is not required")
 sys.exit(fail)
