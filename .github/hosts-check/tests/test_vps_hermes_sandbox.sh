@@ -158,8 +158,8 @@ check(all(re.fullmatch(r"[0-9a-f]{40}", p["ref"]) for p in pack["plugins"]) and
                                                                     "advanced-delegation", "memory-wiki", "bot-forge", "mem0",
                                                                     "hermes-lcm-x", "claude-subscription-directsdk-experimental"} and
       pack.get("version") == "1.5.0" and
-      refs["hermes-lcm-x"] == {"repo": "electricsheephq/lcm-x", "ref": "4508e0dd582a884f2eaea9a64434c7dc7b9a1c9c",
-                               "catalog": "electricsheephq/lcm-x", "dir": "hermes-lcm-x", "profiles": list(PROFILES)} and
+      refs["hermes-lcm-x"] == {"repo": "electricsheephq/lcm-x", "ref": "7701a91e07567420dba987f2759ff78ffe1f8ea4",
+                               "subdir": "plugin", "catalog": "hermes-lcm-x", "dir": "hermes-lcm-x", "profiles": list(PROFILES)} and
       refs["claude-subscription-directsdk-experimental"] == {
           "repo": "NousResearch/hermes-official-plugins", "ref": "53b5b5b543e65c27c110bb985a7b36117d85274e",
           "subdir": "claude-subscription-directsdk", "catalog": "claude-subscription-directsdk",
@@ -276,7 +276,7 @@ elif a[:3] == ["plugins", "list", "--json"]:
     print(json.dumps(out))
 elif a[:2] == ["plugins", "install"]:
     cat, ref = a[2], a[4]
-    d = {{"hermes-memory-wiki": "memory-wiki", "electricsheephq/lcm-x": "hermes-lcm-x",
+    d = {{"hermes-memory-wiki": "memory-wiki", "hermes-lcm-x": "hermes-lcm-x",
           "claude-subscription-directsdk": "claude-subscription-directsdk-experimental"}}.get(cat, cat)
     (home / "plugins" / d).mkdir(parents=True, exist_ok=True)
     (home / "plugins" / d / "plugin.yaml").write_text("name: " + d)
