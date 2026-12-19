@@ -675,7 +675,10 @@
 # and one bind of that folder; the default profile is never that writer. Profiles in
 # vps_app_host_hermes_readonly_profiles, including default, get the distinct read-only binds in
 # vps_app_host_hermes_readonly_binds and never the workspace root. A name in both lists is refused. Every other
-# profile has home_allow cleared and those binds removed; binds the role does not manage are kept. A path is
+# profile has home_allow cleared and those binds removed; binds the role does not manage are kept. Every profile also
+# gets its bubblewrap network/cwd isolation profile: vps_app_host_hermes_network_profiles keep `network` (--share-net),
+# workspace profiles get `workspace` (writable cwd, no network) and every other profile, default included, gets
+# `restricted` (read-only cwd, --unshare-net). A path is
 # classified after posix normalization, so a doubled slash or `..` cannot keep a parent read-write bind or a second
 # copy of an artifact bind. This runs as root on a folder the hermes user writes, so it opens every folder and
 # config.yaml without following a symlink and stops on a symlinked data, profiles, profile or plugins folder or
@@ -692,6 +695,18 @@
         import yaml
         data, cwd = sys.argv[1], sys.argv[2]
         workspace, readonly = set(json.loads(sys.argv[3])), set(json.loads(sys.argv[4]))
+        try:
+            raw_network = json.loads(sys.argv[9])
+        except Exception:
+            raise SystemExit("Hermes network profiles must be a list of profile names")
+        if not isinstance(raw_network, list) or not raw_network or any(not isinstance(n, str) or not n for n in raw_network):
+            raise SystemExit("Hermes network profiles must be a list of profile names")
+        network = set(raw_network)
+        if "default" in network:
+            raise SystemExit("Hermes default profile must not be a network profile")
+        net_ws = sorted(workspace & network)
+        if net_ws:
+            raise SystemExit("Hermes profile cannot be both a workspace writer and a network profile: " + ", ".join(net_ws))
         WS, BW_SHA = "/opt/data/workspace", sys.argv[7]
         def norm_abs(raw, label):
             if not isinstance(raw, str) or not raw.startswith("/"):
@@ -813,6 +828,11 @@
                 put(name, is_root, f"{settings}.home_default_deny", "all")
             if at(doc, f"{settings}.memory_mb") != memory_mb:
                 put(name, is_root, f"{settings}.memory_mb", memory_mb)
+            writer = (not is_root) and name in workspace
+            net_allowed = (not is_root) and name in network
+            want_profile = "network" if net_allowed else ("workspace" if writer else "restricted")
+            if at(doc, f"{settings}.profile") != want_profile:
+                put(name, is_root, f"{settings}.profile", want_profile)
             allow = at(doc, f"{settings}.home_allow")
             allow = allow if isinstance(allow, list) else ([] if allow is None else [allow])
             binds = at(doc, f"{settings}.binds")
@@ -824,7 +844,6 @@
                 if raw.startswith("/"):
                     return posixpath.normpath("/" + raw.lstrip("/"))
                 return posixpath.normpath(raw)
-            writer = (not is_root) and name in workspace
             def managed(p):
                 if not p:
                     return False
@@ -857,6 +876,7 @@
       - "{{ vps_app_host_hermes_shared_readonly_binds | to_json }}"
       - "{{ vps_app_host_hermes_bubblewrap_ref }}"
       - "{{ vps_app_host_hermes_sandbox_memory_mb }}"
+      - "{{ vps_app_host_hermes_network_profiles | to_json }}"
   register: vps_app_host_hermes_sandbox
   changed_when: "'changed' in (vps_app_host_hermes_sandbox.stdout | default(''))"
 

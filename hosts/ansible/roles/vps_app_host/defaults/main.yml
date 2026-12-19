@@ -101,16 +101,18 @@ vps_app_host_rex_bridge_path: /usr/local/bin/rex-chat-bridge.py
 
 # Every Hermes profile runs its terminal in bubblewrap with this shared working folder (the host's ~hermes/sandbox-work,
 # bound by Compose). Every profile sees the shared read-only binds (the agent-notebook). Only the named profiles in the
-# workspace list see /opt/data/workspace read-write, to run worktree-pr.sh. The read-only profiles, including default,
-# see the artifact binds read-only and never that parent. A name must not be in both lists (runbook
-# hermes-orchestration-and-sandboxes.md). These must match the binds in hosts/vps-apps/hermes/profiles/*/config.yaml;
-# test_vps_hermes_sandbox.sh checks they do.
+# workspace list see /opt/data/workspace read-write, to run worktree-pr.sh. Profiles in the network list keep bubblewrap's
+# network profile (`--share-net`); every other profile, default and any dynamically forged profile included, gets the
+# restricted profile (`--unshare-net`, read-only cwd). The read-only profiles, including default, see the artifact binds
+# read-only and never that parent. A name must not be in both lists (runbook hermes-orchestration-and-sandboxes.md).
+# These must match the binds in hosts/vps-apps/hermes/profiles/*/config.yaml; test_vps_hermes_sandbox.sh checks they do.
 vps_app_host_hermes_sandbox_cwd: /var/tmp/hermes-sandbox-work
 # Bubblewrap's RLIMIT_AS budget in MiB (0 disables it and is refused). 2048 MiB leaves Go binaries enough
 # virtual address space while staying finite and bounded well inside the 4 GiB container cap.
 vps_app_host_hermes_sandbox_memory_mb: 2048
 vps_app_host_hermes_workspace_profiles: [builder]
 vps_app_host_hermes_readonly_profiles: [default, architect, verifier, ops, researcher, curator]
+vps_app_host_hermes_network_profiles: [ops, researcher]
 vps_app_host_hermes_shared_readonly_binds:
   - /opt/data/knowledge/agent-notebook
 vps_app_host_hermes_readonly_binds:
