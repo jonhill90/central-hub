@@ -90,6 +90,11 @@ panelCheckSuspended: false
 # runner under the same name. false renders nothing.
 notebookRunner: false
 
+# Hermes Agent on Kubernetes (app hermes-agent, chart jyje/hermes-agent-helm, MIT). false (default) renders
+# no Application, no project namespace and no sourceRepos entry for the chart; the owner flips it true after
+# the first dry-run diff and live smoke pass. The Application keeps autoSync false and prune false.
+hermesAgentEnabled: false
+
 # The VPS egress proxy (app vps-egress, D-0046 rule 16): central-hub-app and loop-engine reach Paperclip, OmniRoute and OpenClaw
 # on the VPS through it, one way.
 # true (a real boolean) since the tailnet policy's vps_egress_enabled is applied and c1/vps-egress-authkey holds the pod's auth
@@ -546,6 +551,27 @@ apps:
     local: true
     enabledBy: notebookRunner
     autoSync: true
+    prune: false
+  # Hermes Agent on Kubernetes (jyje/hermes-agent-helm, MIT, STD-0006): one replica with single-writer SQLite
+  # state on a local-path PVC, PSS restricted pod, private egress blocked, OpenBao ExternalSecret at
+  # c1/hermes-agent, and a nightly sqlite3 .backup CronJob feeding the node restic backup (D-0033). The OCI
+  # chart is fetched at its manifest digest (pick 141); values-hardened.yaml is the shared base for the GKE
+  # Autopilot overlay too. Made only with hermesAgentEnabled true; autoSync and prune stay false on purpose.
+  hermes-agent:
+    namespace: hermes-agent
+    enabledBy: hermesAgentEnabled
+    chart:
+      repoURL: oci://ghcr.io/jyje/hermes-agent-helm/hermes-agent
+      name: hermes-agent
+      version: "1.33.0"
+      digest: sha256:9caa3e5ead9945db4bba799dd5929c25738fbf55e46c305f8c503e0f0919e66b
+    valueFiles:
+      - values-hardened.yaml
+      - values-c1.yaml
+    syncOptions:
+      - ServerSideApply=true
+    wave: 0
+    autoSync: false
     prune: false
   # Certificates (spec step 6): cert-manager itself. The issuers and the Gateway's certificate stay
   # with Ansible (k8s_certs, tag issue) until the lab PKI work gives them a `certs` app here.

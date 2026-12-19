@@ -771,6 +771,17 @@ components:
     sources:
       - image:docker.io/nousresearch/hermes-agent
     checked: 2026-12-17
+  - name: jyje/hermes-agent-helm
+    kind: software
+    used-for: the Kubernetes Helm chart that runs Hermes Agent as a hardened pod on c1 and GKE Autopilot (OCI chart 1.33.0 pinned by manifest digest in hosts/kubernetes/home/c1/root/values.yaml), including the SQLite backup CronJob
+    licence: MIT
+    licence-source: https://github.com/jyje/hermes-agent-helm/blob/main/LICENSE
+    paid-edition: none found; the chart repository and its Artifact Hub listing name no paid edition
+    paid-edition-source: https://github.com/jyje/hermes-agent-helm
+    verdict: pass
+    sources:
+      - image:ghcr.io/jyje/hermes-agent-helm/hermes-agent
+    checked: 2026-12-19
   - name: Hermes official plugins
     kind: software
     used-for: the bubblewrap, hermes-security, advanced-delegation, memory-wiki and claude-subscription-directsdk plugins of the VPS Hermes Agent, each pinned to a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml and installed by role vps_app_host with hermes plugins install --ref (D-0046)

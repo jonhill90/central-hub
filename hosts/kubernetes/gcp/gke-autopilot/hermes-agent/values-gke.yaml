@@ -1,0 +1,52 @@
+# GKE Autopilot overlay (Scenario A) for Hermes Agent (chart jyje/hermes-agent-helm 1.33.0). Stacks on
+# the shared base at hosts/kubernetes/home/c1/apps/hermes-agent/values-hardened.yaml:
+#   helm upgrade --install hermes-agent \
+#     oci://ghcr.io/jyje/hermes-agent-helm/hermes-agent@sha256:9caa3e5ead9945db4bba799dd5929c25738fbf55e46c305f8c503e0f0919e66b \
+#     --namespace hermes-agent \
+#     -f hosts/kubernetes/home/c1/apps/hermes-agent/values-hardened.yaml \
+#     -f hosts/kubernetes/gcp/gke-autopilot/hermes-agent/values-gke.yaml
+#
+# Delivery is keyless GitHub Actions Workload Identity Federation + helm upgrade (no in-cluster Argo CD,
+# no ESO controller, no external LoadBalancer: zero monthly overhead on the credit budget). Secrets are
+# created out-of-band into the hermes-agent-secrets Secret by the deploy pipeline from GCP Secret Manager
+# and referenced through extraEnvFrom; none are in Git (D-0013). The values files stay identical across
+# clusters; only this overlay names GKE specifics.
+
+# GKE Sandbox (gVisor) kernel boundary for the pod-as-sandbox execution backend.
+runtimeClassName: gvisor
+
+persistence:
+  # Zonal pd-balanced ext4 via pd.csi.storage.gke.io; the pod stays pinned to that zone (Recreate rollout).
+  storageClass: standard-rwo
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+    ephemeral-storage: 1Gi
+  limits:
+    cpu: "2"
+    memory: 2Gi
+
+# No in-cluster ESO: the deploy pipeline provisions hermes-agent-secrets out-of-band and the pod reads it
+# through extraEnvFrom. This array does not touch extraVolumes/extraVolumeMounts (values-hardened.yaml
+# keeps run-tmpfs and tmp-tmpfs).
+externalSecret:
+  enabled: false
+
+extraEnvFrom:
+  - secretRef:
+      name: hermes-agent-secrets
+
+# extraResources is declared in full here (values-hardened.yaml sets none): only the PSS restricted
+# Namespace. No backup CronJob on GKE in Slice 1; GCS backup upload lands with the GKE rollout.
+extraResources:
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: hermes-agent
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
+        pod-security.kubernetes.io/audit: restricted
+        pod-security.kubernetes.io/warn: restricted

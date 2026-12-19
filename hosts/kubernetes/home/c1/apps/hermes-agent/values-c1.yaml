@@ -1,0 +1,197 @@
+# c1 overlay for Hermes Agent (chart jyje/hermes-agent-helm 1.33.0). Stacks on values-hardened.yaml:
+#   helm template hermes-agent oci://ghcr.io/jyje/hermes-agent-helm/hermes-agent \
+#     --version 1.33.0 -f values-hardened.yaml -f values-c1.yaml --namespace hermes-agent
+#
+# Storage is local-path (D-0051; Retain, WaitForFirstConsumer, pinned to the data-disk worker by its
+# allowedTopologies). Secrets come from ESO's ClusterSecretStore/openbao at key c1/hermes-agent, matching
+# the c1 OpenBao contract (D-0058); the vps-egress proxy is not modified or used in Slice 1.
+
+persistence:
+  storageClass: local-path
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: "2"
+    memory: 2Gi
+
+# ESO renders the ExternalSecret instead of the chart's own Secret; every chart-owned envFrom reference
+# follows target.name automatically. Store openbao reads kv/data/c1/hermes-agent (policy eso-c1).
+externalSecret:
+  enabled: true
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: openbao
+  target:
+    name: hermes-agent-env
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  dataFrom:
+    - extract:
+        key: c1/hermes-agent
+
+# Direct HTTPS to the LLM providers: blockPrivateEgress from values-hardened.yaml still blocks the lab's
+# private ranges; the chart's base egress allow rule is OR'd with extraEgress, so it cannot subtract more
+# CIDRs. extraEgress stays empty (no vps-egress or Jumpbox rule in Slice 1).
+
+# The Namespace carries PSS restricted labels (matching apps/vps-egress/templates/vps-egress.yaml) and the
+# nightly atomic sqlite3 .backup CronJob writes snapshots under /opt/data/backups (inside hermes-home) for
+# the existing node restic backup to ship off-box (D-0033). The CronJob uses the same pinned image and
+# PVC as the main pod, co-scheduled on the same node by podAffinity so the local-path RWO volume never
+# multi-attaches. extraResources is declared in full here; values-hardened.yaml sets none.
+extraResources:
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: hermes-agent
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
+        pod-security.kubernetes.io/audit: restricted
+        pod-security.kubernetes.io/warn: restricted
+
+  - apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: hermes-agent-sqlite-backup
+      namespace: hermes-agent
+      labels:
+        app.kubernetes.io/name: hermes-agent-sqlite-backup
+        app.kubernetes.io/part-of: hermes-agent
+    spec:
+      schedule: "15 3 * * *"
+      timeZone: Etc/UTC
+      concurrencyPolicy: Forbid
+      startingDeadlineSeconds: 600
+      successfulJobsHistoryLimit: 3
+      failedJobsHistoryLimit: 3
+      jobTemplate:
+        spec:
+          backoffLimit: 2
+          ttlSecondsAfterFinished: 259200
+          template:
+            metadata:
+              labels:
+                app.kubernetes.io/name: hermes-agent-sqlite-backup
+                app.kubernetes.io/part-of: hermes-agent
+            spec:
+              restartPolicy: OnFailure
+              automountServiceAccountToken: false
+              enableServiceLinks: false
+              affinity:
+                podAffinity:
+                  requiredDuringSchedulingIgnoredDuringExecution:
+                    - labelSelector:
+                        matchLabels:
+                          app.kubernetes.io/name: hermes-agent
+                          app.kubernetes.io/instance: hermes-agent
+                      topologyKey: kubernetes.io/hostname
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 10000
+                runAsGroup: 10000
+                fsGroup: 10000
+                seccompProfile:
+                  type: RuntimeDefault
+              containers:
+                - name: sqlite-backup
+                  image: docker.io/nousresearch/hermes-agent:v1.0.7@sha256:23c880e74ba785f7a6a39455a712bf2a1d4c798d63aa29034919a1464383c68f
+                  imagePullPolicy: IfNotPresent
+                  command: ["/bin/sh", "-ec"]
+                  args:
+                    - |
+                      python3 - <<'PY'
+                      import glob
+                      import os
+                      import shutil
+                      import sqlite3
+                      import sys
+                      import time
+
+                      HOME = "/opt/data"
+                      BACKUPS = os.path.join(HOME, "backups")
+                      stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+                      out = os.path.join(BACKUPS, stamp)
+                      os.makedirs(out, mode=0o700, exist_ok=True)
+                      candidates = [os.path.join(HOME, n) for n in ("state.db", "lcm.db", "kanban.db")]
+                      candidates += sorted(glob.glob(os.path.join(HOME, "profiles", "*", "state.db")))
+                      failed = []
+                      count = 0
+                      for src in candidates:
+                          if not os.path.isfile(src):
+                              continue
+                          rel = os.path.relpath(src, HOME).replace(os.sep, "__")
+                          dst = os.path.join(out, rel)
+                          part = dst + ".partial"
+                          try:
+                              s = sqlite3.connect(src, timeout=10)
+                              d = sqlite3.connect(part)
+                              with d:
+                                  s.backup(d)
+                              d.close()
+                              s.close()
+                              c = sqlite3.connect(part)
+                              integrity = c.execute("PRAGMA integrity_check").fetchone()[0]
+                              tables = c.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+                              c.close()
+                              size = os.path.getsize(part)
+                              if integrity != "ok" or size == 0 or tables < 1:
+                                  raise RuntimeError("integrity_check=" + str(integrity) + " bytes=" + str(size) + " tables=" + str(tables))
+                              os.replace(part, dst)
+                              count += 1
+                              print("ok " + rel + " " + str(size))
+                          except Exception as exc:
+                              failed.append(rel + ": " + str(exc))
+                              for path in (part, dst):
+                                  if os.path.exists(path):
+                                      os.remove(path)
+                      if failed:
+                          print("FAILED: " + "; ".join(failed), file=sys.stderr)
+                          sys.exit(1)
+                      # Keep the 7 newest snapshot directories (the current one plus 6 older).
+                      older = sorted(d for d in os.listdir(BACKUPS) if d != stamp and os.path.isdir(os.path.join(BACKUPS, d)))
+                      for old in (older[:-6] if len(older) > 6 else []):
+                          shutil.rmtree(os.path.join(BACKUPS, old), ignore_errors=True)
+                      print("backup " + stamp + ": " + str(count) + " database(s)")
+                      PY
+                  env:
+                    - name: HERMES_HOME
+                      value: /opt/data
+                    - name: HOME
+                      value: /opt/data
+                    - name: PYTHONDONTWRITEBYTECODE
+                      value: "1"
+                    - name: TMPDIR
+                      value: /tmp
+                  securityContext:
+                    runAsNonRoot: true
+                    runAsUser: 10000
+                    runAsGroup: 10000
+                    allowPrivilegeEscalation: false
+                    readOnlyRootFilesystem: true
+                    capabilities:
+                      drop: [ALL]
+                  resources:
+                    requests:
+                      cpu: 100m
+                      memory: 128Mi
+                    limits:
+                      cpu: 500m
+                      memory: 256Mi
+                  volumeMounts:
+                    - name: data
+                      mountPath: /opt/data
+                      subPath: hermes-home
+                    - name: tmp
+                      mountPath: /tmp
+              volumes:
+                - name: data
+                  persistentVolumeClaim:
+                    claimName: hermes-agent
+                - name: tmp
+                  emptyDir:
+                    medium: Memory
+                    sizeLimit: 64Mi
