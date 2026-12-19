@@ -15,7 +15,7 @@ metadata:
 
 Two-tier boundary:
 
-1. **Live Agents & Tool Experiments (instant, zero CI/CD):** On `default`, use `bot-forge` (`create_agent`, `create_team`, `update_agent`, `teach_agent`, `delete_agent`) and `profile-lab` (`profile_wire`, `profile_plugins`, `profile_configure`, `profile_mcp`) to build, equip, wire, and test new agents ("character sheets": persona, skills, tools, MCPs, providers, memory providers, read-only knowledge binds) directly from chat. Always call `profile_wire` after creating a new Bot so bubblewrap deny-all, the fail-closed guard hook, OmniRoute, auto-titles, 0600 `OPENAI_API_KEY`, Group Chat seating, and delegation routing are active immediately. Live forged profiles survive `vps-apply`.
+1. **Live Agents & Tool Experiments (instant, zero CI/CD):** On `default`, use `bot-forge` (`create_agent`, `create_team`, `update_agent`, `teach_agent`, `delete_agent`) and `profile-lab` (`profile_wire`, `profile_plugins`, `profile_configure`, `profile_mcp`) to build, equip, wire, and test new agents ("character sheets": persona, skills, tools, MCPs, providers, memory providers, read-only knowledge binds) directly from chat. Always call `profile_wire` after creating a new Bot so bubblewrap deny-all, the fail-closed guard hook, OmniRoute, auto-titles, 0600 `OPENAI_API_KEY`, Group Chat seating, delegation routing, LCM-X (where installed) and the raised limits are active immediately. It also takes `bot-forge` and `profile-lab` off the new Bot and resets inherited Mem0 to built-in memory. `profile_configure` can set `context.engine`. Live forged profiles survive `vps-apply`.
 2. **Host Infra & Core Fleet Promotion (`central-hub` Git):** Change VPS host infrastructure (Docker, Caddy, Ansible, firewall, secrets) or the 7 core Git-managed profiles only through a reviewed `central-hub` worktree and PR bundle. Do not edit Paperclip or OpenClaw compose, and do not turn off the protected-instruction gate or bubblewrap sandboxing.
 
 ## When to Use
@@ -38,8 +38,11 @@ Each step is done only after the previous one is true.
 
 ## Memory and plugins
 
-- The baseline `memory.provider` is `""` on `default`, `architect`, `builder`, `verifier` and `ops` (built-in `MEMORY.md`, `USER.md`, and `session_search`). The baseline is not a freeze: see the Memory Experiment and Promotion Contract below and the Stage 7 limited Mem0 OSS rollout on `researcher` and `curator`.
-- Catalog plugins stay pinned to a 40-character commit in `hermes-pack.yaml`, strict-FOSS (MIT or Apache-2.0) only.
+- The baseline `memory.provider` is `""` on `architect`, `builder`, `verifier` and `ops` (built-in `MEMORY.md`, `USER.md`, and `session_search`). The baseline is not a freeze: see the Memory Experiment and Promotion Contract below and Mem0 OSS on `default`, `researcher` and `curator`.
+- Mem0 stores in one shared Qdrant server, `host: "hermes-qdrant"`, `port: 6333`, which only the Hermes container reaches. Each profile has its own collection, `hermes_<profile>`, 1024 dimensions. The native build refuses any other URL or collection.
+- `hermes-lcm-x` is the context engine on all seven profiles (`context.engine: lcm-x`); `auxiliary.compression` on OmniRoute DeepSeek writes its summaries.
+- `/usr/local/bin/graphify` is in the image, in its own venv. A change to `hosts/vps-apps/hermes/Dockerfile` needs the matching image tag in `compose.yaml`; `test_vps_compose.sh` prints it.
+- Catalog plugins stay pinned to a 40-character commit in `hermes-pack.yaml`, strict-FOSS (MIT or Apache-2.0) only. The `claude` CLI in the image is proprietary and is there only for `claude-subscription-directsdk`, under an entry in `docs/standards/foss-exceptions.yaml`.
 - `disabled_bundled` keeps `browser-browseruse`, `browser-browserbase`, and `browser-firecrawl` off. The image manifest id `browser-browser-use` is the same Browser Use plugin; disable it when it is enabled, and do not disable it again when it is already off.
 - Do not install an unlicensed plugin.
 
@@ -49,9 +52,9 @@ The built-in baseline is the starting point, not a ban on alternatives.
 
 - **Unrestricted investigation and live sandbox evaluation:** `default`, `researcher`, `curator`, and `builder` may research, install, and benchmark **any** candidate memory provider (including `mem0`, `hindsight`, `honcho`, `openviking`, `cognee`, `graphiti`, or others) in isolated live test profiles forged with `bot-forge` + `profile-lab` or in worktrees. Never auto-reject a candidate during research or benchmarking because of license (`AGPL-3.0`, etc.) or companion-server requirements — record license, RAM/disk footprint, and exit path as metadata columns alongside engineering results so the owner decides long-term adoption.
 - A candidate is only interesting while the baseline is below 100% on a non-ceiling benchmark. Measure cross-session recall, temporal updates and contradictions, abstention on unanswerable questions, token cost, and latency; a benchmark where every stack ties is a ceiling problem, not evidence of quality.
-- Keep live experiments in dedicated forged test profiles (never mutate the 5 core baseline profiles `default`, `architect`, `builder`, `verifier`, `ops` during an experiment).
+- Keep live experiments in dedicated forged test profiles (never mutate the 7 core profiles, least of all the 4 baseline ones, `architect`, `builder`, `verifier`, `ops` during an experiment).
 - Core fleet promotion into `central-hub` Git is a separate reviewed PR: it requires measured improvement over baseline on the non-ceiling benchmark, an independent verifier `PASS`, and the owner's adoption decision (including `STD-0006` license review).
-- Stage 7 limited rollout: `researcher` and `curator` currently run pinned Mem0 OSS (`mode: oss`, local Qdrant, OmniRoute `openrouter/baai/bge-m3` 1024d, `MEM0_TELEMETRY=false`, per-profile `MEM0_DIR`). Default and the other four core profiles keep `memory.provider: ""`.
+- Current state: `default`, `researcher` and `curator` run pinned Mem0 OSS (`mode: oss`, `hermes-qdrant`, OmniRoute `openrouter/baai/bge-m3` 1024d, `MEM0_TELEMETRY=false`, per-profile `MEM0_DIR`). The other four core profiles keep `memory.provider: ""`. `default` joined on the owner's direction, not on a measured win.
 - For Git-managed core profiles, an agent writes `SOUL.md.proposed` for a person to promote; for live forged test/specialist Bots created via `bot-forge`, `default` authors their `SOUL.md` directly.
 
 ## OmniRoute
@@ -70,7 +73,21 @@ providers:
       openrouter/deepseek/deepseek-v4.1-flash-1214: {}
 ```
 
-`fallback_model` includes `{provider: omniroute, model: local-first}` on every profile. `builder`, `ops`, `researcher`, and `curator` use `omniroute` / `openrouter/deepseek/deepseek-v4.1-flash-1214` as primary (verified fast through OmniRoute) with `xai-oauth/grok-4.7` and `omniroute/local-first` fallbacks; `default`, `verifier`, and `architect` stay on `openai-codex/gpt-6-sol` for cross-family verification and architecture.
+Every profile has a failover chain:
+
+| Profiles | Primary | Fallbacks, in order |
+| --- | --- | --- |
+| `default`, `architect` | `google-ai-ultra/gemini-4-neon` | Claude by subscription (`sonnet`), OmniRoute DeepSeek, `xai-oauth/grok-4.7`, `omniroute/local-first` |
+| `verifier` | Claude by subscription (`sonnet`) | `openai-codex/gpt-6-sol`, OmniRoute DeepSeek, `xai-oauth/grok-4.7` |
+| `builder`, `ops`, `researcher`, `curator` | OmniRoute DeepSeek | `xai-oauth/grok-4.7`, `omniroute/local-first` |
+
+Claude by subscription is provider `claude-subscription-directsdk-experimental`, through the official `claude` CLI and the owner's own sign-in. Do not copy that login into another client.
+
+`builder`, `ops`, `researcher`, and `curator` use `omniroute` / `openrouter/deepseek/deepseek-v4.1-flash-1214` as primary (verified fast through OmniRoute) with `xai-oauth/grok-4.7` and `omniroute/local-first` fallbacks. Keep `verifier` on another model family than `builder`.
+
+## Autonomy limits
+
+All seven profiles: `goals.max_turns: 150`, `loops.max_ticks: 0` (no cap), `compression.max_attempts: 6`, `tool_output.max_bytes: 200000`, `agent.gateway_timeout: 3600`. `default` also raises group chat, bot-loop, API server, delegation and Kanban limits; the runbook has the table. Change them in git, not live.
 
 ## hub-mcp
 

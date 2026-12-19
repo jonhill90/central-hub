@@ -536,7 +536,7 @@ else: bad(f"host ok: exit {code}, {text!r}")
 # into the runtime file. A stand-in `docker inspect` answers each container's state, start time and health.
 (t / "runtime").write_text("docker\n")
 running = {c: "true" for c in m.CONTAINERS if not c.startswith("manifest-")}
-health = {"caddy": "healthy", "manifest-db": "healthy"}
+health = {"caddy": "healthy", "manifest-db": "healthy", "hermes-qdrant": "healthy"}
 started = "2026-12-01T08:00:00.123456789Z"
 def drun(argv, **kw):
     calls.append(argv)
@@ -757,6 +757,12 @@ r = m.manifest_db_proof()
 if r == "FAIL (health unhealthy)": ok("manifest-db proof fails when container health is not healthy")
 else: bad(f"manifest-db proof unhealthy: {r}")
 health["manifest-db"] = "healthy"
+r = m.hermes_qdrant_proof()
+health["hermes-qdrant"] = "unhealthy"
+r_bad = m.hermes_qdrant_proof()
+health["hermes-qdrant"] = "healthy"
+if r == "pass (healthy)" and r_bad == "FAIL (health unhealthy)": ok("hermes-qdrant proof follows its container health")
+else: bad(f"hermes-qdrant proof: {r} / {r_bad}")
 r = m.manifest_gateway_proof(base)
 if r == "pass (health 200, healthy)": ok("manifest-gateway proof passes on /api/v1/health 200 healthy")
 else: bad(f"manifest-gateway proof healthy: {r}")
@@ -852,7 +858,7 @@ lines = docker_status()
 if "vps-apply: runtime: docker" in lines and "vps-apply: valkey: active" in lines and \
         "vps-apply: manifest secrets: BETTER_AUTH_SECRET, DATABASE_URL, MANIFEST_ENCRYPTION_KEY, POSTGRES_PASSWORD" in lines and \
         all(f"vps-apply: {c}: active" in lines for c in m.CONTAINERS[1:]) and \
-        all(f"vps-apply: {c} proof: pass" in lines for c in ("omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway", "caddy")) and \
+        all(f"vps-apply: {c} proof: pass" in lines for c in ("omniroute", "openclaw", "hermes-qdrant", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway", "caddy")) and \
         not any(c[:1] == ["runuser"] or "systemctl" in c for c in calls) and "cf-token" not in lines and "example.test" not in lines:
     ok("status under Docker reads every container's state and runs every proof, Manifest, Hermes Agent and Caddy too")
 else: bad(f"docker status: {lines!r}")
@@ -1039,7 +1045,7 @@ for app, text in {"omniroute": "REDIS_URL=redis://:pw@127.0.0.1:6379\n", "opencl
         (units / f"{unit}.container").write_text("[Container]\n")
 host.volume("paperclip-data").mkdir(parents=True)
 (host.volume("paperclip-data") / "uploads.bin").write_bytes(b"paperclip files")
-host.status = [f"{n} proof: pass" for n in ("valkey", "omniroute", "openclaw", "hermes", "hermes sandbox", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
+host.status = [f"{n} proof: pass" for n in ("valkey", "omniroute", "openclaw", "hermes-qdrant", "hermes", "hermes sandbox", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway")]
 writers = ("paperclip", "openclaw", "hermes", "omniroute")
 
 # Each restore and the final backup leave a mark in the event log; after the final backup the host's dump.rdb is

@@ -111,7 +111,7 @@ on systemctl is-active -q docker && on systemctl is-active -q vps-apps-docker-us
 on iptables -w -S DOCKER-USER | tail -1 | grep -qx -- '-A DOCKER-USER -j DROP' && on iptables -w -S DOCKER-USER | grep -qx -- '-A DOCKER-USER -i vps-loop -j DROP' \
   && ok "2 DOCKER-USER drops vps-loop and ends in its drop" || bad "2 DOCKER-USER: $(on iptables -w -S DOCKER-USER)"
 running=$(on docker compose --project-directory /opt/vps-apps ps --status running --services | sort | tr '\n' ' ')
-[ "$running" = "hermes manifest-db manifest-gateway omniroute openclaw paperclip paperclip-db valkey " ] && ok "2 every stand-in app runs (Caddy stays off: no private file)" || bad "2 running: $running"
+[ "$running" = "hermes hermes-qdrant manifest-db manifest-gateway omniroute openclaw paperclip paperclip-db valkey " ] && ok "2 every stand-in app runs (Caddy stays off: no private file)" || bad "2 running: $running"
 exposed=$(on sh -c 'iptables -w -t nat -S DOCKER; ip6tables -w -t nat -S DOCKER 2>/dev/null' | grep -- '-j DNAT' | grep -vE -- "-d (127\.0\.0\.1|${tailnet//./\\.})/32 " || true)
 [ -z "$exposed" ] && ok "2 every published port is on 127.0.0.1 or the tailnet address" || bad "2 exposed: $exposed"
 [ "$(units)" = 0 ] && ok "2 the cutover removed the Quadlet files" || bad "2 units left: $(units)"

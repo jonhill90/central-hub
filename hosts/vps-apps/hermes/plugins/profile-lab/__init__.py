@@ -47,6 +47,9 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 MCP_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 SAFE_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "UV_CACHE_DIR")
 
+# The tools that make and change agents. Only default holds them: a forged agent must not forge or rewire others.
+ADMIN_PLUGINS = ("bot-forge", "profile-lab")
+LCM_PLUGIN = "hermes-lcm-x"
 PROTECTED_PLUGINS = frozenset({"bubblewrap", "hermes-security", "write-gate", "profile-lab", "bot-forge"})
 ALLOWED_CONFIG_ROOTS = frozenset({
     "memory",
@@ -56,6 +59,7 @@ ALLOWED_CONFIG_ROOTS = frozenset({
     "platform_toolsets",
     "skills",
     "providers",
+    "context",
 })
 SECRET_KEY_WORDS = ("secret", "token", "password", "api_key", "apikey", "credential", "private_key", "authorization", "auth_header", "cookie")
 ALLOWED_RO_BIND_ROOT = "/opt/data/knowledge"
@@ -364,6 +368,73 @@ def _update_default_routes(rooms: dict[str, str], routes: list[dict[str, Any]], 
     return True, ""
 
 
+def _load_profile_config(pdir: Path) -> dict[str, Any]:
+    doc = yaml.safe_load((pdir / "config.yaml").read_text()) or {}
+    if not isinstance(doc, dict):
+        raise ValueError("profile config.yaml is not a mapping")
+    return doc
+
+
+def _section(doc: Any, *path: str) -> dict[str, Any]:
+    for key in path:
+        doc = doc.get(key) if isinstance(doc, dict) else None
+    return doc if isinstance(doc, dict) else {}
+
+
+def _admin_plugin_state(pdir: Path, name: str) -> tuple[bool, bool, bool]:
+    """(its folder or a symlink is there, it is in plugins.enabled, its plugins.entries row is not disabled)."""
+    plugins = _section(_load_profile_config(pdir), "plugins")
+    enabled = plugins.get("enabled")
+    entry = _section(plugins, "entries").get(name)
+    path = pdir / "plugins" / name
+    return (
+        path.is_symlink() or path.exists(),
+        isinstance(enabled, list) and name in enabled,
+        entry is not None and not (isinstance(entry, dict) and entry.get("enabled") is False),
+    )
+
+
+def _strip_admin_plugins(profile: str, pdir: Path) -> tuple[list[str], str]:
+    """Take bot-forge and profile-lab off a forged profile (bot-forge can clone them from default), then read the
+    profile back: anything left is an error, so the profile is never seated with them."""
+    steps: list[str] = []
+    for name in ADMIN_PLUGINS:
+        present, enabled, entry_on = _admin_plugin_state(pdir, name)
+        if not (present or enabled or entry_on):
+            continue
+        path = pdir / "plugins" / name
+        cmds = []
+        if enabled:
+            cmds.append(["plugins", "disable", name])
+        if entry_on:
+            cmds.append(["config", "set", f"plugins.entries.{name}.enabled", "false"])
+        if path.is_symlink():
+            path.unlink()
+        elif present:
+            cmds.append(["plugins", "remove", name])
+        for cmd in cmds:
+            rc, _, err = _run_hermes(["-p", profile, *cmd], timeout=90)
+            if rc != 0:
+                return steps, f"could not take admin plugin {name} off '{profile}': {_scrub(err, 250)}"
+        if any(_admin_plugin_state(pdir, name)):
+            return steps, f"admin plugin {name} is still on '{profile}' after removing it"
+        steps.append(f"removed_admin_plugin_{name}")
+    return steps, ""
+
+
+def _has_own_mem0(profile: str, pdir: Path) -> bool:
+    """True when the profile's mem0.json names its own agent and its own Qdrant collection, not a cloned one."""
+    path = pdir / "mem0.json"
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        cfg = json.loads(path.read_text())
+    except ValueError:
+        return False
+    store = _section(cfg, "oss", "vector_store", "config")
+    return isinstance(cfg, dict) and cfg.get("agent_id") == profile and store.get("collection_name") == f"hermes_{profile}"
+
+
 def handle_profile_wire(args: dict[str, Any], **kwargs: Any) -> str:
     profile = str(args.get("profile") or "").strip()
     action = str(args.get("action") or "wire").strip().lower()
@@ -426,7 +497,17 @@ def handle_profile_wire(args: dict[str, Any], **kwargs: Any) -> str:
         if rc != 0:
             return json.dumps({"ok": False, "error": f"bubblewrap enable failed: {_scrub(err, 300)}"})
 
-    # 2. Enforce bubblewrap deny-all + guard hook + OmniRoute provider + auto-titles
+    # 2. Take the admin plugins off, so a forged profile can't forge or rewire others
+    try:
+        admin_steps, err = _strip_admin_plugins(profile, pdir)
+        current = _load_profile_config(pdir)
+    except (ValueError, OSError, yaml.YAMLError) as exc:
+        return json.dumps({"ok": False, "error": _scrub(f"profile config could not be read: {exc}", 250)})
+    if err:
+        return json.dumps({"ok": False, "error": err})
+    steps.extend(admin_steps)
+
+    # 3. Enforce bubblewrap deny-all + guard hook + OmniRoute provider + auto-titles + autonomy limits
     omniroute_cfg = {
         "api": OMNIROUTE_V1,
         "key_env": "OPENAI_API_KEY",
@@ -458,18 +539,31 @@ def handle_profile_wire(args: dict[str, Any], **kwargs: Any) -> str:
         ("hooks_auto_accept", True),
         ("providers.omniroute", omniroute_cfg),
         ("auxiliary.title_generation", title_cfg),
+        ("goals.max_turns", 150),
+        ("loops.max_ticks", 0),
+        ("tool_output.max_bytes", 200000),
     ]
+    # LCM-X only where its plugin really is, and never over an engine someone chose.
+    lcm_dir = plugins_dir / LCM_PLUGIN
+    if lcm_dir.is_dir() and not lcm_dir.is_symlink() and _section(current, "context").get("engine") in (None, "", "lcm-x"):
+        settings += [(f"plugins.entries.{LCM_PLUGIN}.enabled", True), ("context.engine", "lcm-x")]
+        steps.append("lcm_x_context")
+    # A clone of default inherits memory.provider mem0. Without its own collection it would share default's memories
+    # or fail, so it goes back to built-in memory.
+    if _section(current, "memory").get("provider") == "mem0" and not _has_own_mem0(profile, pdir):
+        settings.append(("memory.provider", ""))
+        steps.append("reset_inherited_mem0")
     for k, v in settings:
         rc, _, err = _run_hermes(["-p", profile, "config", "set", k, _encode_config_val(v)], timeout=30)
         if rc != 0:
             return json.dumps({"ok": False, "error": f"config set {k} failed: {_scrub(err, 250)}"})
     steps.append("enforced_sandbox_and_omniroute")
 
-    # 3. Sync OPENAI_API_KEY into 0600 .env (never printed)
+    # 4. Sync OPENAI_API_KEY into 0600 .env (never printed)
     if _sync_env_key_atomic(pdir, "OPENAI_API_KEY"):
         steps.append("synced_0600_env_key")
 
-    # 4. Seat into default's hosted_rooms.profiles + delegation profile_routes atomically with rollback
+    # 5. Seat into default's hosted_rooms.profiles + delegation profile_routes atomically with rollback
     doc = _load_default_config()
     prev_rooms = dict((doc.get("hosted_rooms") or {}).get("profiles") or {})
     rooms = dict(prev_rooms)
@@ -557,7 +651,7 @@ def register(ctx: Any) -> None:
         toolset="profile_lab",
         schema={
             "name": "profile_configure",
-            "description": "Read or update safe non-secret character-sheet config keys (memory.*, model.*, fallback_model, auxiliary.*, platform_toolsets.*, skills.*, providers.*, non-protected plugins.entries.<plugin>.*) on a dynamic forged profile.",
+            "description": "Read or update safe non-secret character-sheet config keys (memory.*, context.*, model.*, fallback_model, auxiliary.*, platform_toolsets.*, skills.*, providers.*, non-protected plugins.entries.<plugin>.*) on a dynamic forged profile.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -576,7 +670,7 @@ def register(ctx: Any) -> None:
         toolset="profile_lab",
         schema={
             "name": "profile_wire",
-            "description": "Harden and seat a newly forged dynamic profile in one call: installs pinned bubblewrap + deny-all + central_hub_guard.sh + OmniRoute + auto-titles, syncs 0600 OPENAI_API_KEY env, and seats the profile into default's Group Chats (hosted_rooms.profiles) and delegation profile_routes.",
+            "description": "Harden and seat a newly forged dynamic profile in one call: installs pinned bubblewrap + deny-all + central_hub_guard.sh + OmniRoute + auto-titles + raised autonomy limits, takes admin plugins (bot-forge, profile-lab) off it, turns on the LCM-X context engine where installed, syncs 0600 OPENAI_API_KEY env, and seats the profile into default's Group Chats (hosted_rooms.profiles) and delegation profile_routes.",
             "parameters": {
                 "type": "object",
                 "properties": {

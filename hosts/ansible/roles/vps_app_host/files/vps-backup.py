@@ -7,7 +7,8 @@ run `backup` from their own login too.
 
   vps-backup backup            one backup of whichever runtime runs, into a new root-only folder under
                                /var/lib/vps-apply/backups/: Paperclip's pg_dump, Valkey's RDB after a finished
-                               BGSAVE, the apps' data and secrets files as tar files, and manifest.json
+                               BGSAVE, the apps' data and secrets files (and, under Docker, Mem0's
+                               Qdrant folder) as tar files, and manifest.json
   vps-backup check-recent      exit 0 only if a `backup` (not a switch's final one) from the last six hours passed
   vps-backup addresses <rt>    write runtime <rt>'s addresses into the apps' secrets files and first-start configs
   vps-backup proofs            exit 0 only once `vps-apply status` shows a passed proof for every app (and, under
@@ -45,6 +46,7 @@ VPS_APPLY = "/usr/local/sbin/vps-apply"
 # no client while the final backup is taken.
 WRITERS = ("paperclip", "openclaw", "hermes", "omniroute")
 DATA_APPS = ("omniroute", "openclaw", "hermes")
+QDRANT = "hermes-qdrant"
 # The spec's proof that backups work on this host: an owner-run backup that passed, at most this old.
 MAX_AGE = 6 * 3600
 WAIT = 180
@@ -182,6 +184,22 @@ def paperclip_volume(name):
     return out.strip()
 
 
+def backup_qdrant(out):
+    """Mem0's Qdrant folder (~hermes/qdrant), paused while tar reads it so every file is from one moment; Qdrant then
+    recovers that copy from its write-ahead log as after a crash. Skipped before the folder first exists."""
+    store = home("hermes") / "qdrant"
+    if not store.is_dir():
+        return
+    pause = not docker_container_absent(QDRANT)
+    if pause:
+        run(["docker", "pause", QDRANT], "hermes qdrant")
+    try:
+        run(["tar", "-C", str(store), "-cf", str(out / "hermes-qdrant.tar"), "."], "hermes qdrant")
+    finally:
+        if pause:
+            run(["docker", "unpause", QDRANT], "hermes qdrant")
+
+
 def backup(trigger):
     """One backup of the running runtime. Returns its folder; raises Fail, and writes no manifest, if a part fails."""
     rt = runtime()
@@ -207,6 +225,8 @@ def backup(trigger):
             mount = paperclip_volume("paperclip-data")
             run(as_user("paperclip", ["podman", "unshare", "tar", "-C", mount, "-cf", "-", "."]), "paperclip data",
                 stdout=f)
+    if rt == "docker":
+        backup_qdrant(out)
     keep = [VALKEY_SECRET, *(home(a) / ".config/vps-apps/secrets.env" for a in (*DATA_APPS, "paperclip"))]
     try:
         keep.append(home("manifest") / ".config/vps-apps/secrets.env")
@@ -474,6 +494,7 @@ def required_proofs(status_lines=None):
     file exists."""
     names = ["valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"]
     if runtime() == "docker":
+        names.insert(names.index("hermes"), "hermes-qdrant")
         names.insert(names.index("hermes") + 1, "hermes sandbox")
         if manifest_expected(status_lines):
             names += ["manifest-db", "manifest-gateway"]
@@ -592,7 +613,7 @@ def to_docker():
     if mf_mode == "ready":
         compose("up", "-d")
     else:
-        svcs = ["valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip"]
+        svcs = ["valkey", "omniroute", "openclaw", "hermes-qdrant", "hermes", "paperclip-db", "paperclip"]
         if CADDY_ENV.is_file():
             svcs += ["matrix", "caddy"]
         compose("up", "-d", *svcs)

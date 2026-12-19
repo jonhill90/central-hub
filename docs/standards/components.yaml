@@ -762,7 +762,7 @@ components:
     checked: 2026-11-30
   - name: Hermes Agent
     kind: software
-    used-for: the Hermes Agent on the VPS apps host, built on the VPS from hosts/vps-apps/hermes/Dockerfile (adding bubblewrap on top of the digest-pinned upstream image), no published port (D-0046)
+    used-for: the Hermes Agent on the VPS apps host, built on the VPS from hosts/vps-apps/hermes/Dockerfile (adding bubblewrap, the Claude Code CLI and Graphify on top of the digest-pinned upstream image), no published port (D-0046)
     licence: MIT
     licence-source: https://github.com/NousResearch/hermes-agent/blob/main/LICENSE
     paid-edition: none used; Nous Portal is a paid subscription that bundles hosted tools, and the agent also runs with the user's own keys, so D-0046 uses no Portal (evidence, finding 2)
@@ -773,7 +773,7 @@ components:
     checked: 2026-12-17
   - name: Hermes official plugins
     kind: software
-    used-for: the bubblewrap, hermes-security, advanced-delegation and memory-wiki plugins of the VPS Hermes Agent, each pinned to a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml and installed by role vps_app_host with hermes plugins install --ref (D-0046)
+    used-for: the bubblewrap, hermes-security, advanced-delegation, memory-wiki and claude-subscription-directsdk plugins of the VPS Hermes Agent, each pinned to a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml and installed by role vps_app_host with hermes plugins install --ref (D-0046)
     licence: MIT
     licence-source: https://github.com/NousResearch/hermes-official-plugins/blob/main/LICENSE
     paid-edition: none found; the official plugin monorepo for the MIT Hermes Agent has no paid edition
@@ -805,15 +805,63 @@ components:
     sources: []
     not-detected: named as owner/repo with a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml and fetched by Hermes's own plugin installer; the scanner reads no plugin pins
     checked: 2026-12-18
+  - name: Qdrant
+    kind: software
+    used-for: "Mem0's shared vector store for the VPS Hermes Agent's default, researcher and curator profiles, one collection per profile, as service hermes-qdrant in hosts/vps-apps/compose.yaml on an internal network with no host port (D-0046)"
+    licence: Apache-2.0
+    licence-source: https://github.com/qdrant/qdrant/blob/master/LICENSE
+    paid-edition: "Qdrant sells Managed, Hybrid and Private Cloud: hosting, SLAs, support and account features such as SSO around the same Apache-2.0 engine; its pricing page names no search or storage feature the self-hosted server lacks"
+    paid-edition-source: https://qdrant.tech/pricing/
+    verdict: pass
+    exit-path: "set oss.vector_store.config.path in each profile's mem0.json (embedded local Qdrant), or set memory.provider to empty; the data is one folder, ~hermes/qdrant"
+    sources:
+      - image:docker.io/qdrant/qdrant
+    checked: 2026-12-19
+  - name: LCM-X Hermes context plugin
+    kind: software
+    used-for: "the lcm-x context engine on all seven VPS Hermes Agent profiles (plugin hermes-lcm-x), pinned to commit 11bea3e71236142124579dcbbe88f80b372032e8 of electricsheephq/lcm-x in hosts/vps-apps/hermes/hermes-pack.yaml (D-0046)"
+    licence: "MIT, Copyright (c) 2026 Stephen Schoettler"
+    licence-source: https://github.com/electricsheephq/lcm-x/blob/11bea3e71236142124579dcbbe88f80b372032e8/LICENSE
+    paid-edition: "none found; the repository's README names no paid edition"
+    paid-edition-source: https://github.com/electricsheephq/lcm-x
+    verdict: pass
+    exit-path: remove context.engine lcm-x and the plugin from hosts/vps-apps/hermes/; Hermes's built-in context compression takes over
+    sources: []
+    not-detected: named as owner/repo with a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml and fetched by Hermes's own plugin installer; the scanner reads no plugin pins
+    checked: 2026-12-19
+  - name: Graphify
+    kind: software
+    used-for: "the graphify command line in the VPS Hermes Agent image, PyPI package graphifyy 0.9.131 in its own venv /opt/graphify-venv (hosts/vps-apps/hermes/Dockerfile, D-0046)"
+    licence: Apache-2.0 (PyPI's licence expression for graphifyy 0.9.131)
+    licence-source: https://pypi.org/project/graphifyy/0.9.131/
+    paid-edition: "yes: Graphify sells Pro, Teams and a self-hosted Enterprise edition with features the free command line lacks (shared context, connectors, SSO and roles, audit log), so it fails STD-0006 test 2 although its code is Apache-2.0"
+    paid-edition-source: https://graphify.com/pricing
+    verdict: fail
+    exit-path: remove the venv from hosts/vps-apps/hermes/Dockerfile; no profile setting names it
+    sources: []
+    not-detected: installed with pip inside hosts/vps-apps/hermes/Dockerfile; the scanner reads Python packages from requirements files only
+    checked: 2026-12-19
+  - name: Claude Code CLI
+    kind: software
+    used-for: "the official claude command line, npm package @anthropic-ai/claude-code 2.1.353, in the VPS Hermes Agent image, for the claude-subscription-directsdk plugin on the default, architect and verifier profiles (hosts/vps-apps/hermes/Dockerfile, D-0046)"
+    licence: "proprietary: the npm package's licence field says SEE LICENSE IN README.md, which is not an OSI or FSF licence"
+    licence-source: https://registry.npmjs.org/@anthropic-ai/claude-code/2.1.353
+    paid-edition: the CLI is a client for Anthropic's paid service and runs here on the owner's consumer subscription
+    paid-edition-source: https://www.npmjs.com/package/@anthropic-ai/claude-code
+    verdict: fail
+    exit-path: remove the claude-subscription-directsdk provider from the three profiles' model and fallback_model lists, the plugin from hermes-pack.yaml and the npm line from the Dockerfile; every chain has fallbacks on other providers
+    sources: []
+    not-detected: installed with npm inside hosts/vps-apps/hermes/Dockerfile; the scanner reads no npm packages
+    checked: 2026-12-19
   - name: Mem0 Hermes memory plugin
     kind: software
-    used-for: "the limited-rollout memory provider plugin on the VPS Hermes Agent's researcher and curator profiles only, pinned to commit 43849c6e9d4d773b83a8144b6373aedc67241a5d in hosts/vps-apps/hermes/hermes-pack.yaml and configured by each profile's mem0.json for OSS mode (local Qdrant, OmniRoute OpenAI-compatible LLM and embeddings); default and the other five profiles stay on the built-in baseline"
+    used-for: "the memory provider plugin on the VPS Hermes Agent's default, researcher and curator profiles, pinned to commit 43849c6e9d4d773b83a8144b6373aedc67241a5d in hosts/vps-apps/hermes/hermes-pack.yaml and configured by each profile's mem0.json for OSS mode (the internal hermes-qdrant server, OmniRoute OpenAI-compatible LLM and embeddings); the other four profiles stay on the built-in baseline"
     licence: "Apache-2.0 AND MIT (Mem0's repository root and plugin LICENSE are Apache-2.0; the plugin pyproject declares Apache-2.0 AND MIT for the standalone provider code included from Nous Research under MIT)"
     licence-source: https://github.com/mem0ai/mem0/blob/43849c6e9d4d773b83a8144b6373aedc67241a5d/integrations/hermes-plugin-mem0/LICENSE
-    paid-edition: "Mem0 also sells a hosted Platform cloud service with proprietary optimizations and platform-only reranking; this deployment runs only the Apache-2.0 OSS plugin in mode oss against self-hosted OmniRoute and local Qdrant and never calls the Platform or enters a cloud key"
+    paid-edition: "Mem0 also sells a hosted Platform cloud service with proprietary optimizations and platform-only reranking; this deployment runs only the Apache-2.0 OSS plugin in mode oss against self-hosted OmniRoute and Qdrant and never calls the Platform or enters a cloud key"
     paid-edition-source: https://github.com/mem0ai/mem0/blob/43849c6e9d4d773b83a8144b6373aedc67241a5d/integrations/hermes-plugin-mem0/README.md
     verdict: pass
-    exit-path: "disable the mem0 plugin and set memory.provider to empty on researcher and curator; the built-in MEMORY.md, USER.md and session_search baseline remains, and provider state is only local Qdrant files under each profile home"
+    exit-path: "disable the mem0 plugin and set memory.provider to empty on default, researcher and curator; the built-in MEMORY.md, USER.md and session_search baseline remains, and provider state is only the hermes-qdrant collections in ~hermes/qdrant"
     sources: []
     not-detected: "named as mem0ai/mem0 with a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml and fetched by Hermes's own plugin installer; the scanner reads no plugin pins"
     checked: 2026-12-18

@@ -24,7 +24,7 @@ revisit-when: the cutover runs or is dropped; Caddy's licence or paid edition ch
 
 ## Context and Problem Statement
 
-> **Status note (aligned in place under D-0006):** The cutover decided below completed live on 2026-12-09 (`vps_app_host_runtime: docker`, spec 0023); the VPS now runs all ten services in Docker Compose behind Caddy on the tailnet (D-0046), with rootless Podman kept as the rollback runtime (`vps-backup switch podman`). The historical 2026-12-06 pre-cutover observation is preserved below for provenance.
+> **Status note (aligned in place under D-0006):** The cutover decided below completed live on 2026-12-09 (`vps_app_host_runtime: docker`, spec 0023); the VPS now runs all eleven services in Docker Compose behind Caddy on the tailnet (D-0046), with rootless Podman kept as the rollback runtime (`vps-backup switch podman`). The historical 2026-12-06 pre-cutover observation is preserved below for provenance.
 
 D-0046 (accepted) chose option 5 for the VPS: Docker Engine and Docker Compose behind a tailnet-only Caddy, with rootless Podman (option 1) until the cutover ran. Spec [0011](../specs/0011-vps-docker-compose-caddy.md) describes the cutover and its code (the `docker` runtime of role `vps_app_host`, `vps-backup`, the `DOCKER-USER` guard and Caddy) is merged and live.
 

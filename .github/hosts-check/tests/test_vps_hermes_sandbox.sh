@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # The native Hermes build (runbook hermes-orchestration-and-sandboxes.md), run for real against stand-ins:
 #  (a) the declarative files: seven distributions (default, architect, builder, verifier, ops, researcher, curator)
-#      with the Stage 7 limited Mem0 OSS rollout on researcher and curator and memory.provider "" on the other five,
-#      each mem0 profile's mem0.json (mode oss, local Qdrant, OmniRoute, no key), the guard hook, bubblewrap and the
+#      with Mem0 OSS on default, researcher and curator and memory.provider "" on the other four, each mem0 profile's
+#      mem0.json (mode oss, its own collection on the internal hermes-qdrant server, OmniRoute, no key), the guard hook, bubblewrap and the
 #      read-only/read-write split; old profiles ship
 #      all seven profiles ship a promoted SOUL.md (no unpromoted SOUL.md.proposed left behind);
-#      hermes-pack.yaml pins every catalog plugin to a 40-character SHA (including mem0 for researcher and curator),
+#      hermes-pack.yaml pins every catalog plugin to a 40-character SHA (including mem0 for default, researcher and curator),
 #      keeps the unlicensed and replaced plugins absent, and disables the cloud browser plugins only when they are
 #      enabled; Compose binds sandbox-work; Hermes has no OPENAI_BASE_URL anywhere.
 #  (b) files/hermes-native-build.py with a `docker` stand-in that runs each container step on this machine and a
@@ -46,7 +46,8 @@ def load(name, path):
 NB, WS, CWD = "/opt/data/knowledge/agent-notebook", "/opt/data/workspace", "/var/tmp/hermes-sandbox-work"
 PROFILES = ("default", "architect", "builder", "verifier", "ops", "researcher", "curator")
 NEW_PROFILES = ("architect", "researcher", "curator")
-MEM0_PROFILES = ("researcher", "curator")
+MEM0_PROFILES = ("default", "researcher", "curator")
+CLAUDE_PROFILES = ("default", "architect", "verifier")
 defaults = yaml.safe_load((role / "defaults/main.yml").read_text())
 hermes_dir = apps / "hermes"
 dist = {p: yaml.safe_load((hermes_dir / "profiles" / p / "config.yaml").read_text()) for p in PROFILES}
@@ -65,7 +66,7 @@ for p, doc in dist.items():
     persona_ok = soul.is_file() and soul.stat().st_size > 200 and not proposal.exists()
     if p == "default":
         persona_ok = persona_ok and all(n in soul.read_text() for n in ("architect", "builder", "verifier", "ops", "researcher", "curator"))
-        version_ok = man.get("version") == "1.2.0"
+        version_ok = man.get("version") == "1.3.0"
     elif p in NEW_PROFILES:
         version_ok = man.get("version") == "1.0.0"
     else:
@@ -75,9 +76,9 @@ for p, doc in dist.items():
           mem_ok and doc["terminal"] == {"backend": "bubblewrap", "cwd": CWD} and
           bw["enabled"] is True and bw["settings"]["home_default_deny"] == "all" and
           hook["command"] == "/opt/data/hooks/central_hub_guard.sh" and hook["fail_closed"] is True and
-          doc["hooks_auto_accept"] is True and doc["auxiliary"]["compression"]["model"] == "grok-4.7" and
+          doc["hooks_auto_accept"] is True and doc["auxiliary"]["compression"] == {"provider": "omniroute", "model": "openrouter/deepseek/deepseek-v4.1-flash-1214", "timeout": 120} and
           not any(f.is_symlink() for f in pdir.rglob("*")),
-          f"{p}: Stage 7 memory provider, bubblewrap deny-all, the fail-closed guard, a persona file, no symlink")
+          f"{p}: declared memory provider, OmniRoute compression, bubblewrap deny-all, the fail-closed guard, a persona file, no symlink")
 binds = {p: d["plugins"]["entries"]["bubblewrap"]["settings"]["binds"] for p, d in dist.items()}
 RO_PROFILES = ("default", "architect", "verifier", "ops", "researcher", "curator")
 check([b for b in binds["builder"] if not b["readonly"]] == [{"src": WS, "readonly": False}] and
@@ -86,22 +87,44 @@ check([b for b in binds["builder"] if not b["readonly"]] == [{"src": WS, "readon
       all(binds[p] == binds["verifier"] for p in ("architect", "researcher", "curator")),
       "only builder has a read-write bind (the workspace); every profile reads the agent-notebook read-only", binds)
 fast_ds = {"provider": "omniroute", "default": "openrouter/deepseek/deepseek-v4.1-flash-1214"}
-check(dist["default"]["model"]["default"] == dist["verifier"]["model"]["default"] ==
-      dist["architect"]["model"]["default"] == "gpt-6-sol" and
+ds = {"provider": "omniroute", "model": "openrouter/deepseek/deepseek-v4.1-flash-1214"}
+claude_p, grok = "claude-subscription-directsdk-experimental", {"provider": "xai-oauth", "model": "grok-4.7"}
+local_first = {"provider": "omniroute", "model": "local-first"}
+brain = {"provider": "google-ai-ultra", "default": "gemini-4-neon"}
+check(all(dist[p]["model"] == brain and
+          dist[p]["fallback_model"] == [{"provider": claude_p, "model": "sonnet"}, ds, grok, local_first]
+          for p in ("default", "architect")) and
+      dist["verifier"]["model"] == {"provider": claude_p, "default": "sonnet"} and
+      dist["verifier"]["fallback_model"] == [{"provider": "openai-codex", "model": "gpt-6-sol"}, ds, grok] and
+      all(dist[p]["fallback_model"] == [grok, local_first] for p in ("builder", "ops", "researcher", "curator")),
+      "each profile has its exact primary model and failover chain",
+      {p: (d["model"], d["fallback_model"]) for p, d in dist.items()})
+check(all(d["goals"] == {"max_turns": 150} and d["loops"] == {"max_ticks": 0} and d["compression"] == {"max_attempts": 6} and
+          d["tool_output"] == {"max_bytes": 200000} and d["agent"] == {"gateway_timeout": 3600} and
+          d["context"] == {"engine": "lcm-x"} and d["plugins"]["entries"]["hermes-lcm-x"] == {"enabled": True} and
+          (d["plugins"]["entries"].get("claude-subscription-directsdk-experimental") == ({"enabled": True} if p in CLAUDE_PROFILES else None))
+          for p, d in dist.items()),
+      "every profile has the raised limits and the LCM-X engine; the Claude subscription plugin is on default, architect and verifier only")
+dd = dist["default"]
+check(dd["hosted_rooms"]["discussion"] == {"max_rounds": 6, "max_messages": 30} and
+      dd["gateway"] == {"bot_loop_guard": {"max_events": 60, "max_hops": 8}, "api_server": {"max_concurrent_runs": 24}} and
+      {k: v for k, v in dd["delegation"].items() if k.startswith(("max", "oneshot"))} ==
+      {"max_concurrent_children": 16, "max_spawn_depth": 2, "oneshot_max_children": 10, "max_summary_chars": 48000} and
+      (dd["kanban"]["max_in_progress_per_profile"], dd["kanban"]["failure_limit"], dd["kanban"]["max_in_progress"],
+       dd["kanban"]["dispatch_interval_seconds"]) == (2, 3, 3, 10),
+      "default has the raised group chat, gateway, delegation and Kanban limits", dd)
+check(
       dist["builder"]["model"] == fast_ds and dist["ops"]["model"] == fast_ds and
       dist["researcher"]["model"] == fast_ds and dist["curator"]["model"] == fast_ds and
-      dist["architect"]["fallback_model"] == dist["default"]["fallback_model"] and
-      dist["researcher"]["fallback_model"] == dist["curator"]["fallback_model"] == dist["ops"]["fallback_model"] and
       dist["default"]["delegation"]["backend"] == "profile_routes" and
       [r["name"] for r in dist["default"]["delegation"]["backends"]["profile_routes"]["profiles"]] ==
       ["architect", "builder", "verifier", "ops", "researcher", "curator"] and
       all("delegation" not in dist[p] for p in PROFILES if p != "default"),
-      "default routes to all six; builder/ops/researcher/curator use OmniRoute DeepSeek; verifier/architect are another family")
+      "default routes to all six; builder/ops/researcher/curator use OmniRoute DeepSeek; verifier is another family than the rest")
 omni = {"api": "http://omniroute-llm:20128/v1", "key_env": "OPENAI_API_KEY", "transport": "chat_completions",
         "default_model": "local-first",
         "models": {"local-first": {}, "openrouter/deepseek/deepseek-v4.1-flash-1214": {}}}
 check(all(d["providers"]["omniroute"] == omni and
-          {"provider": "omniroute", "model": "local-first"} in d["fallback_model"] and
           "mcp_servers" not in d
           for d in dist.values()),
       "every profile declares OmniRoute v12 with local-first and DeepSeek models; hub-mcp stays out of git (D-0013)")
@@ -117,6 +140,7 @@ health = json.loads((hermes_dir / "profiles/ops/cron/jobs.json").read_text())["j
 check(health["id"] == "ops-sre-health" and health["enabled"] is False and health["schedule"] == "*/30 * * * *" and
       health["skill"] == "ops-sre-diagnostics", "ops ships a paused SRE diagnostics health routine")
 decl = "\n".join(p.read_text() for p in hermes_dir.rglob("*") if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc")
+check("gemini-4-" + "carbon" not in decl, "no Hermes file names the banned Gemini model")
 check("OPENAI_BASE_URL" not in decl and ".ts.net" not in decl and
       not re.search(r"\b(?:10|100)\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", decl),
       "Hermes declarative files name no private address, tailnet name, or OPENAI_BASE_URL")
@@ -124,24 +148,31 @@ refs = {p["dir"]: p for p in pack["plugins"]}
 check(all(re.fullmatch(r"[0-9a-f]{40}", p["ref"]) for p in pack["plugins"]) and
       set(pack["absent"]) >= {"holographic", "grounded-recall", "hermes-app-push", "hermes-app-widgets", "qqbot", "weixin"} and
       not set(refs) & set(pack["absent"]) and
-      {d for d, p in refs.items() if "verifier" in p["profiles"]} == {"bubblewrap", "hermes-security"} and
-      {d for d, p in refs.items() if "ops" in p["profiles"]} == {"bubblewrap", "hermes-security"} and
-      {d for d, p in refs.items() if "architect" in p["profiles"]} == {"bubblewrap", "hermes-security"} and
-      {d for d, p in refs.items() if "researcher" in p["profiles"]} == {"bubblewrap", "hermes-security", "mem0"} and
-      {d for d, p in refs.items() if "curator" in p["profiles"]} == {"bubblewrap", "hermes-security", "memory-wiki", "mem0"} and
-      {d for d, p in refs.items() if "builder" in p["profiles"]} == {"bubblewrap", "hermes-security", "write-gate"} and
+      {d for d, p in refs.items() if "verifier" in p["profiles"]} == {"bubblewrap", "hermes-security", "hermes-lcm-x", "claude-subscription-directsdk-experimental"} and
+      {d for d, p in refs.items() if "ops" in p["profiles"]} == {"bubblewrap", "hermes-security", "hermes-lcm-x"} and
+      {d for d, p in refs.items() if "architect" in p["profiles"]} == {"bubblewrap", "hermes-security", "hermes-lcm-x", "claude-subscription-directsdk-experimental"} and
+      {d for d, p in refs.items() if "researcher" in p["profiles"]} == {"bubblewrap", "hermes-security", "mem0", "hermes-lcm-x"} and
+      {d for d, p in refs.items() if "curator" in p["profiles"]} == {"bubblewrap", "hermes-security", "memory-wiki", "mem0", "hermes-lcm-x"} and
+      {d for d, p in refs.items() if "builder" in p["profiles"]} == {"bubblewrap", "hermes-security", "write-gate", "hermes-lcm-x"} and
       {d for d, p in refs.items() if "default" in p["profiles"]} == {"bubblewrap", "hermes-security", "write-gate",
-                                                                    "advanced-delegation", "memory-wiki", "bot-forge"} and
-      pack.get("version") == "1.4.0" and
+                                                                    "advanced-delegation", "memory-wiki", "bot-forge", "mem0",
+                                                                    "hermes-lcm-x", "claude-subscription-directsdk-experimental"} and
+      pack.get("version") == "1.5.0" and
+      refs["hermes-lcm-x"] == {"repo": "electricsheephq/lcm-x", "ref": "11bea3e71236142124579dcbbe88f80b372032e8",
+                               "catalog": "electricsheephq/lcm-x", "dir": "hermes-lcm-x", "profiles": list(PROFILES)} and
+      refs["claude-subscription-directsdk-experimental"] == {
+          "repo": "NousResearch/hermes-official-plugins", "ref": "53b5b5b543e65c27c110bb985a7b36117d85274e",
+          "subdir": "claude-subscription-directsdk", "catalog": "claude-subscription-directsdk",
+          "dir": "claude-subscription-directsdk-experimental", "profiles": list(CLAUDE_PROFILES)} and
       refs["bot-forge"] == {"repo": "BkashJEE/hermes-bot-forge", "ref": "b313916b25aa631af7b473cd0ac1d72737b0aa72",
                             "catalog": "bot-forge", "dir": "bot-forge", "profiles": ["default"]} and
       refs["mem0"] == {"repo": "mem0ai/mem0", "ref": "43849c6e9d4d773b83a8144b6373aedc67241a5d",
                        "subdir": "integrations/hermes-plugin-mem0", "catalog": "mem0", "dir": "mem0",
-                       "profiles": ["researcher", "curator"]} and
+                       "profiles": ["default", "researcher", "curator"]} and
       {b["name"] for b in pack["bundled"]} == {"security-guidance", "disk-cleanup"} and
       all(set(b["profiles"]) >= set(PROFILES) for b in pack["bundled"]) and
       pack["disabled_bundled"] == ["browser-browseruse", "browser-browserbase", "browser-firecrawl"],
-      "every plugin is pinned to a 40-character SHA, per profile, mem0 only on researcher/curator, and the absent set is removed", refs)
+      "every plugin is pinned to a 40-character SHA, per profile, mem0 only on default/researcher/curator, and the absent set is removed", refs)
 for p in MEM0_PROFILES:
     raw = (hermes_dir / "profiles" / p / "mem0.json").read_text()
     cfg = json.loads(raw)
@@ -152,11 +183,12 @@ for p in MEM0_PROFILES:
           cfg["oss"]["embedder"]["config"]["openai_base_url"] == "http://omniroute-llm:20128/v1" and
           cfg["oss"]["embedder"]["config"].get("embedding_dims") == 1024 and
           cfg["oss"]["vector_store"]["provider"] == "qdrant" and
-          cfg["oss"]["vector_store"]["config"]["path"] == f"/opt/data/profiles/{p}/mem0_qdrant" and
-          '"api_key"' not in raw and "MEM0_API_KEY" not in raw and "MEM0_HOST" not in raw and '"host"' not in raw,
-          f"{p}: mem0.json is mode oss with OmniRoute LLM/embedder, local Qdrant and no cloud key/host", cfg)
+          cfg["oss"]["vector_store"]["config"] == {"host": "hermes-qdrant", "port": 6333, "collection_name": f"hermes_{p}",
+                                                   "embedding_model_dims": 1024} and
+          '"api_key"' not in raw and "MEM0_API_KEY" not in raw and "MEM0_HOST" not in raw and '"url"' not in raw and type(cfg["oss"]["vector_store"]["config"]["port"]) is int,
+          f"{p}: mem0.json is mode oss with OmniRoute LLM/embedder, its own collection on hermes-qdrant and no cloud key/host", cfg)
 check(all(not (hermes_dir / "profiles" / p / "mem0.json").exists() for p in PROFILES if p not in MEM0_PROFILES),
-      "default and the other five profiles ship no mem0.json and stay on the built-in memory baseline")
+      "the other four profiles ship no mem0.json and stay on the built-in memory baseline")
 compose = yaml.safe_load((apps / "compose.yaml").read_text())
 check("${HERMES_HOME:?}/sandbox-work:/var/tmp/hermes-sandbox-work" in compose["services"]["hermes"]["volumes"],
       "Compose binds ~hermes/sandbox-work at the sandbox cwd")
@@ -244,7 +276,8 @@ elif a[:3] == ["plugins", "list", "--json"]:
     print(json.dumps(out))
 elif a[:2] == ["plugins", "install"]:
     cat, ref = a[2], a[4]
-    d = {{"hermes-memory-wiki": "memory-wiki"}}.get(cat, cat)
+    d = {{"hermes-memory-wiki": "memory-wiki", "electricsheephq/lcm-x": "hermes-lcm-x",
+          "claude-subscription-directsdk": "claude-subscription-directsdk-experimental"}}.get(cat, cat)
     (home / "plugins" / d).mkdir(parents=True, exist_ok=True)
     (home / "plugins" / d / "plugin.yaml").write_text("name: " + d)
     meta(lambda m: m.__setitem__(d, {{"revision": ref, "pinned": True}}))
@@ -332,7 +365,7 @@ check(live["auxiliary"]["profile_describer"] == {"provider": "xai-oauth"} and
       "retired" not in live["hosted_rooms"]["profiles"] and
       "forged-bot" in live_route_names and "retired" not in live_route_names and
       (cdata / "plugins/profile-lab/plugin.yaml").is_file() and
-      live["memory"]["provider"] == "" and (cdata / "SOUL.md").read_text() == (hermes_dir / "profiles/default/SOUL.md").read_text(),
+      live["memory"]["provider"] == "mem0" and (cdata / "SOUL.md").read_text() == (hermes_dir / "profiles/default/SOUL.md").read_text(),
       "default preserves live forged-bot in hosted_rooms/delegation, prunes retired, installs local profile-lab plugin, and sets declared keys",
       live)
 # profile-lab fail-closed security unit tests (covering all Codex Round 1 hardening cases)
@@ -417,6 +450,81 @@ bw_calls.clear()
 res_mcp_q = json.loads(plab.handle_profile_mcp({"action": "add", "profile": "forged-bot", "name": "badq", "url": "https://example.invalid/mcp?signature=dummy"}))
 check((not res_mcp_q["ok"]) and not bw_calls,
       "profile-lab refuses query parameters in MCP URL without invoking CLI", (res_mcp_q, bw_calls))
+# Stage 9: wiring a clone of default takes the admin plugins off it, raises its limits and keeps its memory its own.
+check(json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "context.engine", "value": "lcm-x"})).get("error") is None and
+      not json.loads(plab.handle_profile_configure({"action": "set", "profile": "builder", "key": "context.engine", "value": "lcm-x"}))["ok"],
+      "profile-lab may set context.engine on a forged profile, never on a core one")
+import copy, shutil
+def clone(name, mem0=None, engine="lcm-x", lcm=True):
+    pdir = cdata / "profiles" / name
+    (pdir / "plugins/bubblewrap").mkdir(parents=True)
+    (pdir / "plugins/.install-metadata.json").write_text(json.dumps({"bubblewrap": {"revision": plab.BUBBLEWRAP_SHA}}))
+    for x in ("bot-forge", "profile-lab") + (("hermes-lcm-x",) if lcm else ()):
+        (pdir / "plugins" / x).mkdir()
+        (pdir / "plugins" / x / "plugin.yaml").write_text(f"name: {x}\n")
+    doc = copy.deepcopy(dist["default"])
+    doc["context"] = {"engine": engine}
+    doc["plugins"]["enabled"] = ["bubblewrap", "bot-forge", "profile-lab"]
+    (pdir / "config.yaml").write_text(yaml.safe_dump(doc))
+    if mem0:
+        (pdir / "mem0.json").write_text(json.dumps(mem0))
+    return pdir
+wire_calls = []
+def fake_hermes(args, timeout=60, stuck=False):
+    wire_calls.append(args)
+    name, a = (args[1], args[2:]) if args[0] == "-p" else ("default", args)
+    home = cdata if name == "default" else cdata / "profiles" / name
+    doc = yaml.safe_load((home / "config.yaml").read_text())
+    if a[:2] == ["config", "set"] and name != "default":
+        *path, last = a[2].split(".")
+        node = doc
+        for k in path:
+            node = node.setdefault(k, {})
+        node[last] = a[3] if a[3] == "" else yaml.safe_load(a[3])
+        (home / "config.yaml").write_text(yaml.safe_dump(doc))
+    elif a[:2] == ["plugins", "disable"]:
+        doc["plugins"]["enabled"].remove(a[2])
+        (home / "config.yaml").write_text(yaml.safe_dump(doc))
+    elif a[:2] == ["plugins", "remove"] and not stuck:
+        shutil.rmtree(home / "plugins" / a[2])
+    return (0, "", "")
+plab._run_hermes = fake_hermes
+pdir = clone("clone-a")
+res = json.loads(plab.handle_profile_wire({"action": "wire", "profile": "clone-a"}))
+got = yaml.safe_load((pdir / "config.yaml").read_text())
+check(res["ok"] and not (pdir / "plugins/bot-forge").exists() and not (pdir / "plugins/profile-lab").exists() and
+      got["plugins"]["enabled"] == ["bubblewrap"] and
+      all(got["plugins"]["entries"][x]["enabled"] is False for x in ("bot-forge", "profile-lab")) and
+      {"removed_admin_plugin_bot-forge", "removed_admin_plugin_profile-lab"} <= set(res["steps"]),
+      "wire takes bot-forge and profile-lab off a forged clone of default", (res, got["plugins"]))
+check(got["goals"]["max_turns"] == 150 and got["loops"]["max_ticks"] == 0 and got["tool_output"]["max_bytes"] == 200000 and
+      got["context"]["engine"] == "lcm-x" and got["plugins"]["entries"]["hermes-lcm-x"]["enabled"] is True and
+      got["plugins"]["entries"]["bubblewrap"]["settings"]["home_default_deny"] == "all",
+      "wire gives a forged profile LCM-X and the raised limits, still under bubblewrap deny-all", got)
+check(got["memory"]["provider"] == "" and "reset_inherited_mem0" in res["steps"],
+      "a clone that inherited Mem0 with no collection of its own goes back to built-in memory", res)
+wire_calls.clear()
+res = json.loads(plab.handle_profile_wire({"action": "wire", "profile": "clone-a"}))
+check(res["ok"] and not any("plugins" in c[2:3] and c[3] in ("remove", "disable") for c in wire_calls) and
+      not any(s.startswith("removed_admin") for s in res["steps"]), "wiring it again removes nothing", (res, wire_calls))
+shared = json.loads((hermes_dir / "profiles/default/mem0.json").read_text())
+own = json.loads(json.dumps(shared).replace("hermes_default", "hermes_clone-c").replace('"agent_id": "default"', '"agent_id": "clone-c"'))
+clone("clone-b", mem0=shared), clone("clone-c", mem0=own, engine="other", lcm=True), clone("clone-d", engine="", lcm=False)
+for name in ("clone-b", "clone-c", "clone-d"):
+    assert json.loads(plab.handle_profile_wire({"action": "wire", "profile": name}))["ok"]
+after = {n: yaml.safe_load((cdata / "profiles" / n / "config.yaml").read_text()) for n in ("clone-b", "clone-c", "clone-d")}
+check(after["clone-b"]["memory"]["provider"] == "" and after["clone-c"]["memory"]["provider"] == "mem0",
+      "a clone holding default's own mem0.json is reset; one with its own collection keeps Mem0")
+check(after["clone-c"]["context"]["engine"] == "other" and not after["clone-d"]["context"]["engine"],
+      "wire leaves a chosen context engine alone, and sets no LCM-X where the plugin is not installed")
+clone("clone-e")
+wire_calls.clear()
+plab._run_hermes = lambda args, timeout=60: fake_hermes(args, timeout, stuck=True)
+res = json.loads(plab.handle_profile_wire({"action": "wire", "profile": "clone-e"}))
+check(not res["ok"] and "still on" in res["error"] and not any("hosted_rooms.profiles" in c for c in wire_calls),
+      "wire fails closed, and seats nothing, when an admin plugin stays on the profile", res)
+for name in "abcde":
+    shutil.rmtree(cdata / f"profiles/clone-{name}")
 plab._run_hermes = orig_run
 (cdata / "knowledge/escape-link").unlink()
 # Verify nested symlink inside __pycache__ triggers local plugin replacement (never ignored) and re-syncs pm venv
@@ -498,7 +606,7 @@ for p in PROFILES:
           "test-dummy-value" not in (r.stdout + "\n" + r.stderr),
           f"{p}: provider key_env synced to 0600 .env without printing its value")
 for p in MEM0_PROFILES:
-    home = cdata / "profiles" / p
+    home = cdata if p == "default" else cdata / "profiles" / p
     mem_src = (hermes_dir / "profiles" / p / "mem0.json").read_text()
     mem_live = home / "mem0.json"
     env_file = home / ".env"
@@ -609,29 +717,50 @@ bad_mem(lambda c: c.update(api_key="dummy"), "must not set api_key")
 bad_mem(lambda c: c.update(host="http://cloud.invalid"), "must not set host")
 bad_mem(lambda c: c["oss"]["llm"]["config"].update(openai_base_url="https://api." + "openai.com/v1"), "openai_base_url must be")
 bad_mem(lambda c: c["oss"]["embedder"]["config"].update(embedding_dims=0), "embedding_dims")
-bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(path="/tmp/other"), "vector_store.config.path must be")
-bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(url="http://qdrant.invalid:6333"), "unsupported key(s): url")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(path="/tmp/other"), "needs exactly one of path or host and port")
+for bad_host in ("qdrant.invalid", "HERMES-QDRANT", "hermes-qdrant.", "http://hermes-qdrant", "", None, ["hermes-qdrant"]):
+    bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(host=bad_host), "must not set oss.vector_store.config.host")
+for bad_port in (6334, "6333", 6333.0, True, None, [6333]):
+    bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(port=bad_port), "server must be host hermes-qdrant and port 6333")
+for gone in ("host", "port"):
+    bad_mem(lambda c: c["oss"]["vector_store"]["config"].pop(gone), "server must be host hermes-qdrant and port 6333")
+bad_mem(lambda c: [c["oss"]["vector_store"]["config"].pop(k) for k in ("host", "port")], "needs exactly one of path or host and port")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(url="http://hermes-qdrant:6333"), "unsupported key(s): url")
+for bad_col in ("hermes_default", "hermes_curator", "mem0", "", None):
+    bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(collection_name=bad_col), "collection_name must be hermes_researcher")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].pop("collection_name"), "collection_name must be hermes_researcher")
+for bad_dims in (1536, "1024", 1024.0, True, None):
+    bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(embedding_model_dims=bad_dims), "embedding_model_dims must be 1024")
+bad_mem(lambda c: c["oss"]["vector_store"]["config"].pop("embedding_model_dims"), "embedding_model_dims must be 1024")
+def local_store(c, path):
+    c["oss"]["vector_store"]["config"].pop("host")
+    c["oss"]["vector_store"]["config"].pop("port")
+    c["oss"]["vector_store"]["config"]["path"] = path
+for who, good in (("researcher", "/opt/data/profiles/researcher/mem0_qdrant"), ("default", "/opt/data/mem0_qdrant")):
+    cfg = json.loads((hermes_dir / "profiles" / who / "mem0.json").read_text())
+    if who != "default":
+        cfg = json.loads(json.dumps(base_mem))
+    local_store(cfg, good)
+    data_was, build.DATA = build.DATA, "/opt/data"
+    try:
+        build.validate_mem0_config(json.dumps(cfg), who)
+        check(True, f"{who}: a local Qdrant path under the profile is still accepted")
+    except SystemExit as e:
+        check(False, f"{who}: a local Qdrant path under the profile is still accepted", e)
+    build.DATA = data_was
 bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(URL="http://qdrant.invalid:6333"), "unsupported key(s): URL")
-bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(host="qdrant.invalid"), "must not set oss.vector_store.config.host")
-bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(host="qdrant.invalid", port=6333), "must not set oss.vector_store.config.host")
-bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(port=6333), "unsupported key(s): port")
 bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(api_key="dummy"), "must not set oss.vector_store.config.api_key")
 bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(https=True), "unsupported key(s): https")
 bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(client="remote"), "unsupported key(s): client")
 bad_mem(lambda c: c["oss"]["vector_store"].update(url="http://qdrant.invalid:6333"), "oss.vector_store has unsupported key(s): url")
-bad_mem(lambda c: c["oss"]["vector_store"].update(config=[]), "must be local qdrant")
-bad_mem(lambda c: c["oss"]["vector_store"].pop("config"), "must be local qdrant")
-bad_mem(lambda c: c["oss"]["vector_store"]["config"].pop("path"), "vector_store.config.path must be")
-bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(
-    path="/opt/data/profiles/researcher/mem0_qdrant/../curator/mem0_qdrant"), "vector_store.config.path must be")
-bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(
-    path="/opt/data/profiles/curator/mem0_qdrant"), "vector_store.config.path must be")
-bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(
-    path="/opt/data/profiles/researcher/mem0_qdrant/"), "vector_store.config.path must be")
-bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(
-    path="/opt/data/profiles/researcher/mem0_qdrant\x00"), "vector_store.config.path must be")
-bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(path=42), "vector_store.config.path must be")
-bad_mem(lambda c: c["oss"]["vector_store"]["config"].update(path=["/opt/data/profiles/researcher/mem0_qdrant"]), "vector_store.config.path must be")
+bad_mem(lambda c: c["oss"]["vector_store"].update(config=[]), "must be qdrant with a config")
+bad_mem(lambda c: c["oss"]["vector_store"].pop("config"), "must be qdrant with a config")
+bad_mem(lambda c: local_store(c, "/opt/data/profiles/researcher/mem0_qdrant/../curator/mem0_qdrant"), "vector_store.config.path must be")
+bad_mem(lambda c: local_store(c, "/opt/data/profiles/curator/mem0_qdrant"), "vector_store.config.path must be")
+bad_mem(lambda c: local_store(c, "/opt/data/profiles/researcher/mem0_qdrant/"), "vector_store.config.path must be")
+bad_mem(lambda c: local_store(c, "/opt/data/profiles/researcher/mem0_qdrant\x00"), "vector_store.config.path must be")
+bad_mem(lambda c: local_store(c, 42), "vector_store.config.path must be")
+bad_mem(lambda c: local_store(c, ["/opt/data/profiles/researcher/mem0_qdrant"]), "vector_store.config.path must be")
 bad_mem(lambda c: c["oss"].pop("embedder"), "oss.embedder")
 bad_mem(lambda c: c["oss"]["llm"]["config"].update(api_key="dummy"), "must not set oss.llm.config.api_key")
 bad_mem(lambda c: c["oss"]["llm"]["config"].update(openai_api_key="dummy"), "must not set oss.llm.config.openai_api_key")
@@ -666,14 +795,14 @@ except SystemExit as e:
     check("memory.provider is not mem0" in str(e), "mem0.json on a baseline profile is refused", e)
 (bad_root / "profiles/builder/mem0.json").unlink()
 mut_url = json.loads(json.dumps(base_mem))
-mut_url["oss"]["vector_store"]["config"]["url"] = "http://qdrant.invalid:6333"
+mut_url["oss"]["vector_store"]["config"]["port"] = 6334
 (bad_root / "profiles/researcher/mem0.json").write_text(json.dumps(mut_url))
 try:
     build.Build(str(bad_root), skills).load_memory_configs()
-    check(False, "a mem0.json with a remote qdrant url is refused before any profile changes")
+    check(False, "a mem0.json with another qdrant port is refused before any profile changes")
 except SystemExit as e:
-    check("unsupported key(s): url" in str(e),
-          "a mem0.json with a remote qdrant url is refused before any profile changes", e)
+    check("server must be host hermes-qdrant and port 6333" in str(e),
+          "a mem0.json with another qdrant port is refused before any profile changes", e)
 shutil.copy2(hermes_dir / "profiles/researcher/mem0.json", bad_root / "profiles/researcher/mem0.json")
 bad_pack_mem = build.load_pack(hermes_dir / "hermes-pack.yaml")
 bm = build.Build(str(bad_root), skills)
@@ -1189,7 +1318,7 @@ deldir.unlink()
 backup.runtime, backup.manifest_local_state, backup.say = (lambda: "docker"), (lambda: "bootstrap"), (lambda msg: None)
 backup.manifest_expected = lambda lines=None: False
 backup.CADDY_ENV = t / "no-caddy.env"
-names_ = ("valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip")
+names_ = ("valkey", "omniroute", "openclaw", "hermes-qdrant", "hermes", "paperclip-db", "paperclip")
 def backup_proofs():
     status = "".join(f"vps-apply: {n} proof: pass (stand-in)\n" for n in names_)
     status += f"vps-apply: hermes sandbox proof: {apply_.hermes_sandbox_proof(data)}\n"
@@ -1199,8 +1328,8 @@ def backup_proofs():
         return None
     except backup.Fail as e:
         return str(e)
-check(backup.required_proofs() == ["valkey", "omniroute", "openclaw", "hermes", "hermes sandbox", "paperclip-db", "paperclip"],
-      "under Docker, vps-backup requires the hermes sandbox proof", backup.required_proofs())
+check(backup.required_proofs() == ["valkey", "omniroute", "openclaw", "hermes-qdrant", "hermes", "hermes sandbox", "paperclip-db", "paperclip"],
+      "under Docker, vps-backup requires the hermes-qdrant and hermes sandbox proofs", backup.required_proofs())
 check(backup_proofs() is None, "vps-backup proofs passes when the sandbox proof passes")
 bc.write_text(bc.read_text().replace("backend: bubblewrap", "backend: local"))
 check(backup_proofs() == "proofs: no pass for hermes sandbox", "and fails when it fails", backup_proofs())

@@ -20,7 +20,10 @@
     "vector_store": {
       "provider": "qdrant",
       "config": {
-        "path": "/opt/data/profiles/curator/mem0_qdrant"
+        "host": "hermes-qdrant",
+        "port": 6333,
+        "collection_name": "hermes_curator",
+        "embedding_model_dims": 1024
       }
     }
   }

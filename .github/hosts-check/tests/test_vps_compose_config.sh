@@ -2,8 +2,8 @@
 # The VPS apps' Compose project rendered by real Docker Compose (`docker compose config`), with the stub .env of
 # vps/stub-env.sh (docs/specs/0016-vps-ci-rehearsals-and-starter-hub-checks.md). Static YAML reads stay in
 # test_vps_compose.sh; this one checks what Compose itself makes of the file:
-#   1. compose.yaml renders with no error and no warning, with and without Caddy's profile `edge` (seven services and
-#      six), and vps/check_compose_render.py passes it: every published port on 127.0.0.1 or the tailnet address,
+#   1. compose.yaml renders with no error and no warning, with and without Caddy's profile `edge` (eleven services and
+#      nine), and vps/check_compose_render.py passes it: every published port on 127.0.0.1 or the tailnet address,
 #      exactly Caddy's 443, OmniRoute's 20128, OpenClaw's 18789 and Paperclip's 3100 off loopback, digests, caps,
 #      egress.
 #   2. Every required variable is required: the render fails, naming it, when any one is left out of the .env.
@@ -38,18 +38,18 @@ count() { python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))
 # 1
 if render "$t/edge.json" "$t/stub/env" "$apps/compose.yaml" -- --profile edge; then
   [ -s "$t/edge.json.err" ] && bad "the render warned: $(cat "$t/edge.json.err")" || ok "compose.yaml renders with profile edge, no warning"
-  [ "$(count "$t/edge.json")" = 10 ] && ok "profile edge renders ten services" || bad "profile edge: $(count "$t/edge.json") services"
+  [ "$(count "$t/edge.json")" = 11 ] && ok "profile edge renders eleven services" || bad "profile edge: $(count "$t/edge.json") services"
   checker "$t/edge.json" "$base_off" || fail=1
 else bad "compose.yaml (edge) does not render: $(cat "$t/edge.json.err")"; fi
 if render "$t/plain.json" "$t/stub/env" "$apps/compose.yaml"; then
-  if [ "$(count "$t/plain.json")" = 8 ] && ! grep -q '"caddy"' "$t/plain.json"; then
-    ok "without profile edge Caddy is left out (eight services), as on a VPS without the owner's private file"
+  if [ "$(count "$t/plain.json")" = 9 ] && ! grep -q '"caddy"' "$t/plain.json"; then
+    ok "without profile edge Caddy is left out (nine services), as on a VPS without the owner's private file"
   else bad "without profile edge: $(count "$t/plain.json") services"; fi
   checker "$t/plain.json" omniroute:20128,openclaw:18789,paperclip:3100 >"$t/plain.check" || { cat "$t/plain.check"; fail=1; }
 else bad "compose.yaml does not render: $(cat "$t/plain.json.err")"; fi
 rm -f "$t/stub/home/manifest/.config/vps-apps/secrets.env"
 if render "$t/no-manifest-sec.json" "$t/stub/env" "$apps/compose.yaml" -- --profile edge; then
-  if [ ! -s "$t/no-manifest-sec.json.err" ] && [ "$(count "$t/no-manifest-sec.json")" = 10 ]; then
+  if [ ! -s "$t/no-manifest-sec.json.err" ] && [ "$(count "$t/no-manifest-sec.json")" = 11 ]; then
     ok "compose.yaml renders with profile edge before Manifest's secrets.env exists (first-apply bootstrap safe)"
   else bad "render without manifest secrets.env warned or wrong count: $(cat "$t/no-manifest-sec.json.err")"; fi
 else bad "compose.yaml failed without manifest secrets.env: $(cat "$t/no-manifest-sec.json.err")"; fi
