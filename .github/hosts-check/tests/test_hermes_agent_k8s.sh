@@ -257,9 +257,50 @@ if ! helm version >/dev/null 2>&1; then
   echo "note: helm is not runnable here; rendered-YAML assertions skipped (values checks passed)" >&2
   exit 0
 fi
-digest=$(sed -n 's/^      digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' "$src/hosts/kubernetes/home/c1/root/values.yaml")
-[ -n "$digest" ] || { echo "FAIL: no OCI chart digest in root values" >&2; exit 1; }
-helm pull "oci://ghcr.io/jyje/hermes-agent-helm/hermes-agent@$digest" --untar --untardir "$tmp" >/dev/null
+chart_pin=$(python3 -I - "$src/hosts/kubernetes/home/c1/root/values.yaml" <<'PY'
+import re
+import sys
+
+import yaml
+
+
+def fail(msg):
+    sys.stderr.write("FAIL: " + msg + "\n")
+    sys.exit(1)
+
+
+with open(sys.argv[1]) as fh:
+    apps = yaml.safe_load(fh).get("apps") or {}
+chart = (apps.get("hermes-agent") or {}).get("chart") or {}
+repo = chart.get("repoURL") or ""
+version = str(chart.get("version") or "")
+digest = chart.get("digest") or ""
+if not repo.startswith("oci://") or any(c.isspace() for c in repo):
+    fail(f"apps.hermes-agent.chart.repoURL is not a single oci:// URL: {repo!r}")
+if not version or any(c.isspace() for c in version):
+    fail(f"apps.hermes-agent.chart.version is not a single line: {version!r}")
+if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+    fail(f"apps.hermes-agent.chart.digest is not one full sha256: {digest!r}")
+print(f"{repo}\t{version}\t{digest}")
+PY
+)
+IFS=$'\t' read -r chart_repo chart_version digest <<<"$chart_pin"
+printf 'hermes-agent chart: %s (version %s)\n' "$digest" "$chart_version"
+# As parity.py does for Argo CD (pick 141), an OCI chart is pulled at its manifest digest; the chart
+# at that digest must carry the pinned version that people read.
+helm pull "$chart_repo@$digest" --untar --untardir "$tmp" >/dev/null
+pulled_version=$(python3 -I - "$tmp/hermes-agent/Chart.yaml" <<'PY'
+import sys
+
+import yaml
+
+print(str(yaml.safe_load(open(sys.argv[1]))["version"]))
+PY
+)
+[ "$pulled_version" = "$chart_version" ] || {
+  echo "FAIL: hermes-agent chart at $digest is version $pulled_version, not $chart_version" >&2
+  exit 1
+}
 base=$src/hosts/kubernetes/home/c1/apps/hermes-agent/values-hardened.yaml
 helm template hermes-agent "$tmp/hermes-agent" --namespace hermes-agent \
   -f "$base" -f "$src/hosts/kubernetes/home/c1/apps/hermes-agent/values-c1.yaml" > "$tmp/c1.yaml"
