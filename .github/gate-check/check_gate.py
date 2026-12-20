@@ -7,7 +7,8 @@ Item 3, no write tokens in PR code: every workflow under .github/workflows/
   - declares read-only permissions at the top and in no job asks for more than read, with one
     narrow exception (owner-approved 2026-12-20, pick 280): a `workflow_dispatch`-only workflow
     whose top-level permissions are strictly read-only may ask for `id-token: write` in a job, for
-    keyless OIDC login. No other scope, trigger or placement allows a write;
+    keyless OIDC login. No other scope, trigger or placement allows a write, and not a job that
+    calls a reusable workflow (`uses:`), whose local callee this gate does not read;
   - reads no secret;
   - checks out with persist-credentials: false, so no token is left in .git/config;
   - pins every action and reusable workflow to a full commit SHA.
@@ -70,7 +71,10 @@ def check_workflow(path):
     for job_name, job in (doc.get("jobs") or {}).items():
         where = f"{path}: job {job_name}"
         if "permissions" in job:
-            fails += permission_failures(where, job["permissions"], allow_id_token_write)
+            # The id-token exception covers jobs that run steps here, whose every action this gate reads.
+            # A job that calls a reusable workflow passes its permissions to a callee; a local callee
+            # (`uses: ./local.yml`) can sit outside .github/workflows and is not read here, so no write.
+            fails += permission_failures(where, job["permissions"], allow_id_token_write and "uses" not in job)
         if "uses" in job and not job["uses"].startswith("./") and not SHA_PIN.match(job["uses"]):
             fails.append(f"{where}: reusable workflow not pinned to a SHA: {job['uses']}")
         if job.get("secrets"):
