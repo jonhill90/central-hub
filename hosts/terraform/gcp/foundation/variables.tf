@@ -32,7 +32,7 @@ variable "bootstrap_project_id" {
 }
 
 variable "project_id_prefix" {
-  description = "Prefix of the two project IDs (<prefix>-infra and <prefix>-ai-foundry). Project IDs are unique across all of Google Cloud, so the prefix is private. No default."
+  description = "Prefix of the three project IDs (<prefix>-infra, <prefix>-ai-foundry and <prefix>-k8s). Project IDs are unique across all of Google Cloud, so the prefix is private. No default."
   type        = string
 
   validation {
@@ -58,8 +58,19 @@ variable "allowed_regions" {
   }
 }
 
+variable "allowed_customer_ids" {
+  description = "Opt-in Cloud Identity customer IDs (C0xxxxxxx) for Domain Restricted Sharing (iam.allowedPolicyMemberDomains). Empty list disables the policy."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for id in var.allowed_customer_ids : can(regex("^C[0-9a-z]{5,}$", id))])
+    error_message = "Each allowed_customer_ids entry must be a Cloud Identity customer ID such as C0xxxxxxx."
+  }
+}
+
 variable "monthly_budget_usd" {
-  description = "Monthly budget in whole US dollars for both projects together. The alerts fire at the percentages in budget_thresholds."
+  description = "Monthly budget in whole US dollars for all projects together. The alerts fire at the percentages in budget_thresholds."
   type        = number
   default     = 35
 
@@ -82,7 +93,7 @@ variable "folder_name_infra" {
 }
 
 variable "folder_name_ai_foundry" {
-  description = "Display name of the folder that holds the AI foundry project."
+  description = "Display name of the folder that holds the AI foundry and Kubernetes projects."
   type        = string
   default     = "fldr-ai-foundry"
 }
@@ -91,6 +102,17 @@ variable "budget_topic_name" {
   description = "Pub/Sub topic the budget publishes notifications to (alerts only; stopping spend needs a separate billing-detach subscriber)."
   type        = string
   default     = "budget-alerts"
+}
+
+variable "essential_contact_email" {
+  description = "Opt-in email address for org-level Essential Contacts (SECURITY, BILLING, SUSPENSION, LEGAL). Empty string disables the contact."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.essential_contact_email == "" || can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.essential_contact_email))
+    error_message = "essential_contact_email must be empty or a valid email address."
+  }
 }
 
 variable "infra_project_services" {
@@ -141,6 +163,47 @@ variable "oidc_allowed_subject" {
   validation {
     condition     = length(var.oidc_allowed_subject) > 0
     error_message = "oidc_allowed_subject must not be empty."
+  }
+}
+
+variable "enable_github_actions_wif" {
+  description = "Opt-in: add a GitHub Actions OIDC provider inside agent-pool, locked to main and github_deploy_environment."
+  type        = bool
+  default     = false
+}
+
+variable "github_repository" {
+  description = "GitHub owner/repository allowed to federate (e.g. example/central-hub). Required when enable_github_actions_wif is true."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.github_repository == "" || can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repository))
+    error_message = "github_repository must be empty or look like owner/repository."
+  }
+}
+
+variable "github_repository_owner_id" {
+  description = "Numeric GitHub owner ID of github_repository, pinned in the OIDC attribute condition. Required when enable_github_actions_wif is true."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.github_repository_owner_id == "" || can(regex("^[0-9]+$", var.github_repository_owner_id))
+    error_message = "github_repository_owner_id must be empty or digits only."
+  }
+}
+
+variable "github_deploy_environment" {
+  description = "GitHub Actions environment whose OIDC tokens may federate (the protected deploy environment)."
+  type        = string
+  default     = "gcp-gke-deploy"
+
+  # It is interpolated into the provider's CEL attribute_condition inside double quotes, so only
+  # characters that cannot end the string or add a CEL term are allowed (no quotes, spaces, backslash).
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]{1,255}$", var.github_deploy_environment))
+    error_message = "github_deploy_environment must be 1 to 255 characters of letters, digits, '_', '.' and '-' only."
   }
 }
 

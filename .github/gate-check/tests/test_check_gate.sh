@@ -8,6 +8,14 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failed=0
 
+# Fail loudly when PyYAML is missing. check_gate.py imports yaml, so without it every run crashes,
+# and a crash counts as a failed gate: each expect-fail case would print ok without testing anything.
+if ! python3 -c 'import yaml' >/dev/null 2>&1; then
+  echo "NOT OK: PyYAML is not importable by $(command -v python3 || printf 'python3'); check_gate.py cannot run and every expect-fail case would pass by accident" >&2
+  echo "NOT OK: install PyYAML (pip install pyyaml) or put a python3 that has it first on PATH" >&2
+  exit 2
+fi
+
 fresh() {
   rm -rf "$work/repo"
   mkdir -p "$work/repo"
@@ -45,6 +53,94 @@ expect fail "a write permission at the top"
 fresh
 sed -i '0,/^    runs-on:/s//    permissions:\n      pull-requests: write\n    runs-on:/' "$work/repo/$wf"
 expect fail "a write permission in a job"
+
+gcpwf=.github/workflows/gcp-gke-hermes.yml
+
+fresh
+cat > "$work/repo/.github/workflows/dispatch-oidc.yml" <<'YAML'
+name: dispatch-oidc
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - run: "true"
+YAML
+expect pass "job-level id-token: write on a workflow_dispatch-only workflow"
+
+fresh
+sed -i '0,/^    runs-on:/s//    permissions:\n      id-token: write\n    runs-on:/' "$work/repo/$wf"
+expect fail "job-level id-token: write on a pull_request workflow"
+
+fresh
+sed -i 's/^  workflow_dispatch:/  workflow_dispatch:\n  push:/' "$work/repo/$gcpwf"
+expect fail "job-level id-token: write with a push trigger"
+
+fresh
+sed -i 's/^  workflow_dispatch:/  workflow_dispatch:\n  pull_request:/' "$work/repo/$gcpwf"
+expect fail "job-level id-token: write with a pull_request trigger"
+
+fresh
+sed -i 's/^  contents: read/  contents: read\n  id-token: write/' "$work/repo/$gcpwf"
+expect fail "id-token: write at the top of a workflow_dispatch-only workflow"
+
+fresh
+sed -i 's/^      id-token: write/      contents: write/' "$work/repo/$gcpwf"
+expect fail "another write scope in a job on a workflow_dispatch-only workflow"
+
+# A job that calls a reusable workflow is not covered by the id-token exception: a local callee
+# (`uses: ./local.yml`) sits outside .github/workflows, so this gate never reads its permissions.
+fresh
+cat > "$work/repo/local.yml" <<'YAML'
+name: local-callee
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - run: "true"
+YAML
+cat > "$work/repo/.github/workflows/dispatch-local-callee.yml" <<'YAML'
+name: dispatch-local-callee
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deploy:
+    uses: ./local.yml
+    permissions:
+      contents: read
+      id-token: write
+YAML
+expect fail "job-level id-token: write in a job that calls a local reusable workflow"
+
+fresh
+cat > "$work/repo/.github/workflows/dispatch-local-callee.yml" <<'YAML'
+name: dispatch-local-callee
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deploy:
+    uses: ./local.yml
+    permissions:
+      contents: read
+YAML
+expect pass "a dispatch-only job that calls a local reusable workflow with read-only permissions"
 
 fresh
 sed -i '0,/          persist-credentials: false/s//          persist-credentials: true/' "$work/repo/$wf"
