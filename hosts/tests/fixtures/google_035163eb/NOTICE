@@ -1,0 +1,11 @@
+Vendored fixture for the Google AI Ultra Hermes plugin error policy.
+
+Source repository: NousResearch/hermes-official-plugins (subdir google)
+Source commit: 035163ebd1e1163f5ae3bb9a4510781372ace7ca (plugin version 1.2.0)
+Source file: google/error_policy.py
+Git blob SHA-1: c7650a9f36bff4ae5d0c0a7a413d4a344d6b3a1f
+SHA-256: ad93fd54461caa179afc360c41ef63cc64740ad2da582b574bbec1999f6f4efa
+Bytes: 39835
+License: MIT (see LICENSE beside this file, copied byte-exact from the source commit)
+
+The file is copied byte-exact for offline tests. Do not edit it; PIN records the hashes.

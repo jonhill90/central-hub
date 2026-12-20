@@ -1,0 +1,6 @@
+# Which profiles receive a local repo-bundled plugin from hosts/vps-apps/hermes/plugins/.
+# Every plugin directory with a plugin.yaml must be listed here once this file exists; the
+# native build refuses an unknown plugin, an unknown profile, an empty list or a missing row.
+# When this file is absent the native build keeps its old behavior: local plugins go to default only.
+profile-lab: [default]
+zz-google-ultra-allowance-fallback: [default, architect]

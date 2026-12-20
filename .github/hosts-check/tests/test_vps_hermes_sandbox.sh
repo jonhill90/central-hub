@@ -159,6 +159,9 @@ for skill in ("hermes-self-engineering", "ops-sre-diagnostics", "memory-benchmar
 check(yaml.safe_load((hermes_dir / "skill-audiences.yaml").read_text()) ==
       {"ops-sre-diagnostics": ["ops"], "memory-benchmarking": ["researcher", "curator"]},
       "ops-sre-diagnostics is copied only onto ops; memory-benchmarking only onto researcher and curator")
+check(yaml.safe_load((hermes_dir / "plugin-audiences.yaml").read_text()) ==
+      {"profile-lab": ["default"], "zz-google-ultra-allowance-fallback": ["default", "architect"]},
+      "profile-lab stays default-only; the Google Ultra allowance overlay goes to default and architect")
 health = json.loads((hermes_dir / "profiles/ops/cron/jobs.json").read_text())["jobs"][0]
 check(health["id"] == "ops-sre-health" and health["enabled"] is False and health["state"] == "paused" and
       health["schedule"] == "0 */6 * * *" and health["skill"] == "ops-sre-diagnostics",
@@ -414,6 +417,21 @@ check(live["auxiliary"]["profile_describer"] == {"provider": "xai-oauth"} and
       live["memory"]["provider"] == "mem0" and (cdata / "SOUL.md").read_text() == (hermes_dir / "profiles/default/SOUL.md").read_text(),
       "default preserves live forged-bot in hosted_rooms/delegation, prunes retired, installs local profile-lab plugin, and sets declared keys",
       live)
+st_after = json.loads(state.read_text())
+overlay_name = "zz-google-ultra-allowance-fallback"
+check((cdata / f"plugins/{overlay_name}/plugin.yaml").is_file() and
+      (cdata / f"profiles/architect/plugins/{overlay_name}/plugin.yaml").is_file() and
+      not (cdata / f"plugins/{overlay_name}/plugin.yaml").is_symlink() and
+      all(not (cdata / f"profiles/{p}/plugins/{overlay_name}").exists()
+          for p in PROFILES if p not in ("default", "architect")) and
+      st_after["default"][overlay_name]["status"] == "enabled" and
+      st_after["architect"][overlay_name]["status"] == "enabled" and
+      all(overlay_name not in st_after.get(p, {}) for p in PROFILES if p not in ("default", "architect")) and
+      st_after["default"]["profile-lab"]["status"] == "enabled" and
+      all("profile-lab" not in st_after.get(p, {}) for p in PROFILES if p != "default") and
+      ["-p", "architect", "plugins", "enable", overlay_name] in calls,
+      "local plugins follow plugin-audiences.yaml: overlay enabled on default and architect only; profile-lab on default only",
+      (st_after, [c for c in calls if "plugins" in c]))
 # profile-lab fail-closed security unit tests (covering all Codex Round 1 hardening cases)
 plab = load("profile_lab", hermes_dir / "plugins/profile-lab/__init__.py")
 plab.DATA_ROOT = cdata

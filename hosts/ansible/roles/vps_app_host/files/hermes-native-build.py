@@ -25,7 +25,9 @@ hermes user (`docker exec -u hermes hermes ...`), so root never writes through a
      installed at its pinned SHA with `hermes -p <p> plugins install <catalog> --ref <sha> --enable --yes-deps`,
      unless .install-metadata.json already records that SHA (then it is only enabled when needed); bundled plugins
      are enabled; `absent` plugins are removed; `disabled_bundled` plugins are disabled only when they are enabled.
-     After any plugin install or removal, `hermes pm install venv` runs once.
+     Local repo plugins (plugins/<name>/plugin.yaml) are copied onto the profiles named in plugin-audiences.yaml
+     (default only when that file is absent) and enabled there. After any plugin install or removal,
+     `hermes pm install venv` runs once.
   4. Memory provider config. Hermes classifies mem0.json as a credential path, so `hermes profile install` never
      copies it. When a profile's config.yaml selects `memory.provider: mem0`, the build validates the profile's
      declared mem0.json (mode oss, OmniRoute OpenAI-compatible LLM and embedder, Qdrant at exactly the internal
@@ -697,31 +699,70 @@ class Build:
         r = self.fsops("live_profiles", DATA)
         return json.loads(r.stdout.decode() or "[]")
 
-    def seed_local_plugins(self):
-        """Copy local repo-bundled plugins (hosts/vps-apps/hermes/plugins/<name>/) onto default only,
-        using O_NOFOLLOW staging, and enable any newly installed or disabled local plugin."""
+    def plugin_audiences(self, profiles):
+        """Local plugin names and which profiles get each one, from plugin-audiences.yaml.
+        Every plugins/<name>/plugin.yaml directory must be listed once the file exists; an absent file
+        keeps the old default-only behavior."""
         local = self.root / "plugins"
         if local.is_symlink():
             raise SystemExit("hermes-native-build: plugins must not be a symlink")
-        if not local.is_dir():
-            return []
         names = []
-        for p in sorted(local.iterdir()):
-            if p.is_symlink():
-                raise SystemExit(f"hermes-native-build: {p} is a symlink")
-            if p.is_dir() and (p / "plugin.yaml").is_file():
-                names.append(p.name)
+        if local.is_dir():
+            for p in sorted(local.iterdir()):
+                if p.is_symlink():
+                    raise SystemExit(f"hermes-native-build: {p} is a symlink")
+                if p.is_dir() and (p / "plugin.yaml").is_file():
+                    names.append(p.name)
+        path = self.root / "plugin-audiences.yaml"
+        if path.is_symlink():
+            raise SystemExit("hermes-native-build: plugin-audiences.yaml must not be a symlink")
+        if not path.exists():
+            return names, {name: ["default"] for name in names}
+        if not path.is_file():
+            raise SystemExit("hermes-native-build: plugin-audiences.yaml must be a regular file")
+        raw = load_unique_yaml(path.read_text(), "plugin-audiences.yaml")
+        if not isinstance(raw, dict) or not raw:
+            raise SystemExit("hermes-native-build: plugin-audiences.yaml must be a non-empty mapping")
+        missing = [name for name in names if name not in raw]
+        if missing:
+            raise SystemExit("hermes-native-build: plugin-audiences.yaml does not list local plugin(s): "
+                             + ", ".join(missing))
+        valid_profiles = set(profiles)
+        audience = {}
+        for plugin, who in raw.items():
+            if plugin not in names:
+                raise SystemExit(f"hermes-native-build: plugin-audiences.yaml names unknown plugin {plugin}")
+            if not isinstance(who, list) or not who or not all(isinstance(x, str) and x for x in who):
+                raise SystemExit(f"hermes-native-build: plugin-audiences.yaml {plugin} needs a non-empty list of profiles")
+            unknown = set(who) - valid_profiles
+            if unknown:
+                raise SystemExit(f"hermes-native-build: plugin-audiences.yaml {plugin} names unknown profile(s): "
+                                 + ", ".join(sorted(unknown)))
+            audience[plugin] = who
+        return names, audience
+
+    def seed_local_plugins(self, profiles):
+        """Copy each local repo-bundled plugin (hosts/vps-apps/hermes/plugins/<name>/) onto the profiles
+        in its plugin-audiences.yaml audience (default only when that file is absent), using O_NOFOLLOW
+        staging. Returns {profile: [plugin names copied for it]}."""
+        names, audience = self.plugin_audiences(profiles)
         if not names:
-            return []
-        blob = tar_of(local, names)
-        r = self.sh('d=$(mktemp -d) && tar -x -C "$d" && "$1" -I -c "$2" local_plugins "$3" "$d" "$4"; rc=$?; '
-                    'rm -rf "$d"; exit $rc',
-                    PYTHON, FSOPS, DATA, json.dumps(names), stdin=blob)
-        for line in r.stdout.decode().splitlines():
-            if line.startswith("changed: "):
-                self.note(f"default {line[len('changed: '):]}")
-                self.venv = True
-        return names
+            return {}
+        blob = tar_of(self.root / "plugins", names)
+        wanted = {}
+        for name in profiles:
+            mine = [n for n in names if name in audience.get(n, ["default"])]
+            if not mine:
+                continue
+            r = self.sh('d=$(mktemp -d) && tar -x -C "$d" && "$1" -I -c "$2" local_plugins "$3" "$d" "$4"; rc=$?; '
+                        'rm -rf "$d"; exit $rc',
+                        PYTHON, FSOPS, self.home(name), json.dumps(mine), stdin=blob)
+            for line in r.stdout.decode().splitlines():
+                if line.startswith("changed: "):
+                    self.note(f"{name} {line[len('changed: '):]}")
+                    self.venv = True
+            wanted[name] = mine
+        return wanted
 
     # 3. Plugins.
     def plugins(self, profiles, pack, local_plugins=()):
@@ -762,12 +803,15 @@ class Build:
                 if name in b["profiles"] and (listed.get(b["name"]) or {}).get("status") != "enabled":
                     self.hermes(name, "plugins", "enable", b["name"])
                     self.note(f"{name} enabled bundled plugin {b['name']}")
-            if name == "default":
-                for lp in local_plugins:
-                    if (listed.get(lp) or {}).get("status") != "enabled":
-                        self.hermes("default", "plugins", "enable", lp)
-                        self.note(f"default enabled local plugin {lp}")
-                        self.venv = True
+            if isinstance(local_plugins, dict):
+                local_by_profile = local_plugins
+            else:
+                local_by_profile = {"default": list(local_plugins)} if local_plugins else {}
+            for lp in local_by_profile.get(name, ()):
+                if (listed.get(lp) or {}).get("status") != "enabled":
+                    self.hermes(name, "plugins", "enable", lp)
+                    self.note(f"{name} enabled local plugin {lp}")
+                    self.venv = True
             for gone in pack.get("disabled_bundled") or []:
                 for alias in BUNDLED_DISABLE_ALIASES.get(gone, (gone,)):
                     if (listed.get(alias) or {}).get("status") == "enabled":
@@ -790,7 +834,7 @@ class Build:
         self.sync_memory_configs()
         self.sync_provider_keys(profiles)
         self.seed_skills(profiles)
-        local_plugins = self.seed_local_plugins()
+        local_plugins = self.seed_local_plugins(profiles)
         self.plugins(profiles, pack, local_plugins=local_plugins)
         print(f"hermes-native-build: {len(self.changed)} change(s) on {', '.join(profiles)}")
         return 0

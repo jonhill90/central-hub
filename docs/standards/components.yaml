@@ -793,6 +793,16 @@ components:
     sources: []
     not-detected: named as owner/repo with a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml and fetched by Hermes's own plugin installer; the scanner reads no plugin pins
     checked: 2026-12-18
+  - name: Google AI Ultra Hermes plugin error policy (vendored test fixture)
+    kind: software
+    used-for: byte-exact error_policy.py fixtures for offline tests of zz-google-ultra-allowance-fallback (MIT plugin, pinned commits)
+    licence: MIT
+    licence-source: https://github.com/NousResearch/hermes-official-plugins/blob/035163ebd1e1163f5ae3bb9a4510781372ace7ca/LICENSE
+    paid-edition: none found; the official plugin monorepo for the MIT Hermes Agent has no paid edition
+    paid-edition-source: https://github.com/NousResearch/hermes-official-plugins
+    verdict: pass
+    sources: [url:ai.dev/, url:ai.google.dev/gemini-api/, url:aistudio.google.com/apikey, url:antigravity.google, url:myaccount.google.com/connections]
+    checked: 2026-12-20
   - name: hermes-write-gate
     kind: software
     used-for: the write-gate plugin on the VPS Hermes Agent's default and builder profiles, pinned to a commit SHA in hosts/vps-apps/hermes/hermes-pack.yaml (D-0046)
