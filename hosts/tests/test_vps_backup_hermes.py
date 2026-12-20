@@ -7,18 +7,21 @@ host skips unless VPS_BACKUP_REQUIRE_LIVE=1.
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import importlib.machinery
 import importlib.util
 import io
 import json
 import os
+import re
 import sqlite3
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -95,6 +98,24 @@ class BackupCase(unittest.TestCase):
             con.executemany(f'INSERT INTO "{table}" (v) VALUES (?)', [(f"r{i}",) for i in range(rows)])
         con.close()
 
+    def track_sleep(self) -> list:
+        """Replace the module's sleep with a recorder so retry backoff is asserted, not waited."""
+        sleeps: list = []
+        self.m.time = types.SimpleNamespace(
+            sleep=sleeps.append, time=time.time, monotonic=time.monotonic,
+            strftime=time.strftime, gmtime=time.gmtime)
+        return sleeps
+
+    def run_capturing_stderr(self, fn, *args, **kwargs):
+        """Run fn; return (result, Fail raised or None, stderr text)."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            try:
+                result, exc = fn(*args, **kwargs), None
+            except self.m.Fail as e:
+                result, exc = None, e
+        return result, exc, err.getvalue()
+
 
 class TarPolicyTests(BackupCase):
     def test_tar_exit_1_file_changed_passes_only_for_hermes_data(self):
@@ -132,12 +153,20 @@ class TarPolicyTests(BackupCase):
 
 class SqliteTests(BackupCase):
     def test_corrupt_sqlite_fails_closed(self):
+        sleeps = self.track_sleep()
         src = self.tmp / "bad.db"
         src.write_bytes(self.m.SQLITE_MAGIC + b"not a real database" * 20)
         dst = self.tmp / "out" / "bad.db"
-        with self.assertRaises(self.m.Fail) as cm:
-            self.m.snapshot_sqlite(src, dst)
-        self.assertEqual(str(cm.exception), "hermes sqlite")
+        result, exc, err = self.run_capturing_stderr(self.m.snapshot_sqlite, src, dst)
+        self.assertIsNone(result)
+        self.assertIsInstance(exc, self.m.Fail)
+        self.assertEqual(str(exc), "hermes sqlite")
+        self.assertEqual(sleeps, [], "corruption is never retried")
+        lines = err.splitlines()
+        self.assertEqual(len(lines), 1, err)
+        self.assertRegex(lines[0], r"^vps-backup: detail: hermes sqlite bad\.db [A-Za-z_]+ attempt 1/3$")
+        self.assertNotIn("file is not a database", err, "never print exception messages")
+        self.assertNotIn(str(self.tmp), err, "never print absolute paths")
         self.assertFalse(dst.exists())
         self.assertFalse(dst.with_name(dst.name + ".partial").exists())
 
@@ -177,10 +206,15 @@ class SqliteTests(BackupCase):
                 damaged = cand
                 break
         self.assertIsNotNone(damaged, "could not build an index-damaged SQLite database")
+        sleeps = self.track_sleep()
         dst = self.tmp / "out" / "damaged.db"
-        with self.assertRaises(self.m.Fail) as cm:
-            self.m.snapshot_sqlite(damaged, dst)
-        self.assertEqual(str(cm.exception), "hermes sqlite")
+        result, exc, err = self.run_capturing_stderr(self.m.snapshot_sqlite, damaged, dst, "profiles/damaged.db")
+        self.assertIsNone(result)
+        self.assertIsInstance(exc, self.m.Fail)
+        self.assertEqual(str(exc), "hermes sqlite")
+        self.assertEqual(sleeps, [], "failed integrity is corruption and is never retried")
+        self.assertEqual(err.splitlines(),
+                         ["vps-backup: detail: hermes sqlite profiles/damaged.db integrity attempt 1/3"])
         self.assertFalse(dst.exists())
         self.assertFalse(dst.with_name(dst.name + ".partial").exists())
 
@@ -230,6 +264,183 @@ class SqliteTests(BackupCase):
         self.assertEqual(con.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         self.assertEqual(con.execute('SELECT count(*) FROM "events"').fetchone()[0], 3)
         con.close()
+
+
+class HotSqliteTests(BackupCase):
+    """Hot or vanishing SQLite files under Hermes data: skip what vanished, retry locks, name the failing file."""
+
+    def hold_exclusive(self, path: Path):
+        """A second connection holds BEGIN EXCLUSIVE (with a write) on a rollback-journal DB until release is set."""
+        release = threading.Event()
+        ready = threading.Event()
+
+        def holder():
+            con = sqlite3.connect(str(path), timeout=5, isolation_level=None)
+            try:
+                con.execute("BEGIN EXCLUSIVE")
+                con.execute("INSERT INTO items (v) VALUES ('held')")
+                ready.set()
+                release.wait(15)
+                con.execute("ROLLBACK")
+            finally:
+                con.close()
+
+        thread = threading.Thread(target=holder, daemon=True)
+        thread.start()
+        self.assertTrue(ready.wait(5), "the lock holder did not take the exclusive lock")
+        return release, thread
+
+    def stub_backup_host(self) -> None:
+        """Stand-ins so backup('owner') runs end to end against temporary folders with the real Hermes walk and tar."""
+        self.m.runtime = lambda: "docker"
+        self.m.DATA_APPS = ("hermes",)
+        self.m.db_exec = lambda rt, argv: ["stand-in-db"]
+        self.m.valkey_bgsave = lambda: None
+        self.m.VALKEY_DATA = self.tmp / "valkey-data"
+        self.m.VALKEY_DATA.mkdir(parents=True, exist_ok=True)
+        (self.m.VALKEY_DATA / "dump.rdb").write_bytes(b"rdb")
+        self.m.VALKEY_SECRET = self.tmp / "vps-secret.conf"
+        self.m.VALKEY_SECRET.write_text("requirepass placeholder\n")
+        self.m.CADDY_ENV = self.tmp / "caddy.env"
+        (self.homes / "paperclip" / "data").mkdir(parents=True, exist_ok=True)
+
+        def fake_run(argv, label, stdin=None, stdout=None, timeout=600):
+            if stdout is not None:
+                stdout.write(b"stand-in")
+            if label == "pg_restore --list":
+                return "1; TABLE\n"
+            if label == "row counts":
+                return "public.items|1\n"
+            return ""
+
+        self.m.run = fake_run
+
+    def test_vanished_db_is_skipped_and_recorded_in_manifest(self):
+        data = self.hermes_data()
+        self.make_db(data / "keep.db", rows=2)
+        gone = data / "profiles" / "builder" / "scratch.db"
+        self.make_db(gone, rows=1)
+        real_snapshot = self.m.snapshot_sqlite
+
+        def vanishing(src, dst, *args, **kwargs):
+            if Path(src).name == "scratch.db":
+                Path(src).unlink()
+            return real_snapshot(src, dst, *args, **kwargs)
+
+        self.m.snapshot_sqlite = vanishing
+        self.stub_backup_host()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            folder = self.m.backup("owner")
+        manifest = json.loads((folder / "manifest.json").read_text())
+        self.assertEqual(manifest["sqlite_skipped"], ["profiles/builder/scratch.db"])
+        self.assertEqual(sorted(manifest["sqlite"]), ["keep.db"])
+        self.assertEqual(manifest["sqlite"]["keep.db"]["rows"], {"items": 2})
+        self.assertNotIn("detail:", err.getvalue(), "a vanished file is skipped, not a failure")
+
+    def test_vanished_file_snapshot_returns_skip_without_detail(self):
+        src = self.tmp / "vanished.db"
+        self.make_db(src, rows=1)
+        src.unlink()
+        dst = self.tmp / "out" / "vanished.db"
+        result, exc, err = self.run_capturing_stderr(self.m.snapshot_sqlite, src, dst, "profiles/vanished.db")
+        self.assertIsNone(result)
+        self.assertIsNone(exc)
+        self.assertEqual(err, "")
+        self.assertFalse(dst.exists())
+
+    def test_existing_bad_magic_and_symlink_fail_closed_without_retry(self):
+        sleeps = self.track_sleep()
+        plain = self.tmp / "plain.db"
+        plain.write_bytes(b"not a sqlite database")
+        result, exc, err = self.run_capturing_stderr(self.m.snapshot_sqlite, plain, self.tmp / "out" / "plain.db")
+        self.assertIsNone(result)
+        self.assertIsInstance(exc, self.m.Fail)
+        self.assertEqual(str(exc), "hermes sqlite")
+        self.assertEqual(err.splitlines(),
+                         ["vps-backup: detail: hermes sqlite plain.db bad_magic attempt 1/3"])
+        real = self.tmp / "real.db"
+        self.make_db(real)
+        link = self.tmp / "link.db"
+        link.symlink_to(real)
+        result, exc, err = self.run_capturing_stderr(self.m.snapshot_sqlite, link, self.tmp / "out" / "link.db")
+        self.assertIsInstance(exc, self.m.Fail)
+        self.assertEqual(err.splitlines(),
+                         ["vps-backup: detail: hermes sqlite link.db symlink attempt 1/3"])
+        self.assertEqual(sleeps, [], "corruption is never retried")
+        self.assertNotIn(str(self.tmp), err)
+
+    def test_zero_table_sqlite_is_backed_up(self):
+        data = self.hermes_data()
+        empty = data / "empty.db"
+        con = sqlite3.connect(str(empty))
+        con.execute("VACUUM")  # writes a valid header with zero tables
+        con.close()
+        out = self.tmp / "out"
+        out.mkdir()
+        info = self.m.backup_hermes_data(out)
+        self.assertEqual(info, {"empty.db": {"integrity": "ok", "tables": 0, "rows": {}}})
+        with tarfile.open(out / "hermes-data.tar.gz", "r:gz") as tf:
+            extracted = tf.extractfile("./empty.db").read()
+        check = self.tmp / "extracted-empty.db"
+        check.write_bytes(extracted)
+        con = sqlite3.connect(str(check))
+        try:
+            self.assertEqual(con.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall(), [])
+        finally:
+            con.close()
+
+    def test_transient_lock_is_retried_until_released(self):
+        src = self.tmp / "state.db"
+        self.make_db(src, rows=2)
+        self.m.HERMES_SQLITE_TIMEOUT = 0.2
+        dst = self.tmp / "out" / "state.db"
+        dst.parent.mkdir()
+        partial = dst.with_name(dst.name + ".partial")
+        partial.write_bytes(b"stale partial from an earlier attempt")
+        release, thread = self.hold_exclusive(src)
+        timer = threading.Timer(2.0, release.set)
+        timer.start()
+        try:
+            info = self.m.snapshot_sqlite(src, dst, "profiles/builder/state.db")
+        finally:
+            release.set()
+            timer.cancel()
+            thread.join(10)
+        self.assertEqual(info, {"integrity": "ok", "tables": 1, "rows": {"items": 2}})
+        self.assertTrue(dst.is_file())
+        self.assertFalse(partial.exists())
+        con = sqlite3.connect(str(dst))
+        try:
+            self.assertEqual(con.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(con.execute('SELECT count(*) FROM "items"').fetchone()[0], 2)
+        finally:
+            con.close()
+
+    def test_lock_held_past_all_attempts_fails_with_detail_line(self):
+        sleeps = self.track_sleep()
+        src = self.tmp / "state.db"
+        self.make_db(src, rows=2)
+        self.m.HERMES_SQLITE_TIMEOUT = 0.2
+        dst = self.tmp / "out" / "state.db"
+        release, thread = self.hold_exclusive(src)
+        try:
+            result, exc, err = self.run_capturing_stderr(
+                self.m.snapshot_sqlite, src, dst, "profiles/builder/state.db")
+        finally:
+            release.set()
+            thread.join(10)
+        self.assertIsNone(result)
+        self.assertIsInstance(exc, self.m.Fail)
+        self.assertEqual(str(exc), "hermes sqlite")
+        self.assertEqual(sleeps, [1, 3], "three attempts with short backoff between them")
+        self.assertEqual(err.splitlines(),
+                         ["vps-backup: detail: hermes sqlite profiles/builder/state.db OperationalError attempt 3/3"])
+        self.assertNotIn("database is locked", err, "never print exception messages")
+        self.assertNotIn(str(self.tmp), err, "never print absolute paths")
+        self.assertFalse(dst.exists())
+        self.assertFalse(dst.with_name(dst.name + ".partial").exists())
 
 
 class HermesArchiveTests(BackupCase):
