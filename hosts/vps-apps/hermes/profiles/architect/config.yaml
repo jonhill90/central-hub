@@ -20,6 +20,8 @@ providers:
 auxiliary:
   compression: {provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214, timeout: 120}
   title_generation: {enabled: true, model_upgrade_enabled: true, provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214, timeout: 30}
+  # Pin vision off the Google Ultra allowance so image reading survives an exhausted monthly quota.
+  vision: {provider: openai-codex, model: gpt-6-sol}
 # Built-in memory baseline; the Memory Experiment and Promotion Contract allows reviewed probes.
 memory:
   provider: ""
