@@ -3,6 +3,20 @@
 The vendor error_policy.py files under hosts/tests/fixtures/ are byte-exact copies
 checked against their PIN sidecars (sha256 and git blob SHA-1). No test uses the
 network.
+
+Core-dependent tests follow a three-state rule. The core path is
+``Path(os.environ.get("HERMES_CORE_PATH", "/opt/hermes"))`` and the core is
+available when ``<core>/agent/error_classifier.py`` exists and the needed modules
+import:
+
+* core available: the test runs for real;
+* core missing and ``HERMES_REQUIRE_CORE`` is not ``"1"``: the test is skipped with
+  a visible reason naming the core path and both environment variables;
+* core missing and ``HERMES_REQUIRE_CORE`` is ``"1"``: the test fails hard.
+
+T3a and T5a need no core so CI still proves the overlay wrapper and the cooldown
+contract on a runner without /opt/hermes. T3b, T5b, T6 and T7 need the real
+registry or core imports and are gated by the rule above.
 """
 
 from __future__ import annotations
@@ -30,7 +44,7 @@ FIXTURES = REPO_ROOT / "hosts" / "tests" / "fixtures"
 PLUGIN_DIR = REPO_ROOT / "hosts" / "vps-apps" / "hermes" / "plugins" / "zz-google-ultra-allowance-fallback"
 HERMES_DIR = REPO_ROOT / "hosts" / "vps-apps" / "hermes"
 BUILD_SCRIPT = REPO_ROOT / "hosts" / "ansible" / "roles" / "vps_app_host" / "files" / "hermes-native-build.py"
-CORE = Path("/opt/hermes")
+CORE = Path(os.environ.get("HERMES_CORE_PATH", "/opt/hermes"))
 ALLOWANCE_MSG = "You have reached your monthly Gemini allowance"
 
 FIXTURES_BY_PKG = {
@@ -119,12 +133,24 @@ def _load_build_module():
     return module
 
 
+def _core_unavailable(detail: str) -> None:
+    """Apply the fail-closed three-state rule when the Hermes core is unusable."""
+    message = (
+        f"requires installed Hermes core at {CORE}; "
+        "set HERMES_CORE_PATH, and HERMES_REQUIRE_CORE=1 to make absence a failure"
+    )
+    if detail:
+        message = f"{message} ({detail})"
+    if os.environ.get("HERMES_REQUIRE_CORE") == "1":
+        raise AssertionError(message)
+    raise unittest.SkipTest(message)
+
+
 def _ensure_core():
     global _CORE_HOME
-    if not (CORE / "agent" / "error_classifier.py").is_file():
-        raise AssertionError(
-            "T3/T5/T6/T7 require the installed Hermes core at /opt/hermes; "
-            "/opt/hermes/agent/error_classifier.py is missing. Run with the repo's verifier command:")
+    marker = CORE / "agent" / "error_classifier.py"
+    if not marker.is_file():
+        _core_unavailable(f"{marker} is missing")
     if _CORE_HOME is None:
         _CORE_HOME = tempfile.mkdtemp(prefix="ch-google-allowance-core-")
         os.environ["HERMES_HOME"] = _CORE_HOME
@@ -139,10 +165,8 @@ def _ensure_core():
         import providers  # noqa: F401
         from providers.base import ProviderProfile  # noqa: F401
         from hermes_cli.turn_exit import turn_exit_code  # noqa: F401
-    except Exception as exc:  # noqa: BLE001 - fail loudly, never skip
-        raise AssertionError(
-            f"T6/T7 require /opt/hermes to be importable: {exc!r}. "
-            "Run: python3 -m unittest hosts.tests.test_google_ultra_allowance_fallback") from exc
+    except Exception as exc:  # noqa: BLE001 - report as unavailable core, never swallow
+        _core_unavailable(f"core modules failed to import from {CORE}: {exc!r}")
 
 
 class _FreshError:
@@ -233,7 +257,75 @@ class VendorFixtureTests(unittest.TestCase):
                     self.assertNotIn("quota_exhausted", ctx)
                     self.assertNotIn("reset_at", ctx)
 
-    def test_T3_overlay_flips_only_allowance_and_preserves_fields(self):
+    def test_T3a_overlay_wrap_classify_flips_only_allowance_and_preserves_fields(self):
+        for pkg, mod in self.mods.items():
+            with self.subTest(fixture=pkg):
+                original = mod.classify_profile_api_error
+                plugin = _load_plugin_module()
+                overlay = sys.modules[plugin.__name__ + ".overlay"]
+                wrapped = overlay.wrap_classify(original)
+                self.assertIsNot(wrapped, original)
+                self.assertIs(getattr(wrapped, "_ch_allowance_overlay", False), True)
+
+                long_raw = _allowance_fresh(mod, 3600)
+                long_wrapped = wrapped(
+                    _FreshError(429, 3600), status_code=429, message=ALLOWANCE_MSG,
+                    body={"error": {"message": ALLOWANCE_MSG}}, model="gemini-4-neon")
+                self.assertIs(long_wrapped["should_fallback"], True)
+                self.assertIsNot(long_wrapped, long_raw)
+                for key in ("reason", "retryable", "should_rotate_credential"):
+                    self.assertEqual(long_wrapped[key], long_raw[key], key)
+                wctx, rctx = long_wrapped["error_context"], long_raw["error_context"]
+                for key in ("google_error_kind", "pool", "reset_after_s", "from_cooldown"):
+                    self.assertEqual(wctx.get(key), rctx.get(key), key)
+                if pkg == "google_035163eb":
+                    self.assertIs(wctx["quota_exhausted"], True)
+                    self.assertIsInstance(wctx["reset_at"], float)
+                    self.assertAlmostEqual(wctx["reset_at"], rctx["reset_at"], delta=2)
+                else:
+                    self.assertNotIn("quota_exhausted", wctx)
+                    self.assertNotIn("reset_at", wctx)
+
+                short_raw = _allowance_fresh(mod, 10)
+                short_wrapped = wrapped(
+                    _FreshError(429, 10), status_code=429, message=ALLOWANCE_MSG,
+                    body={"error": {"message": ALLOWANCE_MSG}}, model="gemini-4-neon")
+                self.assertIs(short_wrapped["should_fallback"], True)
+                self.assertIsNot(short_wrapped, short_raw)
+                for key in ("reason", "retryable", "should_rotate_credential"):
+                    self.assertEqual(short_wrapped[key], short_raw[key], f"short {key}")
+                swctx, srctx = short_wrapped["error_context"], short_raw["error_context"]
+                for key in ("google_error_kind", "pool", "reset_after_s", "from_cooldown"):
+                    self.assertEqual(swctx.get(key), srctx.get(key), f"short {key}")
+                if pkg == "google_035163eb":
+                    self.assertIsNone(swctx["reset_at"])
+                    self.assertEqual(swctx.get("quota_exhausted"), srctx.get("quota_exhausted"))
+                else:
+                    self.assertNotIn("quota_exhausted", swctx)
+                    self.assertNotIn("reset_at", swctx)
+
+                decision, err = _allowance_cooldown(mod, 3600)
+                cooldown_raw = mod.classify_profile_api_error(err)
+                wrapped_cooldown = wrapped(err)
+                self.assertIs(wrapped_cooldown["should_fallback"], True)
+                self.assertIsNot(wrapped_cooldown, cooldown_raw)
+                self.assertIs(wrapped_cooldown["error_context"].get("from_cooldown"), True)
+                self.assertEqual(wrapped_cooldown["reason"], "rate_limit")
+                for key in ("reason", "retryable", "should_rotate_credential"):
+                    self.assertEqual(wrapped_cooldown[key], cooldown_raw[key], f"cooldown {key}")
+                cwctx, crctx = wrapped_cooldown["error_context"], cooldown_raw["error_context"]
+                for key in ("google_error_kind", "pool", "reset_after_s", "from_cooldown"):
+                    self.assertEqual(cwctx.get(key), crctx.get(key), f"cooldown {key}")
+                if pkg == "google_035163eb":
+                    self.assertIs(cwctx["quota_exhausted"], True)
+                    self.assertIsInstance(cwctx["reset_at"], float)
+                else:
+                    self.assertNotIn("quota_exhausted", cwctx)
+                    self.assertNotIn("reset_at", cwctx)
+
+                self._check_wrapper_copy_contract(overlay.wrap_classify)
+
+    def test_T3b_overlay_registers_on_real_provider_profile(self):
         _ensure_core()
         from providers import get_provider_profile, register_provider
         from providers.base import ProviderProfile
@@ -257,45 +349,14 @@ class VendorFixtureTests(unittest.TestCase):
                 self.assertIsNot(wrapped, original)
                 self.assertIs(getattr(wrapped, "_ch_allowance_overlay", False), True)
 
-                long_raw = _allowance_fresh(mod, 3600)
                 long_wrapped = prof.classify_api_error(
                     _FreshError(429, 3600), status_code=429, message=ALLOWANCE_MSG,
                     body={"error": {"message": ALLOWANCE_MSG}}, model="gemini-4-neon")
                 self.assertIs(long_wrapped["should_fallback"], True)
-                self.assertIsNot(long_wrapped, long_raw)
-                for key in ("reason", "retryable", "should_rotate_credential"):
-                    self.assertEqual(long_wrapped[key], long_raw[key], key)
-                wctx, rctx = long_wrapped["error_context"], long_raw["error_context"]
-                for key in ("google_error_kind", "pool", "reset_after_s", "from_cooldown"):
-                    self.assertEqual(wctx.get(key), rctx.get(key), key)
-                if pkg == "google_035163eb":
-                    self.assertIs(wctx["quota_exhausted"], True)
-                    self.assertIsInstance(wctx["reset_at"], float)
-                    self.assertAlmostEqual(wctx["reset_at"], rctx["reset_at"], delta=2)
-                else:
-                    self.assertNotIn("quota_exhausted", wctx)
-                    self.assertNotIn("reset_at", wctx)
-
-                decision, err = _allowance_cooldown(mod, 3600)
-                wrapped_cooldown = prof.classify_api_error(err)
-                self.assertIs(wrapped_cooldown["should_fallback"], True)
-                self.assertIs(wrapped_cooldown["error_context"].get("from_cooldown"), True)
-                self.assertEqual(wrapped_cooldown["reason"], "rate_limit")
-                if pkg == "google_035163eb":
-                    self.assertIs(wrapped_cooldown["error_context"]["quota_exhausted"], True)
-                short_wrapped = prof.classify_api_error(
-                    _FreshError(429, 10), status_code=429, message=ALLOWANCE_MSG,
-                    body={"error": {"message": ALLOWANCE_MSG}}, model="gemini-4-neon")
-                self.assertIs(short_wrapped["should_fallback"], True)
-                if pkg == "google_035163eb":
-                    self.assertIsNone(short_wrapped["error_context"]["reset_at"])
 
                 plugin.register(ctx)
                 self.assertIs(prof.classify_api_error, wrapped, "second register must not double-wrap")
                 self.assertIs(get_provider_profile("gemini").classify_api_error, sentinel)
-
-                overlay = sys.modules[plugin.__name__ + ".overlay"]
-                self._check_wrapper_copy_contract(overlay.wrap_classify)
                 plugin.register(ctx)
 
     def _check_wrapper_copy_contract(self, wrap_classify):
@@ -390,11 +451,7 @@ class VendorFixtureTests(unittest.TestCase):
                 self.assertIsNone(wrapped(None, status_code=500, message="server error",
                                           model="gemini-4-neon"))
 
-    def test_T5_cooldown_contract_tracker_identity_and_no_account_store(self):
-        _ensure_core()
-        from providers import register_provider
-        from providers.base import ProviderProfile
-
+    def test_T5a_cooldown_contract_tracker_identity_and_no_account_store(self):
         for pkg, mod in self.mods.items():
             with self.subTest(fixture=pkg):
                 text = (FIXTURES / pkg / "error_policy.py").read_text()
@@ -402,6 +459,29 @@ class VendorFixtureTests(unittest.TestCase):
                 if pkg == "google_035163eb":
                     self.assertIn("os.O_CREAT | os.O_RDWR, 0o600", text)
                     self.assertIn("os.fchmod(fd, 0o600)", text)
+                    account_store = importlib.import_module("google_035163eb.account_store")
+                    calls_before = list(account_store.CALLS)
+                    self.assertEqual(calls_before, [])
+                class_method = mod.QuotaCooldownTracker.record_allowance_limit
+                tracker_method = mod.DEFAULT_COOLDOWN_TRACKER.record_allowance_limit.__func__
+                active_before = mod.QuotaCooldownTracker.active_decision
+                plugin = _load_plugin_module()
+                plugin.register(_FakeCtx())
+                self.assertIs(mod.QuotaCooldownTracker.record_allowance_limit, class_method)
+                self.assertIs(mod.DEFAULT_COOLDOWN_TRACKER.record_allowance_limit.__func__, tracker_method)
+                self.assertIs(mod.QuotaCooldownTracker.active_decision, active_before)
+                if pkg == "google_035163eb":
+                    self.assertEqual(account_store.CALLS, calls_before,
+                                     "overlay import/register must not touch account_store")
+
+    def test_T5b_cooldown_contract_with_real_registry(self):
+        _ensure_core()
+        from providers import register_provider
+        from providers.base import ProviderProfile
+
+        for pkg, mod in self.mods.items():
+            with self.subTest(fixture=pkg):
+                if pkg == "google_035163eb":
                     account_store = importlib.import_module("google_035163eb.account_store")
                     calls_before = list(account_store.CALLS)
                     self.assertEqual(calls_before, [])
@@ -450,8 +530,10 @@ class VendorFixtureTests(unittest.TestCase):
 class CoreIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        _ensure_core()
         cls.mod = _load_fixture("google_035163eb")
+
+    def setUp(self):
+        _ensure_core()
 
     def _install_wrapped_profile(self, plugin=True):
         from providers import register_provider
