@@ -1,0 +1,7 @@
+name: zz-google-ultra-allowance-fallback
+version: 1.0.0
+description: Flips should_fallback to True only for Google AI Ultra allowance_limit verdicts; delete with its plugin-audiences row when upstream does so.
+author: central-hub
+license: MIT
+kind: standalone
+requires_hermes: ">=0.21"
