@@ -43,7 +43,7 @@ BUILDER_PROFILES = ("builder",)
 FAMILY_PREFIXES = ("openrouter/", "omniroute/")
 
 # Providers whose sign-in is the owner's own OAuth/CLI login, never an agent's.
-OAUTH_FIX = {
+SIGNIN_COMMANDS = {
     "openai-codex": "hermes {sel}auth add openai-codex --type oauth",
     "xai-oauth": "hermes {sel}auth add xai-oauth --type oauth",
     "google-ai-ultra": "hermes {sel}auth add google-ai-ultra --type oauth",
@@ -264,7 +264,7 @@ def _credential_rows(hermes, root, profile, provider, timeout):
     listing, lerr = _auth_list(hermes, root, profile, provider, timeout)
     status, serr = _auth_status(hermes, root, profile, provider, timeout)
     sel = _selector(profile)
-    fix = OAUTH_FIX.get(provider, "hermes {sel}auth add {provider} --type oauth").format(
+    fix = SIGNIN_COMMANDS.get(provider, "hermes {sel}auth add {provider} --type oauth").format(
         sel=sel, provider=provider, home=_profile_home(root, profile))
     if status is None and listing is None:
         return [_row(profile, provider, "", "credential", "unknown", serr or lerr, fix)]
@@ -402,7 +402,7 @@ def _chain_rows(hermes, claude, root, profile, doc, builder_families, timeout, w
         elif provider == "claude-subscription-directsdk-experimental":
             # Its login is the profile home's `claude` CLI session, checked below, not a Hermes auth.json entry.
             pass
-        elif provider in OAUTH_FIX:
+        elif provider in SIGNIN_COMMANDS:
             rows.extend(_credential_rows(hermes, root, profile, provider, timeout))
         else:
             rows.append(_row(profile, provider, model, "credential", "unknown",
