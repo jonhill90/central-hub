@@ -1,0 +1,14 @@
+# Made-up example (STD-0004 rule 5). Real values go only in gcp.tfvars (git-ignored).
+# Copy to gcp.tfvars and pass -var-file=gcp.tfvars.
+infra_project_id     = "prj-example-infra"
+workload_project_id  = "prj-example-k8s"
+workload_identity_pool_name = "projects/222222222222/locations/global/workloadIdentityPools/agent-pool"
+github_repository    = "example/central-hub"
+
+primary_region         = "us-central1"
+cluster_name           = "hermes-autopilot"
+node_subnet_cidr       = "192.0.2.0/24"
+pods_secondary_cidr    = "198.51.100.0/19"
+services_secondary_cidr = "203.0.113.0/22"
+backup_bucket_suffix   = "hermes-backups"
+deletion_protection    = true

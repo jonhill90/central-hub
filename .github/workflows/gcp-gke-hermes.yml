@@ -1,0 +1,81 @@
+# GKE Autopilot deploy for Hermes Agent via keyless Workload Identity Federation.
+# workflow_dispatch ONLY (never pull_request or pull_request_target): no pull-request code can mint a
+# GCP token. The protected environment gcp-gke-deploy requires owner approval and holds the non-secret
+# repository variables GCP_WIF_PROVIDER, GCP_DEPLOYER_SA, GCP_PROJECT_ID, GCP_CLUSTER_NAME and
+# GCP_REGION, so zero project IDs enter Git (D-0013). Every action is pinned to a full commit SHA.
+name: gcp-gke-hermes
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: gcp-gke-hermes
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: gcp-gke-deploy
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Authenticate to Google Cloud with Workload Identity Federation
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          create_credentials_file: true
+          export_environment_variables: true
+      - name: Get GKE credentials for the DNS-based IAM control-plane endpoint
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3.0.0
+        with:
+          cluster_name: ${{ vars.GCP_CLUSTER_NAME }}
+          location: ${{ vars.GCP_REGION }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          use_dns_based_endpoint: true
+      - name: Build pinned helm from source
+        run: |
+          .github/hosts-check/install-tools.sh "$RUNNER_TEMP/bin" helm
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Ensure the PSS-restricted namespace exists
+        run: |
+          kubectl apply -f - <<'YAML'
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: hermes-agent
+            labels:
+              pod-security.kubernetes.io/enforce: restricted
+              pod-security.kubernetes.io/enforce-version: latest
+              pod-security.kubernetes.io/audit: restricted
+              pod-security.kubernetes.io/warn: restricted
+          YAML
+      - name: Sync hermes-agent-secrets from Secret Manager
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/openrouter-key" "$RUNNER_TEMP/google-key"' EXIT
+          gcloud secrets versions access latest --secret=hermes-openrouter-api-key \
+            --project="$GCP_PROJECT_ID" > "$RUNNER_TEMP/openrouter-key"
+          gcloud secrets versions access latest --secret=hermes-google-api-key \
+            --project="$GCP_PROJECT_ID" > "$RUNNER_TEMP/google-key"
+          kubectl -n hermes-agent create secret generic hermes-agent-secrets \
+            --from-file=OPENROUTER_API_KEY="$RUNNER_TEMP/openrouter-key" \
+            --from-file=GOOGLE_API_KEY="$RUNNER_TEMP/google-key" \
+            --dry-run=client -o yaml | kubectl apply --server-side -f -
+      - name: Run pinned OCI helm upgrade
+        env:
+          CHART: oci://ghcr.io/jyje/hermes-agent-helm/hermes-agent@sha256:9caa3e5ead9945db4bba799dd5929c25738fbf55e46c305f8c503e0f0919e66b
+        run: |
+          helm upgrade --install hermes-agent "$CHART" \
+            --namespace hermes-agent \
+            -f hosts/kubernetes/home/c1/apps/hermes-agent/values-hardened.yaml \
+            -f hosts/kubernetes/gcp/gke-autopilot/hermes-agent/values-gke.yaml \
+            --wait --timeout 10m

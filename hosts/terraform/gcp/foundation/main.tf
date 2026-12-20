@@ -1,6 +1,7 @@
-# Google Cloud Architecture Framework foundation: two folders, two projects, four baseline
-# organisation policies, a monthly budget that publishes to a Pub/Sub topic, and a keyless
-# Workload Identity Federation pool for the agents.
+# Google Cloud Architecture Framework foundation: two folders, three projects (infra, AI foundry and
+# Kubernetes), eight baseline organisation policies (one opt-in), a monthly budget that publishes to a
+# Pub/Sub topic, opt-in Essential Contacts, scoped Data Access audit logs, and a keyless Workload
+# Identity Federation pool for the agents and GitHub Actions.
 
 # ---- Folders and projects ----------------------------------------------------------------
 
@@ -36,6 +37,17 @@ resource "google_project" "ai_foundry" {
   }
 }
 
+resource "google_project" "k8s" {
+  name                = "${var.project_id_prefix}-k8s"
+  project_id          = "${var.project_id_prefix}-k8s"
+  folder_id           = google_folder.ai_foundry.name
+  billing_account     = var.billing_account_id
+  auto_create_network = false
+  labels = {
+    workload = "k8s"
+  }
+}
+
 resource "google_project_service" "infra" {
   for_each = var.infra_project_services
 
@@ -44,7 +56,7 @@ resource "google_project_service" "infra" {
   disable_on_destroy = false
 }
 
-# ---- Four baseline organisation policies -------------------------------------------------
+# ---- Baseline organisation policies ------------------------------------------------------
 
 # No service account key can be made, so no long-lived JSON key exists to leak.
 resource "google_org_policy_policy" "disable_service_account_key_creation" {
@@ -96,6 +108,131 @@ resource "google_org_policy_policy" "vm_external_ip_access" {
   }
 }
 
+# Public access to buckets is prevented everywhere.
+resource "google_org_policy_policy" "public_access_prevention" {
+  name   = "organizations/${var.org_id}/policies/storage.publicAccessPrevention"
+  parent = "organizations/${var.org_id}"
+
+  spec {
+    rules {
+      enforce = "TRUE"
+    }
+  }
+}
+
+# VMs use OS Login instead of project SSH keys.
+resource "google_org_policy_policy" "require_os_login" {
+  name   = "organizations/${var.org_id}/policies/compute.requireOsLogin"
+  parent = "organizations/${var.org_id}"
+
+  spec {
+    rules {
+      enforce = "TRUE"
+    }
+  }
+}
+
+# VMs use Shielded VM features.
+resource "google_org_policy_policy" "require_shielded_vm" {
+  name   = "organizations/${var.org_id}/policies/compute.requireShieldedVm"
+  parent = "organizations/${var.org_id}"
+
+  spec {
+    rules {
+      enforce = "TRUE"
+    }
+  }
+}
+
+# Projects do not get a default network.
+resource "google_org_policy_policy" "skip_default_network_creation" {
+  name   = "organizations/${var.org_id}/policies/compute.skipDefaultNetworkCreation"
+  parent = "organizations/${var.org_id}"
+
+  spec {
+    rules {
+      enforce = "TRUE"
+    }
+  }
+}
+
+# Opt-in Domain Restricted Sharing: only the given Cloud Identity customer IDs may receive IAM grants.
+resource "google_org_policy_policy" "allowed_policy_member_domains" {
+  count  = length(var.allowed_customer_ids) > 0 ? 1 : 0
+  name   = "organizations/${var.org_id}/policies/iam.allowedPolicyMemberDomains"
+  parent = "organizations/${var.org_id}"
+
+  spec {
+    rules {
+      values {
+        allowed_values = var.allowed_customer_ids
+      }
+    }
+  }
+}
+
+# ---- Scoped Data Access audit logs (Secret Manager and IAM on workload projects) ---------
+
+resource "google_project_iam_audit_config" "ai_foundry_secretmanager" {
+  project = google_project.ai_foundry.project_id
+  service = "secretmanager.googleapis.com"
+
+  audit_log_config {
+    log_type = "ADMIN_READ"
+  }
+  audit_log_config {
+    log_type = "DATA_READ"
+  }
+  audit_log_config {
+    log_type = "DATA_WRITE"
+  }
+}
+
+resource "google_project_iam_audit_config" "ai_foundry_iam" {
+  project = google_project.ai_foundry.project_id
+  service = "iam.googleapis.com"
+
+  audit_log_config {
+    log_type = "ADMIN_READ"
+  }
+  audit_log_config {
+    log_type = "DATA_READ"
+  }
+  audit_log_config {
+    log_type = "DATA_WRITE"
+  }
+}
+
+resource "google_project_iam_audit_config" "k8s_secretmanager" {
+  project = google_project.k8s.project_id
+  service = "secretmanager.googleapis.com"
+
+  audit_log_config {
+    log_type = "ADMIN_READ"
+  }
+  audit_log_config {
+    log_type = "DATA_READ"
+  }
+  audit_log_config {
+    log_type = "DATA_WRITE"
+  }
+}
+
+resource "google_project_iam_audit_config" "k8s_iam" {
+  project = google_project.k8s.project_id
+  service = "iam.googleapis.com"
+
+  audit_log_config {
+    log_type = "ADMIN_READ"
+  }
+  audit_log_config {
+    log_type = "DATA_READ"
+  }
+  audit_log_config {
+    log_type = "DATA_WRITE"
+  }
+}
+
 # ---- Budget and alert Pub/Sub topic (notifications only; does not stop spend alone) ------
 
 resource "google_pubsub_topic" "budget_alerts" {
@@ -117,6 +254,7 @@ resource "google_billing_budget" "monthly" {
     projects = [
       "projects/${google_project.infra.number}",
       "projects/${google_project.ai_foundry.number}",
+      "projects/${google_project.k8s.number}",
     ]
     calendar_period = "MONTH"
   }
@@ -137,10 +275,25 @@ resource "google_billing_budget" "monthly" {
     }
   }
 
+  threshold_rules {
+    threshold_percent = 1.0
+    spend_basis       = "FORECASTED_SPEND"
+  }
+
   all_updates_rule {
     pubsub_topic   = google_pubsub_topic.budget_alerts.id
     schema_version = "1.0"
   }
+}
+
+# ---- Opt-in Essential Contacts -----------------------------------------------------------
+
+resource "google_essential_contacts_contact" "owner" {
+  count                               = var.essential_contact_email != "" ? 1 : 0
+  parent                              = "organizations/${var.org_id}"
+  email                               = var.essential_contact_email
+  language_tag                        = "en"
+  notification_category_subscriptions = ["SECURITY", "BILLING", "SUSPENSION", "LEGAL"]
 }
 
 # ---- Keyless sign-in: Workload Identity Federation ---------------------------------------
@@ -170,6 +323,35 @@ resource "google_iam_workload_identity_pool_provider" "agents_oidc" {
   }
 }
 
+# Opt-in GitHub Actions OIDC provider inside the same pool, locked to main and the deploy environment.
+resource "google_iam_workload_identity_pool_provider" "github_actions" {
+  count                              = var.enable_github_actions_wif ? 1 : 0
+  project                            = google_project.infra.project_id
+  workload_identity_pool_id          = google_iam_workload_identity_pool.agents.workload_identity_pool_id
+  workload_identity_pool_provider_id = "github-actions"
+  display_name                       = "github-actions"
+
+  attribute_mapping = {
+    "google.subject"                = "assertion.sub"
+    "attribute.repository"          = "assertion.repository"
+    "attribute.repository_owner_id" = "assertion.repository_owner_id"
+    "attribute.ref"                 = "assertion.ref"
+    "attribute.environment"         = "assertion.environment"
+  }
+  attribute_condition = "assertion.repository == \"${var.github_repository}\" && assertion.repository_owner_id == \"${var.github_repository_owner_id}\" && assertion.ref == \"refs/heads/main\" && assertion.environment == \"${var.github_deploy_environment}\""
+
+  oidc {
+    issuer_uri = "https://token.actions.githubusercontent.com"
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.github_repository != "" && var.github_repository_owner_id != ""
+      error_message = "github_repository and github_repository_owner_id are required when enable_github_actions_wif is true."
+    }
+  }
+}
+
 # The identity the OIDC subject becomes. It holds no role here; grant it only what a task needs.
 resource "google_service_account" "agent" {
   project      = google_project.infra.project_id
@@ -196,6 +378,7 @@ resource "google_billing_budget" "credit_pool" {
     projects = [
       "projects/${google_project.infra.number}",
       "projects/${google_project.ai_foundry.number}",
+      "projects/${google_project.k8s.number}",
     ]
     calendar_period = "YEAR"
   }
