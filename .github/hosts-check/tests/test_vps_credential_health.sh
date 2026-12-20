@@ -331,10 +331,124 @@ check "$?" "a binary profile config is one sanitized unknown row and other profi
 OPENAI_API_KEY=present run --profile builder --profile verifier --profile researcher --profile analyst
 check_rc 0 "malformed config keeps the cron exit code defined"
 
-# --- the role wiring: off by default, guarded, and pointed at the verifier profile ---
+# --- missing PyYAML: one re-exec under the fixed interpreter, never a loop, then one clear unknown row per profile ---
+if [ "$(grep -cF '/opt/graphify-venv/bin/python3' "$script")" = 1 ]; then ok=$((ok + 1)); else
+  bad=$((bad + 1)); echo "FAIL: the fixed re-exec interpreter path is not the single literal" >&2; fi
+yaml_data=$tmp/yaml-data
+mkdir -p "$yaml_data/profiles/builder" "$yaml_data/profiles/verifier"
+printf '%s\n' 'model: {provider: omniroute, default: openrouter/deepseek/deepseek-v4.1-flash-1214}
+providers: {omniroute: {key_env: OPENAI_API_KEY}}' > "$yaml_data/profiles/builder/config.yaml"
+printf '%s\n' 'model: {provider: omniroute, default: openrouter/deepseek/deepseek-v4.1-flash-1214}
+providers: {omniroute: {key_env: OPENAI_API_KEY}}' > "$yaml_data/profiles/verifier/config.yaml"
+YAML_PY=$(command -v python3)
+NO_YAML_PY=$tmp/no-yaml-venv/bin/python3
+"$YAML_PY" -m venv --without-pip "$tmp/no-yaml-venv"
+cat > "$tmp/reexec-with-yaml" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$tmp/reexec.log"
+exec "$YAML_PY" "\$@"
+EOF
+cat > "$tmp/reexec-without-yaml" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$tmp/reexec.log"
+exec "$NO_YAML_PY" "\$@"
+EOF
+chmod 755 "$tmp/reexec-with-yaml" "$tmp/reexec-without-yaml"
+make_script() { # make_script <dest> <reexec interpreter>
+  sed "s|^REEXEC_PYTHON = \"/opt/graphify-venv/bin/python3\"\$|REEXEC_PYTHON = \"$2\"|" "$script" > "$1"
+}
+
+OPENAI_API_KEY=present "$YAML_PY" -I "$script" --root "$yaml_data" --hermes "$bin/hermes" \
+  --claude "$bin/claude" --timeout 10 --table --no-usage --profile builder --profile verifier \
+  >"$tmp/yaml-normal.out" 2>"$tmp/yaml-normal.err"
+normal_rc=$?
+check_rc 0 "yaml-present table run exits 0"
+
+make_script "$tmp/script-reexec.py" "$tmp/reexec-with-yaml"
+if grep -qF "REEXEC_PYTHON = \"$tmp/reexec-with-yaml\"" "$tmp/script-reexec.py"; then ok=$((ok + 1)); else
+  bad=$((bad + 1)); echo "FAIL: the re-exec test copy did not get the stub interpreter" >&2; fi
+: > "$tmp/reexec.log"
+env -u HERMES_CREDENTIAL_HEALTH_REEXEC OPENAI_API_KEY=present UNRELATED_ENV_VALUE=EnvShouldNotLeak98765 \
+  "$NO_YAML_PY" -I "$tmp/script-reexec.py" --root "$yaml_data" --hermes "$bin/hermes" \
+  --claude "$bin/claude" --timeout 10 --table --no-usage --profile builder --profile verifier \
+  >"$tmp/reexec.out" 2>"$tmp/reexec.err"; rc=$?
+check_rc "$normal_rc" "a missing yaml re-execs and keeps the normal exit code"
+if cmp -s "$tmp/reexec.out" "$tmp/yaml-normal.out" && [ ! -s "$tmp/reexec.err" ]; then ok=$((ok + 1)); else
+  bad=$((bad + 1)); echo "FAIL: normal output changed after the yaml re-exec" >&2; fi
+if [ "$(wc -l < "$tmp/reexec.log" | tr -d ' ')" = 1 ]; then ok=$((ok + 1)); else
+  bad=$((bad + 1)); echo "FAIL: the yaml re-exec ran $(wc -l < "$tmp/reexec.log") times, want 1" >&2; fi
+if grep -qF -- "-I $tmp/script-reexec.py --root" "$tmp/reexec.log"; then ok=$((ok + 1)); else
+  bad=$((bad + 1)); echo "FAIL: the yaml re-exec did not pass -I and the script arguments" >&2; fi
+if grep -qF "EnvShouldNotLeak98765" "$tmp/reexec.out" "$tmp/reexec.err" \
+  || grep -qF "HERMES_CREDENTIAL_HEALTH_REEXEC" "$tmp/reexec.out" "$tmp/reexec.err"; then
+  bad=$((bad + 1)); echo "FAIL: the re-exec leaked an environment value into output" >&2
+else ok=$((ok + 1)); fi
+
+make_script "$tmp/script-missing.py" "$tmp/missing/python3"
+"$NO_YAML_PY" -I "$tmp/script-missing.py" --root "$yaml_data" --hermes "$bin/hermes" \
+  --claude "$bin/claude" --timeout 10 --json --no-usage --profile builder --profile verifier \
+  >"$tmp/missing.out" 2>"$tmp/missing.err"; rc=$?
+check_rc 0 "a missing re-exec interpreter keeps the defined exit code"
+if [ ! -s "$tmp/missing.err" ]; then ok=$((ok + 1)); else
+  bad=$((bad + 1)); echo "FAIL: a missing re-exec interpreter wrote to stderr: $(head -1 "$tmp/missing.err")" >&2; fi
+python3 - "$tmp/missing.out" <<'PY'
+import json, sys
+text = open(sys.argv[1]).read()
+doc = json.loads(text)
+assert doc["profiles"] == ["builder", "verifier"], doc["profiles"]
+assert doc["counts"] == {"ok": 0, "fail": 0, "unknown": 2}, doc["counts"]
+assert len(doc["rows"]) == 2, doc["rows"]
+for row in doc["rows"]:
+    assert row["check"] == "config" and row["status"] == "unknown", row
+    assert row["detail"] == "yaml parser unavailable", row
+assert "could not be read" not in text, text
+PY
+check "$?" "a missing re-exec interpreter reports one yaml parser unavailable row per profile"
+
+: > "$tmp/reexec.log"
+env HERMES_CREDENTIAL_HEALTH_REEXEC=1 "$NO_YAML_PY" -I "$tmp/script-reexec.py" \
+  --root "$yaml_data" --hermes "$bin/hermes" --claude "$bin/claude" --timeout 10 --json \
+  --no-usage --profile builder --profile verifier >"$tmp/marked.out" 2>"$tmp/marked.err"; rc=$?
+check_rc 0 "a pre-set re-exec marker keeps the defined exit code"
+if [ ! -s "$tmp/reexec.log" ]; then ok=$((ok + 1)); else
+  bad=$((bad + 1)); echo "FAIL: a pre-set re-exec marker still re-executed" >&2; fi
+python3 - "$tmp/marked.out" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+assert len(doc["rows"]) == 2, doc["rows"]
+assert all(r["detail"] == "yaml parser unavailable" for r in doc["rows"]), doc["rows"]
+PY
+check "$?" "a pre-set re-exec marker falls back to the yaml parser unavailable row"
+
+make_script "$tmp/script-no-yaml.py" "$tmp/reexec-without-yaml"
+: > "$tmp/reexec.log"
+env -u HERMES_CREDENTIAL_HEALTH_REEXEC timeout 15 "$NO_YAML_PY" -I "$tmp/script-no-yaml.py" \
+  --root "$yaml_data" --hermes "$bin/hermes" --claude "$bin/claude" --timeout 10 --json \
+  --no-usage --profile builder --profile verifier >"$tmp/noyaml-target.out" 2>"$tmp/noyaml-target.err"; rc=$?
+check_rc 0 "an interpreter without yaml after re-exec keeps the defined exit code"
+if [ "$(wc -l < "$tmp/reexec.log" | tr -d ' ')" = 1 ]; then ok=$((ok + 1)); else
+  bad=$((bad + 1)); echo "FAIL: the loop guard let re-exec run $(wc -l < "$tmp/reexec.log") times" >&2; fi
+python3 - "$tmp/noyaml-target.out" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+assert len(doc["rows"]) == 2, doc["rows"]
+assert all(r["check"] == "config" and r["status"] == "unknown" for r in doc["rows"]), doc["rows"]
+assert all(r["detail"] == "yaml parser unavailable" for r in doc["rows"]), doc["rows"]
+PY
+check "$?" "an interpreter without yaml after re-exec reports the fallback rows"
+env -u HERMES_CREDENTIAL_HEALTH_REEXEC "$NO_YAML_PY" -I "$tmp/script-missing.py" --root "$yaml_data" \
+  --hermes "$bin/hermes" --claude "$bin/claude" --timeout 10 --no-usage \
+  --profile builder --profile verifier >"$tmp/missing-cron.out" 2>"$tmp/missing-cron.err"; rc=$?
+check_rc 0 "the fallback keeps the cron exit code"
+if [ ! -s "$tmp/missing-cron.out" ] && [ ! -s "$tmp/missing-cron.err" ]; then ok=$((ok + 1)); else
+  bad=$((bad + 1)); echo "FAIL: the fallback was not silent in cron mode" >&2; fi
+
+# --- the role wiring: on by default with local delivery, guarded, and pointed at the verifier profile ---
 def=$(sed -n '/^vps_app_host_credential_health_enabled:/,/^vps_app_host_credential_health_deliver:/p' "$role/defaults/main.yml")
-printf '%s\n' "$def" | grep -q 'vps_app_host_credential_health_enabled: false' \
-  && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "FAIL: credential health is not off by default" >&2; }
+printf '%s\n' "$def" | grep -q 'vps_app_host_credential_health_enabled: true' \
+  && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "FAIL: credential health is not on by default" >&2; }
+printf '%s\n' "$def" | grep -q 'vps_app_host_credential_health_deliver: local' \
+  && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "FAIL: credential health does not default to local delivery" >&2; }
 printf '%s\n' "$def" | grep -q '^vps_app_host_credential_health_path: /home/hermes/data/profiles/verifier/scripts/hermes_credential_health.py$' \
   && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "FAIL: the script is not in the verifier profile's scripts folder" >&2; }
 grep -q 'hermes, -p, verifier, cron, list' "$role/tasks/ops_bridges.yml" \

@@ -139,7 +139,7 @@ argument_specs:
         description: "Hermes cron delivery target for watchdog alerts (local, or a private chat target from inventory)."
       vps_app_host_credential_health_enabled:
         type: bool
-        description: "Install the read-only credential health script and register its no-agent cron job on the verifier profile."
+        description: "Install the read-only credential health script and register its no-agent cron job on the verifier profile (default on)."
       vps_app_host_credential_health_path:
         type: path
         description: >-
@@ -153,7 +153,7 @@ argument_specs:
         description: "Cron schedule of the credential health job."
       vps_app_host_credential_health_deliver:
         type: str
-        description: "Hermes cron delivery target for credential health alerts (local, or a private chat target from inventory)."
+        description: "Hermes cron delivery target for credential health output (default local; no-agent jobs cannot use inbox)."
       vps_app_host_budget_watcher_enabled:
         type: bool
         description: "Install and schedule the OPS-02 unified budget and quota kill-switch watcher."

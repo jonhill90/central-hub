@@ -6,7 +6,10 @@ the role registers (or by hand):
 
     python3 -I /opt/data/scripts/hermes_credential_health.py --json
 
-It reads each profile's declared model chain from config.yaml and asks Hermes's
+When that interpreter cannot import PyYAML, the script re-executes itself once
+under the image's graphify venv and, when no interpreter has PyYAML, reports
+`yaml parser unavailable` as an unknown row for each profile. It reads each
+profile's declared model chain from config.yaml and asks Hermes's
 own read-only commands (auth list/status, usage) plus `claude auth status` with
 HOME pointed at that profile's home directory. For every failure it names the
 exact command the owner runs to fix it. It never prints a token, a key, an env
@@ -27,7 +30,16 @@ import re
 import subprocess
 import sys
 
+try:
+    # The container's python3 and Hermes venv do not ship PyYAML; the graphify venv does.
+    import yaml
+except ImportError:
+    yaml = None
+
 SCHEMA = "central-hub.credential-health.v1"
+REEXEC_PYTHON = "/opt/graphify-venv/bin/python3"
+REEXEC_MARKER = "HERMES_CREDENTIAL_HEALTH_REEXEC"
+YAML_UNAVAILABLE = "yaml parser unavailable"
 DEFAULT_ROOT = "/opt/data"
 DEFAULT_PROFILES = ("default", "architect", "builder", "verifier", "ops", "researcher", "curator")
 PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -98,8 +110,21 @@ def _selector(profile):
     return f"-p {profile} "
 
 
+def _reexec_for_yaml():
+    """Run once under the fixed interpreter that has PyYAML; the marker stops any loop."""
+    if os.environ.get(REEXEC_MARKER):
+        return
+    env = dict(os.environ)
+    env[REEXEC_MARKER] = "1"
+    try:
+        os.execve(REEXEC_PYTHON, [REEXEC_PYTHON, "-I", os.path.abspath(__file__), *sys.argv[1:]], env)
+    except OSError:
+        return
+
+
 def _load_yaml(path):
-    import yaml  # provided by the Hermes venv this script runs under
+    if yaml is None:
+        raise HealthError(YAML_UNAVAILABLE)
     try:
         with open(path, encoding="utf-8") as fh:
             doc = yaml.safe_load(fh)
@@ -546,4 +571,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    if yaml is None:
+        _reexec_for_yaml()
     sys.exit(main(sys.argv[1:]))

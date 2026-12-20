@@ -101,6 +101,7 @@ class VpsOpsGuardsRoleTests(unittest.TestCase):
         self.arg_specs_text = (VPS_ROLE / "meta" / "argument_specs.yml").read_text(encoding="utf-8")
         self.main_tasks_text = (VPS_ROLE / "tasks" / "main.yml").read_text(encoding="utf-8")
         self.ops_guards_text = (VPS_ROLE / "tasks" / "ops_guards.yml").read_text(encoding="utf-8")
+        self.ops_bridges_text = (VPS_ROLE / "tasks" / "ops_bridges.yml").read_text(encoding="utf-8")
 
     def test_defaults_and_argument_specs_enforce_std0004_no_address_defaults(self) -> None:
         default_keys = _extract_top_level_yaml_keys(self.defaults_text)
@@ -172,6 +173,37 @@ class VpsOpsGuardsRoleTests(unittest.TestCase):
         self.assertIsNotNone(domain_re.match("example.test"))
         self.assertIsNotNone(domain_re.match("EXAMPLE.INVALID"))
         self.assertIsNone(domain_re.match("ops.internal.local"))
+
+    def test_credential_health_delivery_assert_rejects_inbox_token(self) -> None:
+        block = re.search(
+            r"(?ms)^- name: Check credential health settings when enabled\n(.*?)(?=^- name:|\Z)",
+            self.ops_bridges_text,
+        )
+        self.assertIsNotNone(block, "credential health assert task is missing")
+        assert block is not None
+        text = block.group(1)
+        match = re.search(
+            r"vps_app_host_credential_health_deliver is not search\('([^']+)'\)", text
+        )
+        self.assertIsNotNone(
+            match,
+            "credential health assert must reject an inbox delivery token",
+        )
+        assert match is not None
+        pattern = match.group(1)
+
+        # `is not search` fails the assert when the pattern matches, so a match means rejected.
+        for value in ("inbox", "inbox,slack", "slack,inbox", "slack, inbox", "INBOX"):
+            self.assertIsNotNone(re.search(pattern, value), f"{value!r} must be rejected")
+        for value in ("local", "origin", "slack", "local,slack", "inboxx", "notinbox"):
+            self.assertIsNone(re.search(pattern, value), f"{value!r} must be accepted")
+        self.assertIn("script-only", text)
+        self.assertIn("Inbox", text)
+        self.assertRegex(
+            self.defaults_text,
+            re.compile(r"^vps_app_host_credential_health_deliver:\s*local\s*$", re.MULTILINE),
+            "credential health must default to local delivery; inbox is refused for a script-only job",
+        )
 
     def test_templates_require_env_file_and_contain_zero_d0013_leaks(self) -> None:
         service_tmpl = (VPS_ROLE / "templates" / "budget-quota-watcher.service.j2").read_text(encoding="utf-8")
