@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.parse
 from pathlib import Path
 
 WORK = Path("/var/lib/vps-apply")
@@ -61,6 +62,9 @@ HERMES_KEEP_DIRS = {"workspace": "pr-bundles"}
 HERMES_EXCLUDE_FILES = ("*.sock", "*.db-wal", "*.db-shm")
 SQLITE_MAGIC = b"SQLite format 3\x00"
 HERMES_SQLITE_TIMEOUT = 30
+# A busy or locked database is retried this many attempts in total, with these short backoffs between attempts.
+SQLITE_ATTEMPTS = 3
+SQLITE_RETRY_SLEEP = (1, 3)
 # Disk safety before a backup folder is made: free space must clear this floor and twice the last passing archive.
 MIN_FREE_BYTES = 20 * 1024 ** 3
 FREE_FACTOR = 2
@@ -149,10 +153,40 @@ def run_tar(argv, label, allow_file_changed=False):
     raise Fail(label)
 
 
-def snapshot_sqlite(src, dst):
+class _SqliteReason(Exception):
+    """An internal fixed reason code for a hermes sqlite failure; its text is never printed."""
+
+    def __init__(self, reason):
+        self.reason = reason
+
+
+def _sqlite_is_busy(exc):
+    """True only for a SQLite lock or busy error, the one class of sqlite error worth retrying."""
+    if not isinstance(exc, sqlite3.OperationalError):
+        return False
+    text = str(exc).lower()
+    return "locked" in text or "busy" in text
+
+
+def _sqlite_fail(rel, reason, attempt=1):
+    """Raise Fail('hermes sqlite') after one fixed stderr detail line: relative path, exception class name or fixed
+    reason code, and the attempt number. Never prints an exception message, file content, row data or an absolute path."""
+    rel = Path(rel).as_posix()
+    if rel.startswith("/") or ".." in Path(rel).parts:
+        rel = Path(rel).name
+    print(f"vps-backup: detail: hermes sqlite {rel} {reason} attempt {attempt}/{SQLITE_ATTEMPTS}",
+          file=sys.stderr, flush=True)
+    raise Fail("hermes sqlite")
+
+
+def snapshot_sqlite(src, dst, rel=None):
     """Consistent copy of one live SQLite file via the online backup API, checked and replaced atomically; returns
-    {integrity, tables, rows}. Any failure raises Fail('hermes sqlite') and leaves no partial or destination."""
+    {integrity, tables, rows}. A file that vanished (FileNotFoundError) returns None so the walk can record it as
+    skipped. A lock or busy error is retried up to SQLITE_ATTEMPTS times with a short backoff, recreating the partial
+    file each time; corruption is never retried. Any other failure prints one fixed detail line and raises
+    Fail('hermes sqlite'), leaving no partial or destination."""
     src, dst = Path(src), Path(dst)
+    name = rel if rel is not None else src.name
     partial = dst.with_name(dst.name + ".partial")
 
     def cleanup():
@@ -164,81 +198,125 @@ def snapshot_sqlite(src, dst):
 
     try:
         st = os.lstat(src)
-    except OSError:
-        raise Fail("hermes sqlite") from None
-    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-        raise Fail("hermes sqlite")
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        cleanup()
+        _sqlite_fail(name, type(e).__name__, 1)
+    if stat.S_ISLNK(st.st_mode):
+        cleanup()
+        _sqlite_fail(name, "symlink", 1)
+    if not stat.S_ISREG(st.st_mode):
+        cleanup()
+        _sqlite_fail(name, "not_regular", 1)
     try:
         fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd, "rb") as f:
             magic = f.read(len(SQLITE_MAGIC))
-    except OSError:
-        raise Fail("hermes sqlite") from None
-    if magic != SQLITE_MAGIC:
-        raise Fail("hermes sqlite")
-    try:
-        dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
         cleanup()
-        source = sqlite3.connect(str(src), timeout=HERMES_SQLITE_TIMEOUT)
-        try:
-            dest = sqlite3.connect(str(partial), timeout=HERMES_SQLITE_TIMEOUT)
+        _sqlite_fail(name, type(e).__name__, 1)
+    if magic != SQLITE_MAGIC:
+        cleanup()
+        _sqlite_fail(name, "bad_magic", 1)
+    try:
+        attempt = 0
+        while True:
+            attempt += 1
             try:
-                source.backup(dest)
-            finally:
-                dest.close()
-        finally:
-            source.close()
-        check = sqlite3.connect(str(partial), timeout=HERMES_SQLITE_TIMEOUT)
-        try:
-            if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise Fail("hermes sqlite")
-            names = [row[0] for row in check.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-            if not names:
-                raise Fail("hermes sqlite")
-            rows = {}
-            for name in names:
-                if name.startswith("sqlite_"):
+                dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                cleanup()
+                source = sqlite3.connect(f"file:{urllib.parse.quote(str(src))}?mode=ro", uri=True,
+                                         timeout=HERMES_SQLITE_TIMEOUT)
+                try:
+                    # A read applies the busy timeout to an exclusive lock; Python's backup() alone waits without one.
+                    source.execute("SELECT count(*) FROM sqlite_master").fetchone()
+                    deadline = time.monotonic() + HERMES_SQLITE_TIMEOUT
+
+                    def progress(status, remaining, total):
+                        if time.monotonic() >= deadline:
+                            raise sqlite3.OperationalError("database is busy")
+
+                    dest = sqlite3.connect(str(partial), timeout=HERMES_SQLITE_TIMEOUT)
+                    try:
+                        source.backup(dest, progress=progress)
+                    finally:
+                        dest.close()
+                finally:
+                    source.close()
+                check = sqlite3.connect(str(partial), timeout=HERMES_SQLITE_TIMEOUT)
+                try:
+                    if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                        raise _SqliteReason("integrity")
+                    names = [row[0] for row in check.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+                    rows = {}
+                    for tname in names:
+                        if tname.startswith("sqlite_"):
+                            continue
+                        quoted = '"' + tname.replace('"', '""') + '"'
+                        rows[tname] = int(check.execute(f"SELECT count(*) FROM {quoted}").fetchone()[0])
+                finally:
+                    check.close()
+                if partial.stat().st_size <= 0:
+                    raise _SqliteReason("empty_snapshot")
+                os.replace(partial, dst)
+                return {"integrity": "ok", "tables": len(names), "rows": rows}
+            except _SqliteReason as e:
+                cleanup()
+                _sqlite_fail(name, e.reason, attempt)
+            except FileNotFoundError:
+                cleanup()
+                return None
+            except Exception as e:
+                cleanup()
+                if _sqlite_is_busy(e) and attempt < SQLITE_ATTEMPTS:
+                    time.sleep(SQLITE_RETRY_SLEEP[attempt - 1])
                     continue
-                quoted = '"' + name.replace('"', '""') + '"'
-                rows[name] = int(check.execute(f"SELECT count(*) FROM {quoted}").fetchone()[0])
-        finally:
-            check.close()
-        if partial.stat().st_size <= 0:
-            raise Fail("hermes sqlite")
-        os.replace(partial, dst)
-        return {"integrity": "ok", "tables": len(names), "rows": rows}
+                _sqlite_fail(name, type(e).__name__, attempt)
     except Fail:
         cleanup()
         raise
-    except Exception:
-        cleanup()
-        raise Fail("hermes sqlite") from None
 
 
-def _has_sqlite_magic(path):
+def _has_sqlite_magic(path, rel):
+    """True or False for the SQLite magic header; None when the file vanished; other read errors fail closed."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd, "rb") as f:
             return f.read(len(SQLITE_MAGIC)) == SQLITE_MAGIC
-    except OSError:
-        raise Fail("hermes sqlite") from None
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        _sqlite_fail(rel, type(e).__name__, 1)
 
 
-def _hermes_walk(directory, rel, visit):
+def _hermes_walk(directory, rel, visit, skipped=None):
     """Walk Hermes data without following symlinks, skipping excluded folders (workspace keeps only pr-bundles at the
-    top level) and excluded file patterns; visit(src, rel_path) is called for every regular *.db file."""
-    with os.scandir(directory) as it:
-        entries = sorted(it, key=lambda e: e.name)
+    top level) and excluded file patterns; visit(src, rel_path) is called for every regular *.db file. A *.db file
+    that vanished is appended to skipped (when provided) instead of failing."""
+    try:
+        with os.scandir(directory) as it:
+            entries = sorted(it, key=lambda e: e.name)
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        _sqlite_fail(rel.as_posix(), type(e).__name__, 1)
     for entry in entries:
         name = entry.name
         relp = rel / name if str(rel) != "." else Path(name)
         try:
             st = os.lstat(entry.path)
-        except OSError:
-            raise Fail("hermes sqlite") from None
+        except FileNotFoundError:
+            if name.endswith(".db") and skipped is not None:
+                skipped.append(relp.as_posix())
+            continue
+        except OSError as e:
+            _sqlite_fail(relp.as_posix(), type(e).__name__, 1)
         if stat.S_ISLNK(st.st_mode):
             if name.endswith(".db"):
-                raise Fail("hermes sqlite")
+                _sqlite_fail(relp.as_posix(), "symlink", 1)
             continue
         if stat.S_ISDIR(st.st_mode):
             if rel == Path(".") and name == "workspace":
@@ -249,22 +327,28 @@ def _hermes_walk(directory, rel, visit):
                 except OSError:
                     continue
                 if stat.S_ISDIR(cst.st_mode) and not stat.S_ISLNK(cst.st_mode):
-                    _hermes_walk(str(child), relp / keep, visit)
+                    _hermes_walk(str(child), relp / keep, visit, skipped)
                 continue
             if name in HERMES_EXCLUDE_DIRS:
                 continue
-            _hermes_walk(entry.path, relp, visit)
+            _hermes_walk(entry.path, relp, visit, skipped)
         elif stat.S_ISREG(st.st_mode):
             if any(entry.name.endswith(sfx) for sfx in (".sock", ".db-wal", ".db-shm")):
                 continue
-            if name.endswith(".db") and _has_sqlite_magic(entry.path):
-                visit(Path(entry.path), relp)
+            if name.endswith(".db"):
+                magic = _has_sqlite_magic(entry.path, relp.as_posix())
+                if magic is None:
+                    if skipped is not None:
+                        skipped.append(relp.as_posix())
+                elif magic:
+                    visit(Path(entry.path), relp)
 
 
-def backup_hermes_data(out):
+def backup_hermes_data(out, skipped=None):
     """Archive Hermes data under `out/hermes-data.tar.gz`: live files with excluded folders and SQLite files left out,
     workspace/pr-bundles appended, and each SQLite file replaced by an online snapshot at its own relative path.
-    Returns the manifest's sqlite map (empty when no SQLite file was found)."""
+    Returns the manifest's sqlite map (empty when no SQLite file was found); vanished files are appended to the
+    optional `skipped` list as relative paths."""
     data = home("hermes") / "data"
     staging = out / ".hermes-sqlite"
     snapshots = {}
@@ -272,12 +356,16 @@ def backup_hermes_data(out):
 
     def visit(src, relp):
         dst = staging / relp
-        info = snapshot_sqlite(src, dst)
+        info = snapshot_sqlite(src, dst, relp.as_posix())
+        if info is None:
+            if skipped is not None:
+                skipped.append(relp.as_posix())
+            return
         snapshots[relp.as_posix()] = info
         rels.append(relp)
 
     if data.is_dir():
-        _hermes_walk(str(data), Path("."), visit)
+        _hermes_walk(str(data), Path("."), visit, skipped)
     raw = out / "hermes-data.tar"
     argv = ["tar", "-C", str(data)]
     for name in ("workspace", "cache", "caches", ".cache", "logs", "bundles"):
@@ -612,9 +700,10 @@ def backup(trigger):
             valkey_bgsave()
             shutil.copyfile(VALKEY_DATA / "dump.rdb", out / "valkey.rdb")
             hermes_sqlite = {}
+            hermes_skipped = []
             for app in DATA_APPS:
                 if app == "hermes":
-                    hermes_sqlite = backup_hermes_data(out)
+                    hermes_sqlite = backup_hermes_data(out, hermes_skipped)
                 else:
                     run(["tar", "-C", str(home(app) / "data"), "-cf", str(out / f"{app}-data.tar"), "."], f"{app} data")
             with (out / "paperclip-data.tar").open("wb") as f:
@@ -643,6 +732,8 @@ def backup(trigger):
                         "rows": rows}
             if hermes_sqlite:
                 manifest["sqlite"] = hermes_sqlite
+            if hermes_skipped:
+                manifest["sqlite_skipped"] = sorted(hermes_skipped)
             (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
             for name, f in files.items():
                 say(f"backup {out.name}: {name} {f['size']} bytes")
