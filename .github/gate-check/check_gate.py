@@ -4,7 +4,10 @@
 Item 3, no write tokens in PR code: every workflow under .github/workflows/
   - runs on no trigger that gives PR code a privileged context (pull_request_target, workflow_run,
     issue_comment, issues; AGENTS.md rule 5);
-  - declares permissions at the top and in no job asks for more than read;
+  - declares read-only permissions at the top and in no job asks for more than read, with one
+    narrow exception (owner-approved 2026-12-20, pick 280): a `workflow_dispatch`-only workflow
+    whose top-level permissions are strictly read-only may ask for `id-token: write` in a job, for
+    keyless OIDC login. No other scope, trigger or placement allows a write;
   - reads no secret;
   - checks out with persist-credentials: false, so no token is left in .git/config;
   - pins every action and reusable workflow to a full commit SHA.
@@ -22,18 +25,29 @@ import yaml
 
 BANNED_TRIGGERS = {"pull_request_target", "workflow_run", "issue_comment", "issues"}
 READ_ONLY = {"read", "none"}
+# The one job-level write allowed (owner-approved 2026-12-20, pick 280): OIDC login for WIF, and
+# only on a workflow_dispatch-only workflow whose top-level permissions stay read-only.
+OIDC_TRIGGERS = {"workflow_dispatch"}
+OIDC_SCOPE = "id-token"
 SHA_PIN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 IMAGE_AUTOMATION = re.compile(
     r"argocd-image-updater|kind:\s*[\"']?(ImageUpdateAutomation|ImagePolicy|ImageRepository)\b"
 )
 
 
-def permission_failures(where, perms):
+def permission_failures(where, perms, allow_id_token_write=False):
     if perms is None:
         return [f"{where}: no permissions block"]
     if isinstance(perms, str):
         return [] if perms == "read-all" or perms in READ_ONLY else [f"{where}: permissions: {perms}"]
-    return [f"{where}: {scope}: {level}" for scope, level in perms.items() if level not in READ_ONLY]
+    out = []
+    for scope, level in perms.items():
+        if level in READ_ONLY:
+            continue
+        if allow_id_token_write and scope == OIDC_SCOPE and level == "write":
+            continue
+        out.append(f"{where}: {scope}: {level}")
+    return out
 
 
 def check_workflow(path):
@@ -44,14 +58,19 @@ def check_workflow(path):
     triggers = doc.get("on", doc.get(True))
     names = set(triggers) if isinstance(triggers, (dict, list)) else {triggers}
     fails += [f"{path}: trigger {t}" for t in sorted(names & BANNED_TRIGGERS)]
-    fails += permission_failures(f"{path}: top level", doc.get("permissions"))
+    top_perms = doc.get("permissions")
+    top_fails = permission_failures(f"{path}: top level", top_perms)
+    fails += top_fails
+    # Job-level `id-token: write` is allowed only when the top level is present and strictly
+    # read-only and the workflow is dispatched by hand only (no PR-capable trigger at all).
+    allow_id_token_write = top_perms is not None and not top_fails and names == OIDC_TRIGGERS
     # Any use of the secrets context: secrets.X, secrets['X'] or toJSON(secrets).
     if re.search(r"\bsecrets\b\s*[.\[)]", text):
         fails.append(f"{path}: reads a secret")
     for job_name, job in (doc.get("jobs") or {}).items():
         where = f"{path}: job {job_name}"
         if "permissions" in job:
-            fails += permission_failures(where, job["permissions"])
+            fails += permission_failures(where, job["permissions"], allow_id_token_write)
         if "uses" in job and not job["uses"].startswith("./") and not SHA_PIN.match(job["uses"]):
             fails.append(f"{where}: reusable workflow not pinned to a SHA: {job['uses']}")
         if job.get("secrets"):

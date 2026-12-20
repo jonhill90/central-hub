@@ -46,6 +46,46 @@ fresh
 sed -i '0,/^    runs-on:/s//    permissions:\n      pull-requests: write\n    runs-on:/' "$work/repo/$wf"
 expect fail "a write permission in a job"
 
+gcpwf=.github/workflows/gcp-gke-hermes.yml
+
+fresh
+cat > "$work/repo/.github/workflows/dispatch-oidc.yml" <<'YAML'
+name: dispatch-oidc
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - run: "true"
+YAML
+expect pass "job-level id-token: write on a workflow_dispatch-only workflow"
+
+fresh
+sed -i '0,/^    runs-on:/s//    permissions:\n      id-token: write\n    runs-on:/' "$work/repo/$wf"
+expect fail "job-level id-token: write on a pull_request workflow"
+
+fresh
+sed -i 's/^  workflow_dispatch:/  workflow_dispatch:\n  push:/' "$work/repo/$gcpwf"
+expect fail "job-level id-token: write with a push trigger"
+
+fresh
+sed -i 's/^  workflow_dispatch:/  workflow_dispatch:\n  pull_request:/' "$work/repo/$gcpwf"
+expect fail "job-level id-token: write with a pull_request trigger"
+
+fresh
+sed -i 's/^  contents: read/  contents: read\n  id-token: write/' "$work/repo/$gcpwf"
+expect fail "id-token: write at the top of a workflow_dispatch-only workflow"
+
+fresh
+sed -i 's/^      id-token: write/      contents: write/' "$work/repo/$gcpwf"
+expect fail "another write scope in a job on a workflow_dispatch-only workflow"
+
 fresh
 sed -i '0,/          persist-credentials: false/s//          persist-credentials: true/' "$work/repo/$wf"
 expect fail "a checkout that keeps its token"

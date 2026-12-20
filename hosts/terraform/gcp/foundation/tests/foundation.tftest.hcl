@@ -41,6 +41,30 @@ mock_provider "google" {
   }
 }
 
+# The mock provider gives every google_project the same mocked number (222222222222), so the
+# budget filter's set(string) of project numbers collapses to one element. Give each project
+# its own number so the filter holds all three.
+override_resource {
+  target = google_project.infra
+  values = {
+    number = "111111111111"
+  }
+}
+
+override_resource {
+  target = google_project.ai_foundry
+  values = {
+    number = "222222222222"
+  }
+}
+
+override_resource {
+  target = google_project.k8s
+  values = {
+    number = "333333333333"
+  }
+}
+
 variables {
   org_id               = "000000000000"
   billing_account_id   = "000000-000000-000000"
