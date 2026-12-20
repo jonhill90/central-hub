@@ -920,17 +920,43 @@ components:
     sources: []
     not-detected: path data copied once into docs/reference/images/brand_marks.json, which the scanner does not read; nothing is downloaded at build or run time
     checked: 2026-12-06
+  - name: google-github-actions/auth
+    kind: software
+    used-for: exchanges GitHub Actions OIDC tokens for short-lived Google Cloud credentials (Workload Identity Federation, no JSON keys)
+    licence: Apache-2.0
+    licence-source: https://raw.githubusercontent.com/google-github-actions/auth/main/LICENSE
+    paid-edition: none found; the repository publishes the action under Apache-2.0 with no paid edition
+    paid-edition-source: https://github.com/google-github-actions/auth
+    verdict: pass
+    sources: [action:google-github-actions/auth]
+    checked: 2026-12-19
+  - name: google-github-actions/get-gke-credentials
+    kind: software
+    used-for: writes a kubeconfig for the DNS-based GKE Autopilot control-plane endpoint after Workload Identity Federation auth
+    licence: Apache-2.0
+    licence-source: https://raw.githubusercontent.com/google-github-actions/get-gke-credentials/main/LICENSE
+    paid-edition: none found; the repository publishes the action under Apache-2.0 with no paid edition
+    paid-edition-source: https://github.com/google-github-actions/get-gke-credentials
+    verdict: pass
+    sources: [action:google-github-actions/get-gke-credentials]
+    checked: 2026-12-19
   # Hosted services (STD-0006 rule 3).
   - name: GitHub
     kind: hosted
-    used-for: code, pull requests, Actions, the CI runner, approvals, release downloads and ghcr.io images
+    used-for: code, pull requests, Actions (including the OIDC token issuer), the CI runner, approvals, release downloads and ghcr.io images
     licence: closed service; actions/checkout, actions/cache and the runner are MIT
     licence-source: https://raw.githubusercontent.com/actions/runner/main/LICENSE
     paid-edition: paid plans add features to the service
     paid-edition-source: https://docs.github.com/en/get-started/learning-about-github/githubs-plans
     verdict: hosted
     exit-path: git moves anywhere; Forgejo (GPL-3.0) for code review and CI, with downloads mirrored to a local cache
-    sources: [url:api.github.com, url:github.com/jonhill90/, url:raw.githubusercontent.com/jonhill90/, url:github.com/actions/, action:actions/]
+    sources:
+      - url:api.github.com
+      - url:github.com/jonhill90/
+      - url:raw.githubusercontent.com/jonhill90/
+      - url:github.com/actions/
+      - action:actions/
+      - url:token.actions.githubusercontent.com
     carries: [url:github.com/, url:raw.githubusercontent.com/, image:ghcr.io/]
     checked: 2026-11-14
   - name: DeepWiki

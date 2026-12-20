@@ -11,3 +11,13 @@ monthly_budget_usd = 35
 
 oidc_issuer_uri      = "https://oidc.example.com"
 oidc_allowed_subject = "agent-example"
+
+# Optional Track 2 hardening (all opt-in; see README.md).
+essential_contact_email = ""
+allowed_customer_ids    = []
+enable_github_actions_wif = false
+github_repository         = ""
+github_repository_owner_id = ""
+github_deploy_environment = "gcp-gke-deploy"
+enable_budget_kill_switch = false
+credit_pool_budget_usd    = 300
