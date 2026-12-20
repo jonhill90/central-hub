@@ -139,7 +139,9 @@ read -r key
 probe() {
   local hdr="$1" line code
   exec 3<>/dev/tcp/127.0.0.1/6333 || { echo 000; return; }
-  printf 'GET /collections HTTP/1.0\r\nHost: localhost\r\n%s\r\n' "$hdr" >&3
+  printf 'GET /collections HTTP/1.0\r\nHost: localhost\r\n' >&3
+  [ -z "$hdr" ] || printf '%s\r\n' "$hdr" >&3
+  printf '\r\n' >&3
   IFS= read -r line <&3 || line=""
   exec 3<&- 3>&-
   code=$(printf '%s' "$line" | awk '{print $2}')
