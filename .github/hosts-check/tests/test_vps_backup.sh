@@ -3,7 +3,8 @@
 # imported against the stand-in host in vps_backup_stub.py (stand-in PostgreSQL, Podman, Docker, systemd and a Valkey
 # that speaks RESP; the real tar). `backup` writes a root-only folder with the dump, the RDB, the data and secrets tar
 # files and a manifest of each file's size and sha256 and each table's row count, under either runtime; it refuses a
-# BGSAVE still running or failed, and fails, with no manifest, a dump `pg_restore --list` refuses. `check-recent` counts
+# BGSAVE still running or failed, and fails, with no manifest, leaving no folder behind, a dump `pg_restore --list`
+# refuses. `check-recent` counts
 # only an owner-run backup that passed in the last six hours. A restore checks each file's sha256 first: a Valkey RDB
 # whose sha256 differs replaces no dump.rdb, and a good one is dump.rdb owned by valkey:valkey, mode 0600; a restore
 # whose row counts differ fails. `addresses` swaps each peer address between 127.0.0.1 and the container name and back,
@@ -27,6 +28,8 @@ import yaml
 import vps_backup_stub
 
 m, host, valkey = vps_backup_stub.load(role / "files/vps-backup.py", t)
+# Deterministic synthetic free space for the real backup(); the production floor stays in vps-backup.py.
+m.free_bytes = lambda path: 100 * 1024 ** 3
 fail = 0
 def check(cond, msg, detail=""):
     global fail
@@ -57,7 +60,7 @@ def leaked(text): return [v for v in secret_values if v in text]
 
 folder, out = quiet(m.backup, "owner")
 man = json.loads((folder / "manifest.json").read_text()) if isinstance(folder, Path) else {}
-want_files = {"paperclip.dump", "valkey.rdb", "omniroute-data.tar", "openclaw-data.tar", "hermes-data.tar",
+want_files = {"paperclip.dump", "valkey.rdb", "omniroute-data.tar", "openclaw-data.tar", "hermes-data.tar.gz",
               "paperclip-data.tar", "secrets.tar"}
 check(set(man.get("files", {})) == want_files and man["result"] == "pass" and man["trigger"] == "owner" and
       man["runtime"] == "docker" and
@@ -128,8 +131,8 @@ host.list_ok = False
 before = set(m.BACKUPS.iterdir())
 r, out = quiet(m.backup, "badlist")
 new = set(m.BACKUPS.iterdir()) - before
-check(isinstance(r, m.Fail) and str(r) == "pg_restore --list" and len(new) == 1 and not (new.pop() / "manifest.json").exists(),
-      "a dump that pg_restore --list refuses fails the backup and writes no manifest", r)
+check(isinstance(r, m.Fail) and str(r) == "pg_restore --list" and len(new) == 0,
+      "a dump that pg_restore --list refuses fails the backup, writes no manifest and removes its folder", r)
 host.list_ok = True
 
 r, out = quiet(m.check_recent)

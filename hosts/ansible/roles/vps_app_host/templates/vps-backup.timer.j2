@@ -1,0 +1,11 @@
+# Written by role vps_app_host.
+[Unit]
+Description=Run vps-backup backup every four hours
+
+[Timer]
+OnCalendar=*-*-* 00/4:15:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target
