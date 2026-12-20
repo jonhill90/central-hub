@@ -24,6 +24,8 @@ auxiliary:
   triage_specifier: {provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214, timeout: 120}
   kanban_decomposer: {provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214, timeout: 180}
   memory_query_rewrite: {provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214, timeout: 8}
+  # Pin vision off the Google Ultra allowance so image reading survives an exhausted monthly quota.
+  vision: {provider: openai-codex, model: gpt-6-sol}
 kanban:
   dispatch_in_gateway: true
   review_dispatch: true
