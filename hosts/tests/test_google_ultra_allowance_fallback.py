@@ -29,6 +29,7 @@ import importlib
 import importlib.util
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -167,6 +168,87 @@ def _ensure_core():
         from hermes_cli.turn_exit import turn_exit_code  # noqa: F401
     except Exception as exc:  # noqa: BLE001 - report as unavailable core, never swallow
         _core_unavailable(f"core modules failed to import from {CORE}: {exc!r}")
+
+
+class CoreGateHelperTests(unittest.TestCase):
+    """Pure unit tests for the three-state core gate, independent of any installed core."""
+
+    def setUp(self):
+        tmp = Path(tempfile.mkdtemp(prefix="ch-allowance-gate-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.missing_core = tmp / "missing-core"
+        self.assertFalse(self.missing_core.exists(), "missing core path must not exist")
+
+    def _call_gate(self, require_value):
+        """Call _core_unavailable against the missing core path and return its exception."""
+        this_module = sys.modules[__name__]
+        with mock.patch.object(this_module, "CORE", self.missing_core):
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("HERMES_REQUIRE_CORE", None)
+                if require_value is not None:
+                    os.environ["HERMES_REQUIRE_CORE"] = require_value
+                try:
+                    _core_unavailable("gate-detail-probe")
+                except BaseException as exc:  # noqa: BLE001 - the test inspects every outcome
+                    return exc
+                return None
+
+    def _assert_gate_message(self, text):
+        self.assertIn(str(self.missing_core), text)
+        self.assertIn("HERMES_CORE_PATH", text)
+        self.assertIn("HERMES_REQUIRE_CORE", text)
+        self.assertIn("gate-detail-probe", text)
+
+    def test_gate_fails_hard_when_core_required(self):
+        exc = self._call_gate("1")
+        self.assertIsInstance(exc, AssertionError, f"expected AssertionError, got {exc!r}")
+        self.assertNotIsInstance(exc, unittest.SkipTest)
+        self._assert_gate_message(str(exc))
+
+    def test_gate_skips_when_core_not_required(self):
+        for value in (None, "", "0", "true", "yes", "11", " 1", "1 "):
+            with self.subTest(HERMES_REQUIRE_CORE=value):
+                exc = self._call_gate(value)
+                self.assertIsInstance(exc, unittest.SkipTest, f"expected SkipTest, got {exc!r}")
+                self.assertNotIsInstance(exc, AssertionError)
+                self._assert_gate_message(str(exc))
+
+    def test_gate_not_raised_when_core_marker_and_imports_exist(self):
+        core = self.missing_core.parent / "fake-core"
+        (core / "agent").mkdir(parents=True)
+        (core / "providers").mkdir()
+        (core / "hermes_cli").mkdir()
+        (core / "agent" / "__init__.py").write_text("")
+        (core / "agent" / "error_classifier.py").write_text("")
+        (core / "agent" / "turn_recovery.py").write_text("")
+        (core / "agent" / "chat_completion_helpers.py").write_text("")
+        (core / "providers" / "__init__.py").write_text("")
+        (core / "providers" / "base.py").write_text("class ProviderProfile:\n    pass\n")
+        (core / "hermes_cli" / "__init__.py").write_text("")
+        (core / "hermes_cli" / "turn_exit.py").write_text(
+            "def turn_exit_code(*args, **kwargs):\n    return 0\n")
+        script = (
+            "import importlib.util, sys\n"
+            "extra = sys.argv[2]\n"
+            "if extra and extra not in sys.path:\n"
+            "    sys.path.insert(0, extra)\n"
+            "spec = importlib.util.spec_from_file_location('gate_probe', sys.argv[1])\n"
+            "mod = importlib.util.module_from_spec(spec)\n"
+            "sys.modules[spec.name] = mod\n"
+            "spec.loader.exec_module(mod)\n"
+            "mod._ensure_core()\n"
+            "print('CORE_GATE_NOT_RAISED')\n"
+        )
+        env = dict(os.environ)
+        env["HERMES_CORE_PATH"] = str(core)
+        env["HERMES_REQUIRE_CORE"] = "1"
+        yaml_parent = str(Path(yaml.__file__).resolve().parent.parent)
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", script, str(Path(__file__).resolve()), yaml_parent],
+            capture_output=True, text=True, timeout=60, env=env)
+        self.assertEqual(proc.returncode, 0,
+                         f"core gate raised on an available core:\n{proc.stdout}\n{proc.stderr}")
+        self.assertIn("CORE_GATE_NOT_RAISED", proc.stdout)
 
 
 class _FreshError:
