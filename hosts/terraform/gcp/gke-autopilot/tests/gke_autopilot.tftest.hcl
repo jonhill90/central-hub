@@ -77,11 +77,11 @@ run "autopilot_cluster_private_nodes_and_dns_only_control_plane" {
     error_message = "GKE Workload Identity must be bound to <project>.svc.id.goog."
   }
   assert {
-    condition     = google_container_cluster.hermes.logging_config[0].enable_components == ["SYSTEM_COMPONENTS"]
+    condition     = google_container_cluster.hermes.logging_config[0].enable_components == toset(["SYSTEM_COMPONENTS"])
     error_message = "Logging must stay at SYSTEM_COMPONENTS only."
   }
   assert {
-    condition     = google_container_cluster.hermes.monitoring_config[0].enable_components == ["SYSTEM_COMPONENTS"] && google_container_cluster.hermes.monitoring_config[0].managed_prometheus[0].enabled == false
+    condition     = google_container_cluster.hermes.monitoring_config[0].enable_components == toset(["SYSTEM_COMPONENTS"]) && google_container_cluster.hermes.monitoring_config[0].managed_prometheus[0].enabled == false
     error_message = "Monitoring must stay at SYSTEM_COMPONENTS only with managed Prometheus disabled."
   }
   assert {
@@ -106,7 +106,7 @@ run "private_vpc_subnet_and_cloud_nat" {
     error_message = "The node subnet must use node_subnet_cidr."
   }
   assert {
-    condition     = [for r in google_compute_subnetwork.gke_nodes.secondary_ip_range : r.range_name] == ["pods", "services"]
+    condition     = toset([for r in google_compute_subnetwork.gke_nodes.secondary_ip_range : r.range_name]) == toset(["pods", "services"])
     error_message = "The subnet must declare pods and services secondary ranges."
   }
   assert {
@@ -114,7 +114,7 @@ run "private_vpc_subnet_and_cloud_nat" {
     error_message = "Cloud NAT must auto-allocate one IP and scope to the node subnet."
   }
   assert {
-    condition     = contains(google_compute_router_nat.gke_nat.subnetwork[0].source_ip_ranges_to_nat, "PRIMARY_IP_RANGE") && contains(google_compute_router_nat.gke_nat.subnetwork[0].source_ip_ranges_to_nat, "LIST_OF_SECONDARY_IP_RANGES") && contains(google_compute_router_nat.gke_nat.subnetwork[0].secondary_ip_range_names, "pods")
+    condition     = length(google_compute_router_nat.gke_nat.subnetwork) == 1 && alltrue([for s in google_compute_router_nat.gke_nat.subnetwork : contains(s.source_ip_ranges_to_nat, "PRIMARY_IP_RANGE") && contains(s.source_ip_ranges_to_nat, "LIST_OF_SECONDARY_IP_RANGES") && contains(s.secondary_ip_range_names, "pods")])
     error_message = "Cloud NAT must cover the node primary range and the pods secondary range."
   }
   assert {
@@ -172,7 +172,7 @@ run "backup_bucket_and_gke_workload_identity" {
     error_message = "The backup bucket must enable versioning and keep force_destroy false."
   }
   assert {
-    condition     = length(google_storage_bucket.hermes_backups.lifecycle_rule) == 2 && contains(google_storage_bucket.hermes_backups.lifecycle_rule[*].condition[0].age, 30)
+    condition     = length(google_storage_bucket.hermes_backups.lifecycle_rule) == 2 && contains(flatten([for r in google_storage_bucket.hermes_backups.lifecycle_rule : [for c in r.condition : c.age]]), 30)
     error_message = "The backup bucket must delete aged objects after 30 days (plus noncurrent versions)."
   }
   assert {
