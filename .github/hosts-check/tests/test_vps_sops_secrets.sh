@@ -223,6 +223,8 @@ sample_secrets = {
                  "OMNIROUTE_API_KEY=dummy-oc-key\nOPENCLAW_GATEWAY_TOKEN=dummy-oc-gw\n"),
     "hermes": (homes["hermes"] / ".config/vps-apps/secrets.env",
                "API_SERVER_KEY=dummy-hermes-api\nHERMES_DASHBOARD_BASIC_AUTH_PASSWORD=dummy-dash-pw\n"),
+    "hermes-qdrant": (homes["hermes"] / ".config/vps-apps/qdrant.env",
+                      f"QDRANT__SERVICE__API_KEY={'c' * 64}\n"),
     "paperclip": (homes["paperclip"] / ".config/vps-apps/secrets.env",
                   "POSTGRES_PASSWORD=dummy-pc-pg\nBETTER_AUTH_SECRET=dummy-pc-auth\n"),
     "manifest": (homes["manifest"] / ".config/vps-apps/secrets.env",
@@ -236,7 +238,7 @@ for target, (p, text) in sample_secrets.items():
 # Run full migrate: encrypt -> verify round-trip -> populate tmpfs -> shred/remove legacy plaintext
 migrated, decrypted = m.sops_migrate_all(mount_tmpfs=False, chown_files=False)
 check(set(migrated) == set(sample_secrets),
-      f"{mode_label}: migrate encrypted and shredded all 7 VPS secret targets", (migrated, decrypted))
+      f"{mode_label}: migrate encrypted and shredded all 8 VPS secret targets", (migrated, decrypted))
 
 all_hidden = True
 all_shredded = True
@@ -251,7 +253,7 @@ for target, (legacy_path, expected_text) in sample_secrets.items():
     enc_raw = enc_path.read_text(encoding="utf-8")
     # Every dummy secret value must NOT appear in encrypted at-rest file
     for token in ("dummy-valkey-pass-123456", "dummy-omni-api", "dummy-oc-gw", "dummy-hermes-api",
-                  "dummy-pc-auth", "a" * 64, "dummy-cf-token"):
+                  "dummy-pc-auth", "a" * 64, "dummy-cf-token", "c" * 64):
         if token in enc_raw:
             all_hidden = False
     if rt_path.read_text(encoding="utf-8") != expected_text:
@@ -274,7 +276,7 @@ redecrypted = m.sops_decrypt_all(mount_tmpfs=False, chown_files=False)
 check(set(redecrypted) == set(sample_secrets)
       and (tmpfs_dir / "omniroute.env").read_text(encoding="utf-8") == sample_secrets["omniroute"][1]
       and (tmpfs_dir / "valkey.conf").read_text(encoding="utf-8") == sample_secrets["valkey"][1],
-      f"{mode_label}: boot-time decrypt restored all 7 targets from encrypted SOPS files into tmpfs")
+      f"{mode_label}: boot-time decrypt restored all 8 targets from encrypted SOPS files into tmpfs")
 
 # 3. Wrong age key fails closed
 wrong_out = tmpfs_dir / "wrong-key-test.env"
@@ -563,7 +565,7 @@ export_noop = orig_export(chown_files=False) == []
 check(rb_all_restored and rb_modes_ok and rb_enc_preserved
       and r_mf_legacy.returncode == 0 and r_mf_legacy.stdout.strip() == "ready"
       and export_sym_rejected and export_noop and not list(tmpfs_dir.iterdir()),
-      f"{mode_label}: reversible rollback (migrate -> export-legacy -> wipe-tmpfs) restores all 7 legacy files (0600/0640), passes legacy Manifest gate, preserves encrypted backups, and rejects symlinks",
+      f"{mode_label}: reversible rollback (migrate -> export-legacy -> wipe-tmpfs) restores all 8 legacy files (0600/0640), passes legacy Manifest gate, preserves encrypted backups, and rejects symlinks",
       (rb_all_restored, rb_modes_ok, rb_enc_preserved, r_mf_legacy.returncode, r_mf_legacy.stdout, export_sym_rejected, export_noop))
 
 sys.exit(fail)

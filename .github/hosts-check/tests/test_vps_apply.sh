@@ -52,7 +52,7 @@ for h in homes.values():
 m.WORK, m.LOGS, m.SUMMARY = t, t / "logs", t / "logs/summary.jsonl"
 m.VALKEY_SECRET = t / "valkey/vps-secret.conf"
 m.VALKEY_SECRET.parent.mkdir(parents=True)
-m.OMNIROUTE_WAIT = m.PAPERCLIP_WAIT = m.MANIFEST_WAIT = 0
+m.OMNIROUTE_WAIT = m.PAPERCLIP_WAIT = m.MANIFEST_WAIT = m.HERMES_QDRANT_WAIT = 0
 m.pwd = types.SimpleNamespace(getpwnam=lambda name: types.SimpleNamespace(pw_uid=os.getuid(), pw_dir=str(homes.get(name, home))))
 m.grp = types.SimpleNamespace(getgrnam=lambda name: types.SimpleNamespace(gr_gid=os.getgid()))
 
@@ -112,6 +112,8 @@ pc_file = homes["paperclip"] / ".config/vps-apps/secrets.env"
 pc_names = {"POSTGRES_PASSWORD", "DATABASE_URL", "BETTER_AUTH_SECRET", "PAPERCLIP_AGENT_JWT_SECRET"}
 mf_file = homes["manifest"] / ".config/vps-apps/secrets.env"
 mf_names = {"POSTGRES_PASSWORD", "DATABASE_URL", "BETTER_AUTH_SECRET", "MANIFEST_ENCRYPTION_KEY"}
+qdrant_file = homes["hermes"] / ".config/vps-apps/qdrant.env"
+qdrant_names = {"QDRANT__SERVICE__API_KEY"}
 
 # A stand-in OmniRoute: health and /v1/models for the proof, and the management login and key API. Like OmniRoute, it
 # keeps the password it first signed in with (omni["pw"]); /api/keys needs the session cookie from the login.
@@ -166,7 +168,7 @@ def secrets_values():
 
 def no_values(out, pw, env):
     values = list(env.values()) + [v for e in apps().values() for k, v in e.items() if k != "OPENAI_BASE_URL"] + \
-        list(m.read_env(pc_file).values()) + list(m.read_env(mf_file).values())
+        list(m.read_env(pc_file).values()) + list(m.read_env(mf_file).values()) + list(m.read_env(qdrant_file).values())
     leaked = [v for v in values if v in out] + (["valkey password"] if pw in out else [])
     return not leaked and "session-not-printed" not in out
 
@@ -538,6 +540,7 @@ else: bad(f"host ok: exit {code}, {text!r}")
 running = {c: "true" for c in m.CONTAINERS if not c.startswith("manifest-")}
 health = {"caddy": "healthy", "manifest-db": "healthy", "hermes-qdrant": "healthy"}
 started = "2026-12-01T08:00:00.123456789Z"
+qdrant = {"unauth": "401", "authed_override": None}
 def drun(argv, **kw):
     calls.append(argv)
     if argv[:2] == ["docker", "inspect"]:
@@ -553,12 +556,20 @@ def drun(argv, **kw):
         if value is None:
             return subprocess.CompletedProcess(argv, 1, "", f"Error: No such object: {argv[-1]}\n")
         return subprocess.CompletedProcess(argv, 0, f"{value}" + chr(10), "")
+    if argv[:5] == ["docker", "exec", "-i", "hermes-qdrant", "bash"]:
+        key_in = (kw.get("input") or "").strip()
+        actual = m.read_env(qdrant_file).get("QDRANT__SERVICE__API_KEY", "")
+        unauth = qdrant["unauth"]
+        authed = qdrant["authed_override"] if qdrant["authed_override"] is not None else (
+            "200" if key_in == actual and re.fullmatch(r"[0-9a-f]{64}", actual or "") else "401")
+        return subprocess.CompletedProcess(argv, 0, f"{unauth} {authed}\n", "")
     if "--force-recreate" in argv and "hermes" in argv:
         if state.get("fail_hermes_restart_once"):
             state["fail_hermes_restart_once"] = False
             running.pop("hermes", None)
             return subprocess.CompletedProcess(argv, 1, "", "simulated restart failure")
-        running["hermes"] = "true"
+        if argv[-1] == "hermes":
+            running["hermes"] = "true"
         return subprocess.CompletedProcess(argv, 0, "", "")
     return subprocess.CompletedProcess(argv, 0, "", "")
 m.subprocess.run = drun
@@ -584,6 +595,15 @@ if len(mobile_key) >= 43 and mobile_key not in (a["hermes"]["OPENAI_API_KEY"],
         app_env["hermes"].stat().st_mode & 0o777 == 0o600:
     ok("Docker adds a dedicated Hermes API key to the mode-0600 env file and prints only its name")
 else: bad("Docker Hermes API key generation or file protection")
+qdrant_env = m.read_env(qdrant_file)
+if set(qdrant_env) == qdrant_names and re.fullmatch(r"[0-9a-f]{64}", qdrant_env["QDRANT__SERVICE__API_KEY"]) and \
+        stat.S_IMODE(qdrant_file.stat().st_mode) == 0o600 and \
+        "hermes-qdrant secrets: made QDRANT__SERVICE__API_KEY; kept none" in out and \
+        "hermes-qdrant proof: pass (healthy, unauth /collections 401, authed /collections 200)" in out and \
+        qdrant_env["QDRANT__SERVICE__API_KEY"] not in out and no_values(out, pw, env) and \
+        recreate("hermes-qdrant") in calls:
+    ok("under Docker secrets mints a 64-hex QDRANT__SERVICE__API_KEY into 0600 qdrant.env, recreates hermes-qdrant and proves 401/200")
+else: bad(f"hermes-qdrant mint: {sorted(qdrant_env)} {out!r}")
 recreated = [c[-1] for c in calls if c[:len(m.COMPOSE)] == m.COMPOSE and "--force-recreate" in c]
 mf = m.read_env(mf_file)
 if env["REDIS_URL"] == f"redis://:{pw}@valkey:6379" and pc["DATABASE_URL"].endswith(f"@paperclip-db-internal:{m.PAPERCLIP_DB_PORT}/paperclip") and \
@@ -594,17 +614,32 @@ if env["REDIS_URL"] == f"redis://:{pw}@valkey:6379" and pc["DATABASE_URL"].endsw
         no_values(out, pw, env):
     ok("under Docker secrets writes the Docker addresses and Manifest 0600 secrets (manifest-db-internal)")
 else: bad(f"docker addresses: {out!r}")
-if sorted(recreated) == ["hermes", "omniroute", "openclaw", "paperclip"] and recreate("omniroute") in calls and \
+if sorted(recreated) == ["hermes", "hermes-qdrant", "omniroute", "openclaw", "paperclip"] and recreate("omniroute") in calls and \
         not any(c[:1] == ["runuser"] or "systemctl" in c for c in calls):
-    ok("each running container whose secrets changed is made again by Compose, and no Podman unit or host Valkey is touched")
+    ok("each running container whose secrets changed (including hermes-qdrant) is made again by Compose, and no Podman unit or host Valkey is touched")
 else: bad(f"docker recreate: {recreated} {calls}")
 running["manifest-db"] = running["manifest-gateway"] = "true"
 calls.clear()
 out, pw, env = secrets(False)
 if not any("--force-recreate" in c for c in calls) and "made none" in out and \
+        "hermes-qdrant secrets: made none; kept QDRANT__SERVICE__API_KEY" in out and \
         apps()["hermes"].get("API_SERVER_KEY") == mobile_key and no_values(out, pw, env):
-    ok("a second run under Docker changes nothing and recreates no container")
+    ok("a second run under Docker changes nothing, keeps the Qdrant key and recreates no container")
 else: bad(f"docker second run: {calls} {out!r}")
+# Stale QDRANT* names in Hermes's own secrets.env are dropped on the next secrets run, printing names only.
+app_env["hermes"].write_text(app_env["hermes"].read_text() +
+                             "QDRANT_API_KEY=stale-qdrant-plain\nQDRANT__SERVICE__API_KEY=stale-qdrant-double\n")
+qdrant_before_drop = qdrant_file.read_text()
+calls.clear()
+out, pw, env = secrets(False)
+hermes_after_drop = m.read_env(app_env["hermes"])
+if "QDRANT_API_KEY" not in hermes_after_drop and "QDRANT__SERVICE__API_KEY" not in hermes_after_drop and \
+        "hermes secrets: made none; removed QDRANT_API_KEY, QDRANT__SERVICE__API_KEY;" in out and \
+        "stale-qdrant-plain" not in out and "stale-qdrant-double" not in out and \
+        qdrant_file.read_text() == qdrant_before_drop and \
+        recreate("hermes") in calls and recreate("hermes-qdrant") not in calls:
+    ok("stale QDRANT_API_KEY and QDRANT__SERVICE__API_KEY are dropped from hermes secrets.env, printing names only")
+else: bad(f"stale QDRANT drop: {sorted(hermes_after_drop)} {out!r} {calls}")
 
 # The existing sudo-approved `secrets` action accepts a client-generated key only from stdin; no new sudo verb or argv secret.
 client_mobile_key = "b" * 64
@@ -734,6 +769,7 @@ if first_restart_failed and first_written and recreate("hermes") in calls and ru
 else: bad("a failed Hermes recreation can be retried with the same mobile key")
 running["hermes"] = "true"
 before_mf = m.read_env(mf_file)
+before_qdrant = qdrant_file.read_text()
 calls.clear()
 out, pw, env = secrets(True)
 after_mf = m.read_env(mf_file)
@@ -748,6 +784,14 @@ if after_mf["POSTGRES_PASSWORD"] == before_mf["POSTGRES_PASSWORD"] and \
         not any(v in out for v in before_mf.values()) and no_values(out, pw, env):
     ok("secrets rotation keeps Manifest DB password and encryption key while rotating BETTER_AUTH_SECRET and recreating manifest-gateway")
 else: bad(f"manifest secrets rotation: {out!r}")
+if qdrant_file.read_text() != before_qdrant and stat.S_IMODE(qdrant_file.stat().st_mode) == 0o600 and \
+        re.fullmatch(r"[0-9a-f]{64}", m.read_env(qdrant_file)["QDRANT__SERVICE__API_KEY"]) and \
+        "hermes-qdrant secrets: made QDRANT__SERVICE__API_KEY; kept none" in out and \
+        recreate("hermes-qdrant") in calls and \
+        "hermes-qdrant proof: pass (healthy, unauth /collections 401, authed /collections 200)" in out and \
+        qdrant_file.read_text().split("=", 1)[1].strip() not in out and no_values(out, pw, env):
+    ok("secrets rotate makes a fresh QDRANT__SERVICE__API_KEY in 0600 qdrant.env, recreates hermes-qdrant and proves 401/200")
+else: bad(f"hermes-qdrant rotation: {out!r}")
 
 r = m.manifest_db_proof()
 if r == "pass (healthy)": ok("manifest-db proof passes when container health is healthy")
@@ -757,12 +801,79 @@ r = m.manifest_db_proof()
 if r == "FAIL (health unhealthy)": ok("manifest-db proof fails when container health is not healthy")
 else: bad(f"manifest-db proof unhealthy: {r}")
 health["manifest-db"] = "healthy"
+
+# hermes-qdrant proof: healthy + unauth /collections 401/403 + authed 200 through the stdin-piped bash probe.
+def qdrant_probe_calls():
+    return [c for c in calls if c[:5] == ["docker", "exec", "-i", "hermes-qdrant", "bash"]]
+qdrant_key = m.read_env(qdrant_file)["QDRANT__SERVICE__API_KEY"]
+calls.clear()
 r = m.hermes_qdrant_proof()
+probe_calls = qdrant_probe_calls()
+if r == "pass (healthy, unauth /collections 401, authed /collections 200)" and probe_calls and \
+        qdrant_key not in json.dumps(probe_calls) and "/dev/tcp/127.0.0.1/6333" in probe_calls[0][6] and \
+        all(c[4] == "bash" for c in probe_calls):
+    ok("hermes-qdrant proof passes on healthy + unauth 401 + authed 200 via stdin-piped bash /dev/tcp, key never in argv")
+else: bad(f"hermes-qdrant proof 401/200: {r} {probe_calls}")
+qdrant["unauth"] = "403"
+r403 = m.hermes_qdrant_proof()
+qdrant["unauth"] = "401"
+if r403 == "pass (healthy, unauth /collections 403, authed /collections 200)":
+    ok("hermes-qdrant proof also accepts 403 for unauthenticated /collections")
+else: bad(f"hermes-qdrant proof 403/200: {r403}")
+qdrant["unauth"], qdrant["authed_override"] = "200", "200"
+r_open = m.hermes_qdrant_proof()
+qdrant["unauth"], qdrant["authed_override"] = "401", "401"
+r_wrong = m.hermes_qdrant_proof()
+qdrant["unauth"], qdrant["authed_override"] = "401", None
+if r_open == "FAIL (healthy, unauth /collections 200, authed /collections 200; want 401/403 and 200)" and \
+        r_wrong == "FAIL (healthy, unauth /collections 401, authed /collections 401; want 401/403 and 200)":
+    ok("hermes-qdrant proof fails when unauthenticated /collections answers 200 and when the authenticated key is refused 401")
+else: bad(f"hermes-qdrant proof negative: {r_open} / {r_wrong}")
 health["hermes-qdrant"] = "unhealthy"
 r_bad = m.hermes_qdrant_proof()
 health["hermes-qdrant"] = "healthy"
-if r == "pass (healthy)" and r_bad == "FAIL (health unhealthy)": ok("hermes-qdrant proof follows its container health")
-else: bad(f"hermes-qdrant proof: {r} / {r_bad}")
+if r_bad == "FAIL (health unhealthy)":
+    ok("hermes-qdrant proof fails when container health is not healthy")
+else: bad(f"hermes-qdrant proof unhealthy: {r_bad}")
+good_qdrant = qdrant_file.read_text()
+qdrant_file.unlink()
+r_missing = m.hermes_qdrant_proof()
+qdrant_file.write_text("QDRANT__SERVICE__API_KEY=" + ("0" * 32) + "\n")
+os.chmod(qdrant_file, 0o600)
+r_short = m.hermes_qdrant_proof()
+qdrant_file.write_text("QDRANT__SERVICE__API_KEY=" + ("z" * 64) + "\n")
+os.chmod(qdrant_file, 0o600)
+r_nonhex = m.hermes_qdrant_proof()
+if r_missing == "FAIL (healthy, missing or invalid QDRANT__SERVICE__API_KEY)" and \
+        r_short == "FAIL (healthy, missing or invalid QDRANT__SERVICE__API_KEY)" and \
+        r_nonhex == "FAIL (healthy, missing or invalid QDRANT__SERVICE__API_KEY)":
+    ok("hermes-qdrant proof fails closed on missing, short and non-hex QDRANT__SERVICE__API_KEY")
+else: bad(f"hermes-qdrant proof bad keys: {r_missing} / {r_short} / {r_nonhex}")
+sym_target = t / "qdrant-sym-target.env"
+sym_target.write_text(good_qdrant)
+os.chmod(sym_target, 0o600)
+qdrant_file.unlink()
+qdrant_file.symlink_to(sym_target)
+r_sym = m.hermes_qdrant_proof()
+qdrant_file.unlink()
+qdrant_file.write_text(good_qdrant)
+os.chmod(qdrant_file, 0o600)
+if r_sym == "FAIL (healthy, qdrant secrets unreadable)":
+    ok("hermes-qdrant proof fails closed when qdrant.env is a symlink")
+else: bad(f"hermes-qdrant proof symlink: {r_sym}")
+# vps-apply secrets refuses to overwrite a symlinked qdrant.env, leaving the symlink target untouched.
+sym_target.write_text("QDRANT__SERVICE__API_KEY=" + ("f" * 64) + "\n")
+sym_before = sym_target.read_text()
+qdrant_file.unlink()
+qdrant_file.symlink_to(sym_target)
+code, text = secrets_exit(False)
+qdrant_file.unlink()
+qdrant_file.write_text(good_qdrant)
+os.chmod(qdrant_file, 0o600)
+if code == 1 and "hermes-qdrant secrets failed" in text and sym_target.read_text() == sym_before and \
+        "f" * 64 not in text:
+    ok("vps-apply secrets refuses a symlinked qdrant.env without overwriting its target or printing the key")
+else: bad(f"symlinked qdrant.env: code={code} text={text!r}")
 r = m.manifest_gateway_proof(base)
 if r == "pass (health 200, healthy)": ok("manifest-gateway proof passes on /api/v1/health 200 healthy")
 else: bad(f"manifest-gateway proof healthy: {r}")
@@ -857,6 +968,7 @@ def docker_status():
 lines = docker_status()
 if "vps-apply: runtime: docker" in lines and "vps-apply: valkey: active" in lines and \
         "vps-apply: manifest secrets: BETTER_AUTH_SECRET, DATABASE_URL, MANIFEST_ENCRYPTION_KEY, POSTGRES_PASSWORD" in lines and \
+        "vps-apply: hermes-qdrant secrets: QDRANT__SERVICE__API_KEY" in lines and \
         all(f"vps-apply: {c}: active" in lines for c in m.CONTAINERS[1:]) and \
         all(f"vps-apply: {c} proof: pass" in lines for c in ("omniroute", "openclaw", "hermes-qdrant", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway", "caddy")) and \
         not any(c[:1] == ["runuser"] or "systemctl" in c for c in calls) and "cf-token" not in lines and "example.test" not in lines:

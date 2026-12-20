@@ -232,6 +232,10 @@ def backup(trigger):
         keep.append(home("manifest") / ".config/vps-apps/secrets.env")
     except KeyError:
         pass
+    try:
+        keep.append(home("hermes") / ".config/vps-apps/qdrant.env")
+    except KeyError:
+        pass
     keep += [p for p in (CADDY_ENV,) if p.is_file()]
     run(["tar", "-C", "/", "-cf", str(out / "secrets.tar"), *(str(p).lstrip("/") for p in keep if p.is_file())],
         "secrets")

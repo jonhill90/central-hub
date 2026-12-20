@@ -12,7 +12,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
 python3 -I - hosts/vps-apps/compose.yaml <<'P'
-import hashlib, re, sys
+import hashlib, json, re, sys
 import yaml
 
 doc = yaml.safe_load(open(sys.argv[1]))
@@ -185,12 +185,18 @@ check(set(s["openclaw"]["networks"]) == {"egress", "llm-openclaw", "manifest-ope
                                        "paperclip-hermes", "matrix-hermes", "hermes-qdrant"},
       "OpenClaw and Hermes join egress, OmniRoute, Manifest, Caddy edge, Paperclip worker, and Matrix internal networks, and Hermes its Qdrant")
 q = s["hermes-qdrant"]
-check("ports" not in q and "env_file" not in q and q["networks"] == ["hermes-qdrant"] and
+check("ports" not in q and q.get("env_file") == [{"path": "${HERMES_QDRANT_SECRETS_FILE:-${HERMES_HOME:?}/.config/vps-apps/qdrant.env}", "required": False}] and q["networks"] == ["hermes-qdrant"] and
       q["volumes"] == ["${HERMES_HOME:?}/qdrant:/qdrant/storage"] and
       q["environment"]["QDRANT__STORAGE__SNAPSHOTS_PATH"].startswith("/qdrant/storage/") and
       q["environment"]["QDRANT_INIT_FILE_PATH"].startswith("/qdrant/storage/") and
       q["environment"]["QDRANT__TELEMETRY_DISABLED"] == "true" and "/readyz" in q["healthcheck"]["test"][-1],
-      "hermes-qdrant publishes no port, joins its internal network only, writes only its one folder and is checked on /readyz", q)
+      "hermes-qdrant publishes no port, joins its internal network only, reads its optional qdrant.env, writes only its one folder and is checked on /readyz", q)
+check(all(k not in (v.get("environment") or {}) for v in s.values()
+          for k in ("QDRANT__SERVICE__API_KEY", "QDRANT__SERVICE__READ_ONLY_API_KEY")),
+      "no service's environment mapping holds QDRANT__SERVICE__API_KEY or QDRANT__SERVICE__READ_ONLY_API_KEY; the key comes only from hermes-qdrant's env_file")
+check(s["hermes"].get("env_file") == ["${HERMES_SECRETS_FILE:-${HERMES_HOME:?}/.config/vps-apps/secrets.env}"] and
+      "QDRANT" not in json.dumps(s["hermes"]) and "qdrant.env" not in json.dumps(s["hermes"]),
+      "the hermes service keeps only its own secrets.env and has zero QDRANT/qdrant.env references, so no bubblewrap sandbox inherits the key")
 check("ports" not in s["manifest-db"] and set(s["manifest-db"]["networks"]) == {"manifest-db"} and
       s["manifest-gateway"]["ports"] == ["127.0.0.1:2099:2099"],
       "manifest-db publishes zero host ports on its internal network only, and manifest-gateway binds 127.0.0.1:2099 only",
