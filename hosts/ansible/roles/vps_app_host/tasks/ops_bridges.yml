@@ -233,6 +233,77 @@
       vps_app_host_task_watchdog_jobs.stdout
       is not search('(?m)^[ \t]*Name:[ \t]+' ~ (vps_app_host_task_watchdog_job_name | regex_escape) ~ '[ \t]*$')
 
+- name: Check credential health settings when enabled
+  ansible.builtin.assert:
+    that:
+      - vps_app_host_credential_health_path is match('^/home/hermes/data/profiles/verifier/scripts/[A-Za-z0-9_.-]+[.]py$')
+      - vps_app_host_credential_health_job_name is match('^[a-z0-9][a-z0-9-]*$')
+      - vps_app_host_credential_health_schedule is match('^[0-9*/,\-]+( [0-9*/,\-]+){4}$')
+      - vps_app_host_credential_health_deliver | length > 0
+    fail_msg: >-
+      vps_app_host_credential_health_enabled needs a .py path in the verifier profile's scripts folder,
+      a lowercase job name, a five-field cron schedule and a delivery target
+    quiet: true
+  when: vps_app_host_credential_health_enabled | bool
+
+- name: Verifier profile scripts folder for the credential health check
+  ansible.builtin.file:
+    path: "{{ vps_app_host_credential_health_path | dirname }}"
+    state: directory
+    owner: hermes
+    group: hermes
+    mode: "0750"
+  when: vps_app_host_credential_health_enabled | bool
+
+- name: Read-only credential health script (zero LLM tokens, prints no secret)
+  ansible.builtin.copy:
+    src: hermes-credential-health.py
+    dest: "{{ vps_app_host_credential_health_path }}"
+    owner: hermes
+    group: hermes
+    mode: "0750"
+  when: vps_app_host_credential_health_enabled | bool
+
+- name: Read the verifier profile's scheduled jobs for the credential health check
+  ansible.builtin.command:
+    argv: [docker, exec, -u, hermes, hermes, hermes, -p, verifier, cron, list, --all]
+  register: vps_app_host_credential_health_jobs
+  changed_when: false
+  when:
+    - vps_app_host_credential_health_enabled | bool
+    - not ansible_check_mode
+
+- name: Register the credential health check as a no-agent cron job on the verifier profile
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -u
+      - hermes
+      - hermes
+      - hermes
+      - -p
+      - verifier
+      - cron
+      - create
+      - --name
+      - "{{ vps_app_host_credential_health_job_name }}"
+      - --no-agent
+      - --script
+      - "{{ vps_app_host_credential_health_path | basename }}"
+      - --deliver
+      - "{{ vps_app_host_credential_health_deliver }}"
+      - --catch-up
+      - "off"
+      - "{{ vps_app_host_credential_health_schedule }}"
+  changed_when: true
+  when:
+    - vps_app_host_credential_health_enabled | bool
+    - not ansible_check_mode
+    - >-
+      vps_app_host_credential_health_jobs.stdout
+      is not search('(?m)^[ \t]*Name:[ \t]+' ~ (vps_app_host_credential_health_job_name | regex_escape) ~ '[ \t]*$')
+
 - name: Check capability-prober settings when enabled
   ansible.builtin.assert:
     that:

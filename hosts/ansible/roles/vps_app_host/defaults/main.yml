@@ -187,6 +187,18 @@ vps_app_host_task_watchdog_job_name: task-watchdog-deterministic
 vps_app_host_task_watchdog_schedule: "*/30 * * * *"
 vps_app_host_task_watchdog_deliver: local
 
+# Read-only credential and quota health, per profile (runbook hermes-orchestration-and-sandboxes.md). The script is
+# installed into the verifier profile's scripts folder and run by a no-agent cron job there: stdout is
+# delivered verbatim, so the script prints nothing on a healthy run and the summary only on failure.
+# It stays off until the owner turns it on.
+vps_app_host_credential_health_enabled: false
+# Hermes resolves a cron script only inside the owning profile's scripts folder (verifier's here),
+# which the container sees at /opt/data/profiles/verifier/scripts.
+vps_app_host_credential_health_path: /home/hermes/data/profiles/verifier/scripts/hermes_credential_health.py
+vps_app_host_credential_health_job_name: credential-health
+vps_app_host_credential_health_schedule: "15 */6 * * *"
+vps_app_host_credential_health_deliver: local
+
 # ASK-25 Mac-free grounded capability registry CLI & OPS-03 quarantine gate (OPS-04, #1237).
 # Enabled by default: uses only public paths, installs no listening ports or private IDs, and syncs
 # /srv/capability-registry/capability_registry.json into OpenClaw only when that host file exists.
