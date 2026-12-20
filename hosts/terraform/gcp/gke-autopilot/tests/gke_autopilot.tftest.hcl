@@ -12,10 +12,11 @@ mock_provider "google" {
       id = "projects/prj-example-k8s/regions/us-central1/subnetworks/hermes-gke-nodes"
     }
   }
+  # Mock defaults may only set computed attributes. `name` is configured in main.tf
+  # (`var.cluster_name`), so OpenTofu returns that real configured value without a mock.
   mock_resource "google_container_cluster" {
     defaults = {
-      id   = "projects/prj-example-k8s/locations/us-central1/clusters/hermes-autopilot"
-      name = "hermes-autopilot"
+      id = "projects/prj-example-k8s/locations/us-central1/clusters/hermes-autopilot"
     }
   }
   mock_resource "google_service_account" {
@@ -24,10 +25,11 @@ mock_provider "google" {
       email = "hermes@prj-example-k8s.iam.gserviceaccount.com"
     }
   }
+  # `name` is configured in main.tf (`${var.workload_project_id}-${var.backup_bucket_suffix}`),
+  # so assertions on the bucket name read the real configured value; only the computed `url` is mocked.
   mock_resource "google_storage_bucket" {
     defaults = {
-      name = "prj-example-k8s-hermes-backups"
-      url  = "gs://prj-example-k8s-hermes-backups"
+      url = "gs://prj-example-k8s-hermes-backups"
     }
   }
 }
