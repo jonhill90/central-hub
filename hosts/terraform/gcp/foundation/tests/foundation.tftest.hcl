@@ -304,3 +304,18 @@ run "refuses_github_wif_without_repository" {
     google_iam_workload_identity_pool_provider.github_actions,
   ]
 }
+
+run "refuses_a_cel_breaking_deploy_environment" {
+  command = plan
+
+  variables {
+    enable_github_actions_wif  = true
+    github_repository          = "example/central-hub"
+    github_repository_owner_id = "123456789"
+    github_deploy_environment  = "gcp-gke-deploy\" || assertion.ref == \"refs/heads/main"
+  }
+
+  expect_failures = [
+    var.github_deploy_environment,
+  ]
+}

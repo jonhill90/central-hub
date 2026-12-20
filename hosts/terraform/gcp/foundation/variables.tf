@@ -198,6 +198,13 @@ variable "github_deploy_environment" {
   description = "GitHub Actions environment whose OIDC tokens may federate (the protected deploy environment)."
   type        = string
   default     = "gcp-gke-deploy"
+
+  # It is interpolated into the provider's CEL attribute_condition inside double quotes, so only
+  # characters that cannot end the string or add a CEL term are allowed (no quotes, spaces, backslash).
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]{1,255}$", var.github_deploy_environment))
+    error_message = "github_deploy_environment must be 1 to 255 characters of letters, digits, '_', '.' and '-' only."
+  }
 }
 
 variable "enable_budget_kill_switch" {
