@@ -1,0 +1,18 @@
+{
+  "jobs": [
+    {
+      "id": "credential-health",
+      "name": "Fleet credential health",
+      "schedule": "15 */6 * * *",
+      "script": "hermes_credential_health.py",
+      "no_agent": true,
+      "deliver": "local",
+      "enabled": false,
+      "state": "paused",
+      "prompt": "",
+      "skills": [],
+      "repeat": {"times": null, "completed": 0}
+    }
+  ],
+  "updated_at": "2026-12-20T00:00:00+00:00"
+}
