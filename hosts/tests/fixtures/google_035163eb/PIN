@@ -1,0 +1,7 @@
+repo NousResearch/hermes-official-plugins
+subdir google
+commit 035163ebd1e1163f5ae3bb9a4510781372ace7ca
+blob c7650a9f36bff4ae5d0c0a7a413d4a344d6b3a1f
+sha256 ad93fd54461caa179afc360c41ef63cc64740ad2da582b574bbec1999f6f4efa
+bytes 39835
+license MIT
