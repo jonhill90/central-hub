@@ -1140,6 +1140,8 @@ import vps_backup_stub
 
 Path(sys.argv[2]).mkdir()
 m, host, valkey = vps_backup_stub.load(sys.argv[1], sys.argv[2])
+# Deterministic synthetic free space for the real backup(); the production floor stays in vps-backup.py.
+m.free_bytes = lambda path: 100 * 1024 ** 3
 fail = 0
 def check(cond, msg, detail=""):
     global fail

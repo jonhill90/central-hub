@@ -50,6 +50,7 @@ SUMMARY = LOGS / "summary.jsonl"
 REPO_URL = "https://github.com/jonhill90/central-hub.git"
 PLAYBOOK = "playbooks/vps-app-host.yml"
 DEPLOY_USER = "deploy"
+VPS_BACKUP = "/usr/local/sbin/vps-backup"
 MOBILE_KEY_STDIN_TIMEOUT = 5.0
 VALKEY_SECRET = Path("/etc/valkey/vps-secret.conf")
 VALKEY_PORT = 6379
@@ -240,10 +241,11 @@ BACKUP_FAIL_LABELS = frozenset({
     "valkey auth", "valkey lastsave", "valkey bgsave", "valkey info", "valkey password", "valkey bgsave not finished",
     "row counts", "row counts differ", "podman volume", "pg_dump", "pg_restore --list", "pg_restore", "pg_isready",
     "paperclip-db not ready", "paperclip data", "paperclip data owner", "hermes data owner", "hermes qdrant", "secrets", "manifest secrets", "status", "compose", "guard",
+    "backup busy", "backup space", "backup folder", "hermes sqlite", "hermes drill", "hermes-data.tar.gz sha256",
     "valkey stop", "valkey start", "docker start", "docker stop",
     "no owner-run backup that passed in the last six hours; run `vps-backup backup` first",
     *(f"{a} data" for a in BACKUP_WRITERS),
-    *(f"{n} sha256" for n in ("paperclip.dump", "paperclip-data.tar", "valkey.rdb")),
+    *(f"{n} sha256" for n in ("paperclip.dump", "paperclip-data.tar", "valkey.rdb", "hermes-data.tar.gz")),
     *(f"{a} {verb}" for a in BACKUP_WRITERS for verb in ("stop", "start", "daemon-reload")),
 })
 
@@ -1583,6 +1585,24 @@ def status():
             print(f"vps-apply: {unit} proof: {proofs[unit]()}")
             if unit == "hermes":
                 print(f"vps-apply: hermes sandbox proof: {hermes_sandbox_proof()}")
+    print(f"vps-apply: backup proof: {backup_proof()}")
+
+
+def backup_proof():
+    """One line for vps-apply status from `vps-backup check-recent`: the passing backup's folder name, the fixed
+    no-recent line, or the exception name. Never prints stderr or any path outside the backups folder."""
+    try:
+        r = subprocess.run([VPS_BACKUP, "check-recent"], capture_output=True, text=True, timeout=60)
+        if r.returncode == 0:
+            m = re.search(r"vps-backup: recent owner backup: (\S+): pass", r.stdout or "")
+            if not m:
+                raise ValueError("no folder name")
+            return f"pass ({m.group(1)})"
+        if r.returncode == 1:
+            return "fail (no owner-run backup that passed in the last six hours)"
+        raise RuntimeError("unexpected exit")
+    except Exception as e:
+        return f"fail (check-recent {type(e).__name__})"
 
 
 def valkey_ask(lines):

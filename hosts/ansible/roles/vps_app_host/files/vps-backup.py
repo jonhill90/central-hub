@@ -19,6 +19,8 @@ run `backup` from their own login too.
 
 It prints names, sizes and pass or fail only, never a value.
 """
+import fcntl
+import gzip
 import grp
 import hashlib
 import json
@@ -27,9 +29,11 @@ import pwd
 import re
 import shutil
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
+import tarfile
 import time
 from pathlib import Path
 
@@ -49,6 +53,20 @@ DATA_APPS = ("omniroute", "openclaw", "hermes")
 QDRANT = "hermes-qdrant"
 # The spec's proof that backups work on this host: an owner-run backup that passed, at most this old.
 MAX_AGE = 6 * 3600
+# Hermes data: regenerable or hot folders that stay out of its archive; SQLite files are snapshotted, not tarred live.
+# `workspace` is excluded except workspace/pr-bundles (verified work products). `installs` stays in: no file in this
+# repo shows installs/<hash> is rebuilt by apply or holds no state (D2).
+HERMES_EXCLUDE_DIRS = ("workspace", "cache", "caches", ".cache", "logs", "bundles")
+HERMES_KEEP_DIRS = {"workspace": "pr-bundles"}
+HERMES_EXCLUDE_FILES = ("*.sock", "*.db-wal", "*.db-shm")
+SQLITE_MAGIC = b"SQLite format 3\x00"
+HERMES_SQLITE_TIMEOUT = 30
+# Disk safety before a backup folder is made: free space must clear this floor and twice the last passing archive.
+MIN_FREE_BYTES = 20 * 1024 ** 3
+FREE_FACTOR = 2
+# Passing owner backups kept after a pass; 7 fits the measured ~4.7G data tree compressed about 3x in 94 GiB free.
+RETAIN_OWNER = 7
+LOCK_NAME = "backup.lock"
 WAIT = 180
 # Each table's exact row count, as one "schema.table|count" line per table, from inside the database container.
 ROWS_SQL = ("SELECT table_schema || '.' || table_name || '|' || (xpath('/row/c/text()', query_to_xml(format("
@@ -91,6 +109,373 @@ def run(argv, label, stdin=None, stdout=None, timeout=600):
     if r.returncode != 0:
         raise Fail(label)
     return r.stdout.decode(errors="replace") if stdout is None else ""
+
+
+# Tar exit 1 is success only for the Hermes data archive, and only when every stderr line is benign: a socket ignored,
+# GNU tar's own closing line, or "file changed as we read it" for a path that is not a SQLite database or its sidecar.
+TAR_SOCKET_RE = re.compile(r"^tar: (.+): socket ignored$")
+TAR_CHANGED_RE = re.compile(r"^tar: (.+): file changed as we read it$")
+TAR_CLOSING = "tar: Exiting with failure status due to previous errors"
+
+
+def tar_stderr_benign(text):
+    """True only when every non-empty stderr line is on the Hermes data allowlist; never prints the text."""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line == TAR_CLOSING:
+            continue
+        if TAR_SOCKET_RE.match(line):
+            continue
+        m = TAR_CHANGED_RE.match(line)
+        if m and not m.group(1).endswith((".db", ".db-wal", ".db-shm")):
+            continue
+        return False
+    return True
+
+
+def run_tar(argv, label, allow_file_changed=False):
+    """Run tar from /; raise Fail(label) unless it exits 0 or, with allow_file_changed, exits 1 on allowlisted
+    stderr. Other callers keep exit-0-only."""
+    try:
+        r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=3600, cwd="/")
+    except (OSError, subprocess.SubprocessError):
+        raise Fail(label) from None
+    if r.returncode == 0:
+        return ""
+    if allow_file_changed and r.returncode == 1:
+        err = r.stderr.decode(errors="replace") if isinstance(r.stderr, bytes) else (r.stderr or "")
+        if tar_stderr_benign(err):
+            return ""
+    raise Fail(label)
+
+
+def snapshot_sqlite(src, dst):
+    """Consistent copy of one live SQLite file via the online backup API, checked and replaced atomically; returns
+    {integrity, tables, rows}. Any failure raises Fail('hermes sqlite') and leaves no partial or destination."""
+    src, dst = Path(src), Path(dst)
+    partial = dst.with_name(dst.name + ".partial")
+
+    def cleanup():
+        for p in (partial, dst):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+    try:
+        st = os.lstat(src)
+    except OSError:
+        raise Fail("hermes sqlite") from None
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise Fail("hermes sqlite")
+    try:
+        fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as f:
+            magic = f.read(len(SQLITE_MAGIC))
+    except OSError:
+        raise Fail("hermes sqlite") from None
+    if magic != SQLITE_MAGIC:
+        raise Fail("hermes sqlite")
+    try:
+        dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        cleanup()
+        source = sqlite3.connect(str(src), timeout=HERMES_SQLITE_TIMEOUT)
+        try:
+            dest = sqlite3.connect(str(partial), timeout=HERMES_SQLITE_TIMEOUT)
+            try:
+                source.backup(dest)
+            finally:
+                dest.close()
+        finally:
+            source.close()
+        check = sqlite3.connect(str(partial), timeout=HERMES_SQLITE_TIMEOUT)
+        try:
+            if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise Fail("hermes sqlite")
+            names = [row[0] for row in check.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+            if not names:
+                raise Fail("hermes sqlite")
+            rows = {}
+            for name in names:
+                if name.startswith("sqlite_"):
+                    continue
+                quoted = '"' + name.replace('"', '""') + '"'
+                rows[name] = int(check.execute(f"SELECT count(*) FROM {quoted}").fetchone()[0])
+        finally:
+            check.close()
+        if partial.stat().st_size <= 0:
+            raise Fail("hermes sqlite")
+        os.replace(partial, dst)
+        return {"integrity": "ok", "tables": len(names), "rows": rows}
+    except Fail:
+        cleanup()
+        raise
+    except Exception:
+        cleanup()
+        raise Fail("hermes sqlite") from None
+
+
+def _has_sqlite_magic(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as f:
+            return f.read(len(SQLITE_MAGIC)) == SQLITE_MAGIC
+    except OSError:
+        raise Fail("hermes sqlite") from None
+
+
+def _hermes_walk(directory, rel, visit):
+    """Walk Hermes data without following symlinks, skipping excluded folders (workspace keeps only pr-bundles at the
+    top level) and excluded file patterns; visit(src, rel_path) is called for every regular *.db file."""
+    with os.scandir(directory) as it:
+        entries = sorted(it, key=lambda e: e.name)
+    for entry in entries:
+        name = entry.name
+        relp = rel / name if str(rel) != "." else Path(name)
+        try:
+            st = os.lstat(entry.path)
+        except OSError:
+            raise Fail("hermes sqlite") from None
+        if stat.S_ISLNK(st.st_mode):
+            if name.endswith(".db"):
+                raise Fail("hermes sqlite")
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            if rel == Path(".") and name == "workspace":
+                keep = HERMES_KEEP_DIRS["workspace"]
+                child = Path(entry.path) / keep
+                try:
+                    cst = os.lstat(child)
+                except OSError:
+                    continue
+                if stat.S_ISDIR(cst.st_mode) and not stat.S_ISLNK(cst.st_mode):
+                    _hermes_walk(str(child), relp / keep, visit)
+                continue
+            if name in HERMES_EXCLUDE_DIRS:
+                continue
+            _hermes_walk(entry.path, relp, visit)
+        elif stat.S_ISREG(st.st_mode):
+            if any(entry.name.endswith(sfx) for sfx in (".sock", ".db-wal", ".db-shm")):
+                continue
+            if name.endswith(".db") and _has_sqlite_magic(entry.path):
+                visit(Path(entry.path), relp)
+
+
+def backup_hermes_data(out):
+    """Archive Hermes data under `out/hermes-data.tar.gz`: live files with excluded folders and SQLite files left out,
+    workspace/pr-bundles appended, and each SQLite file replaced by an online snapshot at its own relative path.
+    Returns the manifest's sqlite map (empty when no SQLite file was found)."""
+    data = home("hermes") / "data"
+    staging = out / ".hermes-sqlite"
+    snapshots = {}
+    rels = []
+
+    def visit(src, relp):
+        dst = staging / relp
+        info = snapshot_sqlite(src, dst)
+        snapshots[relp.as_posix()] = info
+        rels.append(relp)
+
+    if data.is_dir():
+        _hermes_walk(str(data), Path("."), visit)
+    raw = out / "hermes-data.tar"
+    argv = ["tar", "-C", str(data)]
+    for name in ("workspace", "cache", "caches", ".cache", "logs", "bundles"):
+        argv.append(f"--exclude={name}")
+    for pat in HERMES_EXCLUDE_FILES:
+        argv.append(f"--exclude={pat}")
+    for relp in sorted(rels):
+        argv.append(f"--exclude=./{relp.as_posix()}")
+    argv += ["-cf", str(raw), "."]
+    run_tar(argv, "hermes data", allow_file_changed=True)
+    prb = data / "workspace" / "pr-bundles"
+    if prb.is_dir() and not prb.is_symlink():
+        run_tar(["tar", "-C", str(data), "-rf", str(raw), "./workspace/pr-bundles"], "hermes data",
+                allow_file_changed=True)
+    if rels:
+        run_tar(["tar", "-C", str(staging), "-rf", str(raw), "."], "hermes data", allow_file_changed=True)
+    gz = out / "hermes-data.tar.gz"
+    with raw.open("rb") as src, gzip.open(gz, "wb") as dst:
+        for chunk in iter(lambda: src.read(1 << 20), b""):
+            dst.write(chunk)
+    raw.unlink()
+    if staging.exists():
+        shutil.rmtree(staging, ignore_errors=True)
+    return snapshots
+
+
+def free_bytes(path):
+    st = os.statvfs(path)
+    return st.f_bavail * st.f_frsize
+
+
+def _manifest_int(value):
+    """An integer manifest field, or None when its type or value is malformed."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def previous_backup_bytes():
+    """Total archive bytes of the newest passing backup manifest under BACKUPS, or 0 when none passed. A passing
+    sibling with a malformed timestamp or size is not ordered by time, but its size is still counted, so a corrupt
+    sibling can never lower the space guard."""
+    if not BACKUPS.is_dir():
+        return 0
+    best = None
+    unranked = 0
+    for folder in BACKUPS.iterdir():
+        mf = folder / "manifest.json"
+        if not mf.is_file():
+            continue
+        try:
+            m = json.loads(mf.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(m, dict) or m.get("result") != "pass":
+            continue
+        files = m.get("files")
+        if files is None:
+            files = {}
+        if not isinstance(files, dict):
+            continue
+        sizes = [_manifest_int(f.get("size", 0)) if isinstance(f, dict) else None for f in files.values()]
+        if any(size is None for size in sizes):
+            continue
+        total = sum(sizes)
+        t = _manifest_int(m.get("time", 0))
+        if t is None:
+            unranked = max(unranked, total)
+            continue
+        key = (t, folder.name)
+        if best is None or key > best[0]:
+            best = (key, total)
+    return max(best[1] if best else 0, unranked)
+
+
+def check_backup_space():
+    try:
+        free = free_bytes(WORK)
+    except OSError:
+        raise Fail("backup space") from None
+    if free < MIN_FREE_BYTES:
+        raise Fail("backup space")
+    if free < FREE_FACTOR * previous_backup_bytes():
+        raise Fail("backup space")
+
+
+def acquire_backup_lock():
+    """Exclusive non-blocking flock under WORK for the whole backup; a second run fails closed with `backup busy`."""
+    try:
+        WORK.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(WORK / LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        raise Fail("backup busy") from None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise Fail("backup busy") from None
+    return fd
+
+
+def remove_backup_dir(path, ident):
+    """Remove a backup folder only when it is still the real directory with the recorded device and inode."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        return
+    if (st.st_dev, st.st_ino) != ident:
+        return
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def prune_owner_backups(keep=RETAIN_OWNER):
+    """After a pass: remove manifest-less *-owner leftovers older than MAX_AGE (young ones may be in progress) and
+    keep only the `keep` newest passing *-owner folders. Never touches *-final, other triggers, folders whose
+    manifest is unreadable or has a malformed timestamp, or symlinks."""
+    if not BACKUPS.is_dir():
+        return
+    now = time.time()
+    owners = []
+    for folder in BACKUPS.iterdir():
+        try:
+            st = os.lstat(folder)
+        except OSError:
+            continue
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            continue
+        mf = folder / "manifest.json"
+        if not mf.is_file():
+            if folder.name.endswith("-owner") and now - st.st_mtime >= MAX_AGE:
+                remove_backup_dir(folder, (st.st_dev, st.st_ino))
+            continue
+        try:
+            m = json.loads(mf.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(m, dict):
+            continue
+        if folder.name.endswith("-owner") and m.get("result") == "pass":
+            t = _manifest_int(m.get("time", 0))
+            if t is None:
+                continue
+            owners.append((t, folder.name, folder, (st.st_dev, st.st_ino)))
+    owners.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    for _, _, folder, ident in owners[keep:]:
+        remove_backup_dir(folder, ident)
+
+
+def drill_hermes_sqlite(folder, scratch):
+    """Restore drill: check hermes-data.tar.gz's sha256, extract into an empty scratch directory, and require every
+    manifest sqlite entry to open with integrity_check ok and the manifest's per-table row counts."""
+    archive = checked(folder, "hermes-data.tar.gz")
+    scratch = Path(scratch)
+    scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        with tarfile.open(archive, "r:gz") as tf:
+            for member in tf.getmembers():
+                p = Path(member.name)
+                if p.is_absolute() or ".." in p.parts or member.issym() or member.islnk() or member.isdev():
+                    raise Fail("hermes drill")
+                tf.extract(member, scratch)
+    except Fail:
+        raise
+    except Exception:
+        raise Fail("hermes drill") from None
+    sql = manifest(folder).get("sqlite") or {}
+    for rel, info in sql.items():
+        path = scratch / rel
+        try:
+            st = os.lstat(path)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                raise Fail("hermes drill")
+            con = sqlite3.connect(str(path), timeout=HERMES_SQLITE_TIMEOUT)
+            try:
+                if con.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise Fail("hermes drill")
+                tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+                if len(tables) != int(info.get("tables", -1)):
+                    raise Fail("hermes drill")
+                rows = {}
+                for name in tables:
+                    if name.startswith("sqlite_"):
+                        continue
+                    quoted = '"' + name.replace('"', '""') + '"'
+                    rows[name] = int(con.execute(f"SELECT count(*) FROM {quoted}").fetchone()[0])
+                if rows != (info.get("rows") or {}):
+                    raise Fail("hermes drill")
+            finally:
+                con.close()
+        except Fail:
+            raise
+        except Exception:
+            raise Fail("hermes drill") from None
 
 
 USER_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
@@ -194,59 +579,81 @@ def backup_qdrant(out):
     if pause:
         run(["docker", "pause", QDRANT], "hermes qdrant")
     try:
-        run(["tar", "-C", str(store), "-cf", str(out / "hermes-qdrant.tar"), "."], "hermes qdrant")
+        run_tar(["tar", "-C", str(store), "--sparse", "-cf", str(out / "hermes-qdrant.tar"), "."], "hermes qdrant")
     finally:
         if pause:
             run(["docker", "unpause", QDRANT], "hermes qdrant")
 
 
 def backup(trigger):
-    """One backup of the running runtime. Returns its folder; raises Fail, and writes no manifest, if a part fails."""
+    """One backup of the running runtime. Returns its folder; raises Fail, and writes no manifest, if a part fails.
+    A failure removes only the folder this run created; only one run at a time holds the WORK lock."""
     rt = runtime()
-    BACKUPS.mkdir(mode=0o700, parents=True, exist_ok=True)
-    out = BACKUPS / f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{trigger}"
-    out.mkdir(mode=0o700)
-    dump = out / "paperclip.dump"
-    with dump.open("wb") as f:
-        run(db_exec(rt, ["pg_dump", "-U", "paperclip", "-Fc", "paperclip"]), "pg_dump", stdout=f)
-    with dump.open("rb") as f:
-        listing = run(db_exec(rt, ["pg_restore", "--list"]), "pg_restore --list", stdin=f)
-    if not listing.strip():
-        raise Fail("pg_restore --list")
-    rows = pg_rows(rt)
-    valkey_bgsave()
-    shutil.copyfile(VALKEY_DATA / "dump.rdb", out / "valkey.rdb")
-    for app in DATA_APPS:
-        run(["tar", "-C", str(home(app) / "data"), "-cf", str(out / f"{app}-data.tar"), "."], f"{app} data")
-    with (out / "paperclip-data.tar").open("wb") as f:
-        if rt == "docker":
-            run(["tar", "-C", str(home("paperclip") / "data"), "-cf", "-", "."], "paperclip data", stdout=f)
-        else:
-            mount = paperclip_volume("paperclip-data")
-            run(as_user("paperclip", ["podman", "unshare", "tar", "-C", mount, "-cf", "-", "."]), "paperclip data",
-                stdout=f)
-    if rt == "docker":
-        backup_qdrant(out)
-    keep = [VALKEY_SECRET, *(home(a) / ".config/vps-apps/secrets.env" for a in (*DATA_APPS, "paperclip"))]
+    lock_fd = acquire_backup_lock()
     try:
-        keep.append(home("manifest") / ".config/vps-apps/secrets.env")
-    except KeyError:
-        pass
-    try:
-        keep.append(home("hermes") / ".config/vps-apps/qdrant.env")
-    except KeyError:
-        pass
-    keep += [p for p in (CADDY_ENV,) if p.is_file()]
-    run(["tar", "-C", "/", "-cf", str(out / "secrets.tar"), *(str(p).lstrip("/") for p in keep if p.is_file())],
-        "secrets")
-    files = {p.name: {"size": p.stat().st_size, "sha256": sha256(p)} for p in sorted(out.iterdir())}
-    manifest = {"time": int(time.time()), "trigger": trigger, "runtime": rt, "result": "pass", "files": files,
-                "rows": rows}
-    (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    for name, f in files.items():
-        say(f"backup {out.name}: {name} {f['size']} bytes")
-    say(f"backup {out.name}: pass ({len(rows)} tables counted)")
-    return out
+        check_backup_space()
+        BACKUPS.mkdir(mode=0o700, parents=True, exist_ok=True)
+        out = BACKUPS / f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{trigger}"
+        try:
+            out.mkdir(mode=0o700)
+        except FileExistsError:
+            raise Fail("backup folder") from None
+        st = os.lstat(out)
+        ident = (st.st_dev, st.st_ino)
+        try:
+            dump = out / "paperclip.dump"
+            with dump.open("wb") as f:
+                run(db_exec(rt, ["pg_dump", "-U", "paperclip", "-Fc", "paperclip"]), "pg_dump", stdout=f)
+            with dump.open("rb") as f:
+                listing = run(db_exec(rt, ["pg_restore", "--list"]), "pg_restore --list", stdin=f)
+            if not listing.strip():
+                raise Fail("pg_restore --list")
+            rows = pg_rows(rt)
+            valkey_bgsave()
+            shutil.copyfile(VALKEY_DATA / "dump.rdb", out / "valkey.rdb")
+            hermes_sqlite = {}
+            for app in DATA_APPS:
+                if app == "hermes":
+                    hermes_sqlite = backup_hermes_data(out)
+                else:
+                    run(["tar", "-C", str(home(app) / "data"), "-cf", str(out / f"{app}-data.tar"), "."], f"{app} data")
+            with (out / "paperclip-data.tar").open("wb") as f:
+                if rt == "docker":
+                    run(["tar", "-C", str(home("paperclip") / "data"), "-cf", "-", "."], "paperclip data", stdout=f)
+                else:
+                    mount = paperclip_volume("paperclip-data")
+                    run(as_user("paperclip", ["podman", "unshare", "tar", "-C", mount, "-cf", "-", "."]), "paperclip data",
+                        stdout=f)
+            if rt == "docker":
+                backup_qdrant(out)
+            keep = [VALKEY_SECRET, *(home(a) / ".config/vps-apps/secrets.env" for a in (*DATA_APPS, "paperclip"))]
+            try:
+                keep.append(home("manifest") / ".config/vps-apps/secrets.env")
+            except KeyError:
+                pass
+            try:
+                keep.append(home("hermes") / ".config/vps-apps/qdrant.env")
+            except KeyError:
+                pass
+            keep += [p for p in (CADDY_ENV,) if p.is_file()]
+            run(["tar", "-C", "/", "-cf", str(out / "secrets.tar"), *(str(p).lstrip("/") for p in keep if p.is_file())],
+                "secrets")
+            files = {p.name: {"size": p.stat().st_size, "sha256": sha256(p)} for p in sorted(out.iterdir())}
+            manifest = {"time": int(time.time()), "trigger": trigger, "runtime": rt, "result": "pass", "files": files,
+                        "rows": rows}
+            if hermes_sqlite:
+                manifest["sqlite"] = hermes_sqlite
+            (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+            for name, f in files.items():
+                say(f"backup {out.name}: {name} {f['size']} bytes")
+            say(f"backup {out.name}: pass ({len(rows)} tables counted)")
+            prune_owner_backups(RETAIN_OWNER)
+            return out
+        except BaseException:
+            remove_backup_dir(out, ident)
+            raise
+    finally:
+        os.close(lock_fd)
 
 
 def manifest(folder):
