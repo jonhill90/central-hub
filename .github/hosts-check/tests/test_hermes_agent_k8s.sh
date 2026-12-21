@@ -59,7 +59,15 @@ def load(path):
 root_values = load(root_values_file)
 apps = root_values.get("apps") or {}
 app = apps.get("hermes-agent") or {}
-check(root_values.get("hermesAgentEnabled") is True, "root hermesAgentEnabled is true (app is registered and auto-syncs)")
+# TEMPORARY: the gate is false to clear the stuck sync operation on the child Application
+# hermes-agent; the next PR reverts it to true.
+root_values_text = root_values_file.read_text()
+gate_comment = root_values_text.split("hermesAgentEnabled:", 1)[0]
+gate_comment = gate_comment[gate_comment.rfind("# Hermes Agent on Kubernetes"):] if "# Hermes Agent on Kubernetes" in gate_comment else ""
+check(root_values.get("hermesAgentEnabled") is False,
+      "root hermesAgentEnabled is temporarily false to prune the stuck hermes-agent Application (reverted in the next PR)")
+check("temporar" in gate_comment.lower() and "revert" in gate_comment.lower() and "next pr" in gate_comment.lower(),
+      "the hermesAgentEnabled comment says the false is temporary and names the revert PR")
 check(app.get("namespace") == "hermes-agent", "apps.hermes-agent namespace is hermes-agent")
 check(app.get("enabledBy") == "hermesAgentEnabled", "apps.hermes-agent enabledBy is hermesAgentEnabled")
 chart = app.get("chart") or {}
@@ -123,7 +131,46 @@ check(auto_sync_apps == EXPECTED_AUTO_SYNC_APPS, "autoSync is true for exactly t
 check(prune_apps == EXPECTED_PRUNE_APPS, "prune is true for exactly the pinned apps",
       f"unexpected: {sorted(prune_apps ^ EXPECTED_PRUNE_APPS)}")
 check("hermes-agent" in auto_sync_apps and "hermes-agent" not in prune_apps,
-      "hermes-agent auto-syncs and does not prune")
+      "hermes-agent's own entry keeps autoSync true and prune false for the revert")
+
+# The Applications the root chart renders: every entry whose enabledBy root value is true. While
+# hermesAgentEnabled is temporarily false, hermes-agent is the one Application left out and every
+# other Application keeps its name and syncPolicy.
+def rendered_app_names(root, entries):
+    names = set()
+    for name, entry in entries.items():
+        gate = entry.get("enabledBy")
+        if gate and root.get(gate) is not True:
+            continue
+        names.add(name)
+    return names
+
+
+EXPECTED_RENDERED_APPS = {
+    "metrics-server", "local-path", "jellyfin", "mealie", "vaultwarden", "headlamp",
+    "home-assistant", "central-hub-app", "hill90-app", "hub-mcp", "facts-db", "loop-engine",
+    "vps-egress", "loki", "alloy", "kube-prometheus-stack", "external-secrets",
+    "secret-store", "agent-read", "login-probe", "share-pod", "cert-manager", "gateway",
+    "monitoring-extras", "alerts",
+}
+rendered_apps = rendered_app_names(root_values, apps)
+check(rendered_apps == EXPECTED_RENDERED_APPS,
+      "the root values render exactly the 25 other Applications, unchanged",
+      f"unexpected: {sorted(rendered_apps ^ EXPECTED_RENDERED_APPS)}")
+check("hermes-agent" not in rendered_apps,
+      "hermesAgentEnabled false renders no Application hermes-agent (temporary; reverted in the next PR)")
+bad_rendered_policies = {
+    name: rendered_sync_policy(apps[name]) for name in sorted(rendered_apps)
+    if rendered_sync_policy(apps[name]).get("automated") not in (
+        {"selfHeal": True, "prune": True}, {"selfHeal": True, "prune": False}
+    ) or "automated" not in rendered_sync_policy(apps[name])
+}
+check(not bad_rendered_policies, "every rendered other Application keeps automated selfHeal true with an unchanged prune setting",
+      str(bad_rendered_policies))
+mutated_root = dict(root_values)
+mutated_root["hermesAgentEnabled"] = True
+check("hermes-agent" in rendered_app_names(mutated_root, apps),
+      "mutation: hermesAgentEnabled true renders hermes-agent again (the revert)")
 
 template_text = (c1 / "root/templates/applications.yaml").read_text()
 auto_branch = template_text.split("{{- if $app.autoSync }}", 1)
@@ -386,18 +433,23 @@ def expect(cond, msg):
 
 defs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get("kind") == "Application"]
 by_name = {d["metadata"]["name"]: d for d in defs}
-expect("hermes-agent" in by_name, "root render makes Application hermes-agent")
-policy = by_name["hermes-agent"]["spec"].get("syncPolicy") or {}
-expect(policy.get("automated") == {"selfHeal": True, "prune": False},
-       "root render: hermes-agent automated is selfHeal true with prune false, got %r" % (policy.get("automated"),))
+expect("hermes-agent" not in by_name,
+       "root render: hermesAgentEnabled false omits Application hermes-agent (temporary; reverted in the next PR)")
+expect(set(by_name) == {
+           "metrics-server", "local-path", "jellyfin", "mealie", "vaultwarden", "headlamp",
+           "home-assistant", "central-hub-app", "hill90-app", "hub-mcp", "facts-db", "loop-engine",
+           "vps-egress", "loki", "alloy", "kube-prometheus-stack", "external-secrets",
+           "secret-store", "agent-read", "login-probe", "share-pod", "cert-manager", "gateway",
+           "monitoring-extras", "alerts"},
+       "root render: the other 25 Applications keep their exact names, got %r" % sorted(by_name))
 automated = {name: d["spec"].get("syncPolicy", {}).get("automated") for name, d in by_name.items()}
 pruned = {name for name, block in automated.items() if isinstance(block, dict) and block.get("prune") is True}
 expect(pruned == {"alerts", "central-hub-app", "facts-db", "gateway", "hub-mcp", "loop-engine",
                   "monitoring-extras", "vps-egress"},
        "root render: prune true only on the pinned apps, got %r" % (sorted(pruned),))
 expect(all(isinstance(block, dict) and block.get("selfHeal") is True for block in automated.values())
-       and len(automated) == 26,
-       "root render: all 26 rendered Applications carry automated with selfHeal true, got %d" % len(automated))
+       and len(automated) == 25,
+       "root render: all 25 rendered Applications carry automated with selfHeal true, got %d" % len(automated))
 PY
 chart_pin=$(python3 -I - "$src/hosts/kubernetes/home/c1/root/values.yaml" <<'PY'
 import re
