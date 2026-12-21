@@ -67,23 +67,25 @@ providers:
     api: http://omniroute-llm:20128/v1
     key_env: OPENAI_API_KEY
     transport: chat_completions
-    default_model: local-first
+    default_model: openrouter/deepseek/deepseek-v4.1-flash-1214
     models:
       local-first: {}
       openrouter/deepseek/deepseek-v4.1-flash-1214: {}
 ```
 
-Every profile has a failover chain:
+`default_model` is the model OmniRoute uses when the caller does not name one. It is the remote DeepSeek id. `local-first` stays in `models` so a person can select it explicitly (`/model`). It is not an automatic fallback.
+
+Every profile has a failover chain. Automatic chains are remote only. If every remote route fails, Hermes stops with a provider failure and does not send the turn to a local model.
 
 | Profiles | Primary | Fallbacks, in order |
 | --- | --- | --- |
-| `default`, `architect` | `google-ai-ultra/gemini-4-neon` | Claude by subscription (`sonnet`), OmniRoute DeepSeek, `xai-oauth/grok-4.7`, `omniroute/local-first` |
+| `default`, `architect` | `google-ai-ultra/gemini-4-neon` | Claude by subscription (`sonnet`), OmniRoute DeepSeek, `xai-oauth/grok-4.7` |
 | `verifier` | Claude by subscription (`sonnet`) | `openai-codex/gpt-6-sol`, `xai-oauth/grok-4.7` |
-| `builder`, `ops`, `researcher`, `curator` | OmniRoute DeepSeek | `xai-oauth/grok-4.7`, `omniroute/local-first` |
+| `builder`, `ops`, `researcher`, `curator` | OmniRoute DeepSeek | `xai-oauth/grok-4.7` |
 
 Claude by subscription is provider `claude-subscription-directsdk-experimental`, through the official `claude` CLI and the owner's own sign-in. Do not copy that login into another client.
 
-`builder`, `ops`, `researcher`, and `curator` use `omniroute` / `openrouter/deepseek/deepseek-v4.1-flash-1214` as primary (verified fast through OmniRoute) with `xai-oauth/grok-4.7` and `omniroute/local-first` fallbacks. Keep `verifier` on another model family than `builder`.
+`builder`, `ops`, `researcher`, and `curator` use `omniroute` / `openrouter/deepseek/deepseek-v4.1-flash-1214` as primary (verified fast through OmniRoute) with `xai-oauth/grok-4.7` as the fallback. Keep `verifier` on another model family than `builder`. Do not add `openai-codex` to those four chains without a new profile-specific health probe; Codex stays on `verifier` and on the vision pins.
 
 ## Autonomy limits
 
@@ -95,10 +97,10 @@ hub-mcp's address is a private value (D-0013), so `mcp_servers.hub-mcp` stays ou
 
 ## Pitfalls
 
-- A verifier fallback must never be the builder's model family. Do not put OmniRoute DeepSeek on `verifier`'s `fallback_model`. This chain has no end-of-chain `omniroute/local-first` (every other profile has one); do not invent that route here. If Claude, Codex and Grok are all down, wait or escalate.
+- A verifier fallback must never be the builder's model family. Do not put OmniRoute DeepSeek on `verifier`'s `fallback_model`. Do not add `omniroute/local-first` to any automatic chain, including verifier. If Claude, Codex and Grok are all down, wait or escalate. An explicit manual `/model` selection of `local-first` is still allowed; an unattended turn must not make that selection.
 - A verifier worktree path must be one the read-only sandbox binds (`pr-bundles`, `worktrees`, `repos`).
 - Shipping `SOUL.md` from an agent skips the human gate. Ship `SOUL.md.proposed` instead.
-- HTTP 401 from OmniRoute means the process answered, not that `local-first` is healthy.
+- HTTP 401 from OmniRoute means the process answered, not that `local-first` is healthy. `local-first` is not an automatic chat route.
 
 ## Verification
 
