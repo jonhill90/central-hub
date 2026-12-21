@@ -27,8 +27,8 @@ One Compose project, `vps-apps`, in `/opt/vps-apps/` on the VPS: `compose.yaml`,
 | `omniroute` | OmniRoute 3.8.53 (D-0046) | user `omniroute` | 2560 MiB `[configured]` | `egress`, `valkey`, `llm-openclaw`, `llm-hermes`, `llm-paperclip`, `edge-omniroute` | 127.0.0.1:20128 and tailnet IPv4:20128 |
 | `openclaw` | OpenClaw 2026.11.3 (D-0046) | user `openclaw` | 3072 MiB `[configured]` | `llm-openclaw`, `edge-openclaw`, `loop` | 127.0.0.1:18789 and tailnet IPv4:18789 |
 | `hermes` | Hermes Agent v0.23.1 (D-0046) | user `hermes` (see below) | 4096 MiB `[configured]` | `llm-hermes` | none |
-| `paperclip-db` | `postgres:16.10-bookworm` (D-0046 rule 18) | user `paperclip` | 512 MiB `[configured]` | `paperclip-db`, `loop` | 127.0.0.1:5432 |
-| `paperclip` | Paperclip 2026.1106.0 (D-0046 rule 18) | user `paperclip` | 1536 MiB `[configured]` | `paperclip-db`, `llm-paperclip`, `edge-paperclip`, `loop` | 127.0.0.1:3100 |
+| `paperclip-db` | `postgres:16.10-bookworm` (D-0046 rule 18) | user `paperclip` | 1024 MiB `[configured]` | `paperclip-db`, `loop` | 127.0.0.1:5432 |
+| `paperclip` | Paperclip 2026.1106.0 (D-0046 rule 18) | user `paperclip` | 1024 MiB `[configured]` | `paperclip-db`, `llm-paperclip`, `edge-paperclip`, `loop` | 127.0.0.1:3100 |
 | `caddy` | built on the VPS from `caddy:2.11.9-builder-alpine` and `caddy:2.11.9-alpine`, both by digest, with `caddy-dns/cloudflare` v0.2.4 | user `caddy`, no capability | 256 MiB `[configured]` | `egress`, `edge-omniroute`, `edge-openclaw`, `edge-paperclip` | tailnet IPv4:443 |
 
 - **Every value in the table is configured, not measured:** the pins are D-0046's and the Components section's, the caps are D-0046 rules 1 and 17 plus Caddy's own, and the ports and networks are this spec's.

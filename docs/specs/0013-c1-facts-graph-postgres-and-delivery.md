@@ -120,7 +120,7 @@ The `central-hub-app` chart already clones the private agent notebook into the p
 | | Memory | Disk |
 |---|---|---|
 | PostgreSQL 16, idle | 102.8 MB in one idle rootless Podman reading on 2026-11-30 (D-0046, "Measured on 2026-11-30"), 279 to 301 MiB in Docker Desktop on 2026-12-01 ([the VPS spec](0011-vps-docker-compose-caddy.md), Footprint) `[sourced]` | image already on c1 for `hill90-app`, same digest, so no new pull `[inferred, not tested on the node]` |
-| Its limits | request 128 MiB, limit 512 MiB, the same cap as the VPS's `paperclip-db` `[estimate, to be configured]` | volume `1Gi` `[estimate, to be configured]` |
+| Its limits | request 128 MiB, limit 512 MiB `[estimate, to be configured]` | volume `1Gi` `[estimate, to be configured]` |
 | The graph | | 331,776 bytes as SQLite on 2026-12-01, 165 entities, 101 evidence rows and 499 facts `[measured locally]`; tens of MB with PostgreSQL's own catalog and WAL `[estimate]` |
 
 D-0046 ("Paperclip P1: on c1") records 4.29 GiB of unused allocatable memory on the worker, shared with `hill90-app`'s build init containers, so a 512 MiB limit fits `[estimate]`; the implementing change will read the node's allocatable memory again before it sets the limits.
