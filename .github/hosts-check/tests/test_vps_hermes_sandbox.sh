@@ -118,7 +118,7 @@ check(all(dist[p]["model"] == brain and
           dist[p]["fallback_model"] == [{"provider": claude_p, "model": "sonnet"}, ds, grok, local_first]
           for p in ("default", "architect")) and
       dist["verifier"]["model"] == {"provider": claude_p, "default": "sonnet"} and
-      dist["verifier"]["fallback_model"] == [{"provider": "openai-codex", "model": "gpt-6-sol"}, ds, grok] and
+      dist["verifier"]["fallback_model"] == [{"provider": "openai-codex", "model": "gpt-6-sol"}, grok] and
       all(dist[p]["fallback_model"] == [grok, local_first] for p in ("builder", "ops", "researcher", "curator")),
       "each profile has its exact primary model and failover chain",
       {p: (d["model"], d["fallback_model"]) for p, d in dist.items()})
