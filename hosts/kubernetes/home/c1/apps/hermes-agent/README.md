@@ -2,18 +2,20 @@
 
 The c1 root Application registers `apps.hermes-agent`
 (`hosts/kubernetes/home/c1/root/values.yaml`). `hermesAgentEnabled` is true, so
-the child Application is rendered. The app is registered for manual sync only.
-`autoSync` and `prune` stay false, and the rendered sync policy has no
-`automated` block, so Argo CD does not create the namespace or any workload
-until an owner runs a sync by hand. Nothing is deployed by this registration.
+the child Application is rendered. `autoSync` is true and `prune` is false, so
+the rendered sync policy has an `automated` block (`selfHeal: true`,
+`prune: false`). Argo CD creates the `hermes-agent` namespace, the pod, the
+nightly SQLite backup CronJob and the ExternalSecret by itself; no human sync
+is needed. Prune stays off because the pilot is a drill, so nothing is deleted
+until its cycles have run clean.
 
 The first evidence is Argo's own render-and-diff on that Application (its sync
 status and any ComparisonError, readable with hub-mcp `c1_read`). That receipt
 is not a server-side admission dry-run.
 
-One owner-only prerequisite remains before any sync. An LLM provider key must
-already be stored in OpenBao at `c1/hermes-agent`. The ExternalSecret reads
-that key. This repository does not hold the value.
+One owner-only prerequisite is now met: the OpenBao entry at `c1/hermes-agent`
+holds `OPENROUTER_API_KEY`, the provider key, so the ExternalSecret has its
+value. This repository does not hold the value.
 
 ## Files
 

@@ -91,8 +91,9 @@ panelCheckSuspended: false
 notebookRunner: false
 
 # Hermes Agent on Kubernetes (app hermes-agent, chart jyje/hermes-agent-helm, MIT). true renders
-# the child Application. autoSync and prune stay false, so Argo registers the app and diffs it
-# but creates no namespace and no workload until a manual sync.
+# the child Application. autoSync is on: the OpenBao entry c1/hermes-agent holds the provider key,
+# so the ExternalSecret has its value and Argo creates the namespace and workload without a hand
+# sync. prune stays false: the pilot is a drill, so nothing is deleted until its cycles run clean.
 hermesAgentEnabled: true
 
 # The VPS egress proxy (app vps-egress, D-0046 rule 16): central-hub-app and loop-engine reach Paperclip, OmniRoute and OpenClaw
@@ -556,7 +557,9 @@ apps:
   # state on a local-path PVC, PSS restricted pod, private egress blocked, OpenBao ExternalSecret at
   # c1/hermes-agent, and a nightly sqlite3 .backup CronJob feeding the node restic backup (D-0033). The OCI
   # chart is fetched at its manifest digest (pick 141); values-hardened.yaml is the shared base for the GKE
-  # Autopilot overlay too. Made only with hermesAgentEnabled true; autoSync and prune stay false on purpose.
+  # Autopilot overlay too. Made only with hermesAgentEnabled true; autoSync is on (the OpenBao entry
+  # c1/hermes-agent holds the provider key, so the ExternalSecret has its value) and prune stays
+  # false on purpose (the pilot is a drill, so no object is deleted until its cycles run clean).
   hermes-agent:
     namespace: hermes-agent
     enabledBy: hermesAgentEnabled
@@ -571,7 +574,7 @@ apps:
     syncOptions:
       - ServerSideApply=true
     wave: 0
-    autoSync: false
+    autoSync: true
     prune: false
   # Certificates (spec step 6): cert-manager itself. The issuers and the Gateway's certificate stay
   # with Ansible (k8s_certs, tag issue) until the lab PKI work gives them a `certs` app here.

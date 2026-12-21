@@ -59,7 +59,7 @@ def load(path):
 root_values = load(root_values_file)
 apps = root_values.get("apps") or {}
 app = apps.get("hermes-agent") or {}
-check(root_values.get("hermesAgentEnabled") is True, "root hermesAgentEnabled is true (app is registered; sync stays manual)")
+check(root_values.get("hermesAgentEnabled") is True, "root hermesAgentEnabled is true (app is registered and auto-syncs)")
 check(app.get("namespace") == "hermes-agent", "apps.hermes-agent namespace is hermes-agent")
 check(app.get("enabledBy") == "hermesAgentEnabled", "apps.hermes-agent enabledBy is hermesAgentEnabled")
 chart = app.get("chart") or {}
@@ -68,7 +68,7 @@ check(str(chart.get("version")) == "1.33.0", "chart version is 1.33.0")
 digest = chart.get("digest") or ""
 check(bool(re.fullmatch(r"sha256:[0-9a-f]{64}", digest)), "chart OCI manifest digest is a full sha256", digest)
 check(digest != "sha256:" + "0" * 64 and not re.search(r"<|PINNED|VERIFIED|TODO", digest), "chart digest is not a placeholder")
-check(app.get("autoSync") is False, "apps.hermes-agent autoSync is false")
+check(app.get("autoSync") is True, "apps.hermes-agent autoSync is true")
 check(app.get("prune") is False, "apps.hermes-agent prune is false")
 
 
@@ -86,38 +86,77 @@ def rendered_sync_policy(entry):
     return policy
 
 
-def manual_sync_violations(entry):
+def autosync_violations(entry):
     policy = rendered_sync_policy(entry)
     violations = []
-    if "automated" in policy:
-        violations.append("syncPolicy contains automated")
-    if entry.get("autoSync") is not False:
-        violations.append("autoSync is not false")
+    expected = {
+        "automated": {"selfHeal": True, "prune": False},
+        "syncOptions": ["CreateNamespace=true", "ServerSideApply=true"],
+    }
+    if policy != expected:
+        violations.append(f"syncPolicy is {policy!r}, not {expected!r}")
+    if entry.get("autoSync") is not True:
+        violations.append("autoSync is not true")
     if entry.get("prune") is not False:
         violations.append("prune is not false")
     return violations
 
+
+# Every root app's sync setting is pinned here, so an unexpected autoSync or prune
+# flip in any app fails this test, not only a change to hermes-agent.
+EXPECTED_AUTO_SYNC_APPS = {
+    "metrics-server", "local-path", "jellyfin", "mealie", "vaultwarden", "headlamp",
+    "home-assistant", "central-hub-app", "hill90-app", "hub-mcp", "facts-db", "loop-engine",
+    "vps-egress", "loki", "alloy", "kube-prometheus-stack", "external-secrets",
+    "secret-store", "agent-read", "login-probe", "share-pod", "notebook-runner",
+    "hermes-agent", "cert-manager", "gateway", "monitoring-extras", "alerts",
+    "openbao-store", "openbao", "openbao-measure", "sandbox",
+}
+EXPECTED_PRUNE_APPS = {
+    "central-hub-app", "hub-mcp", "facts-db", "loop-engine", "vps-egress", "gateway",
+    "monitoring-extras", "alerts", "openbao-measure", "sandbox",
+}
+auto_sync_apps = {name for name, entry in apps.items() if entry.get("autoSync") is True}
+prune_apps = {name for name, entry in apps.items() if entry.get("prune") is True}
+check(auto_sync_apps == EXPECTED_AUTO_SYNC_APPS, "autoSync is true for exactly the pinned apps",
+      f"unexpected: {sorted(auto_sync_apps ^ EXPECTED_AUTO_SYNC_APPS)}")
+check(prune_apps == EXPECTED_PRUNE_APPS, "prune is true for exactly the pinned apps",
+      f"unexpected: {sorted(prune_apps ^ EXPECTED_PRUNE_APPS)}")
+check("hermes-agent" in auto_sync_apps and "hermes-agent" not in prune_apps,
+      "hermes-agent auto-syncs and does not prune")
 
 template_text = (c1 / "root/templates/applications.yaml").read_text()
 auto_branch = template_text.split("{{- if $app.autoSync }}", 1)
 check(len(auto_branch) == 2 and "automated:" in auto_branch[1].split("{{- end }}", 1)[0],
       "root template emits automated only inside the autoSync branch")
 policy = rendered_sync_policy(app)
-check("automated" not in policy, "rendered hermes-agent syncPolicy has no automated block", str(sorted(policy)))
-check(not manual_sync_violations(app), "hermes-agent stays manual sync: no automated and prune false",
-      "; ".join(manual_sync_violations(app)))
+check(policy.get("automated") == {"selfHeal": True, "prune": False},
+      "rendered hermes-agent syncPolicy has an automated block with selfHeal true and prune false",
+      str(sorted(policy)))
+check(not autosync_violations(app), "hermes-agent auto-syncs with prune false",
+      "; ".join(autosync_violations(app)))
 mutated = dict(app)
-mutated["autoSync"] = True
-mut_policy = rendered_sync_policy(mutated)
-check("automated" in mut_policy and bool(manual_sync_violations(mutated)),
-      "mutation: adding automated (autoSync true) fails the manual-sync check", str(sorted(mut_policy)))
+mutated["prune"] = True
+check(bool(autosync_violations(mutated)),
+      "mutation: prune true fails the auto-sync pin", str(sorted(rendered_sync_policy(mutated))))
+mutated = dict(app)
+mutated["autoSync"] = False
+check(bool(autosync_violations(mutated)),
+      "mutation: autoSync false fails the auto-sync pin", str(sorted(rendered_sync_policy(mutated))))
+mutated = dict(app)
+mutated.pop("autoSync", None)
+check(bool(autosync_violations(mutated)),
+      "mutation: an absent autoSync fails the auto-sync pin", str(sorted(rendered_sync_policy(mutated))))
 readme = (c1 / "apps/hermes-agent/README.md").read_text()
 check("hermesAgentEnabled: false" not in readme, "README no longer says the gate flag is false")
-check("manual sync" in readme.lower() and "nothing is deployed" in readme.lower(),
-      "README says manual sync only and nothing is deployed")
+check("autoSync" in readme and "prune" in readme.lower() and "no human sync" in readme.lower(),
+      "README says autoSync is on, prune is off and no human sync is needed")
+check("manual sync only" not in readme.lower(), "README no longer says manual sync only")
 check("not a server-side admission dry-run" in readme, "README says the receipt is not a server-side admission dry-run")
 check("render-and-diff" in readme, "README names Argo render-and-diff as the first evidence")
 check("c1/hermes-agent" in readme and "OpenBao" in readme, "README names the OpenBao key the ExternalSecret reads")
+check("prerequisite" in readme.lower() and "met" in readme.lower(),
+      "README says the owner-only prerequisite is met")
 check(not re.search(r"\bsk-[A-Za-z0-9]", readme) and "AKIA" not in readme and "<PINNED" not in readme,
       "README invents no secret-looking placeholder")
 check(app.get("valueFiles") == ["values-hardened.yaml", "values-c1.yaml"], "valueFiles stack hardened then c1", str(app.get("valueFiles")))
@@ -307,6 +346,38 @@ if ! helm version >/dev/null 2>&1; then
   echo "note: helm is not runnable here; rendered-YAML assertions skipped (values checks passed)" >&2
   exit 0
 fi
+# The root chart as Argo CD renders it: hermes-agent's Application gains the automated block with
+# prune false, and every other Application keeps its pinned syncPolicy.
+helm template root "$src/hosts/kubernetes/home/c1/root" --set zone=example.com --set gatewayAddress=192.0.2.10 > "$tmp/root.yaml"
+python3 -I - "$tmp/root.yaml" <<'PY'
+import sys
+
+import yaml
+
+
+def expect(cond, msg):
+    if cond:
+        print("ok   " + msg)
+    else:
+        print("FAIL " + msg)
+        sys.exit(1)
+
+
+defs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get("kind") == "Application"]
+by_name = {d["metadata"]["name"]: d for d in defs}
+expect("hermes-agent" in by_name, "root render makes Application hermes-agent")
+policy = by_name["hermes-agent"]["spec"].get("syncPolicy") or {}
+expect(policy.get("automated") == {"selfHeal": True, "prune": False},
+       "root render: hermes-agent automated is selfHeal true with prune false, got %r" % (policy.get("automated"),))
+automated = {name: d["spec"].get("syncPolicy", {}).get("automated") for name, d in by_name.items()}
+pruned = {name for name, block in automated.items() if isinstance(block, dict) and block.get("prune") is True}
+expect(pruned == {"alerts", "central-hub-app", "facts-db", "gateway", "hub-mcp", "loop-engine",
+                  "monitoring-extras", "vps-egress"},
+       "root render: prune true only on the pinned apps, got %r" % (sorted(pruned),))
+expect(all(isinstance(block, dict) and block.get("selfHeal") is True for block in automated.values())
+       and len(automated) == 26,
+       "root render: all 26 rendered Applications carry automated with selfHeal true, got %d" % len(automated))
+PY
 chart_pin=$(python3 -I - "$src/hosts/kubernetes/home/c1/root/values.yaml" <<'PY'
 import re
 import sys
