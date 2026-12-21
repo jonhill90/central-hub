@@ -238,8 +238,8 @@ for name, doc in (("values-c1.yaml", c1v), ("values-gke.yaml", gke)):
 # --- 4. c1 overlay -----------------------------------------------------------------------------
 check((c1v.get("persistence") or {}).get("storageClass") == "local-path", "c1 persistence.storageClass is local-path")
 res = c1v.get("resources") or {}
-check((res.get("requests") or {}).get("cpu") == "250m" and (res.get("requests") or {}).get("memory") == "512Mi",
-      "c1 resources.requests are 250m / 512Mi")
+check((res.get("requests") or {}).get("cpu") == "100m" and (res.get("requests") or {}).get("memory") == "512Mi",
+      "c1 resources.requests are 100m / 512Mi (fits the 92%-reserved c1 worker)")
 check(str((res.get("limits") or {}).get("cpu")) == "2" and (res.get("limits") or {}).get("memory") == "2Gi",
       "c1 resources.limits are 2 CPU / 2Gi")
 es = c1v.get("externalSecret") or {}
@@ -301,6 +301,27 @@ if cronjobs:
                               ("profiles", "includes per-profile state.db files"), ("/opt/data", "writes under /opt/data/backups"),
                               ("older[:-6]", "keeps a 7-snapshot retention window")):
             check(needle in script, f"backup script {label}")
+
+# --- 4b. c1 pod + co-scheduled backup CronJob fit the worker CPU headroom --------------------
+
+
+def cpu_m(value):
+    text = str(value).strip()
+    if text.endswith("m"):
+        return int(round(float(text[:-1])))
+    return int(round(float(text) * 1000))
+
+
+pod_cpu_m = cpu_m((res.get("requests") or {}).get("cpu"))
+backup_cpu_m = 0
+if cronjobs:
+    bpod = (((cronjobs[0].get("spec") or {}).get("jobTemplate") or {}).get("spec") or {}).get("template", {}).get("spec", {})
+    bcontainers = bpod.get("containers") or []
+    if len(bcontainers) == 1:
+        backup_cpu_m = cpu_m(((bcontainers[0].get("resources") or {}).get("requests") or {}).get("cpu"))
+check(pod_cpu_m + backup_cpu_m <= 230,
+      f"c1 pod + backup CronJob CPU requests fit the worker's ~230m headroom ({pod_cpu_m}m + {backup_cpu_m}m = {pod_cpu_m + backup_cpu_m}m)",
+      f"the worker is 92% CPU-reserved, sum is {pod_cpu_m + backup_cpu_m}m")
 
 # --- 5. GKE Autopilot overlay (Scenario A) -----------------------------------------------------
 check(gke.get("runtimeClassName") == "gvisor", "gke runtimeClassName is gvisor")
