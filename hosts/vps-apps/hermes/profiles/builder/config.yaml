@@ -4,13 +4,13 @@ model:
   default: openrouter/deepseek/deepseek-v4.1-flash-1214
 fallback_model:
   - {provider: xai-oauth, model: grok-4.7}
-  - {provider: omniroute, model: local-first}
 providers:
   omniroute:
     api: http://omniroute-llm:20128/v1
     key_env: OPENAI_API_KEY
     transport: chat_completions
-    default_model: local-first
+    # Implicit model when the caller does not name one. local-first below is manual only.
+    default_model: openrouter/deepseek/deepseek-v4.1-flash-1214
     models:
       local-first: {}
       openrouter/deepseek/deepseek-v4.1-flash-1214: {}

@@ -1,18 +1,19 @@
 # Non-secret settings only; logins are shared from the root profile. Every key here is enforced on each apply.
-# Primary uses fast OpenRouter DeepSeek routed through OmniRoute (0.83 s live probe on 2026-12-18); local-first
-# (qwen4-35b-a3b, 49 to 67 s cold) and xai-oauth/grok-4.7 remain fallbacks.
+# Primary uses fast OpenRouter DeepSeek routed through OmniRoute (0.83 s live probe on 2026-12-18).
+# xai-oauth/grok-4.7 is the remote fallback. local-first stays in the OmniRoute catalog for an
+# explicit manual selection and is not an automatic route.
 model:
   provider: omniroute
   default: openrouter/deepseek/deepseek-v4.1-flash-1214
 fallback_model:
   - {provider: xai-oauth, model: grok-4.7}
-  - {provider: omniroute, model: local-first}
 providers:
   omniroute:
     api: http://omniroute-llm:20128/v1
     key_env: OPENAI_API_KEY
     transport: chat_completions
-    default_model: local-first
+    # Implicit model when the caller does not name one. local-first below is manual only.
+    default_model: openrouter/deepseek/deepseek-v4.1-flash-1214
     models:
       local-first: {}
       openrouter/deepseek/deepseek-v4.1-flash-1214: {}

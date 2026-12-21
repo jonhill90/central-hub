@@ -50,6 +50,32 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 MCP_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 SAFE_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "UV_CACHE_DIR")
 
+
+def _load_remote_only():
+    """Load the sibling policy module without requiring a package import."""
+    import importlib.machinery
+    import importlib.util
+
+    path = str(Path(__file__).resolve().parent / "remote_only.py")
+    loader = importlib.machinery.SourceFileLoader("profile_lab_remote_only", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("profile_lab_remote_only", loader))
+    loader.exec_module(module)
+    return module
+
+
+_remote = _load_remote_only()
+
+
+def omniroute_provider() -> dict[str, Any]:
+    """OmniRoute block profile_wire writes. The implicit model is remote; local-first stays catalog-only."""
+    return {
+        "api": OMNIROUTE_V1,
+        "key_env": "OPENAI_API_KEY",
+        "transport": "chat_completions",
+        "default_model": _remote.REMOTE_OMNIROUTE_MODEL,
+        "models": {"local-first": {}, _remote.REMOTE_OMNIROUTE_MODEL: {}},
+    }
+
 # The tools that make and change agents. Only default holds them: a forged agent must not forge or rewire others.
 ADMIN_PLUGINS = ("bot-forge", "profile-lab")
 LCM_PLUGIN = "hermes-lcm-x"
@@ -512,13 +538,7 @@ def handle_profile_wire(args: dict[str, Any], **kwargs: Any) -> str:
     steps.extend(admin_steps)
 
     # 3. Enforce bubblewrap deny-all + guard hook + OmniRoute provider + auto-titles + autonomy limits
-    omniroute_cfg = {
-        "api": OMNIROUTE_V1,
-        "key_env": "OPENAI_API_KEY",
-        "transport": "chat_completions",
-        "default_model": "local-first",
-        "models": {"local-first": {}, DEEPSEEK_MODEL: {}},
-    }
+    omniroute_cfg = omniroute_provider()
     title_cfg = {
         "enabled": True,
         "model_upgrade_enabled": True,
@@ -565,6 +585,14 @@ def handle_profile_wire(args: dict[str, Any], **kwargs: Any) -> str:
     if _section(current, "memory").get("provider") == "mem0" and not _has_own_mem0(profile, pdir):
         settings.append(("memory.provider", ""))
         steps.append("reset_inherited_mem0")
+    kept_fallback = _remote.drop_local_chat_routes(current.get("fallback_model"))
+    raw_fallback = []
+    for entry in current.get("fallback_model") or []:
+        if isinstance(entry, dict):
+            raw_fallback.append(_remote.route_identity(entry))
+    if [(item["provider"], item["model"]) for item in kept_fallback] != raw_fallback:
+        settings.append(("fallback_model", kept_fallback))
+        steps.append("stripped_local_chat_fallback")
     for k, v in settings:
         rc, _, err = _run_hermes(["-p", profile, "config", "set", k, _encode_config_val(v)], timeout=30)
         if rc != 0:

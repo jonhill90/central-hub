@@ -21,8 +21,101 @@
 # Usage: .github/hosts-check/tests/test_vps_hermes_sandbox.sh   (needs python3 with PyYAML)
 set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
-t=$(cd "$(mktemp -d)" && pwd -P) || exit 1   # the real path: the task refuses a symlink in it (macOS's /var is one)
-trap 'rm -rf "$t"' EXIT
+repo=$(pwd -P) || exit 1
+
+# A private scratch directory for this run. mktemp is a separate command so a
+# failure cannot become `cd ""` (bash stays in the current directory) and the
+# cleanup path cannot become this worktree. pwd -P drops a symlink in the temp
+# root (macOS /var). The caller arms cleanup only after this prints a path.
+private_mode() {
+  mode=$(stat -c '%a' "$1" 2>/dev/null) || mode=$(stat -f '%OLp' "$1") || return 1
+  printf '%s\n' "$mode"
+}
+private_id() {
+  id=$(stat -c '%d:%i' "$1" 2>/dev/null) || id=$(stat -f '%d:%i' "$1") || return 1
+  printf '%s\n' "$id"
+}
+discard_failed_scratch() {
+  repo_path=$1
+  scratch=$2
+  [ -n "${scratch}" ] || return 0
+  [ "${scratch}" != "/" ] || return 0
+  [ "${scratch}" != "${repo_path}" ] || return 0
+  [ -L "${scratch}" ] && return 0
+  [ -d "${scratch}" ] || return 0
+  case "$(basename "${scratch}")" in
+    tmp.????????*) ;;
+    *) return 0 ;;
+  esac
+  rm -rf -- "${scratch:?}"
+}
+acquire_private_scratch() {
+  repo_path=$1
+  scratch=
+  case "${repo_path}" in
+    /*) ;;
+    *) return 1 ;;
+  esac
+  scratch=$(mktemp -d) || return 1
+  case "${scratch}" in
+    /*) ;;
+    *) discard_failed_scratch "${repo_path}" "${scratch}"; return 1 ;;
+  esac
+  if [ -L "${scratch}" ] || [ ! -d "${scratch}" ] || [ "${scratch}" = "/" ] || [ "${scratch}" = "${repo_path}" ]; then
+    discard_failed_scratch "${repo_path}" "${scratch}"
+    return 1
+  fi
+  resolved=$(cd "${scratch}" && pwd -P) || { discard_failed_scratch "${repo_path}" "${scratch}"; return 1; }
+  case "${resolved}" in
+    ""|/) discard_failed_scratch "${repo_path}" "${scratch}"; return 1 ;;
+    "${repo_path}"|"${repo_path}"/*) discard_failed_scratch "${repo_path}" "${scratch}"; return 1 ;;
+  esac
+  if [ -L "${resolved}" ] || [ ! -d "${resolved}" ]; then
+    discard_failed_scratch "${repo_path}" "${scratch}"
+    return 1
+  fi
+  scratch_id=$(private_id "${scratch}") || { discard_failed_scratch "${repo_path}" "${scratch}"; return 1; }
+  resolved_id=$(private_id "${resolved}") || { discard_failed_scratch "${repo_path}" "${scratch}"; return 1; }
+  [ "${scratch_id}" = "${resolved_id}" ] || { discard_failed_scratch "${repo_path}" "${scratch}"; return 1; }
+  mode=$(private_mode "${resolved}") || { discard_failed_scratch "${repo_path}" "${scratch}"; return 1; }
+  [ "${mode}" = "700" ] || [ "${mode}" = "0700" ] || { discard_failed_scratch "${repo_path}" "${scratch}"; return 1; }
+  temp_root=${TMPDIR:-/tmp}
+  temp_root=${temp_root%/}
+  if [ -z "${temp_root}" ] || [ "${temp_root}" = "/" ] || [ ! -d "${temp_root}" ]; then
+    discard_failed_scratch "${repo_path}" "${scratch}"
+    return 1
+  fi
+  temp_phys=$(cd "${temp_root}" && pwd -P) || { discard_failed_scratch "${repo_path}" "${scratch}"; return 1; }
+  case "${resolved}" in
+    "${temp_phys}"/*) ;;
+    *) discard_failed_scratch "${repo_path}" "${scratch}"; return 1 ;;
+  esac
+  printf '%s\n' "${resolved}"
+}
+cleanup_private_scratch() {
+  case "${t-}" in
+    ""|/) return 0 ;;
+    "${repo}"|"${repo}"/*) return 0 ;;
+  esac
+  [ -n "${t-}" ] || return 0
+  [ -L "${t}" ] && return 0
+  [ -d "${t}" ] || return 0
+  case "$(basename "${t}")" in
+    tmp.????????*) ;;
+    *) return 0 ;;
+  esac
+  rm -rf -- "${t:?}"
+}
+if [ "${1:-}" = "--scratch-selftest" ]; then
+  resolved=$(acquire_private_scratch "${2:?}") || exit 1
+  printf '%s\n' "${resolved}"
+  exit 0
+fi
+t=$(acquire_private_scratch "${repo}") || {
+  printf '%s\n' "private scratch was not created; refusing to continue" >&2
+  exit 1
+}
+trap cleanup_private_scratch EXIT
 python3 -I - hosts/ansible/roles/vps_app_host hosts/vps-apps "$t" <<'P'
 import importlib.machinery, importlib.util, json, os, re, subprocess, sys
 from pathlib import Path
@@ -112,15 +205,16 @@ check(all((d.get("security") or {}).get("protected_instruction_files") is not Fa
 fast_ds = {"provider": "omniroute", "default": "openrouter/deepseek/deepseek-v4.1-flash-1214"}
 ds = {"provider": "omniroute", "model": "openrouter/deepseek/deepseek-v4.1-flash-1214"}
 claude_p, grok = "claude-subscription-directsdk-experimental", {"provider": "xai-oauth", "model": "grok-4.7"}
-local_first = {"provider": "omniroute", "model": "local-first"}
 brain = {"provider": "google-ai-ultra", "default": "gemini-4-neon"}
 check(all(dist[p]["model"] == brain and
-          dist[p]["fallback_model"] == [{"provider": claude_p, "model": "sonnet"}, ds, grok, local_first]
+          dist[p]["fallback_model"] == [{"provider": claude_p, "model": "sonnet"}, ds, grok]
           for p in ("default", "architect")) and
       dist["verifier"]["model"] == {"provider": claude_p, "default": "sonnet"} and
       dist["verifier"]["fallback_model"] == [{"provider": "openai-codex", "model": "gpt-6-sol"}, grok] and
-      all(dist[p]["fallback_model"] == [grok, local_first] for p in ("builder", "ops", "researcher", "curator")),
-      "each profile has its exact primary model and failover chain",
+      all(dist[p]["fallback_model"] == [grok] for p in ("builder", "ops", "researcher", "curator")) and
+      all(item.get("model") != "local-first" and item.get("default") != "local-first"
+          for d in dist.values() for item in (d.get("fallback_model") or [])),
+      "each profile has its exact primary model and remote-only failover chain",
       {p: (d["model"], d["fallback_model"]) for p, d in dist.items()})
 check(all(d["goals"] == {"max_turns": 150} and d["loops"] == {"max_ticks": 0} and d["compression"] == {"max_attempts": 6} and
           d["tool_output"] == {"max_bytes": 200000} and d["agent"] == {"gateway_timeout": 3600, "max_turns": 150} and
@@ -145,12 +239,12 @@ check(
       all("delegation" not in dist[p] for p in PROFILES if p != "default"),
       "default routes to all six; builder/ops/researcher/curator use OmniRoute DeepSeek; verifier is another family than the rest")
 omni = {"api": "http://omniroute-llm:20128/v1", "key_env": "OPENAI_API_KEY", "transport": "chat_completions",
-        "default_model": "local-first",
+        "default_model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
         "models": {"local-first": {}, "openrouter/deepseek/deepseek-v4.1-flash-1214": {}}}
 check(all(d["providers"]["omniroute"] == omni and
           "mcp_servers" not in d
           for d in dist.values()),
-      "every profile declares OmniRoute v12 with local-first and DeepSeek models; hub-mcp stays out of git (D-0013)")
+      "every profile declares OmniRoute v12 with a remote default model; local-first stays catalog-only; hub-mcp stays out of git (D-0013)")
 for skill in ("hermes-self-engineering", "ops-sre-diagnostics", "memory-benchmarking"):
     fm = yaml.safe_load((hermes_dir / "skills" / skill / "SKILL.md").read_text().split("---", 2)[1])
     check(fm["license"] == "MIT" and fm["platforms"] == ["linux", "macos", "windows"] and
@@ -435,8 +529,10 @@ check((cdata / f"plugins/{overlay_name}/plugin.yaml").is_file() and
 # profile-lab fail-closed security unit tests (covering all Codex Round 1 hardening cases)
 plab = load("profile_lab", hermes_dir / "plugins/profile-lab/__init__.py")
 plab.DATA_ROOT = cdata
-check(plab.SANDBOX_PROFILE == "restricted",
-      "profile-lab defaults dynamically forged profiles to the restricted bubblewrap isolation profile")
+check(plab.SANDBOX_PROFILE == "restricted" and
+      plab.omniroute_provider()["default_model"] == "openrouter/deepseek/deepseek-v4.1-flash-1214" and
+      "local-first" in plab.omniroute_provider()["models"],
+      "profile-lab defaults forged profiles to restricted bubblewrap and a remote OmniRoute model")
 (cdata / "knowledge/agent-notebook").mkdir(parents=True, exist_ok=True)
 (cdata / "knowledge/escape-link").symlink_to("/etc")
 check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "terminal.backend", "value": "local"}))["ok"],
