@@ -443,6 +443,51 @@ check_rc 0 "the fallback keeps the cron exit code"
 if [ ! -s "$tmp/missing-cron.out" ] && [ ! -s "$tmp/missing-cron.err" ]; then ok=$((ok + 1)); else
   bad=$((bad + 1)); echo "FAIL: the fallback was not silent in cron mode" >&2; fi
 
+# --- default's claude HOME is the data root; a named profile keeps profiles/<name>/home ---
+# A file at <root>/home must not satisfy default: that directory is the false alarm.
+rm -rf "${data:?}/profiles" "${data:?}/home" "${data:?}/config.yaml" "${data:?}/claude-auth-status"
+mkdir -p "$data/home" "$data/profiles/architect/home"
+write_cfg default 'model: {provider: claude-subscription-directsdk-experimental, default: sonnet}'
+printf '%s\n' '{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}' \
+  > "$data/claude-auth-status"
+printf '%s\n' '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty"}' \
+  > "$data/home/claude-auth-status"
+write_cfg architect 'model: {provider: claude-subscription-directsdk-experimental, default: sonnet}'
+printf '%s\n' '{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}' \
+  > "$data/profiles/architect/home/claude-auth-status"
+: > "$tmp/calls.log"
+run --json --no-usage --profile default --profile architect
+python3 - "$out" "$data" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+root = sys.argv[2]
+rows = {(r["profile"], r["check"]): r for r in doc["rows"]}
+default = rows[("default", "claude")]
+named = rows[("architect", "claude")]
+assert default["status"] == "fail", default
+assert default["detail"] == "claude reports loggedIn false", default
+assert default["fix"] == f"HOME={root} claude auth login --claudeai", default["fix"]
+assert named["status"] == "fail", named
+assert named["fix"] == f"HOME={root}/profiles/architect/home claude auth login --claudeai", named["fix"]
+PY
+check "$?" "default claude HOME is the data root and architect keeps profiles/<name>/home"
+if grep -qx "claude auth status home=$data" "$tmp/calls.log"; then ok=$((ok + 1)); else
+  bad=$((bad + 1)); echo "FAIL: default claude probe HOME was not the data root" >&2; fi
+if grep -qx "claude auth status home=$data/profiles/architect/home" "$tmp/calls.log"; then ok=$((ok + 1)); else
+  bad=$((bad + 1)); echo "FAIL: architect claude probe HOME changed" >&2; fi
+if grep -qx "claude auth status home=$data/home" "$tmp/calls.log"; then
+  bad=$((bad + 1)); echo "FAIL: default claude probe used <root>/home" >&2
+else ok=$((ok + 1)); fi
+run --no-usage --profile default --profile architect
+check_rc 0 "default cron mode still exits 0 when claude homes differ"
+if grep -qx "  fix: HOME=$data claude auth login --claudeai" "$out"; then ok=$((ok + 1)); else
+  bad=$((bad + 1)); echo "FAIL: printed default fix is not the data root" >&2; fi
+if grep -qx "  fix: HOME=$data/profiles/architect/home claude auth login --claudeai" "$out"; then ok=$((ok + 1)); else
+  bad=$((bad + 1)); echo "FAIL: printed architect fix changed" >&2; fi
+if grep -q "HOME=$data/home claude auth login" "$out"; then
+  bad=$((bad + 1)); echo "FAIL: printed fix still points default at <root>/home" >&2
+else ok=$((ok + 1)); fi
+
 # --- the role wiring: on by default with local delivery, guarded, and pointed at the verifier profile ---
 def=$(sed -n '/^vps_app_host_credential_health_enabled:/,/^vps_app_host_credential_health_deliver:/p' "$role/defaults/main.yml")
 printf '%s\n' "$def" | grep -q 'vps_app_host_credential_health_enabled: true' \
