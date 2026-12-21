@@ -59,7 +59,7 @@ def load(path):
 root_values = load(root_values_file)
 apps = root_values.get("apps") or {}
 app = apps.get("hermes-agent") or {}
-check(root_values.get("hermesAgentEnabled") is False, "root hermesAgentEnabled is false (gated until dry-run and smoke pass)")
+check(root_values.get("hermesAgentEnabled") is True, "root hermesAgentEnabled is true (app is registered; sync stays manual)")
 check(app.get("namespace") == "hermes-agent", "apps.hermes-agent namespace is hermes-agent")
 check(app.get("enabledBy") == "hermesAgentEnabled", "apps.hermes-agent enabledBy is hermesAgentEnabled")
 chart = app.get("chart") or {}
@@ -70,6 +70,56 @@ check(bool(re.fullmatch(r"sha256:[0-9a-f]{64}", digest)), "chart OCI manifest di
 check(digest != "sha256:" + "0" * 64 and not re.search(r"<|PINNED|VERIFIED|TODO", digest), "chart digest is not a placeholder")
 check(app.get("autoSync") is False, "apps.hermes-agent autoSync is false")
 check(app.get("prune") is False, "apps.hermes-agent prune is false")
+
+
+def rendered_sync_policy(entry):
+    """syncPolicy that root/templates/applications.yaml emits for one app.
+
+    `automated` is written only inside `if $app.autoSync`. CreateNamespace is a
+    syncOption and is applied only when a sync actually runs.
+    """
+    policy = {}
+    if entry.get("autoSync"):
+        prune = entry.get("prune")
+        policy["automated"] = {"selfHeal": True, "prune": False if prune is None else prune}
+    policy["syncOptions"] = ["CreateNamespace=true", *(entry.get("syncOptions") or [])]
+    return policy
+
+
+def manual_sync_violations(entry):
+    policy = rendered_sync_policy(entry)
+    violations = []
+    if "automated" in policy:
+        violations.append("syncPolicy contains automated")
+    if entry.get("autoSync") is not False:
+        violations.append("autoSync is not false")
+    if entry.get("prune") is not False:
+        violations.append("prune is not false")
+    return violations
+
+
+template_text = (c1 / "root/templates/applications.yaml").read_text()
+auto_branch = template_text.split("{{- if $app.autoSync }}", 1)
+check(len(auto_branch) == 2 and "automated:" in auto_branch[1].split("{{- end }}", 1)[0],
+      "root template emits automated only inside the autoSync branch")
+policy = rendered_sync_policy(app)
+check("automated" not in policy, "rendered hermes-agent syncPolicy has no automated block", str(sorted(policy)))
+check(not manual_sync_violations(app), "hermes-agent stays manual sync: no automated and prune false",
+      "; ".join(manual_sync_violations(app)))
+mutated = dict(app)
+mutated["autoSync"] = True
+mut_policy = rendered_sync_policy(mutated)
+check("automated" in mut_policy and bool(manual_sync_violations(mutated)),
+      "mutation: adding automated (autoSync true) fails the manual-sync check", str(sorted(mut_policy)))
+readme = (c1 / "apps/hermes-agent/README.md").read_text()
+check("hermesAgentEnabled: false" not in readme, "README no longer says the gate flag is false")
+check("manual sync" in readme.lower() and "nothing is deployed" in readme.lower(),
+      "README says manual sync only and nothing is deployed")
+check("not a server-side admission dry-run" in readme, "README says the receipt is not a server-side admission dry-run")
+check("render-and-diff" in readme, "README names Argo render-and-diff as the first evidence")
+check("c1/hermes-agent" in readme and "OpenBao" in readme, "README names the OpenBao key the ExternalSecret reads")
+check(not re.search(r"\bsk-[A-Za-z0-9]", readme) and "AKIA" not in readme and "<PINNED" not in readme,
+      "README invents no secret-looking placeholder")
 check(app.get("valueFiles") == ["values-hardened.yaml", "values-c1.yaml"], "valueFiles stack hardened then c1", str(app.get("valueFiles")))
 for name in app.get("valueFiles") or []:
     check((c1 / "apps/hermes-agent" / name).is_file(), f"valueFiles entry {name} exists")

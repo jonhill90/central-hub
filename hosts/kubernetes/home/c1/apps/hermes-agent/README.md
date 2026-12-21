@@ -1,10 +1,19 @@
 # Hermes Agent (c1) — `jyje/hermes-agent-helm` 1.33.0
 
-Portable Hermes Agent runtime for `c1` (and, with a sibling overlay, GKE Autopilot), rendered
-by the c1 root Application entry `apps.hermes-agent` in
-`hosts/kubernetes/home/c1/root/values.yaml`. The entry is gated by the root value
-`hermesAgentEnabled: false` with `autoSync: false` and `prune: false` until the first dry-run
-diff and live smoke pass.
+The c1 root Application registers `apps.hermes-agent`
+(`hosts/kubernetes/home/c1/root/values.yaml`). `hermesAgentEnabled` is true, so
+the child Application is rendered. The app is registered for manual sync only.
+`autoSync` and `prune` stay false, and the rendered sync policy has no
+`automated` block, so Argo CD does not create the namespace or any workload
+until an owner runs a sync by hand. Nothing is deployed by this registration.
+
+The first evidence is Argo's own render-and-diff on that Application (its sync
+status and any ComparisonError, readable with hub-mcp `c1_read`). That receipt
+is not a server-side admission dry-run.
+
+One owner-only prerequisite remains before any sync. An LLM provider key must
+already be stored in OpenBao at `c1/hermes-agent`. The ExternalSecret reads
+that key. This repository does not hold the value.
 
 ## Files
 

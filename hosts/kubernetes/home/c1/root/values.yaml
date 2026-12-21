@@ -90,10 +90,10 @@ panelCheckSuspended: false
 # runner under the same name. false renders nothing.
 notebookRunner: false
 
-# Hermes Agent on Kubernetes (app hermes-agent, chart jyje/hermes-agent-helm, MIT). false (default) renders
-# no Application, no project namespace and no sourceRepos entry for the chart; the owner flips it true after
-# the first dry-run diff and live smoke pass. The Application keeps autoSync false and prune false.
-hermesAgentEnabled: false
+# Hermes Agent on Kubernetes (app hermes-agent, chart jyje/hermes-agent-helm, MIT). true renders
+# the child Application. autoSync and prune stay false, so Argo registers the app and diffs it
+# but creates no namespace and no workload until a manual sync.
+hermesAgentEnabled: true
 
 # The VPS egress proxy (app vps-egress, D-0046 rule 16): central-hub-app and loop-engine reach Paperclip, OmniRoute and OpenClaw
 # on the VPS through it, one way.
