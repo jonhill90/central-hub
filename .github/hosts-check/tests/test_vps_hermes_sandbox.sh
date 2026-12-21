@@ -228,7 +228,7 @@ check(dd["hosted_rooms"]["discussion"] == {"max_rounds": 6, "max_messages": 30} 
       {k: v for k, v in dd["delegation"].items() if k.startswith(("max", "oneshot"))} ==
       {"max_concurrent_children": 16, "max_spawn_depth": 2, "oneshot_max_children": 10, "max_summary_chars": 48000} and
       (dd["kanban"]["max_in_progress_per_profile"], dd["kanban"]["failure_limit"], dd["kanban"]["max_in_progress"],
-       dd["kanban"]["dispatch_interval_seconds"]) == (2, 3, 3, 10),
+       dd["kanban"]["dispatch_interval_seconds"]) == (2, 3, 2, 10),
       "default has the raised group chat, gateway, delegation and Kanban limits", dd)
 check(
       dist["builder"]["model"] == fast_ds and dist["ops"]["model"] == fast_ds and
