@@ -445,7 +445,7 @@ if [ ! -s "$tmp/missing-cron.out" ] && [ ! -s "$tmp/missing-cron.err" ]; then ok
 
 # --- default's claude HOME is the data root; a named profile keeps profiles/<name>/home ---
 # A file at <root>/home must not satisfy default: that directory is the false alarm.
-rm -rf "$data/profiles" "$data/home" "$data/config.yaml" "$data/claude-auth-status"
+rm -rf "${data:?}/profiles" "${data:?}/home" "${data:?}/config.yaml" "${data:?}/claude-auth-status"
 mkdir -p "$data/home" "$data/profiles/architect/home"
 write_cfg default 'model: {provider: claude-subscription-directsdk-experimental, default: sonnet}'
 printf '%s\n' '{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}' \
