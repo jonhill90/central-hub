@@ -73,7 +73,8 @@ play() { # <runtime> <log>
   (cd "$root/hosts/ansible" && ANSIBLE_CONFIG=ansible.cfg ANSIBLE_NOCOLOR=1 ansible-playbook -i "$t/inv.yml" \
     playbooks/vps-app-host-rehearsal.yml -e "vps_rehearsal_runtime=$1" -e "vps_app_host_units_dir=$t/apps" \
     -e "vps_app_host_backup_src=$here/vps-alma/vps-backup-standin.py" \
-    -e vps_app_host_credential_health_enabled=false) > "$2" 2>&1
+    -e vps_app_host_credential_health_enabled=false \
+    -e vps_app_host_usage_report_enabled=false) > "$2" 2>&1
 }
 standin_log() { on sh -c 'cat /var/lib/vps-apply/standin.log 2>/dev/null || true'; }
 units() { on sh -c 'ls /home/*/.config/containers/systemd/*.container 2>/dev/null | wc -l'; }

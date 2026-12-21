@@ -154,6 +154,21 @@ argument_specs:
       vps_app_host_credential_health_deliver:
         type: str
         description: "Hermes cron delivery target for credential health output (default local; no-agent jobs cannot use inbox)."
+      vps_app_host_usage_report_enabled:
+        type: bool
+        description: "Install the read-only usage report and register its no-agent cron job on the verifier profile (default on)."
+      vps_app_host_usage_report_path:
+        type: path
+        description: "Where hermes_usage_report.py is installed, inside the verifier profile scripts folder."
+      vps_app_host_usage_report_job_name:
+        type: str
+        description: "Name of the no-agent Hermes cron job that runs the usage report."
+      vps_app_host_usage_report_schedule:
+        type: str
+        description: "Five-field cron schedule of the usage report (daily at 07:05 UTC)."
+      vps_app_host_usage_report_deliver:
+        type: str
+        description: "Hermes cron delivery target for the usage report (default local; no-agent jobs cannot use inbox)."
       vps_app_host_budget_watcher_enabled:
         type: bool
         description: "Install and schedule the OPS-02 unified budget and quota kill-switch watcher."
