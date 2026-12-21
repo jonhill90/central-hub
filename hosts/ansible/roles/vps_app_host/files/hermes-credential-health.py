@@ -11,7 +11,8 @@ under the image's graphify venv and, when no interpreter has PyYAML, reports
 `yaml parser unavailable` as an unknown row for each profile. It reads each
 profile's declared model chain from config.yaml and asks Hermes's
 own read-only commands (auth list/status, usage) plus `claude auth status` with
-HOME pointed at that profile's home directory. For every failure it names the
+HOME pointed at the data root for the default profile and at
+`profiles/<name>/home` for every other profile. For every failure it names the
 exact command the owner runs to fix it. It never prints a token, a key, an env
 value, or a secret file's contents.
 
@@ -60,7 +61,7 @@ SIGNIN_COMMANDS = {
     "xai-oauth": "hermes {sel}auth add xai-oauth --type oauth",
     "google-ai-ultra": "hermes {sel}auth add google-ai-ultra --type oauth",
     "claude-subscription-directsdk-experimental":
-        "HOME={home}/home claude auth login --claudeai",
+        "HOME={home} claude auth login --claudeai",
 }
 
 # `hermes auth list` marks a credential that stopped serving: "rate-limited ...", "auth failed ...",
@@ -103,6 +104,18 @@ def _profile_home(root, profile):
     if not PROFILE_RE.fullmatch(profile or ""):
         raise HealthError(f"invalid profile name {profile!r}")
     return root if profile == "default" else os.path.join(root, "profiles", profile)
+
+
+def _claude_home(root, profile):
+    """Directory the claude CLI treats as HOME.
+
+    Default keeps its login at the data root. Every other profile keeps it
+    under profiles/<name>/home. Hermes itself still uses `_profile_home`.
+    """
+    base = _profile_home(root, profile)
+    if profile == "default":
+        return base
+    return os.path.join(base, "home")
 
 
 def _selector(profile):
@@ -241,7 +254,7 @@ def _usage(hermes, root, profile, provider, timeout):
 
 
 def _claude_status(claude, home_dir, timeout):
-    """`claude auth status` with HOME at the profile's own home directory. Read-only."""
+    """`claude auth status` with HOME at the profile's claude directory. Read-only."""
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home_dir, "LANG": "C.UTF-8"}
     if os.environ.get("HERMES_FAKE_LOG"):
         env["HERMES_FAKE_LOG"] = os.environ["HERMES_FAKE_LOG"]
@@ -290,7 +303,7 @@ def _credential_rows(hermes, root, profile, provider, timeout):
     status, serr = _auth_status(hermes, root, profile, provider, timeout)
     sel = _selector(profile)
     fix = SIGNIN_COMMANDS.get(provider, "hermes {sel}auth add {provider} --type oauth").format(
-        sel=sel, provider=provider, home=_profile_home(root, profile))
+        sel=sel, provider=provider, home=_claude_home(root, profile))
     if status is None and listing is None:
         return [_row(profile, provider, "", "credential", "unknown", serr or lerr, fix)]
     exhausted = EXHAUSTED.search(listing or "")
@@ -366,7 +379,7 @@ def _usage_rows(hermes, root, profile, provider, timeout):
 
 
 def _claude_rows(claude, root, profile, timeout):
-    home = os.path.join(_profile_home(root, profile), "home")
+    home = _claude_home(root, profile)
     fix = f"HOME={home} claude auth login --claudeai"
     if not os.path.isdir(home):
         return [_row(profile, "claude-subscription-directsdk-experimental", "", "claude", "unknown",
