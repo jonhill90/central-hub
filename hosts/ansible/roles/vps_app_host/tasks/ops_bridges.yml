@@ -273,6 +273,7 @@
   changed_when: false
   when:
     - vps_app_host_credential_health_enabled | bool
+    - vps_app_host_runtime_now == 'docker'
     - not ansible_check_mode
 
 - name: Register the credential health check as a no-agent cron job on the verifier profile
@@ -301,6 +302,7 @@
   changed_when: true
   when:
     - vps_app_host_credential_health_enabled | bool
+    - vps_app_host_runtime_now == 'docker'
     - not ansible_check_mode
     - >-
       vps_app_host_credential_health_jobs.stdout
