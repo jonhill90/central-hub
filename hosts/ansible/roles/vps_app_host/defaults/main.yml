@@ -190,8 +190,10 @@ vps_app_host_task_watchdog_deliver: local
 # Read-only credential and quota health, per profile (runbook hermes-orchestration-and-sandboxes.md). The script is
 # installed into the verifier profile's scripts folder and run by a no-agent cron job there: stdout is
 # delivered verbatim, so the script prints nothing on a healthy run and the summary only on failure.
-# It stays off until the owner turns it on.
-vps_app_host_credential_health_enabled: false
+# Enabled by default with `local` delivery: a no-agent (script-only) job cannot deliver to the Inbox, and `local`
+# keeps stdout in the verifier profile's local cron output only (read failures with `--table`); a healthy or
+# unknown-only run prints nothing.
+vps_app_host_credential_health_enabled: true
 # Hermes resolves a cron script only inside the owning profile's scripts folder (verifier's here),
 # which the container sees at /opt/data/profiles/verifier/scripts.
 vps_app_host_credential_health_path: /home/hermes/data/profiles/verifier/scripts/hermes_credential_health.py

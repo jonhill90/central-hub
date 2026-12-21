@@ -240,9 +240,11 @@
       - vps_app_host_credential_health_job_name is match('^[a-z0-9][a-z0-9-]*$')
       - vps_app_host_credential_health_schedule is match('^[0-9*/,\-]+( [0-9*/,\-]+){4}$')
       - vps_app_host_credential_health_deliver | length > 0
+      - vps_app_host_credential_health_deliver is not search('(?i)(^|,)\s*inbox\s*(,|$)')
     fail_msg: >-
       vps_app_host_credential_health_enabled needs a .py path in the verifier profile's scripts folder,
-      a lowercase job name, a five-field cron schedule and a delivery target
+      a lowercase job name, a five-field cron schedule and a delivery target; a script-only (no-agent)
+      cron job cannot deliver to the Inbox, so use `local` or a platform target instead
     quiet: true
   when: vps_app_host_credential_health_enabled | bool
 
@@ -271,6 +273,7 @@
   changed_when: false
   when:
     - vps_app_host_credential_health_enabled | bool
+    - vps_app_host_runtime_now == 'docker'
     - not ansible_check_mode
 
 - name: Register the credential health check as a no-agent cron job on the verifier profile
@@ -299,6 +302,7 @@
   changed_when: true
   when:
     - vps_app_host_credential_health_enabled | bool
+    - vps_app_host_runtime_now == 'docker'
     - not ansible_check_mode
     - >-
       vps_app_host_credential_health_jobs.stdout

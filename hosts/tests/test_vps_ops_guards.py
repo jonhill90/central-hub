@@ -101,6 +101,7 @@ class VpsOpsGuardsRoleTests(unittest.TestCase):
         self.arg_specs_text = (VPS_ROLE / "meta" / "argument_specs.yml").read_text(encoding="utf-8")
         self.main_tasks_text = (VPS_ROLE / "tasks" / "main.yml").read_text(encoding="utf-8")
         self.ops_guards_text = (VPS_ROLE / "tasks" / "ops_guards.yml").read_text(encoding="utf-8")
+        self.ops_bridges_text = (VPS_ROLE / "tasks" / "ops_bridges.yml").read_text(encoding="utf-8")
 
     def test_defaults_and_argument_specs_enforce_std0004_no_address_defaults(self) -> None:
         default_keys = _extract_top_level_yaml_keys(self.defaults_text)
@@ -172,6 +173,92 @@ class VpsOpsGuardsRoleTests(unittest.TestCase):
         self.assertIsNotNone(domain_re.match("example.test"))
         self.assertIsNotNone(domain_re.match("EXAMPLE.INVALID"))
         self.assertIsNone(domain_re.match("ops.internal.local"))
+
+    def test_credential_health_delivery_assert_rejects_inbox_token(self) -> None:
+        block = re.search(
+            r"(?ms)^- name: Check credential health settings when enabled\n(.*?)(?=^- name:|\Z)",
+            self.ops_bridges_text,
+        )
+        self.assertIsNotNone(block, "credential health assert task is missing")
+        assert block is not None
+        text = block.group(1)
+        match = re.search(
+            r"vps_app_host_credential_health_deliver is not search\('([^']+)'\)", text
+        )
+        self.assertIsNotNone(
+            match,
+            "credential health assert must reject an inbox delivery token",
+        )
+        assert match is not None
+        pattern = match.group(1)
+
+        # `is not search` fails the assert when the pattern matches, so a match means rejected.
+        for value in ("inbox", "inbox,slack", "slack,inbox", "slack, inbox", "INBOX"):
+            self.assertIsNotNone(re.search(pattern, value), f"{value!r} must be rejected")
+        for value in ("local", "origin", "slack", "local,slack", "inboxx", "notinbox"):
+            self.assertIsNone(re.search(pattern, value), f"{value!r} must be accepted")
+        self.assertIn("script-only", text)
+        self.assertIn("Inbox", text)
+        self.assertRegex(
+            self.defaults_text,
+            re.compile(r"^vps_app_host_credential_health_deliver:\s*local\s*$", re.MULTILINE),
+            "credential health must default to local delivery; inbox is refused for a script-only job",
+        )
+
+    def test_credential_health_docker_exec_tasks_require_the_docker_runtime(self) -> None:
+        for task_name in (
+            "Read the verifier profile's scheduled jobs for the credential health check",
+            "Register the credential health check as a no-agent cron job on the verifier profile",
+        ):
+            block = re.search(
+                rf"(?ms)^- name: {re.escape(task_name)}\n(.*?)(?=^- name:|^\S|\Z)",
+                self.ops_bridges_text,
+            )
+            self.assertIsNotNone(block, f"credential health task is missing: {task_name}")
+            assert block is not None
+            text = block.group(1)
+            self.assertIn("docker", text, f"{task_name} must still run docker exec")
+            self.assertIn(
+                "vps_app_host_credential_health_enabled | bool",
+                text,
+                f"{task_name} must keep the enabled gate",
+            )
+            self.assertIn(
+                "not ansible_check_mode",
+                text,
+                f"{task_name} must keep the check-mode gate",
+            )
+            self.assertRegex(
+                text,
+                re.compile(r"^\s*- vps_app_host_runtime_now == 'docker'\s*$", re.MULTILINE),
+                f"{task_name} must run only when the Docker runtime is active",
+            )
+
+        # The runtime fact used by that gate is set before ops_bridges.yml is included.
+        fact_at = self.main_tasks_text.index("vps_app_host_runtime_now:")
+        include_at = self.main_tasks_text.index("ansible.builtin.include_tasks: ops_bridges.yml")
+        self.assertLess(
+            fact_at,
+            include_at,
+            "vps_app_host_runtime_now must be set before ops_bridges.yml is included",
+        )
+
+    def test_alma_rehearsal_disables_credential_health_on_the_stand_in(self) -> None:
+        script = (
+            REPO_ROOT / ".github" / "hosts-check" / "tests" / "test_vps_alma_rollback.sh"
+        ).read_text(encoding="utf-8")
+        play = re.search(r"(?ms)^play\(\) \{.*?\n\}", script)
+        self.assertIsNotNone(play, "play() helper is missing from the AlmaLinux rehearsal")
+        assert play is not None
+        command = re.search(r"(?s)ansible-playbook\b.*\)\s*>", play.group(0))
+        self.assertIsNotNone(command, "play() must call ansible-playbook")
+        assert command is not None
+        self.assertRegex(
+            command.group(0),
+            re.compile(r"-e\s+[\"']?vps_app_host_credential_health_enabled=false[\"']?"),
+            "the AlmaLinux stand-in has no Hermes binary, so play() must pass "
+            "-e vps_app_host_credential_health_enabled=false",
+        )
 
     def test_templates_require_env_file_and_contain_zero_d0013_leaks(self) -> None:
         service_tmpl = (VPS_ROLE / "templates" / "budget-quota-watcher.service.j2").read_text(encoding="utf-8")
