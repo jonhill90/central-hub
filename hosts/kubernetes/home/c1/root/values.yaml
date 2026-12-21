@@ -94,10 +94,7 @@ notebookRunner: false
 # the child Application. autoSync is on: the OpenBao entry c1/hermes-agent holds the provider key,
 # so the ExternalSecret has its value and Argo creates the namespace and workload without a hand
 # sync. prune stays false: the pilot is a drill, so nothing is deleted until its cycles run clean.
-# TEMPORARY false: this is a deliberate step to clear the stuck sync operation on the child
-# Application hermes-agent, so the root Application c1 prunes it and the recreated Application can
-# sync again. It is reverted in the next PR, which sets this back to true.
-hermesAgentEnabled: false
+hermesAgentEnabled: true
 
 # The VPS egress proxy (app vps-egress, D-0046 rule 16): central-hub-app and loop-engine reach Paperclip, OmniRoute and OpenClaw
 # on the VPS through it, one way.
