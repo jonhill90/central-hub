@@ -527,7 +527,13 @@ class ImportTests(unittest.TestCase):
         role = _run(IMPORT, ["--role", "smoke", "--home", str(home)])
         self.assertIn("hermes-move-import: integrity state.db ok", role.stdout.splitlines())
         self.assertIn("hermes-move-import: stripped 0", role.stdout.splitlines())
-        self.assertNotIn("rewrite role", role.stdout)
+        if (IMPORT.parent / "rewrite.py").is_file():
+            self.assertIn(
+                "hermes-move-import: rewrite role=smoke terminal.backend=local dispatch=false",
+                role.stdout.splitlines(),
+            )
+        else:
+            self.assertNotIn("rewrite role", role.stdout)
         tool = __import__("shutil").which("hermes")
         if tool is None:
             self.assertNotEqual(role.returncode, 0)
@@ -585,11 +591,14 @@ class ImportTests(unittest.TestCase):
         self.assertEqual([path.name for path in home.iterdir()], ["state.db"])
 
     def test_role_without_rewrite_prints_skipped_for_smoke_and_refuses_cutover(self):
-        self.assertFalse((IMPORT.parent / "rewrite.py").exists())
+        tool = self.tmp / "tool"
+        tool.mkdir(mode=0o700)
+        copy = tool / "import_main.py"
+        copy.write_bytes(IMPORT.read_bytes())
         bundle = self._bundle_from_export()
         home = self.tmp / "home"
         home.mkdir(mode=0o700)
-        proc = _run(IMPORT, ["--extract", str(bundle), "--home", str(home)])
+        proc = _run(copy, ["--extract", str(bundle), "--home", str(home)])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         bindir = self.tmp / "bin"
         bindir.mkdir(mode=0o700)
@@ -598,14 +607,50 @@ class ImportTests(unittest.TestCase):
         os.chmod(fake, 0o700)
         env = dict(os.environ)
         env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
-        smoke = _run(IMPORT, ["--role", "smoke", "--home", str(home)], env=env)
+        smoke = _run(copy, ["--role", "smoke", "--home", str(home)], env=env)
         self.assertEqual(smoke.returncode, 0, smoke.stderr)
         self.assertIn("hermes-move-import: rewrite skipped", smoke.stdout.splitlines())
         self.assertIn("hermes-move-import: pass", smoke.stdout.splitlines())
-        cutover = _run(IMPORT, ["--role", "cutover", "--home", str(home)], env=env)
+        cutover = _run(copy, ["--role", "cutover", "--home", str(home)], env=env)
         self.assertNotEqual(cutover.returncode, 0)
         self.assertIn("fail rewrite", cutover.stderr)
         self.assertNotIn("hermes-move-import: pass", cutover.stdout)
+
+    def test_rewrite_failure_is_labelled_and_stops_the_import(self):
+        tool = self.tmp / "tool-bad-rewrite"
+        tool.mkdir(mode=0o700)
+        copy = tool / "import_main.py"
+        copy.write_bytes(IMPORT.read_bytes())
+        fake_rewrite = tool / "rewrite.py"
+        fake_rewrite.write_text(
+            "class RewriteFail(Exception):\n"
+            "    def __init__(self, code):\n"
+            "        super().__init__(code)\n"
+            "        self.code = code\n"
+            "def apply(role, root):\n"
+            "    raise RewriteFail('model')\n",
+            encoding="utf-8",
+        )
+        bundle = self._bundle_from_export()
+        home = self.tmp / "home-bad-rewrite"
+        home.mkdir(mode=0o700)
+        proc = _run(copy, ["--extract", str(bundle), "--home", str(home)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        bindir = self.tmp / "bin-bad-rewrite"
+        bindir.mkdir(mode=0o700)
+        marker = self.tmp / "hermes-was-called"
+        fake = bindir / "hermes"
+        fake.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 0\n", encoding="utf-8")
+        os.chmod(fake, 0o700)
+        env = dict(os.environ)
+        env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+        role = _run(copy, ["--role", "smoke", "--home", str(home)], env=env)
+        self.assertNotEqual(role.returncode, 0)
+        self.assertIn("fail rewrite", role.stderr)
+        self.assertNotIn("fail member", role.stderr)
+        self.assertNotIn("hermes-move-import: pass", role.stdout)
+        self.assertNotIn("doctor exit 0", role.stdout)
+        self.assertFalse(marker.exists())
 
     def test_extract_drops_a_basename_the_bundle_still_holds(self):
         gzip_path = self.tmp / "data.tar.gz"
