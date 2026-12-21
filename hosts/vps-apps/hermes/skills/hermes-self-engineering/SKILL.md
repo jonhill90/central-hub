@@ -78,7 +78,7 @@ Every profile has a failover chain:
 | Profiles | Primary | Fallbacks, in order |
 | --- | --- | --- |
 | `default`, `architect` | `google-ai-ultra/gemini-4-neon` | Claude by subscription (`sonnet`), OmniRoute DeepSeek, `xai-oauth/grok-4.7`, `omniroute/local-first` |
-| `verifier` | Claude by subscription (`sonnet`) | `openai-codex/gpt-6-sol`, OmniRoute DeepSeek, `xai-oauth/grok-4.7` |
+| `verifier` | Claude by subscription (`sonnet`) | `openai-codex/gpt-6-sol`, `xai-oauth/grok-4.7` |
 | `builder`, `ops`, `researcher`, `curator` | OmniRoute DeepSeek | `xai-oauth/grok-4.7`, `omniroute/local-first` |
 
 Claude by subscription is provider `claude-subscription-directsdk-experimental`, through the official `claude` CLI and the owner's own sign-in. Do not copy that login into another client.
@@ -95,6 +95,7 @@ hub-mcp's address is a private value (D-0013), so `mcp_servers.hub-mcp` stays ou
 
 ## Pitfalls
 
+- A verifier fallback must never be the builder's model family. Do not put OmniRoute DeepSeek on `verifier`'s `fallback_model`. This chain has no end-of-chain `omniroute/local-first` (every other profile has one); do not invent that route here. If Claude, Codex and Grok are all down, wait or escalate.
 - A verifier worktree path must be one the read-only sandbox binds (`pr-bundles`, `worktrees`, `repos`).
 - Shipping `SOUL.md` from an agent skips the human gate. Ship `SOUL.md.proposed` instead.
 - HTTP 401 from OmniRoute means the process answered, not that `local-first` is healthy.

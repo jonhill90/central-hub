@@ -4,7 +4,6 @@ model:
   default: sonnet
 fallback_model:
   - {provider: openai-codex, model: gpt-6-sol}
-  - {provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214}
   - {provider: xai-oauth, model: grok-4.7}
 providers:
   omniroute:
