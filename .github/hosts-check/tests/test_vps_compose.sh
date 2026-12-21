@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # hosts/vps-apps/compose.yaml, the VPS apps' Docker Compose project (docs/specs/0011-vps-docker-compose-caddy.md):
 # the eleven services; every pulled image pinned by digest and Caddy's built under a localhost/ name; every service a
-# memory cap equal to its swap cap (13,312 MiB in all), a PID limit, no-new-privileges, cap_drop ALL and rotated logs,
+# memory cap equal to its swap cap (13,312 MiB in all, paperclip-db at least 1 GiB), a PID limit, no-new-privileges, cap_drop ALL and rotated logs,
 # with capabilities added back to Hermes Agent's init only; off 127.0.0.1 only Caddy's 443, OmniRoute's 20128,
 # OpenClaw's 18789 and Paperclip's 3100 (spec 0023) are published, each on ${TAILNET_IPV4} only, and nothing on
 # 0.0.0.0 or with no address; Paperclip's allowed origin is that address; no Docker socket; only Caddy and OmniRoute on `egress`;
@@ -67,6 +67,9 @@ def mib(v):
     return int(m.group(1)) * (1024 if m.group(2) == "g" else 1) if m else None
 caps = {n: (mib(v.get("mem_limit")), mib(v.get("memswap_limit"))) for n, v in s.items()}
 check(all(a and a == b for a, b in caps.values()), "every service has a memory cap equal to its swap cap", caps)
+pdb_cap = caps["paperclip-db"]
+check(pdb_cap[0] is not None and pdb_cap[0] == pdb_cap[1] and pdb_cap[0] >= 1024,
+      "paperclip-db has mem_limit equal to memswap_limit and at least 1 GiB", pdb_cap)
 check(sum(a for a, _ in caps.values() if a) == 13312, "the memory caps add up to 13,312 MiB, the 13 GiB D-0046 rule 17 allows",
       sum(a for a, _ in caps.values() if a))
 check(all(isinstance(v.get("pids_limit"), int) and v["pids_limit"] > 0 for v in s.values()),

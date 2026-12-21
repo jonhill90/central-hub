@@ -254,9 +254,9 @@ services:
     image: docker.io/library/postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
     container_name: paperclip-db
     user: "${PAPERCLIP_UID:?}:${PAPERCLIP_GID:?}"
-    # D-0046 rule 17: 0.5 GiB.
-    mem_limit: 512m
-    memswap_limit: 512m
+    # D-0046 rule 17: 1 GiB. mem_limit equals memswap_limit, so swap stays off.
+    mem_limit: 1g
+    memswap_limit: 1g
     pids_limit: 256
     networks:
       # Paperclip's DATABASE_URL host: resolves on paperclip-db only, never to this container's address on vps-loop.
@@ -282,9 +282,9 @@ services:
     image: ghcr.io/paperclipai/paperclip@sha256:587d4519df5ddeb56b1f23f69692211f959b6ce7ed64dab8c91e8bec89d114f2
     container_name: paperclip
     user: "${PAPERCLIP_UID:?}:${PAPERCLIP_GID:?}"
-    # D-0046 rule 17: 1.5 GiB.
-    mem_limit: 1536m
-    memswap_limit: 1536m
+    # D-0046 rule 17: 1024 MiB. mem_limit equals memswap_limit, so swap stays off.
+    mem_limit: 1024m
+    memswap_limit: 1024m
     pids_limit: 512
     # Its database, OmniRoute, Caddy, and internet egress for Claude/Codex subscription OAuth (owner call 2026-12-08).
     # Valkey's 6379, OpenClaw's 18789, Hermes Agent, and the home lab stay out of reach (D-0046 rules 3 and 15).
