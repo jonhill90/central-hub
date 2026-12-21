@@ -1,0 +1,755 @@
+"""Offline tests for the Hermes move export and the drill pod render.
+
+Synthetic backups only. A passing run repacks hermes-data.tar.gz without the
+credential basenames, refuses a bad digest or an unsafe tar member, and the
+renderer prints the c1 and GKE drill pods.
+
+Mutations this file must catch:
+- emptying DROP_BASENAMES (credential basenames remain in the bundle)
+- skipping the sha256 compare (a valid archive with a wrong digest is accepted)
+- allowing a ".." member (that backup is accepted and a bundle is left behind)
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import signal
+import sqlite3
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import types
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+EXPORT = REPO_ROOT / "hosts/ansible/roles/vps_app_host/files/hermes-move-export.py"
+IMPORT = REPO_ROOT / "hosts/kubernetes/home/c1/apps/hermes-agent/move/import_main.py"
+RENDER = REPO_ROOT / "hosts/kubernetes/home/c1/apps/hermes-agent/move/render_import_job.py"
+VALUES = REPO_ROOT / "hosts/kubernetes/home/c1/apps/hermes-agent/values-hardened.yaml"
+C1_YAML = REPO_ROOT / "hosts/kubernetes/home/c1/apps/hermes-agent/move/import-pod-c1-drill.yaml"
+GKE_YAML = REPO_ROOT / "hosts/kubernetes/home/c1/apps/hermes-agent/move/import-pod-gke-drill.yaml"
+
+# The move spec's basename list. Hard-coded here so emptying the tool's copy fails this file.
+SPEC_OMIT = frozenset({
+    "auth.json",
+    ".env",
+    ".credentials.json",
+    "credentials.json",
+    "secrets.env",
+    "qdrant.env",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+})
+MARKER = b"CREDENTIAL-MARKER"
+IPV4 = __import__("re").compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _sqlite_bytes() -> bytes:
+    fd, name = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    path = Path(name)
+    try:
+        con = sqlite3.connect(path)
+        try:
+            con.execute('CREATE TABLE items (v TEXT)')
+            con.executemany('INSERT INTO items (v) VALUES (?)', [("r0",), ("r1",)])
+            con.commit()
+        finally:
+            con.close()
+        return path.read_bytes()
+    finally:
+        path.unlink()
+
+
+def _member(kind: str, name: str, payload: bytes = b"", mode: int | None = None) -> tarfile.TarInfo:
+    info = tarfile.TarInfo(name)
+    info.mtime = 0
+    if mode is not None:
+        info.mode = mode
+    if kind == "file":
+        info.type = tarfile.REGTYPE
+        info.size = len(payload)
+    elif kind == "dir":
+        info.type = tarfile.DIRTYPE
+        info.size = 0
+    elif kind == "symlink":
+        info.type = tarfile.SYMTYPE
+        info.linkname = payload.decode() if payload else "state.db"
+    elif kind == "hardlink":
+        info.type = tarfile.LNKTYPE
+        info.linkname = payload.decode() if payload else "state.db"
+    elif kind == "device":
+        info.type = tarfile.CHRTYPE
+        info.devmajor = 1
+        info.devminor = 3
+    else:
+        raise AssertionError(kind)
+    return info
+
+
+def _gzip_with(path: Path, entries: list[tuple]) -> None:
+    with tarfile.open(path, "w:gz") as archive:
+        for entry in entries:
+            if len(entry) == 4:
+                kind, name, payload, mode = entry
+            else:
+                kind, name, payload = entry
+                mode = None
+            info = _member(kind, name, payload, mode)
+            fileobj = io.BytesIO(payload) if kind == "file" else None
+            archive.addfile(info, fileobj)
+
+
+def _plain_tar(path: Path, name: str, payload: bytes) -> None:
+    info = _member("file", name, payload)
+    with tarfile.open(path, "w") as archive:
+        archive.addfile(info, io.BytesIO(payload))
+
+
+class BackupFixture:
+    def __init__(self, root: Path, entries: list[tuple[str, str, bytes]], *,
+                 result: str = "pass", digest: str | None = None,
+                 sqlite: dict | None = None, skipped: list | None = None,
+                 vector: bool = False, vector_digest: str | None = None,
+                 rows: dict | None = None):
+        self.root = root
+        self.root.mkdir(mode=0o700)
+        data = root / "hermes-data.tar.gz"
+        _gzip_with(data, entries)
+        files = {
+            "hermes-data.tar.gz": {"size": data.stat().st_size, "sha256": digest if digest is not None else _sha256(data)},
+        }
+        (root / "secrets.tar").write_bytes(b"SEALED-MARKER")
+        (root / "paperclip.dump").write_bytes(b"DUMP-MARKER")
+        (root / "omniroute-data.tar").write_bytes(b"OTHER-APP")
+        if vector:
+            vector_path = root / "hermes-qdrant.tar"
+            _plain_tar(vector_path, "collection.json", b"vectors")
+            files["hermes-qdrant.tar"] = {
+                "size": vector_path.stat().st_size,
+                "sha256": vector_digest if vector_digest is not None else _sha256(vector_path),
+            }
+        manifest = {
+            "result": result,
+            "files": files,
+            "rows": {"users": "9"} if rows is None else rows,
+        }
+        if sqlite is not None:
+            manifest["sqlite"] = sqlite
+        if skipped is not None:
+            manifest["sqlite_skipped"] = skipped
+        (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+
+
+def _passing_entries(db: bytes) -> list[tuple[str, str, bytes]]:
+    omitted = [
+        ("auth.json", MARKER),
+        ("nested/auth.json", MARKER),
+        ("nested/./.env", MARKER),
+        ("dot/./auth.json", MARKER),
+        (".credentials.json", MARKER),
+        ("dir/credentials.json", MARKER),
+        ("secrets.env", MARKER),
+        ("sub/qdrant.env", MARKER),
+        ("id_rsa", MARKER),
+        ("id_ed25519", MARKER),
+        ("id_ecdsa", MARKER),
+        ("Auth.json", MARKER),
+    ]
+    kept = [
+        ("state.db", db),
+        ("keep.txt", b"kept-marker"),
+        ("notes/auth.json.bak", b"not-a-basename-match"),
+    ]
+    return [("file", name, payload) for name, payload in (*kept, *omitted)]
+
+
+def _sqlite_manifest() -> dict:
+    return {"state.db": {"integrity": "ok", "tables": 1, "rows": {"items": 2}}}
+
+
+def _run(script: Path, args: list[str], *, cwd: Path | None = None,
+         env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-I", str(script), *args],
+        cwd=cwd or REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _basenames(names: list[str]) -> set[str]:
+    found = set()
+    for name in names:
+        parts = [part for part in name.split("/") if part not in ("", ".")]
+        if parts:
+            found.add(parts[-1])
+    return found
+
+
+class ExportTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="hermes-move-test.")
+        self.tmp = Path(self._tmp.name)
+        self.db = _sqlite_bytes()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _backup(self, **kwargs) -> BackupFixture:
+        entries = kwargs.pop("entries", _passing_entries(self.db))
+        sqlite = kwargs.pop("sqlite", _sqlite_manifest())
+        return BackupFixture(self.tmp / "backup-pass", entries, sqlite=sqlite, skipped=["vanished.db"], **kwargs)
+
+    def _export(self, backup: Path, dest: Path | None = None) -> tuple[subprocess.CompletedProcess[str], Path]:
+        out = dest or (self.tmp / "out")
+        out.mkdir(mode=0o700, exist_ok=True)
+        proc = _run(EXPORT, ["--backup-dir", str(backup), "--dest", str(out)])
+        return proc, out
+
+    def test_omit_list_matches_the_spec(self):
+        export = _load("hermes_move_export_list", EXPORT)
+        importer = _load("hermes_move_import_list", IMPORT)
+        self.assertEqual(export.DROP_BASENAMES, SPEC_OMIT)
+        self.assertEqual(importer.DROP_BASENAMES, SPEC_OMIT)
+        self.assertEqual(export.MAX_MEMBER_BYTES, importer.MAX_MEMBER_BYTES)
+        self.assertGreater(export.MAX_MEMBER_BYTES, 1 << 30)
+
+    def test_passing_backup_repacks_without_credential_basenames(self):
+        backup = self._backup()
+        before = sorted(path.name for path in backup.root.iterdir())
+        sealed = (backup.root / "secrets.tar").read_bytes()
+        proc, out = self._export(backup.root)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stderr, "")
+        lines = proc.stdout.splitlines()
+        self.assertEqual(lines[0], "hermes-move-export: source backup-pass pass")
+        self.assertEqual(lines[1], "hermes-move-export: stripped 12")
+        self.assertIn("hermes-move-export: warn same-device", lines)
+        self.assertRegex(lines[-2], r"^hermes-move-export: bundle bytes=\d+ sha256=[0-9a-f]{64}$")
+        self.assertEqual(lines[-1], "hermes-move-export: pass")
+        for needle in (MARKER.decode(), "auth.json", "secrets.tar", "paperclip.dump", str(backup.root)):
+            self.assertNotIn(needle, proc.stdout)
+            self.assertNotIn(needle, proc.stderr)
+        bundle = out / "hermes-move.tar"
+        self.assertTrue(bundle.is_file())
+        self.assertEqual(stat.S_IMODE(bundle.stat().st_mode), 0o600)
+        self.assertNotIn(MARKER, bundle.read_bytes())
+        self.assertNotIn(b"SEALED-MARKER", bundle.read_bytes())
+        self.assertNotIn(b"DUMP-MARKER", bundle.read_bytes())
+        digest = lines[-2].rsplit("sha256=", 1)[1]
+        size = int(lines[-2].split("bytes=", 1)[1].split()[0])
+        self.assertEqual(digest, _sha256(bundle))
+        self.assertEqual(size, bundle.stat().st_size)
+        with tarfile.open(bundle) as outer:
+            outer_names = outer.getnames()
+            self.assertEqual(sorted(outer_names), ["hermes-data.tar.gz", "hermes-move.manifest.json"])
+            manifest = json.loads(outer.extractfile("hermes-move.manifest.json").read().decode())
+            data = outer.extractfile("hermes-data.tar.gz").read()
+        self.assertNotIn("rows", manifest)
+        self.assertEqual(manifest["source_folder"], "backup-pass")
+        self.assertEqual(manifest["source_sha256"], _sha256(backup.root / "hermes-data.tar.gz"))
+        self.assertEqual(manifest["data_sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(manifest["stripped"], 12)
+        self.assertEqual(manifest["sqlite"], _sqlite_manifest())
+        self.assertEqual(manifest["sqlite_skipped"], ["vanished.db"])
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as inner:
+            names = inner.getnames()
+        bases = _basenames(names)
+        self.assertTrue(SPEC_OMIT.isdisjoint(bases))
+        self.assertNotIn("auth.json", {base.casefold() for base in bases})
+        self.assertIn("state.db", names)
+        self.assertIn("keep.txt", names)
+        self.assertIn("notes/auth.json.bak", names)
+        db_bytes = _member_bytes(data, "state.db")
+        db_path = self.tmp / "restored.db"
+        db_path.write_bytes(db_bytes)
+        con = sqlite3.connect(db_path)
+        try:
+            self.assertEqual(con.execute("SELECT count(*) FROM items").fetchone()[0], 2)
+        finally:
+            con.close()
+        self.assertEqual(sorted(path.name for path in backup.root.iterdir()), before)
+        self.assertEqual((backup.root / "secrets.tar").read_bytes(), sealed)
+
+    def test_does_not_open_sibling_archives(self):
+        backup = self._backup()
+        dest = self.tmp / "out"
+        dest.mkdir(mode=0o700)
+        export = _load("hermes_move_export_open", EXPORT)
+        opened: list[str] = []
+        real_open = export.os.open
+
+        def tracing(path, flags, mode=0o777, *args, **kwargs):
+            text = os.fsdecode(path)
+            opened.append(text)
+            base = os.path.basename(text)
+            if base in {"secrets.tar", "paperclip.dump", "omniroute-data.tar"}:
+                raise AssertionError(base)
+            return real_open(path, flags, mode, *args, **kwargs)
+
+        export.os.open = tracing
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                code = export.main(["--backup-dir", str(backup.root), "--dest", str(dest)])
+        finally:
+            export.os.open = real_open
+        self.assertEqual(code, 0, buf.getvalue())
+        self.assertTrue(any(path.endswith("hermes-data.tar.gz") for path in opened))
+        self.assertFalse(any(path.endswith("secrets.tar") for path in opened))
+
+    def test_flipped_byte_leaves_no_bundle(self):
+        backup = self._backup()
+        data = backup.root / "hermes-data.tar.gz"
+        flipped = bytearray(data.read_bytes())
+        flipped[-1] ^= 0xFF
+        data.write_bytes(flipped)
+        proc, out = self._export(backup.root)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("fail digest", proc.stderr)
+        self.assertEqual(list(out.iterdir()), [])
+        self.assertNotIn("hermes-move-export: pass", proc.stdout)
+
+    def test_wrong_digest_on_a_valid_archive_is_rejected(self):
+        backup = self._backup(digest="0" * 64)
+        proc, out = self._export(backup.root)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("fail digest", proc.stderr)
+        self.assertEqual(list(out.iterdir()), [])
+
+    def test_non_pass_result_is_rejected(self):
+        backup = self._backup(result="fail")
+        proc, out = self._export(backup.root)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("fail manifest", proc.stderr)
+        self.assertEqual(list(out.iterdir()), [])
+
+    def test_rejects_unsafe_members(self):
+        cases = {
+            "dotdot": ("file", "profiles/../../outside.txt", b"OUTSIDE"),
+            "absolute": ("file", "/outside.txt", b"OUTSIDE"),
+            "symlink": ("symlink", "profiles/link", b"state.db"),
+            "hardlink": ("hardlink", "profiles/alias", b"state.db"),
+            "device": ("device", "profiles/device", b""),
+        }
+        for kind, entry in cases.items():
+            with self.subTest(kind=kind):
+                root = self.tmp / f"bad-{kind}"
+                entries = [("file", "state.db", self.db), entry]
+                BackupFixture(root, entries, sqlite=_sqlite_manifest())
+                proc, out = self._export(root, self.tmp / f"out-{kind}")
+                self.assertNotEqual(proc.returncode, 0, proc.stdout)
+                self.assertIn("fail member", proc.stderr)
+                self.assertEqual(list(out.iterdir()), [])
+                self.assertFalse((out.parent / "outside.txt").exists())
+
+    def test_low_space_leaves_no_bundle(self):
+        backup = self._backup()
+        dest = self.tmp / "tight"
+        dest.mkdir(mode=0o700)
+        export = _load("hermes_move_export_space", EXPORT)
+        real_statvfs = os.statvfs
+        export.os.statvfs = lambda path: types.SimpleNamespace(f_bavail=0, f_frsize=1)
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                code = export.main(["--backup-dir", str(backup.root), "--dest", str(dest)])
+        finally:
+            export.os.statvfs = real_statvfs
+        self.assertNotEqual(code, 0)
+        self.assertIn("fail space", err.getvalue())
+        self.assertEqual(list(dest.iterdir()), [])
+
+    def test_different_device_omits_the_warning(self):
+        backup = self._backup()
+        dest = self.tmp / "other"
+        dest.mkdir(mode=0o700)
+        export = _load("hermes_move_export_dev", EXPORT)
+        export._same_device = lambda left, right: False
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = export.main(["--backup-dir", str(backup.root), "--dest", str(dest)])
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertNotIn("warn same-device", out.getvalue())
+        self.assertIn("hermes-move-export: pass", out.getvalue())
+
+    def test_refuses_a_dest_inside_the_backup_dir(self):
+        backup = self._backup()
+        dest = backup.root / "outbox"
+        dest.mkdir(mode=0o700)
+        proc, _out = self._export(backup.root, dest)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("fail dest", proc.stderr)
+        self.assertFalse((dest / "hermes-move.tar").exists())
+        self.assertFalse((backup.root / "hermes-move.tar").exists())
+
+    def test_refuses_to_replace_an_existing_bundle(self):
+        backup = self._backup()
+        dest = self.tmp / "existing"
+        dest.mkdir(mode=0o700)
+        final = dest / "hermes-move.tar"
+        final.write_bytes(b"ORIGINAL-BUNDLE")
+        proc, _out = self._export(backup.root, dest)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("fail dest", proc.stderr)
+        self.assertEqual(final.read_bytes(), b"ORIGINAL-BUNDLE")
+        self.assertEqual([path.name for path in dest.iterdir()], ["hermes-move.tar"])
+        self.assertNotIn("hermes-move-export: pass", proc.stdout)
+
+    def test_sweeps_a_stale_work_dir_without_printing_paths(self):
+        backup = self._backup()
+        dest = self.tmp / "sweep"
+        dest.mkdir(mode=0o700)
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        child.wait()
+        stale = dest / f".move-{child.pid}"
+        stale.mkdir(mode=0o700)
+        (stale / "hermes-data.tar.gz").write_bytes(b"STALE")
+        proc, _out = self._export(backup.root, dest)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(stale.exists())
+        self.assertEqual([path.name for path in dest.iterdir()], ["hermes-move.tar"])
+        for text in (proc.stdout, proc.stderr):
+            self.assertNotIn(".move-", text)
+            self.assertNotIn(str(dest), text)
+
+    def test_sigterm_removes_the_work_dir(self):
+        backup = self._backup()
+        dest = self.tmp / "term"
+        dest.mkdir(mode=0o700)
+        export = _load("hermes_move_export_term", EXPORT)
+
+        def interrupted(src, dst):
+            os.kill(os.getpid(), signal.SIGTERM)
+            raise AssertionError("SIGTERM was not delivered")
+
+        export._repack = interrupted
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit) as caught:
+                export.main(["--backup-dir", str(backup.root), "--dest", str(dest)])
+        self.assertNotEqual(caught.exception.code, 0)
+        self.assertEqual(list(dest.iterdir()), [])
+        self.assertNotIn(str(dest), out.getvalue() + err.getvalue())
+        self.assertNotIn(".move-", out.getvalue() + err.getvalue())
+
+    def test_carries_vector_archive_when_the_manifest_lists_it(self):
+        backup = self._backup(vector=True)
+        proc, out = self._export(backup.root)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        with tarfile.open(out / "hermes-move.tar") as outer:
+            self.assertIn("hermes-qdrant.tar", outer.getnames())
+            manifest = json.loads(outer.extractfile("hermes-move.manifest.json").read().decode())
+        self.assertEqual(manifest["qdrant_sha256"], _sha256(backup.root / "hermes-qdrant.tar"))
+
+    def test_export_source_does_not_name_docker_or_the_live_data_root(self):
+        text = EXPORT.read_text(encoding="utf-8")
+        self.assertNotIn("/opt/data", text)
+        self.assertNotIn("docker", text.lower())
+        self.assertNotIn("http://", text)
+
+
+def _member_bytes(gzip_bytes: bytes, name: str) -> bytes:
+    with tarfile.open(fileobj=io.BytesIO(gzip_bytes), mode="r:gz") as inner:
+        extracted = inner.extractfile(name)
+        if extracted is None:
+            raise AssertionError(name)
+        return extracted.read()
+
+
+class ImportTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="hermes-move-import.")
+        self.tmp = Path(self._tmp.name)
+        self.db = _sqlite_bytes()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _bundle_from_export(self) -> Path:
+        backup = self.tmp / "backup-pass"
+        BackupFixture(
+            backup, _passing_entries(self.db), sqlite=_sqlite_manifest(), skipped=["vanished.db"], vector=True,
+        )
+        dest = self.tmp / "exported"
+        dest.mkdir(mode=0o700)
+        proc = _run(EXPORT, ["--backup-dir", str(backup), "--dest", str(dest)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return dest / "hermes-move.tar"
+
+    def test_extract_then_role_checks_rows_and_stops_without_the_tool(self):
+        bundle = self._bundle_from_export()
+        home = self.tmp / "home"
+        home.mkdir(mode=0o700)
+        proc = _run(IMPORT, ["--extract", str(bundle), "--home", str(home)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.splitlines(), ["hermes-move-import: extract ok"])
+        self.assertTrue((home / "state.db").is_file())
+        self.assertTrue((home / "keep.txt").is_file())
+        self.assertTrue((home / "carried" / "hermes-qdrant.tar").is_file())
+        self.assertFalse(any(path.name.casefold() in {item.casefold() for item in SPEC_OMIT}
+                             for path in home.rglob("*") if path.is_file()))
+        self.assertNotIn(MARKER, b"".join(path.read_bytes() for path in home.rglob("*") if path.is_file()
+                                          and path.suffix != ".tar"))
+        role = _run(IMPORT, ["--role", "smoke", "--home", str(home)])
+        self.assertIn("hermes-move-import: integrity state.db ok", role.stdout.splitlines())
+        self.assertIn("hermes-move-import: stripped 0", role.stdout.splitlines())
+        self.assertNotIn("rewrite role", role.stdout)
+        tool = __import__("shutil").which("hermes")
+        if tool is None:
+            self.assertNotEqual(role.returncode, 0)
+            self.assertNotIn("hermes-move-import: pass", role.stdout)
+            self.assertIn("fail doctor", role.stderr)
+        self.assertEqual(stat.S_IMODE(home.stat().st_mode), 0o700)
+
+    def test_executable_bits_survive_export_then_import(self):
+        backup = self.tmp / "backup-exec"
+        entries = [
+            ("dir", "hooks", b"", 0o755),
+            ("file", "state.db", self.db),
+            ("file", "hooks/central_hub_guard.sh", b"#!/bin/sh\nexit 0\n", 0o755),
+            ("file", "skills/x/run.py", b"#!/usr/bin/env python3\n", 0o750),
+            ("file", "bin/plain", b"x", 0o700),
+            ("file", "notes/readme.md", b"x", 0o644),
+        ]
+        BackupFixture(backup, entries, sqlite=_sqlite_manifest())
+        dest = self.tmp / "exported-exec"
+        dest.mkdir(mode=0o700)
+        proc = _run(EXPORT, ["--backup-dir", str(backup), "--dest", str(dest)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        bundle = dest / "hermes-move.tar"
+        with tarfile.open(bundle) as outer:
+            data = outer.extractfile("hermes-data.tar.gz").read()
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as inner:
+            modes = {member.name: stat.S_IMODE(member.mode) for member in inner.getmembers()}
+        self.assertEqual(modes["hooks"], 0o700)
+        self.assertEqual(modes["hooks/central_hub_guard.sh"], 0o700)
+        self.assertEqual(modes["skills/x/run.py"], 0o700)
+        self.assertEqual(modes["bin/plain"], 0o700)
+        self.assertEqual(modes["notes/readme.md"], 0o600)
+        home = self.tmp / "home-exec"
+        home.mkdir(mode=0o700)
+        proc = _run(IMPORT, ["--extract", str(bundle), "--home", str(home)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(stat.S_IMODE((home / "hooks").stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((home / "hooks/central_hub_guard.sh").stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((home / "skills/x/run.py").stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((home / "bin/plain").stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((home / "notes/readme.md").stat().st_mode), 0o600)
+
+    def test_extract_refuses_a_home_that_already_holds_state_db(self):
+        bundle = self._bundle_from_export()
+        home = self.tmp / "home"
+        home.mkdir(mode=0o700)
+        original = b"EXISTING-STATE"
+        (home / "state.db").write_bytes(original)
+        proc = _run(IMPORT, ["--extract", str(bundle), "--home", str(home)])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("fail dest", proc.stderr)
+        self.assertEqual((home / "state.db").read_bytes(), original)
+        self.assertFalse((home / "keep.txt").exists())
+        self.assertFalse((home / "hermes-move.manifest.json").exists())
+        self.assertEqual([path.name for path in home.iterdir()], ["state.db"])
+
+    def test_role_without_rewrite_prints_skipped_for_smoke_and_refuses_cutover(self):
+        self.assertFalse((IMPORT.parent / "rewrite.py").exists())
+        bundle = self._bundle_from_export()
+        home = self.tmp / "home"
+        home.mkdir(mode=0o700)
+        proc = _run(IMPORT, ["--extract", str(bundle), "--home", str(home)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        bindir = self.tmp / "bin"
+        bindir.mkdir(mode=0o700)
+        fake = bindir / "hermes"
+        fake.write_text("#!/bin/sh\nexit 0\n")
+        os.chmod(fake, 0o700)
+        env = dict(os.environ)
+        env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+        smoke = _run(IMPORT, ["--role", "smoke", "--home", str(home)], env=env)
+        self.assertEqual(smoke.returncode, 0, smoke.stderr)
+        self.assertIn("hermes-move-import: rewrite skipped", smoke.stdout.splitlines())
+        self.assertIn("hermes-move-import: pass", smoke.stdout.splitlines())
+        cutover = _run(IMPORT, ["--role", "cutover", "--home", str(home)], env=env)
+        self.assertNotEqual(cutover.returncode, 0)
+        self.assertIn("fail rewrite", cutover.stderr)
+        self.assertNotIn("hermes-move-import: pass", cutover.stdout)
+
+    def test_extract_drops_a_basename_the_bundle_still_holds(self):
+        gzip_path = self.tmp / "data.tar.gz"
+        _gzip_with(gzip_path, [
+            ("file", "state.db", self.db),
+            ("file", "a/./auth.json", MARKER),
+        ])
+        digest = _sha256(gzip_path)
+        manifest = {
+            "source_folder": "backup-pass",
+            "source_sha256": digest,
+            "data_sha256": digest,
+            "sqlite": _sqlite_manifest(),
+            "stripped": 0,
+        }
+        bundle = self.tmp / "hermes-move.tar"
+        with tarfile.open(bundle, "w") as outer:
+            outer.add(gzip_path, arcname="hermes-data.tar.gz")
+            info = tarfile.TarInfo("hermes-move.manifest.json")
+            payload = (json.dumps(manifest) + "\n").encode()
+            info.size = len(payload)
+            outer.addfile(info, io.BytesIO(payload))
+        home = self.tmp / "home"
+        home.mkdir(mode=0o700)
+        proc = _run(IMPORT, ["--extract", str(bundle), "--home", str(home)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse((home / "a" / "auth.json").exists())
+        self.assertNotIn(MARKER, (home / "state.db").read_bytes())
+        role = _run(IMPORT, ["--role", "smoke", "--home", str(home)])
+        self.assertIn("hermes-move-import: stripped 1", role.stdout)
+
+    def test_extract_rejects_a_dotdot_member_and_writes_nothing_outside(self):
+        gzip_path = self.tmp / "data.tar.gz"
+        _gzip_with(gzip_path, [("file", "profiles/../../escaped.txt", b"OUTSIDE")])
+        digest = _sha256(gzip_path)
+        manifest = {"data_sha256": digest, "source_folder": "backup-pass", "source_sha256": digest}
+        bundle = self.tmp / "hermes-move.tar"
+        with tarfile.open(bundle, "w") as outer:
+            outer.add(gzip_path, arcname="hermes-data.tar.gz")
+            payload = json.dumps(manifest).encode()
+            info = tarfile.TarInfo("hermes-move.manifest.json")
+            info.size = len(payload)
+            outer.addfile(info, io.BytesIO(payload))
+        parent = self.tmp / "parent"
+        home = parent / "home"
+        home.mkdir(parents=True, mode=0o700)
+        proc = _run(IMPORT, ["--extract", str(bundle), "--home", str(home)])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("fail member", proc.stderr)
+        self.assertFalse((parent / "escaped.txt").exists())
+        self.assertFalse((home / "escaped.txt").exists())
+        self.assertFalse((self.tmp / "escaped.txt").exists())
+
+    def test_role_rejects_a_row_count_mismatch(self):
+        bundle = self._bundle_from_export()
+        home = self.tmp / "home"
+        home.mkdir(mode=0o700)
+        self.assertEqual(_run(IMPORT, ["--extract", str(bundle), "--home", str(home)]).returncode, 0)
+        doc_path = home / "hermes-move.manifest.json"
+        doc = json.loads(doc_path.read_text())
+        doc["sqlite"]["state.db"]["rows"] = {"items": 0}
+        doc_path.write_text(json.dumps(doc) + "\n")
+        role = _run(IMPORT, ["--role", "smoke", "--home", str(home)])
+        self.assertNotEqual(role.returncode, 0)
+        self.assertIn("fail integrity", role.stderr)
+        self.assertNotIn("hermes-move-import: pass", role.stdout)
+
+    def test_huge_declared_size_is_blocked(self):
+        export = _load("hermes_move_export_bomb", EXPORT)
+        importer = _load("hermes_move_import_bomb", IMPORT)
+        info = tarfile.TarInfo("big.bin")
+        info.size = export.MAX_MEMBER_BYTES + 1
+        self.assertTrue(export.member_blocked(info))
+        self.assertTrue(importer.member_blocked(info))
+        info.size = 1
+        self.assertFalse(export.member_blocked(info))
+
+
+class RenderTests(unittest.TestCase):
+    def _render(self, target: str, claim: str = "hermes-agent-drill") -> str:
+        proc = _run(RENDER, ["--target", target, "--claim", claim])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stderr, "")
+        return proc.stdout
+
+    def _assert_common(self, text: str):
+        values = VALUES.read_text(encoding="utf-8")
+        repository = tag = None
+        for line in values.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if stripped.startswith("repository:"):
+                repository = stripped.split(":", 1)[1].strip()
+            elif stripped.startswith("tag:"):
+                tag = stripped.split(":", 1)[1].strip().strip("\"'")
+        pinned = f"{repository}:{tag}"
+        self.assertIn(pinned, text)
+        self.assertIn("sha256:23c880e74ba785f7a6a39455a712bf2a1d4c798d63aa29034919a1464383c68f", text)
+        for needle in ("runAsUser: 10000", "runAsGroup: 10000", "fsGroup: 10000",
+                       "readOnlyRootFilesystem: true", "allowPrivilegeEscalation: false",
+                       "automountServiceAccountToken: false", "restartPolicy: Never",
+                       "subPath: hermes-home", "medium: Memory", "sizeLimit: 64Mi",
+                       "mountPath: /opt/move", "readOnly: true"):
+            self.assertIn(needle, text, needle)
+        self.assertRegex(text, r"(?m)^[ ]+- ALL$")
+        self.assertIn("type: RuntimeDefault", text)
+        self.assertIn("sleep", text)
+        self.assertIn("\"1800\"", text)
+        self.assertIn("claimName: hermes-agent-drill", text)
+        self.assertNotRegex(text, r"(?m)^[ ]*claimName: hermes-agent$")
+        self.assertNotRegex(text, r"(?m)^[ ]*name: hermes-agent$")
+        self.assertNotIn("omniroute-llm", text)
+        self.assertNotIn("http://", text)
+        self.assertIsNone(IPV4.search(text), IPV4.search(text).group(0) if IPV4.search(text) else "")
+        for banned in ("hostPath:", "hostNetwork:", "privileged:"):
+            self.assertNotIn(banned, text)
+        self.assertIn("kind: PersistentVolumeClaim", text)
+        self.assertIn("storage: 10Gi", text)
+        self.assertIn("def main", text)
+
+    def test_c1_drill_matches_the_committed_manifest(self):
+        text = self._render("c1")
+        self._assert_common(text)
+        self.assertNotIn("runtimeClassName", text)
+        self.assertNotIn("gvisor", text)
+        self.assertIn("storageClassName: local-path", text)
+        self.assertEqual(text, C1_YAML.read_text(encoding="utf-8"))
+
+    def test_gke_drill_matches_the_committed_manifest(self):
+        text = self._render("gke")
+        self._assert_common(text)
+        self.assertIn("runtimeClassName: gvisor", text)
+        self.assertIn("storageClassName: standard-rwo", text)
+        self.assertEqual(text, GKE_YAML.read_text(encoding="utf-8"))
+
+    def test_production_claim_is_a_pod_without_a_new_volume_claim(self):
+        text = self._render("c1", "hermes-agent")
+        self.assertIn("claimName: hermes-agent", text)
+        self.assertNotIn("kind: PersistentVolumeClaim", text)
+        self.assertNotIn("omniroute-llm", text)
+        self.assertNotIn("http://", text)
+        self.assertIsNone(IPV4.search(text))
+
+
+if __name__ == "__main__":
+    unittest.main()
