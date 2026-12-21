@@ -81,7 +81,7 @@ Every profile has a failover chain across at least two providers, shown in the t
 | `default` | `gateway.bot_loop_guard` | `max_events` 60, `max_hops` 8 |
 | `default` | `gateway.api_server.max_concurrent_runs` | 24 |
 | `default` | `delegation` | `max_concurrent_children` 16, `max_spawn_depth` 2, `oneshot_max_children` 10, `max_summary_chars` 48000 |
-| `default` | `kanban` | `max_in_progress` 3, `max_in_progress_per_profile` 2, `failure_limit` 3 |
+| `default` | `kanban` | `max_in_progress` 2, `max_in_progress_per_profile` 2, `failure_limit` 3 |
 
 hub-mcp's address is a private value (D-0013 rule 2), so `mcp_servers.hub-mcp` is not in git: the owner adds it to a profile once with `url: <hub-mcp-url>`, `auth: oauth` and its `oauth` block (`client_id: hub-mcp`), then signs in interactively: `hermes mcp login hub-mcp` (add `-p <profile>` for any named profile). The native build keeps keys it does not manage, so that entry survives each apply. An agent does not run that login. Tokens stay out of git. The native Webapp (agents, group chats, routines) is `https://hermes.<vps-domain>`.
 
