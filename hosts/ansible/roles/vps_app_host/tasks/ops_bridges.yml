@@ -308,6 +308,81 @@
       vps_app_host_credential_health_jobs.stdout
       is not search('(?m)^[ \t]*Name:[ \t]+' ~ (vps_app_host_credential_health_job_name | regex_escape) ~ '[ \t]*$')
 
+- name: Check usage report settings when enabled
+  ansible.builtin.assert:
+    that:
+      - vps_app_host_usage_report_path is match('^/home/hermes/data/profiles/verifier/scripts/[A-Za-z0-9_.-]+[.]py$')
+      - vps_app_host_usage_report_job_name is match('^[a-z0-9][a-z0-9-]*$')
+      - vps_app_host_usage_report_schedule is match('^[0-9*/,\-]+( [0-9*/,\-]+){4}$')
+      - vps_app_host_usage_report_deliver | length > 0
+      - vps_app_host_usage_report_deliver is not search('(?i)(^|,)\s*inbox\s*(,|$)')
+    fail_msg: >-
+      vps_app_host_usage_report_enabled needs a .py path in the verifier profile's scripts folder,
+      a lowercase job name, a five-field cron schedule and a delivery target; a script-only (no-agent)
+      cron job cannot deliver to the Inbox, so use `local` or a platform target instead
+    quiet: true
+  when: vps_app_host_usage_report_enabled | bool
+
+- name: Verifier profile scripts folder for the usage report
+  ansible.builtin.file:
+    path: "{{ vps_app_host_usage_report_path | dirname }}"
+    state: directory
+    owner: hermes
+    group: hermes
+    mode: "0750"
+  when: vps_app_host_usage_report_enabled | bool
+
+- name: Read-only usage report script (zero LLM tokens, prints no secret)
+  ansible.builtin.copy:
+    src: hermes-usage-report.py
+    dest: "{{ vps_app_host_usage_report_path }}"
+    owner: hermes
+    group: hermes
+    mode: "0750"
+  when: vps_app_host_usage_report_enabled | bool
+
+- name: Read the verifier profile's scheduled jobs for the usage report
+  ansible.builtin.command:
+    argv: [docker, exec, -u, hermes, hermes, hermes, -p, verifier, cron, list, --all]
+  register: vps_app_host_usage_report_jobs
+  changed_when: false
+  when:
+    - vps_app_host_usage_report_enabled | bool
+    - vps_app_host_runtime_now == 'docker'
+    - not ansible_check_mode
+
+- name: Register the usage report as a no-agent cron job on the verifier profile
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -u
+      - hermes
+      - hermes
+      - hermes
+      - -p
+      - verifier
+      - cron
+      - create
+      - --name
+      - "{{ vps_app_host_usage_report_job_name }}"
+      - --no-agent
+      - --script
+      - "{{ vps_app_host_usage_report_path | basename }}"
+      - --deliver
+      - "{{ vps_app_host_usage_report_deliver }}"
+      - --catch-up
+      - "off"
+      - "{{ vps_app_host_usage_report_schedule }}"
+  changed_when: true
+  when:
+    - vps_app_host_usage_report_enabled | bool
+    - vps_app_host_runtime_now == 'docker'
+    - not ansible_check_mode
+    - >-
+      vps_app_host_usage_report_jobs.stdout
+      is not search('(?m)^[ \t]*Name:[ \t]+' ~ (vps_app_host_usage_report_job_name | regex_escape) ~ '[ \t]*$')
+
 - name: Check capability-prober settings when enabled
   ansible.builtin.assert:
     that:

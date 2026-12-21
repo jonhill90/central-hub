@@ -243,6 +243,35 @@ class VpsOpsGuardsRoleTests(unittest.TestCase):
             "vps_app_host_runtime_now must be set before ops_bridges.yml is included",
         )
 
+    def test_usage_report_docker_exec_tasks_require_the_docker_runtime(self) -> None:
+        for task_name in (
+            "Read the verifier profile's scheduled jobs for the usage report",
+            "Register the usage report as a no-agent cron job on the verifier profile",
+        ):
+            block = re.search(
+                rf"(?ms)^- name: {re.escape(task_name)}\n(.*?)(?=^- name:|^\S|\Z)",
+                self.ops_bridges_text,
+            )
+            self.assertIsNotNone(block, f"usage report task is missing: {task_name}")
+            assert block is not None
+            text = block.group(1)
+            self.assertIn("docker", text, f"{task_name} must still run docker exec")
+            self.assertIn(
+                "vps_app_host_usage_report_enabled | bool",
+                text,
+                f"{task_name} must keep the enabled gate",
+            )
+            self.assertIn(
+                "not ansible_check_mode",
+                text,
+                f"{task_name} must keep the check-mode gate",
+            )
+            self.assertRegex(
+                text,
+                re.compile(r"^\s*- vps_app_host_runtime_now == 'docker'\s*$", re.MULTILINE),
+                f"{task_name} must run only when the Docker runtime is active",
+            )
+
     def test_alma_rehearsal_disables_credential_health_on_the_stand_in(self) -> None:
         script = (
             REPO_ROOT / ".github" / "hosts-check" / "tests" / "test_vps_alma_rollback.sh"
@@ -258,6 +287,12 @@ class VpsOpsGuardsRoleTests(unittest.TestCase):
             re.compile(r"-e\s+[\"']?vps_app_host_credential_health_enabled=false[\"']?"),
             "the AlmaLinux stand-in has no Hermes binary, so play() must pass "
             "-e vps_app_host_credential_health_enabled=false",
+        )
+        self.assertRegex(
+            command.group(0),
+            re.compile(r"-e\s+[\"']?vps_app_host_usage_report_enabled=false[\"']?"),
+            "the AlmaLinux stand-in has no Hermes binary, so play() must pass "
+            "-e vps_app_host_usage_report_enabled=false",
         )
 
     def test_templates_require_env_file_and_contain_zero_d0013_leaks(self) -> None:
