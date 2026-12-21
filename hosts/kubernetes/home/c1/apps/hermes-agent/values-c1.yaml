@@ -9,9 +9,12 @@
 persistence:
   storageClass: local-path
 
+# The c1 worker is 92% CPU-reserved (about 230m free of ~3000m allocatable), so the pilot requests
+# 100m to fit alongside the backup CronJob's 100m below (200m total). The pilot is idle most of the
+# time; requests are scheduling hints, and the limits are unchanged.
 resources:
   requests:
-    cpu: 250m
+    cpu: 100m
     memory: 512Mi
   limits:
     cpu: "2"
