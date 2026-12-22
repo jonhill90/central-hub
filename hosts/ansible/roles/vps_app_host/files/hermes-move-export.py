@@ -106,6 +106,9 @@ def member_blocked(member: tarfile.TarInfo) -> bool:
     return False
 
 
+# Case-insensitive .env*, *token*, and *secret* segment matching deliberately
+# prioritizes zero-leakage over arbitrary filenames like tokenizer.json or
+# skills/token-count/SKILL.md (zero hits in tracked Hermes profiles and skills).
 def _omitted(name: str) -> bool:
     parts = _parts(name)
     if parts is None:
@@ -451,9 +454,15 @@ def _run(argv: list[str]) -> None:
             "stripped": stripped,
         }
         if sqlite_map is not None:
-            move["sqlite"] = sqlite_map
+            move["sqlite"] = {
+                rel: info for rel, info in sqlite_map.items()
+                if not (isinstance(rel, str) and _omitted(rel))
+            }
         if "sqlite_skipped" in manifest:
-            move["sqlite_skipped"] = manifest["sqlite_skipped"]
+            move["sqlite_skipped"] = [
+                item for item in manifest["sqlite_skipped"]
+                if not (isinstance(item, str) and _omitted(item))
+            ]
         if vector_digest is not None:
             move["qdrant_sha256"] = vector_digest
         payload = (json.dumps(move, indent=2, sort_keys=True) + "\n").encode()

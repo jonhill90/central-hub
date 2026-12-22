@@ -60,6 +60,10 @@ Every move bundle follows these rules; the steps below run them in this order.
   depth: env files, auth and credential JSON, a live `mem0.json`, private keys
   and key stores, age files, `kubeconfig`, token files and `.ssh`. Import runs
   the same removal on extraction, so the target never keeps one either.
+  Case-insensitive `.env*`, `*token*`, and `*secret*` segment matching
+  deliberately prioritizes zero-leakage over arbitrary filenames such as
+  `tokenizer.json` or `skills/token-count/SKILL.md` (zero hits in tracked Hermes
+  profiles and skills).
 - The age recipient file stays owner-only and out of Git; ship prints no
   recipient value and never passes the recipient through a shell.
 - Ship checks the new ciphertext (regular, mode 0600, non-empty, same size and

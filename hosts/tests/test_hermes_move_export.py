@@ -572,6 +572,25 @@ class ExportTests(unittest.TestCase):
         self.assertNotIn("docker", text.lower())
         self.assertNotIn("http://", text)
 
+    def test_substring_secret_and_token_tradeoff_is_intentional(self):
+        export = _load("hermes_move_export_tradeoff", EXPORT)
+        importer = _load("hermes_move_import_tradeoff", IMPORT)
+        for dropped in ("tokenizer.json", "skills/token-count/SKILL.md", "notes/secrets.json.bak", ".env-prod"):
+            self.assertTrue(export._omitted(dropped), dropped)
+            self.assertTrue(importer._omitted(dropped), dropped)
+        for kept in (
+            "state.db",
+            "config.yaml",
+            "keep.txt",
+            "notes/auth.json.bak",
+            "SOUL.md",
+            "skills/foo/SKILL.md",
+            "kanban.db",
+            "lcm.db",
+        ):
+            self.assertFalse(export._omitted(kept), kept)
+            self.assertFalse(importer._omitted(kept), kept)
+
 
 def _member_bytes(gzip_bytes: bytes, name: str) -> bytes:
     with tarfile.open(fileobj=io.BytesIO(gzip_bytes), mode="r:gz") as inner:
@@ -846,6 +865,55 @@ class ImportTests(unittest.TestCase):
         self.assertTrue(importer.member_blocked(info))
         info.size = 1
         self.assertFalse(export.member_blocked(info))
+
+    def test_export_filters_stripped_sqlite_entries_and_import_smoke_passes(self):
+        backup = self.tmp / "backup-sqlite-filter"
+        entries = [
+            ("file", "state.db", self.db),
+            ("file", "profiles/a/token_usage.db", self.db),
+        ]
+        sqlite_map = {
+            "state.db": {"integrity": "ok", "tables": 1, "rows": {"items": 2}},
+            "profiles/a/token_usage.db": {"integrity": "ok", "tables": 1, "rows": {"items": 2}},
+        }
+        BackupFixture(
+            backup,
+            entries,
+            sqlite=sqlite_map,
+            skipped=["vanished.db", "profiles/a/secret_vanished.db"],
+        )
+        dest = self.tmp / "exported-sqlite-filter"
+        dest.mkdir(mode=0o700)
+        proc = _run(EXPORT, ["--backup-dir", str(backup), "--dest", str(dest)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("hermes-move-export: stripped 1", proc.stdout.splitlines())
+        for leaked in ("token_usage.db", "secret_vanished.db"):
+            self.assertNotIn(leaked, proc.stdout)
+            self.assertNotIn(leaked, proc.stderr)
+        bundle = dest / "hermes-move.tar"
+        with tarfile.open(bundle) as outer:
+            manifest = json.loads(outer.extractfile("hermes-move.manifest.json").read().decode())
+            data = outer.extractfile("hermes-data.tar.gz").read()
+        self.assertEqual(list(manifest["sqlite"]), ["state.db"])
+        self.assertEqual(manifest["sqlite_skipped"], ["vanished.db"])
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as inner:
+            self.assertNotIn("profiles/a/token_usage.db", inner.getnames())
+        home = self.tmp / "home-sqlite-filter"
+        home.mkdir(mode=0o700)
+        ext = _run(IMPORT, ["--extract", str(bundle), "--home", str(home)])
+        self.assertEqual(ext.returncode, 0, ext.stderr)
+        self.assertFalse((home / "profiles/a/token_usage.db").exists())
+        bindir = self.tmp / "bin-sqlite-filter"
+        bindir.mkdir(mode=0o700)
+        fake = bindir / "hermes"
+        fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        os.chmod(fake, 0o700)
+        env = dict(os.environ)
+        env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+        role = _run(IMPORT, ["--role", "smoke", "--home", str(home)], env=env)
+        self.assertEqual(role.returncode, 0, role.stderr)
+        self.assertIn("hermes-move-import: integrity state.db ok", role.stdout.splitlines())
+        self.assertIn("hermes-move-import: pass", role.stdout.splitlines())
 
 
 class RenderTests(unittest.TestCase):
