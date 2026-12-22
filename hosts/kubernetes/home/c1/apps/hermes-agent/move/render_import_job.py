@@ -143,7 +143,7 @@ def _pod(target: str, claim: str, image: str) -> str:
         "        - name: home",
         "          mountPath: /mnt/data",
     ])
-    env_secret = "hermes-agent-env" if target == "c1" else "hermes-agent-secrets"
+    env_ref_name = "hermes-agent-env" if target == "c1" else "hermes-agent-secrets"
     lines.extend([
         "  containers:",
         "    - name: move",
@@ -154,7 +154,7 @@ def _pod(target: str, claim: str, image: str) -> str:
         "        - \"1800\"",
         "      envFrom:",
         "        - secretRef:",
-        f"            name: {env_secret}",
+        f"            name: {env_ref_name}",
         *HARDENED_CONTAINER,
         *RESOURCES,
         "      volumeMounts:",
