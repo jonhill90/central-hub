@@ -185,6 +185,7 @@ HERMES_STATE = "data/gateway_state.json"
 HERMES_DATA = "data"
 # The role's vps_app_host_hermes_sandbox_cwd default; the proof wants each profile's terminal.cwd to be exactly this.
 HERMES_SANDBOX_CWD = "/var/tmp/hermes-sandbox-work"
+HERMES_RO_VERIFY_BIN = Path("/usr/local/sbin/hermes-verify-ro-mounts")
 HERMES_SANDBOX_WORKSPACE_PROFILES = frozenset({"builder"})
 HERMES_SANDBOX_NETWORK_PROFILES = frozenset({"ops", "researcher"})
 USAGE = "usage: vps-apply host <40-hex commit> | secrets [rotate|decrypt|migrate|export-legacy|wipe-tmpfs] | status"
@@ -242,7 +243,8 @@ BACKUP_PROOFS = ("valkey", "omniroute", "openclaw", "hermes-qdrant", "hermes", "
 BACKUP_FAIL_LABELS = frozenset({
     "valkey auth", "valkey lastsave", "valkey bgsave", "valkey info", "valkey password", "valkey bgsave not finished",
     "row counts", "row counts differ", "podman volume", "pg_dump", "pg_restore --list", "pg_restore", "pg_isready",
-    "paperclip-db not ready", "paperclip data", "paperclip data owner", "hermes data owner", "hermes qdrant", "secrets", "manifest secrets", "status", "compose", "guard",
+    "paperclip-db not ready", "paperclip data", "paperclip data owner", "hermes data owner", "hermes qdrant",
+    "hermes ro-mounts (container stopped)", "hermes ro-mounts CONTAINMENT FAILED", "secrets", "manifest secrets", "status", "compose", "guard",
     "backup busy", "backup space", "backup folder", "hermes sqlite", "hermes drill", "hermes-data.tar.gz sha256",
     "valkey stop", "valkey start", "docker start", "docker stop",
     "no owner-run backup that passed in the last six hours; run `vps-backup backup` first",
@@ -1414,16 +1416,50 @@ def app_state(app, unit=None):
     return (r.stdout.strip() or "unknown") if r is not None else "unknown"
 
 
+def verify_hermes_ro_mounts(require_running=True):
+    """Verify Hermes's /opt/hermes-ro/* bind mounts via the shared verifier; returns True only on exit 0.
+    Uses a 120s timeout (> 3x30s verifier budget) and propagates fixed sanitized containment diagnostics."""
+    try:
+        home = app_home("hermes")
+    except KeyError:
+        print("vps-apply: hermes ro-mounts: CONTAINMENT FAILED (hermes user missing)", file=sys.stderr)
+        return False
+    try:
+        r = subprocess.run(
+            [str(HERMES_RO_VERIFY_BIN), str(home), "true" if require_running else "false"],
+            capture_output=True, text=True, errors="replace", timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError):
+        print("vps-apply: hermes ro-mounts: CONTAINMENT FAILED (verifier execution error)", file=sys.stderr)
+        return False
+    if r.returncode == 0:
+        return True
+    # Only explicit EXIT_CONTAINED (10) proves containment; generic crash rc=1 or rc=20 is CONTAINMENT FAILED.
+    if r.returncode == 10:
+        print("vps-apply: hermes ro-mounts: FAIL (container stopped and confirmed)", file=sys.stderr)
+    else:
+        print(f"vps-apply: hermes ro-mounts: CONTAINMENT FAILED (verifier rc={r.returncode})", file=sys.stderr)
+    return False
+
+
 def restart_app(app):
     """Restart an app so it reads its secrets file again. Under Docker the container is made again, since Compose
     reads env_file when it creates one. None when it cannot run; never raises."""
     if runtime() != "docker":
         return user_systemctl(app, "restart", f"{app}.service")
+    r = None
+    verified = False
     try:
-        return subprocess.run([*COMPOSE, "up", "-d", "--no-deps", "--force-recreate", app],
-                              capture_output=True, text=True, timeout=300)
-    except (OSError, subprocess.SubprocessError):
+        r = subprocess.run([*COMPOSE, "up", "-d", "--no-deps", "--force-recreate", app],
+                           capture_output=True, text=True, errors="replace", timeout=300)
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        r = None
+    finally:
+        if app == "hermes":
+            verified = verify_hermes_ro_mounts(require_running=(r is not None and r.returncode == 0))
+    if app == "hermes" and not verified:
         return None
+    return r
 
 
 def manifest_secrets_file():

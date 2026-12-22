@@ -568,5 +568,127 @@ check(rb_all_restored and rb_modes_ok and rb_enc_preserved
       f"{mode_label}: reversible rollback (migrate -> export-legacy -> wipe-tmpfs) restores all 8 legacy files (0600/0640), passes legacy Manifest gate, preserves encrypted backups, and rejects symlinks",
       (rb_all_restored, rb_modes_ok, rb_enc_preserved, r_mf_legacy.returncode, r_mf_legacy.stdout, export_sym_rejected, export_noop))
 
+# 9. Unconditional SHA-256-verified age 1.3.2 install (tasks/age.yml) for hermes-move-ship even when SOPS is off.
+import tarfile as _tarfile
+
+age_inc_idx = next((i for i, x in enumerate(main_tasks) if x.get("ansible.builtin.include_tasks") == "age.yml"), -1)
+sops_inc_idx = next((i for i, x in enumerate(main_tasks) if x.get("ansible.builtin.include_tasks") == "sops_secrets.yml"), -1)
+check(age_inc_idx >= 0 and age_inc_idx < sops_inc_idx and "when" not in main_tasks[age_inc_idx],
+      "tasks/main.yml includes tasks/age.yml unconditionally before tasks/sops_secrets.yml",
+      (age_inc_idx, sops_inc_idx, main_tasks[age_inc_idx] if age_inc_idx >= 0 else None))
+
+age_tasks = yaml.safe_load((root / "hosts/ansible/roles/vps_app_host/tasks/age.yml").read_text())
+sops_tasks = yaml.safe_load((root / "hosts/ansible/roles/vps_app_host/tasks/sops_secrets.yml").read_text())
+dl_task = next(x for x in age_tasks if "ansible.builtin.get_url" in x)
+unpack_task = next(x for x in age_tasks if "ansible.builtin.command" in x)
+link_task = next(x for x in age_tasks if (x.get("ansible.builtin.file") or {}).get("state") == "link")
+link_dests = [item["dest"] for item in link_task.get("loop", [])]
+sops_raw = (root / "hosts/ansible/roles/vps_app_host/tasks/sops_secrets.yml").read_text()
+
+check("sha256:{{ vps_app_host_sops_age_sha256 }}" == dl_task["ansible.builtin.get_url"].get("checksum")
+      and "age-v{{ vps_app_host_sops_age_version }}-linux-amd64.tar.gz" in dl_task["ansible.builtin.get_url"].get("url", "")
+      and "/usr/local/bin/age" in link_dests
+      and "/usr/local/bin/age-keygen" in link_dests
+      and "{{ vps_app_host_sops_bin_dir }}/age" in link_dests
+      and "{{ vps_app_host_sops_bin_dir }}/age-keygen" in link_dests
+      and "age-v{{ vps_app_host_sops_age_version }}" not in sops_raw
+      and "/usr/local/bin/age" not in (root / "hosts/ansible/roles/vps_app_host/tasks/sops_secrets_disable.yml").read_text(),
+      "tasks/age.yml downloads SHA-256-verified age, links /usr/local/bin/age and libexec, sops_secrets.yml avoids duplicate age unpack, and disable leaves age intact",
+      (dl_task["ansible.builtin.get_url"], link_dests))
+
+# Execute the exact tasks/age.yml unpack script against synthetic good, partial/corrupted, symlinked, and incomplete tarballs.
+unpack_code = unpack_task["ansible.builtin.command"]["argv"][3]
+unpack_code_test = (
+    unpack_code
+    .replace("os.fchown(f.fileno(), 0, 0)", "pass")
+    .replace("st.st_uid != 0 or st.st_gid != 0 or ", "")
+)
+age_out = t / "age-unpack-out"
+age_out.mkdir()
+good_tgz = t / "age-good.tar.gz"
+with _tarfile.open(good_tgz, "w:gz") as tf:
+    for member_name, body in (("age/age", b"#!/bin/sh\necho age\n"), ("age/age-keygen", b"#!/bin/sh\necho keygen\n"), ("age/LICENSE", b"BSD\n")):
+        info = _tarfile.TarInfo(member_name)
+        info.size = len(body)
+        tf.addfile(info, subprocess.io.BytesIO(body) if hasattr(subprocess, "io") else __import__("io").BytesIO(body))
+
+r_good = subprocess.run([sys.executable, "-I", "-c", unpack_code_test, str(good_tgz), str(age_out), "1.3.2"],
+                        capture_output=True, text=True)
+r_idem = subprocess.run([sys.executable, "-I", "-c", unpack_code_test, str(good_tgz), str(age_out), "1.3.2"],
+                        capture_output=True, text=True)
+age_bin_out = age_out / "age-1.3.2"
+keygen_bin_out = age_out / "age-keygen-1.3.2"
+# Partial install / same-length corruption repair for BOTH age-1.3.2 and age-keygen-1.3.2.
+age_bin_out.unlink()
+r_repair_missing = subprocess.run([sys.executable, "-I", "-c", unpack_code_test, str(good_tgz), str(age_out), "1.3.2"],
+                                  capture_output=True, text=True)
+age_bin_out.write_bytes(b"#!/bin/sh\necho BAD\n")  # exact same length as b"#!/bin/sh\necho age\n"
+r_repair_corrupt = subprocess.run([sys.executable, "-I", "-c", unpack_code_test, str(good_tgz), str(age_out), "1.3.2"],
+                                  capture_output=True, text=True)
+keygen_bin_out.unlink()
+r_repair_kg_missing = subprocess.run([sys.executable, "-I", "-c", unpack_code_test, str(good_tgz), str(age_out), "1.3.2"],
+                                     capture_output=True, text=True)
+keygen_bin_out.write_bytes(b"#!/bin/sh\necho BADKEY\n")  # exact same length as b"#!/bin/sh\necho keygen\n"
+r_repair_kg_corrupt = subprocess.run([sys.executable, "-I", "-c", unpack_code_test, str(good_tgz), str(age_out), "1.3.2"],
+                                     capture_output=True, text=True)
+# Verify hermes-move-ship.py's find_age() finds the symlinked /usr/local/bin/age form on PATH.
+usr_local_bin = t / "usr-local-bin"
+usr_local_bin.mkdir()
+(age_out / "age").symlink_to("age-1.3.2")
+(usr_local_bin / "age").symlink_to(age_out / "age")
+ship_loader = importlib.machinery.SourceFileLoader(
+    "hermes_move_ship", str(root / "hosts/ansible/roles/vps_app_host/files/hermes-move-ship.py")
+)
+ship_mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("hermes_move_ship", ship_loader))
+ship_loader.exec_module(ship_mod)
+old_path = os.environ.get("PATH", "")
+os.environ["PATH"] = str(usr_local_bin)
+try:
+    found_age = ship_mod.find_age()
+finally:
+    os.environ["PATH"] = old_path
+
+check(r_good.returncode == 0 and "changed:" in r_good.stdout
+      and r_idem.returncode == 0 and "changed:" not in r_idem.stdout
+      and r_repair_missing.returncode == 0 and "age-1.3.2" in r_repair_missing.stdout
+      and r_repair_corrupt.returncode == 0 and "age-1.3.2" in r_repair_corrupt.stdout
+      and r_repair_kg_missing.returncode == 0 and "age-keygen-1.3.2" in r_repair_kg_missing.stdout
+      and r_repair_kg_corrupt.returncode == 0 and "age-keygen-1.3.2" in r_repair_kg_corrupt.stdout
+      and age_bin_out.is_file() and stat.S_IMODE(age_bin_out.stat().st_mode) == 0o755
+      and age_bin_out.read_bytes() == b"#!/bin/sh\necho age\n"
+      and keygen_bin_out.is_file() and stat.S_IMODE(keygen_bin_out.stat().st_mode) == 0o755
+      and keygen_bin_out.read_bytes() == b"#!/bin/sh\necho keygen\n"
+      and not (age_out / "LICENSE").exists()
+      and found_age == str(usr_local_bin / "age"),
+      "tasks/age.yml unpacks only age and age-keygen (0755), is idempotent, repairs missing/same-length-corrupted age and age-keygen binaries, and hermes-move-ship find_age() resolves symlinked PATH binary",
+      (r_good.returncode, r_good.stdout, r_idem.stdout, r_repair_missing.stdout, r_repair_corrupt.stdout, r_repair_kg_missing.stdout, r_repair_kg_corrupt.stdout, found_age))
+
+sym_tgz = t / "age-sym.tar.gz"
+with _tarfile.open(sym_tgz, "w:gz") as tf:
+    sinfo = _tarfile.TarInfo("age/age")
+    sinfo.type = _tarfile.SYMTYPE
+    sinfo.linkname = "/bin/sh"
+    tf.addfile(sinfo)
+    kinfo = _tarfile.TarInfo("age/age-keygen")
+    kinfo.size = 4
+    tf.addfile(kinfo, __import__("io").BytesIO(b"data"))
+age_bad_out = t / "age-bad-out"
+age_bad_out.mkdir()
+r_sym_age = subprocess.run([sys.executable, "-I", "-c", unpack_code_test, str(sym_tgz), str(age_bad_out), "1.3.2"],
+                           capture_output=True, text=True)
+
+miss_tgz = t / "age-miss.tar.gz"
+with _tarfile.open(miss_tgz, "w:gz") as tf:
+    kinfo = _tarfile.TarInfo("age/age")
+    kinfo.size = 4
+    tf.addfile(kinfo, __import__("io").BytesIO(b"data"))
+r_miss_age = subprocess.run([sys.executable, "-I", "-c", unpack_code_test, str(miss_tgz), str(age_bad_out), "1.3.2"],
+                            capture_output=True, text=True)
+
+check(r_sym_age.returncode != 0 and "non-regular" in r_sym_age.stderr
+      and r_miss_age.returncode != 0 and "missing expected members" in r_miss_age.stderr,
+      "tasks/age.yml unpack refuses symlinked or incomplete age tarballs fail-closed",
+      (r_sym_age.returncode, r_sym_age.stderr, r_miss_age.returncode, r_miss_age.stderr))
+
 sys.exit(fail)
 PY

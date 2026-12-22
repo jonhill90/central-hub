@@ -1,0 +1,19 @@
+---
+# Invoke the shared Hermes read-only bind mount verifier (files/hermes-verify-ro-mounts.py) after every Hermes
+# start or recreate. Skipped only in check mode or on the BusyBox AlmaLinux CI rehearsal stand-in.
+
+- name: Verify Hermes's read-only bind mounts match host directories without symlink substitution
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - "{{ vps_app_host_hermes_ro_verify_path }}"
+      - "{{ ansible_facts.getent_passwd['hermes'][4] }}"
+      - "{{ 'true' if (vps_app_host_hermes_verify_require_running | default(true) | bool) else 'false' }}"
+  changed_when: false
+  when: >-
+    not ansible_check_mode and (
+      vps_app_host_backup_src == 'vps-backup.py' or
+      not ((vps_app_host_compose_config.stdout | from_json).services.get('hermes', {}).get('image', '')
+           is match('^docker\\.io/library/busybox:'))
+    )

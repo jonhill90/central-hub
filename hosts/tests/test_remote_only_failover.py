@@ -208,7 +208,8 @@ class ProfileWireGenerationTests(unittest.TestCase):
         lab = _load("profile_lab_remote_only_wire", PROFILE_LAB_PATH)
         root = Path(tempfile.mkdtemp(prefix="ch-remote-only-", dir=os.environ.get("TMPDIR") or None))
         self.addCleanup(shutil.rmtree, root, True)
-        (root / "knowledge" / "agent-notebook").mkdir(parents=True)
+        ro_root = root / "hermes-ro"
+        (ro_root / "agent-notebook").mkdir(parents=True)
         (root / "config.yaml").write_text(yaml.safe_dump({
             "hosted_rooms": {"profiles": {}},
             "delegation": {"backends": {"profile_routes": {"profiles": []}}},
@@ -248,6 +249,7 @@ class ProfileWireGenerationTests(unittest.TestCase):
             return 0, "", ""
 
         lab.DATA_ROOT = root
+        lab.RO_BIND_ROOT = ro_root
         lab._run_hermes = fake_hermes
         result = json.loads(lab.handle_profile_wire({"action": "wire", "profile": "forged-bot"}))
         self.assertTrue(result["ok"], result)

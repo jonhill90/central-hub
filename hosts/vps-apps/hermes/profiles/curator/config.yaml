@@ -54,13 +54,13 @@ plugins:
         memory_mb: 2048
         home_allow: []
         binds:
-          - {src: /opt/data/knowledge/agent-notebook, readonly: true}
-          - {src: /opt/data/knowledge/graphify-out, readonly: true}
-          - {src: /opt/data/workspace/repos, readonly: true}
-          - {src: /opt/data/workspace/worktrees, readonly: true}
-          - {src: /opt/data/workspace/pr-bundles, readonly: true}
-          - {src: /opt/data/kanban/attachments, readonly: true}
-          - {src: /opt/data/knowledge/interoperable-context, readonly: true}
+          - {src: /opt/hermes-ro/agent-notebook, readonly: true}
+          - {src: /opt/hermes-ro/graphify-out, readonly: true}
+          - {src: /opt/hermes-ro/repos, readonly: true}
+          - {src: /opt/hermes-ro/worktrees, readonly: true}
+          - {src: /opt/hermes-ro/pr-bundles, readonly: true}
+          - {src: /opt/hermes-ro/kanban-attachments, readonly: true}
+          - {src: /opt/hermes-ro/interoperable-context, readonly: true}
 hooks:
   pre_tool_call:
     - matcher: terminal|read_file|write_file|patch|search_files|execute_code

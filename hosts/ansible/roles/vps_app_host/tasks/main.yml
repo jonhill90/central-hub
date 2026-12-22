@@ -96,6 +96,14 @@
     group: root
     mode: "0700"
 
+- name: Hermes read-only bind mount verifier, root-only
+  ansible.builtin.copy:
+    src: hermes-verify-ro-mounts.py
+    dest: "{{ vps_app_host_hermes_ro_verify_path }}"
+    owner: root
+    group: root
+    mode: "0700"
+
 - name: The backup service and four-hour timer units
   ansible.builtin.template:
     src: "{{ item }}.j2"
@@ -198,6 +206,9 @@
     - vps_app_host_valkey_secret.stat.exists
     - vps_app_host_runtime == 'podman'
     - vps_app_host_runtime_now == 'podman'
+
+- name: Install pinned SHA-256-verified age binary unconditionally for hermes-move-ship and SOPS
+  ansible.builtin.include_tasks: age.yml
 
 - name: Install opt-in SOPS+age at-rest secrets and RAM-only tmpfs mount before Docker
   ansible.builtin.include_tasks: sops_secrets.yml

@@ -27,6 +27,7 @@ argument_specs:
       vps_app_host_move_export_path: {type: path, description: "Where the root-only Hermes move export tool is installed."}
       vps_app_host_move_ship_path: {type: path, description: "Where the root-only Hermes move ship tool is installed."}
       vps_app_host_qdrant_snapshot_path: {type: path, description: "Where the root-only Hermes Qdrant snapshot portability CLI is installed."}
+      vps_app_host_hermes_ro_verify_path: {type: path, description: "Where the root-only Hermes read-only bind mount verifier is installed."}
       vps_app_host_guard_path: {type: path, description: "Where the DOCKER-USER guard script is installed."}
       vps_app_host_docker_repo: {type: str, description: "Docker's RHEL package repository."}
       vps_app_host_docker_gpg_key: {type: str, description: "The key Docker's packages are signed with."}
@@ -71,11 +72,11 @@ argument_specs:
       vps_app_host_hermes_readonly_binds:
         type: list
         elements: path
-        description: "Absolute read-only bubblewrap binds for the read-only profiles. Must not be / or /opt/data/workspace, and must not nest."
+        description: "Absolute read-only bubblewrap binds for the read-only profiles (outside /opt/data, under /opt/hermes-ro/). Must not be /, /opt/data, or /opt/data/workspace, and must not nest."
       vps_app_host_hermes_shared_readonly_binds:
         type: list
         elements: path
-        description: "Absolute read-only bubblewrap binds every Hermes profile gets (agent-notebook and graphify-out). Never under /opt/data/workspace."
+        description: "Absolute read-only bubblewrap binds every Hermes profile gets (agent-notebook and graphify-out under /opt/hermes-ro/). Never under /opt/data."
       vps_app_host_hermes_bubblewrap_ref: {type: str, description: "The bubblewrap plugin's pinned 40-character commit, read from hermes-pack.yaml."}
       vps_app_host_hermes_skills:
         type: list
@@ -298,13 +299,13 @@ argument_specs:
         description: "SHA-256 digest of the pinned linux/amd64 SOPS binary."
       vps_app_host_sops_age_version:
         type: str
-        description: "Pinned age release version installed when SOPS tmpfs secrets are enabled (STD-0003, STD-0006)."
+        description: "Pinned age release version installed unconditionally by tasks/age.yml for hermes-move-ship and opt-in SOPS tmpfs secrets (STD-0003, STD-0006)."
       vps_app_host_sops_age_sha256:
         type: str
         description: "SHA-256 digest of the pinned linux/amd64 age release tarball."
       vps_app_host_sops_bin_dir:
         type: path
-        description: "Root-owned directory holding the pinned sops, age, and age-keygen binaries."
+        description: "Root-owned directory holding the pinned age, age-keygen, and (when SOPS mode is enabled) sops binaries."
       vps_app_host_sops_dir:
         type: path
         description: "Root-owned 0700 directory storing SOPS+age encrypted VPS secret files at rest."

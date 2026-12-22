@@ -1,0 +1,132 @@
+---
+# Unconditional SHA-256-verified age binary (BSD-3-Clause, STD-0003, STD-0006): required on PATH (/usr/local/bin/age)
+# by /usr/local/sbin/hermes-move-ship even when opt-in SOPS+age tmpfs secrets mode is off, and shared with
+# sops_secrets.yml via vps_app_host_sops_bin_dir.
+
+- name: Check pinned age binary settings
+  ansible.builtin.assert:
+    that:
+      - vps_app_host_sops_age_version is match('^[0-9]+\\.[0-9]+\\.[0-9]+$')
+      - vps_app_host_sops_age_sha256 is match('^[0-9a-f]{64}$')
+      - vps_app_host_sops_bin_dir is match('^/[A-Za-z0-9._/-]+$')
+    fail_msg: >-
+      age installation requires a valid pinned vps_app_host_sops_age_version,
+      64-hex vps_app_host_sops_age_sha256, and absolute vps_app_host_sops_bin_dir
+    quiet: true
+
+- name: age binary and download folders, root-owned
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ vps_app_host_sops_bin_dir }}", mode: "0755"}
+    - {path: "{{ vps_app_host_sops_bin_dir }}/downloads", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+  register: vps_app_host_age_dirs
+
+- name: Download pinned age release, checked against its SHA-256
+  ansible.builtin.get_url:
+    url: >-
+      https://github.com/FiloSottile/age/releases/download/v{{ vps_app_host_sops_age_version }}/age-v{{ vps_app_host_sops_age_version }}-linux-amd64.tar.gz
+    dest: "{{ vps_app_host_sops_bin_dir }}/downloads/age-{{ vps_app_host_sops_age_version }}.tar.gz"
+    checksum: "sha256:{{ vps_app_host_sops_age_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: not (ansible_check_mode and (vps_app_host_age_dirs is changed))
+
+- name: Unpack and verify age and age-keygen only, version {{ vps_app_host_sops_age_version }}
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - -c
+      - |
+        import os, secrets, stat, sys, tarfile
+        archive, out_dir, version = sys.argv[1], sys.argv[2], sys.argv[3]
+        want = {
+            "age/age": f"age-{version}",
+            "age/age-keygen": f"age-keygen-{version}",
+        }
+        def matches_installed(path, expected):
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+            except OSError:
+                return False
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode):
+                    return False
+                if st.st_uid != 0 or st.st_gid != 0 or stat.S_IMODE(st.st_mode) != 0o755:
+                    return False
+                if st.st_size != len(expected):
+                    return False
+                with os.fdopen(fd, "rb") as f:
+                    fd = -1
+                    return f.read() == expected
+            finally:
+                if fd >= 0:
+                    os.close(fd)
+        changed = []
+        with tarfile.open(archive, "r:gz") as tf:
+            members = {m.name: m for m in tf.getmembers() if m.name in want}
+            missing = sorted(set(want) - set(members))
+            if missing:
+                raise SystemExit(f"archive missing expected members: {', '.join(missing)}")
+            for name in ("age/age", "age/age-keygen"):
+                member = members[name]
+                if not member.isreg():
+                    raise SystemExit(f"refusing non-regular archive member: {name}")
+                src = tf.extractfile(member)
+                if src is None:
+                    raise SystemExit(f"unable to read archive member: {name}")
+                data = src.read()
+                if not data:
+                    raise SystemExit(f"empty archive member: {name}")
+                dst_name = want[name]
+                dst_path = os.path.join(out_dir, dst_name)
+                if matches_installed(dst_path, data):
+                    continue
+                tmp = os.path.join(out_dir, f".{dst_name}.{secrets.token_hex(8)}")
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o755)
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(data)
+                        f.flush()
+                        os.fchown(f.fileno(), 0, 0)
+                        os.fchmod(f.fileno(), 0o755)
+                    os.replace(tmp, dst_path)
+                except Exception:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+                    raise
+                changed.append(dst_name)
+        if changed:
+            print("changed: unpacked " + ", ".join(changed))
+      - "{{ vps_app_host_sops_bin_dir }}/downloads/age-{{ vps_app_host_sops_age_version }}.tar.gz"
+      - "{{ vps_app_host_sops_bin_dir }}"
+      - "{{ vps_app_host_sops_age_version }}"
+  register: vps_app_host_age_unpack
+  changed_when: "'changed:' in (vps_app_host_age_unpack.stdout | default(''))"
+  when: not ansible_check_mode
+
+- name: Link age and age-keygen in libexec and /usr/local/bin to their pinned versions
+  ansible.builtin.file:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    state: link
+    force: true
+  loop:
+    - {src: "age-{{ vps_app_host_sops_age_version }}", dest: "{{ vps_app_host_sops_bin_dir }}/age"}
+    - {src: "age-keygen-{{ vps_app_host_sops_age_version }}", dest: "{{ vps_app_host_sops_bin_dir }}/age-keygen"}
+    - {src: "{{ vps_app_host_sops_bin_dir }}/age", dest: /usr/local/bin/age}
+    - {src: "{{ vps_app_host_sops_bin_dir }}/age-keygen", dest: /usr/local/bin/age-keygen}
+  loop_control:
+    label: "{{ item.dest }}"
+  when: not ansible_check_mode

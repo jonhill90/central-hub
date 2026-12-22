@@ -42,6 +42,7 @@ WORK = Path("/var/lib/vps-apply")
 BACKUPS = WORK / "backups"
 COMPOSE_DIR = Path("/opt/vps-apps")
 COMPOSE = ["docker", "compose", "--project-directory", str(COMPOSE_DIR)]
+HERMES_RO_VERIFY_BIN = "/usr/local/sbin/hermes-verify-ro-mounts"
 CADDY_ENV = Path("/etc/vps-apps/caddy.env")
 VALKEY_DATA = Path("/var/lib/valkey")
 VALKEY_SECRET = Path("/etc/valkey/vps-secret.conf")
@@ -1088,6 +1089,22 @@ def manifest_cutover_mode():
     return "bootstrap"
 
 
+def verify_hermes_ro_mounts(require_running=True):
+    """Verify Hermes's /opt/hermes-ro/* bind mounts via the shared verifier (fails closed on mismatch,
+    distinguishing confirmed containment rc=10 from containment failure rc=20, rc=1, or execution error)."""
+    try:
+        argv = [HERMES_RO_VERIFY_BIN, str(home("hermes")), "true" if require_running else "false"]
+        r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    except (KeyError, OSError, subprocess.SubprocessError) as exc:
+        raise Fail("hermes ro-mounts CONTAINMENT FAILED") from exc
+    if r.returncode == 0:
+        return
+    # Only explicit EXIT_CONTAINED (10) proves containment; generic crash rc=1 or rc=20 is CONTAINMENT FAILED.
+    if r.returncode == 10:
+        raise Fail("hermes ro-mounts (container stopped)")
+    raise Fail("hermes ro-mounts CONTAINMENT FAILED")
+
+
 def to_docker():
     check_recent()
     mf_mode = manifest_cutover_mode()
@@ -1112,13 +1129,18 @@ def to_docker():
     # hermes user, and its entrypoint skips its own chown when the folder itself is already that user's.
     run(["chown", "-R", "hermes:hermes", str(home("hermes") / "data")], "hermes data owner")
     set_runtime("docker")
-    if mf_mode == "ready":
-        compose("up", "-d")
-    else:
-        svcs = ["valkey", "omniroute", "openclaw", "hermes-qdrant", "hermes", "paperclip-db", "paperclip"]
-        if CADDY_ENV.is_file():
-            svcs += ["matrix", "caddy"]
-        compose("up", "-d", *svcs)
+    try:
+        if mf_mode == "ready":
+            compose("up", "-d")
+        else:
+            svcs = ["valkey", "omniroute", "openclaw", "hermes-qdrant", "hermes", "paperclip-db", "paperclip"]
+            if CADDY_ENV.is_file():
+                svcs += ["matrix", "caddy"]
+            compose("up", "-d", *svcs)
+    except BaseException:
+        verify_hermes_ro_mounts(require_running=False)
+        raise
+    verify_hermes_ro_mounts(require_running=True)
     for app in (*DATA_APPS, "paperclip"):
         for unit in (home(app) / ".config/containers/systemd").glob("*.container"):
             unit.unlink()
