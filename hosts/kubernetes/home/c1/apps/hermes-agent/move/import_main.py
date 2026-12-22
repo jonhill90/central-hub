@@ -232,10 +232,12 @@ def _walk_blocked(path: Path, gz: bool) -> None:
     count = 0
     try:
         for member in archive:
+            count += 1
+            if count > MAX_MEMBERS:
+                raise MoveFail("member")
             if _is_root_dir(member):
                 continue
-            count += 1
-            if count > MAX_MEMBERS or member_blocked(member):
+            if member_blocked(member):
                 raise MoveFail("member")
             total += member.size if member.isfile() else 0
             if total > MAX_TOTAL_BYTES:
@@ -256,10 +258,12 @@ def _extract_tree(archive_path: Path, tree: Path) -> int:
     count = 0
     try:
         for member in archive:
+            count += 1
+            if count > MAX_MEMBERS:
+                raise MoveFail("member")
             if _is_root_dir(member):
                 continue
-            count += 1
-            if count > MAX_MEMBERS or member_blocked(member):
+            if member_blocked(member):
                 raise MoveFail("member")
             total += member.size if member.isfile() else 0
             if total > MAX_TOTAL_BYTES:

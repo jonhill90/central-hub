@@ -287,6 +287,9 @@ def _scan(path: Path) -> None:
                 with tarfile.open(fileobj=handle, mode="r:") as archive:
                     for member in archive:
                         if _is_root_dir(member):
+                            count += 1
+                            if count > MAX_MEMBERS:
+                                raise MoveFail("member")
                             continue
                         count += 1
                         if count > MAX_MEMBERS or member_blocked(member):
@@ -317,10 +320,12 @@ def _repack(src: Path, dst: Path) -> int:
             try:
                 with tarfile.open(fileobj=src_fh, mode="r:gz") as src_tf, tarfile.open(fileobj=dst_fh, mode="w:gz") as dst_tf:
                     for member in src_tf:
+                        raw_count += 1
+                        if raw_count > MAX_RAW_MEMBERS:
+                            raise MoveFail("member")
                         if _is_root_dir(member):
                             continue
-                        raw_count += 1
-                        if raw_count > MAX_RAW_MEMBERS or _parts(member.name) is None:
+                        if _parts(member.name) is None:
                             raise MoveFail("member")
                         if member.size < 0 or member.size > MAX_MEMBER_BYTES:
                             raise MoveFail("member")
@@ -331,7 +336,11 @@ def _repack(src: Path, dst: Path) -> int:
                             raise MoveFail("member")
                         if _in_skip_top_dir(member.name):
                             # Host-runtime caches/snapshots (installs/, backups/) are omitted
-                            # completely; symlinks inside them never reach the portable bundle.
+                            # completely; symlinks are only tolerated on descendant paths
+                            # (len(parts) >= 2) and never reach the portable bundle.
+                            parts = _parts(member.name)
+                            if member.issym() and (parts is None or len(parts) < 2):
+                                raise MoveFail("member")
                             if not (member.isdir() or member.isfile() or member.issym()):
                                 raise MoveFail("member")
                             stripped += 1

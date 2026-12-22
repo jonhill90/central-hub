@@ -1090,6 +1090,23 @@ class SkipTopDirsTests(unittest.TestCase):
                 self.assertEqual(sorted(names), ["profiles/ops/backups/keep.db", "state.db"])
                 self.assertTrue(all(not m.issym() for m in inner.getmembers()))
 
+            # Top-level symlink named "installs" must still fail closed.
+            bad_dir = root / "20261222T000001Z-owner"
+            bad_dir.mkdir(mode=0o700)
+            bad_out = root / "bad-out"
+            bad_out.mkdir(mode=0o700)
+            bad_tar = bad_dir / "hermes-data.tar.gz"
+            with tarfile.open(bad_tar, "w:gz") as tf:
+                info = _member("symlink", "installs", b"/etc")
+                tf.addfile(info, None)
+            (bad_dir / "manifest.json").write_text(json.dumps({
+                "result": "pass",
+                "files": {"hermes-data.tar.gz": {"sha256": _sha256(bad_tar)}},
+            }))
+            bad_proc = _run(EXPORT, ["--backup-dir", str(bad_dir), "--dest", str(bad_out)])
+            self.assertNotEqual(bad_proc.returncode, 0)
+            self.assertIn("fail member", bad_proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
