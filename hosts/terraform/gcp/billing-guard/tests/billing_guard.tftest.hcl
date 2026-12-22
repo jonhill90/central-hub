@@ -9,6 +9,12 @@ mock_provider "google" {
       email = "billing-guard-builder@prj-example-infra.iam.gserviceaccount.com"
     }
   }
+  mock_resource "google_artifact_registry_repository" {
+    defaults = {
+      id   = "projects/prj-example-infra/locations/us-central1/repositories/billing-kill-switch-images"
+      name = "billing-kill-switch-images"
+    }
+  }
   mock_resource "google_storage_bucket" {
     defaults = {
       url = "gs://prj-example-infra-billing-guard-src"
@@ -58,12 +64,16 @@ run "kill_switch_function_and_dry_run_zero_billing_iam" {
     error_message = "The function build_config must use the dedicated billing-guard-builder service account."
   }
   assert {
+    condition     = google_artifact_registry_repository.kill_switch_images.project == "prj-example-infra" && google_artifact_registry_repository.kill_switch_images.location == "us-central1" && google_artifact_registry_repository.kill_switch_images.repository_id == "billing-kill-switch-images" && google_artifact_registry_repository.kill_switch_images.format == "DOCKER" && google_cloudfunctions2_function.kill_switch.build_config[0].docker_repository == "projects/prj-example-infra/locations/us-central1/repositories/billing-kill-switch-images"
+    error_message = "The function build_config must target the dedicated billing-kill-switch-images Docker repository."
+  }
+  assert {
     condition     = google_project_iam_member.kill_switch_builder_log_writer.project == "prj-example-infra" && google_project_iam_member.kill_switch_builder_log_writer.role == "roles/logging.logWriter" && google_project_iam_member.kill_switch_builder_log_writer.member == "serviceAccount:billing-guard-builder@prj-example-infra.iam.gserviceaccount.com"
     error_message = "The dedicated build SA must hold roles/logging.logWriter on infra_project_id."
   }
   assert {
-    condition     = google_project_iam_member.kill_switch_builder_artifact_writer.project == "prj-example-infra" && google_project_iam_member.kill_switch_builder_artifact_writer.role == "roles/artifactregistry.writer" && google_project_iam_member.kill_switch_builder_artifact_writer.member == "serviceAccount:billing-guard-builder@prj-example-infra.iam.gserviceaccount.com"
-    error_message = "The dedicated build SA must hold roles/artifactregistry.writer on infra_project_id."
+    condition     = google_artifact_registry_repository_iam_member.kill_switch_builder_artifact_writer.project == "prj-example-infra" && google_artifact_registry_repository_iam_member.kill_switch_builder_artifact_writer.location == "us-central1" && google_artifact_registry_repository_iam_member.kill_switch_builder_artifact_writer.repository == "billing-kill-switch-images" && google_artifact_registry_repository_iam_member.kill_switch_builder_artifact_writer.role == "roles/artifactregistry.writer" && google_artifact_registry_repository_iam_member.kill_switch_builder_artifact_writer.member == "serviceAccount:billing-guard-builder@prj-example-infra.iam.gserviceaccount.com"
+    error_message = "The dedicated build SA must hold repository-scoped roles/artifactregistry.writer on kill_switch_images."
   }
   assert {
     condition     = google_storage_bucket_iam_member.kill_switch_builder_source_viewer.bucket == "prj-example-infra-billing-guard-src" && google_storage_bucket_iam_member.kill_switch_builder_source_viewer.role == "roles/storage.objectViewer" && google_storage_bucket_iam_member.kill_switch_builder_source_viewer.member == "serviceAccount:billing-guard-builder@prj-example-infra.iam.gserviceaccount.com"

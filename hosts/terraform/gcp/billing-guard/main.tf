@@ -92,10 +92,27 @@ resource "google_project_iam_member" "kill_switch_builder_log_writer" {
   member  = "serviceAccount:${google_service_account.kill_switch_builder.email}"
 }
 
-resource "google_project_iam_member" "kill_switch_builder_artifact_writer" {
-  project = var.infra_project_id
-  role    = "roles/artifactregistry.writer"
-  member  = "serviceAccount:${google_service_account.kill_switch_builder.email}"
+resource "google_artifact_registry_repository" "kill_switch_images" {
+  project       = var.infra_project_id
+  location      = var.primary_region
+  repository_id = "${var.function_name}-images"
+  description   = "Dedicated Docker repository for billing-kill-switch Cloud Functions v2 container images."
+  format        = "DOCKER"
+
+  labels = {
+    managed_by = "opentofu"
+    workload   = "billing-guard"
+  }
+
+  depends_on = [google_project_service.infra]
+}
+
+resource "google_artifact_registry_repository_iam_member" "kill_switch_builder_artifact_writer" {
+  project    = google_artifact_registry_repository.kill_switch_images.project
+  location   = google_artifact_registry_repository.kill_switch_images.location
+  repository = google_artifact_registry_repository.kill_switch_images.name
+  role       = "roles/artifactregistry.writer"
+  member     = "serviceAccount:${google_service_account.kill_switch_builder.email}"
 }
 
 resource "google_storage_bucket_iam_member" "kill_switch_builder_source_viewer" {
@@ -113,9 +130,10 @@ resource "google_cloudfunctions2_function" "kill_switch" {
   description = "Keyless Pub/Sub subscriber that detaches Cloud Billing from target projects when costAmount >= budgetAmount."
 
   build_config {
-    runtime         = "python312"
-    entry_point     = "handle_budget_alert"
-    service_account = google_service_account.kill_switch_builder.id
+    runtime           = "python312"
+    entry_point       = "handle_budget_alert"
+    service_account   = google_service_account.kill_switch_builder.id
+    docker_repository = google_artifact_registry_repository.kill_switch_images.id
 
     source {
       storage_source {
@@ -164,7 +182,7 @@ resource "google_cloudfunctions2_function" "kill_switch" {
   depends_on = [
     google_project_service.infra,
     google_project_iam_member.kill_switch_builder_log_writer,
-    google_project_iam_member.kill_switch_builder_artifact_writer,
+    google_artifact_registry_repository_iam_member.kill_switch_builder_artifact_writer,
     google_storage_bucket_iam_member.kill_switch_builder_source_viewer,
   ]
 }
