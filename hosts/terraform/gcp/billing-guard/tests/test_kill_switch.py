@@ -327,6 +327,43 @@ class KillSwitchTests(unittest.TestCase):
         self.assertEqual(len(attempted_urls), 3)
         self.assertIn("prj-example-k8s", attempted_urls[2])
 
+    def test_accepts_two_arg_gcf_v2_background_event_signature(self) -> None:
+        raw = json.dumps(
+            {
+                "budgetDisplayName": "monthly-budget-35-usd",
+                "costAmount": 35.0,
+                "budgetAmount": 35.0,
+            }
+        ).encode("utf-8")
+        encoded = base64.b64encode(raw).decode("ascii")
+        buf = io.StringIO()
+        with mock.patch("urllib.request.urlopen") as urlopen, redirect_stdout(buf):
+            result = kill_switch.handle_budget_alert(
+                {"data": encoded, "attributes": {"billingAccountId": "000000-000000-000000"}},
+                object(),
+            )
+        self.assertEqual(
+            result,
+            {"action": "dry_run", "target_project_ids": ["prj-example-ai-foundry", "prj-example-k8s"]},
+        )
+        urlopen.assert_not_called()
+        log_record = json.loads(buf.getvalue().strip())
+        self.assertEqual(log_record["event"], "dry_run_would_detach_billing")
+
+        # Nested {"data": {"data": "<base64>"}} shape also works; empty/non-str fail closed.
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            nested = kill_switch.handle_budget_alert({"data": {"data": encoded}}, object())
+            self.assertEqual(nested["action"], "dry_run")
+            self.assertEqual(
+                kill_switch.handle_budget_alert({"data": ""}, object()),
+                {"action": "ignored", "reason": "malformed_payload"},
+            )
+            self.assertEqual(
+                kill_switch.handle_budget_alert({"data": 123}, object()),
+                {"action": "ignored", "reason": "malformed_payload"},
+            )
+            urlopen.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
