@@ -36,6 +36,7 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 | [Test the agents' own GitHub account before the switch](test-the-agents-github-account.md) | manual | retired |
 | [Create the c1 node VMs on Proxmox from code](create-c1-node-vms.md) | automated | draft |
 | [Set up Hermes Agent on the VPS](set-up-hermes-agent-on-the-vps.md) | automated | tested |
+| [Move Hermes Agent between hosts](move-hermes-between-hosts.md) | manual | draft |
 | [Operate Hermes Agent orchestration and sandboxes on the VPS](hermes-orchestration-and-sandboxes.md) | manual | tested |
 | [Set up OpenClaw on the VPS](set-up-openclaw-on-the-vps.md) | automated | draft |
 | [Operate OpenClaw orchestration and knowledge on the VPS](openclaw-orchestration-and-knowledge.md) | manual | tested |

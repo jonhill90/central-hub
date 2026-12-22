@@ -49,10 +49,39 @@ pinned image, reads the PVC at `/opt/data` (`subPath: hermes-home`), runs SQLite
 `.backup` into `/opt/data/backups/<UTC stamp>/` (inside the restic-backed volume), verifies
 `PRAGMA integrity_check` = `ok` on every snapshot, and keeps the seven newest snapshots.
 
-Restore drill: provision a throwaway `local-path` PVC, copy one snapshot directory into its
-`hermes-home/` owned `10000:10000` mode `0700`, start a one-shot PSS-`restricted` Job with
-the same pinned image, run `PRAGMA integrity_check` on each database, then `hermes sessions
-list` and `hermes doctor`. Record the measured RTO and delete the throwaway PVC.
+Restore drill (replaces the old copy-into-a-Job procedure): apply the committed
+`move/restore-c1-backup-pod.yaml` by hand (`kubectl apply -f ...`), wait for Pod
+`hermes-restore-drill`, and run
+`python3 -I /opt/move/restore_main.py --source /opt/source/backups/<stamp> --home /opt/data`
+inside it. That committed manifest is the default render of `move/render_restore_pod.py`
+(source claim `hermes-agent`); after PR-cut-2 points the Deployment at
+`hermes-agent-live`, render it with `move/render_restore_pod.py --source-claim
+hermes-agent-live` so the drill reads the claim that is live. The pod mounts the source
+claim at `/opt/source` (`subPath: hermes-home`, read-only), the throwaway claim `hermes-agent-restore` at `/opt/data`, the
+chart ConfigMap `hermes-agent-config` at `/opt/seed` read-only, sleeps `1800`, has
+`activeDeadlineSeconds: 3600`, requests 25m CPU, and is co-scheduled on the hermes-agent
+pod's node by `podAffinity` on `kubernetes.io/hostname`. The script copies only the
+accepted DB shapes (`state.db`, `lcm.db`, `kanban.db`, `profiles__<p>__state.db`),
+unflattens profile databases to `profiles/<p>/state.db`, runs `PRAGMA integrity_check`,
+seeds `config.yaml` from the chart ConfigMap only if absent, then runs `hermes sessions
+list` and `hermes doctor`, prints the `hermes-c1-restore:` lines including
+`restore_rto_seconds=<integer>`, and never prints paths or contents. Record the measured
+RTO, then delete the pod and the `hermes-agent-restore` PVC. The nightly backup is
+DB-only: it does not hold `config.yaml`, `SOUL.md`, skills or `profiles/*/lcm.db`, so this
+drill is not a full-host restore.
+
+## Move, drill and cutover
+
+The move procedure is the runbook
+[move-hermes-between-hosts.md](../../../../../../docs/runbooks/move-hermes-between-hosts.md).
+The import drill is owner-run, not Argo: `move/import-pod-c1-drill.yaml` is not in
+`extraResources`, so an owner applies and deletes it with `kubectl` and `selfHeal` does
+not recreate it. The pilot claim `hermes-agent` is never the import target (it already
+holds the pilot-created `state.db`; the extractor refuses a non-empty home); the cutover
+imports into the fresh claim `hermes-agent-live`, and the two cutover PRs live in the
+runbook. PR-cut-2 changes the backup CronJob's `claimName` to `hermes-agent-live` in the
+same commit as `persistence.existingClaim`, and the revert-PR rollback restores both, so
+the nightly backup and the restore drill follow whichever claim is live.
 
 ## Exit path
 
