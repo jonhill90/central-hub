@@ -127,7 +127,8 @@ resource "google_container_cluster" "hermes" {
     enable_components = ["SYSTEM_COMPONENTS"]
 
     managed_prometheus {
-      enabled = false
+      # Autopilot 1.25+ mandates Managed Service for Prometheus (cannot be disabled).
+      enabled = true
     }
   }
 
@@ -274,4 +275,7 @@ resource "google_service_account_iam_member" "backup_gke_wif" {
   service_account_id = google_service_account.backup.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "serviceAccount:${var.workload_project_id}.svc.id.goog[hermes-agent/hermes-backup]"
+
+  # The <project>.svc.id.goog Workload Identity pool is created with the cluster.
+  depends_on = [google_container_cluster.hermes]
 }

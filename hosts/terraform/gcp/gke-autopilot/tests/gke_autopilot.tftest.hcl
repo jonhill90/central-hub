@@ -81,8 +81,8 @@ run "autopilot_cluster_private_nodes_and_dns_only_control_plane" {
     error_message = "Logging must stay at SYSTEM_COMPONENTS only."
   }
   assert {
-    condition     = google_container_cluster.hermes.monitoring_config[0].enable_components == toset(["SYSTEM_COMPONENTS"]) && google_container_cluster.hermes.monitoring_config[0].managed_prometheus[0].enabled == false
-    error_message = "Monitoring must stay at SYSTEM_COMPONENTS only with managed Prometheus disabled."
+    condition     = google_container_cluster.hermes.monitoring_config[0].enable_components == toset(["SYSTEM_COMPONENTS"]) && google_container_cluster.hermes.monitoring_config[0].managed_prometheus[0].enabled == true
+    error_message = "Monitoring must stay at SYSTEM_COMPONENTS only with managed Prometheus enabled (required on Autopilot 1.25+)."
   }
   assert {
     condition     = google_container_cluster.hermes.deletion_protection == true
