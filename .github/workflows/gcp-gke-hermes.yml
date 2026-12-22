@@ -63,16 +63,18 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          trap 'rm -f "$RUNNER_TEMP/openrouter-key" "$RUNNER_TEMP/google-key"' EXIT
+          trap 'rm -f "$RUNNER_TEMP/openrouter-key" "$RUNNER_TEMP/google-key" "$RUNNER_TEMP/google-err"' EXIT
           gcloud secrets versions access latest --secret=hermes-openrouter-api-key \
             --project="$GCP_PROJECT_ID" > "$RUNNER_TEMP/openrouter-key"
           args=(--from-file=OPENROUTER_API_KEY="$RUNNER_TEMP/openrouter-key")
-          if [ -n "$(gcloud secrets versions list hermes-google-api-key --project="$GCP_PROJECT_ID" --filter='state=ENABLED' --limit=1 --format='value(name)')" ]; then
-            gcloud secrets versions access latest --secret=hermes-google-api-key \
-              --project="$GCP_PROJECT_ID" > "$RUNNER_TEMP/google-key"
+          if gcloud secrets versions access latest --secret=hermes-google-api-key \
+            --project="$GCP_PROJECT_ID" > "$RUNNER_TEMP/google-key" 2> "$RUNNER_TEMP/google-err"; then
             args+=(--from-file=GOOGLE_API_KEY="$RUNNER_TEMP/google-key")
-          else
+          elif grep -qE 'NOT_FOUND|has no enabled versions' "$RUNNER_TEMP/google-err"; then
             echo "::notice::hermes-google-api-key has no enabled version; syncing OPENROUTER_API_KEY only."
+          else
+            cat "$RUNNER_TEMP/google-err" >&2
+            exit 1
           fi
           kubectl -n hermes-agent create secret generic hermes-agent-secrets \
             "${args[@]}" \
