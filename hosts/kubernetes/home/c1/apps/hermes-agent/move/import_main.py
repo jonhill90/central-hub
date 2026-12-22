@@ -564,29 +564,28 @@ def _maybe_rewrite(role: str, home: Path) -> None:
 
 
 def _doctor_with_temp_env(home: Path) -> int:
-    """Run hermes doctor with a temporary empty 0600 .env if absent.
+    """Run hermes doctor with a temporary empty 0600 .env marker.
 
     Credentials arrive via Kubernetes envFrom, and _contains_omitted rejects a
-    persisted .env file, so remove the empty marker right after doctor exits.
+    persisted .env file, so fail closed on any collision or unlink error.
     """
     env_path = home / ".env"
-    created = False
     try:
         fd = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         os.close(fd)
-        created = True
-    except FileExistsError:
-        pass
     except OSError:
         raise MoveFail("env") from None
+    unlink_failed = False
     try:
-        return _command(["hermes", "doctor"], home)
+        rc = _command(["hermes", "doctor"], home)
     finally:
-        if created:
-            try:
-                os.unlink(env_path)
-            except OSError:
-                pass
+        try:
+            os.unlink(env_path)
+        except OSError:
+            unlink_failed = True
+    if unlink_failed:
+        raise MoveFail("env")
+    return rc
 
 
 def _command(argv: list[str], home: Path) -> int:

@@ -727,6 +727,37 @@ class ImportTests(unittest.TestCase):
         self.assertIn("fail rewrite", cutover.stderr)
         self.assertNotIn("hermes-move-import: pass", cutover.stdout)
 
+    def test_doctor_temp_env_fails_closed_on_collision_and_unlink_error(self):
+        import importlib.util
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("import_main_env_test", IMPORT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        home = self.tmp / "env-fail-home"
+        home.mkdir(mode=0o700)
+        with mock.patch.object(mod.os, "open", side_effect=FileExistsError), \
+             mock.patch.object(mod, "_command") as cmd:
+            with self.assertRaises(mod.MoveFail) as ctx:
+                mod._doctor_with_temp_env(home)
+        self.assertEqual(ctx.exception.code, "env")
+        cmd.assert_not_called()
+        with mock.patch.object(mod.os, "unlink", side_effect=PermissionError), \
+             mock.patch.object(mod, "_command", return_value=0) as cmd:
+            with self.assertRaises(mod.MoveFail) as ctx:
+                mod._doctor_with_temp_env(home)
+        self.assertEqual(ctx.exception.code, "env")
+        cmd.assert_called_once()
+        env_path = home / ".env"
+        if env_path.exists():
+            env_path.unlink()
+        (home / ".env").symlink_to(self.tmp / "nonexistent-target")
+        with mock.patch.object(mod, "_command") as cmd:
+            with self.assertRaises(mod.MoveFail) as ctx:
+                mod._doctor_with_temp_env(home)
+        self.assertEqual(ctx.exception.code, "env")
+        cmd.assert_not_called()
+
     def test_rewrite_failure_is_labelled_and_stops_the_import(self):
         tool = self.tmp / "tool-bad-rewrite"
         tool.mkdir(mode=0o700)
