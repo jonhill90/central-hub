@@ -358,28 +358,28 @@ class RestoreManifestTests(unittest.TestCase):
         self.assertNotIn("env", main)
 
     def test_manifest_carries_no_secret_values_or_private_address(self):
+        import ast
+
         docs = [doc for doc in yaml.safe_load_all(self.text) if doc]
-        pod_text = yaml.safe_dump(next(doc for doc in docs if doc["kind"] == "Pod"))
         cm = next(doc for doc in docs if doc["kind"] == "ConfigMap")
         script_text = cm["data"]["restore_main.py"]
-        for name in CREDENTIAL_NAMES:
-            self.assertNotIn(name, pod_text)
-            if name != ".env":
-                self.assertNotIn(name, script_text)
-        # Every .env reference in restore_main.py must live inside _doctor_with_temp_env.
-        import ast
         tree = ast.parse(script_text)
-        outside = []
-        for lineno, line in enumerate(script_text.splitlines(), 1):
-            if ".env" in line:
-                fn = next(
-                    (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_doctor_with_temp_env"),
-                    None,
-                )
-                self.assertIsNotNone(fn)
-                if not (fn.lineno <= lineno <= fn.end_lineno):
-                    outside.append((lineno, line))
-        self.assertEqual(outside, [])
+        helpers = [
+            n for n in tree.body
+            if isinstance(n, ast.FunctionDef) and n.name == "_doctor_with_temp_env"
+        ]
+        self.assertEqual(len(helpers), 1)
+        fn = helpers[0]
+        script_lines = script_text.splitlines(keepends=True)
+        helper_block = "".join(script_lines[fn.lineno - 1:fn.end_lineno])
+        indented_helper = "".join("    " + line if line != "\n" else line for line in helper_block.splitlines(keepends=True))
+        # Strip only the single indented _doctor_with_temp_env body from raw manifest text so
+        # YAML comments, ConfigMap metadata, PVC specs, Pod specs, and all other script lines stay scanned.
+        self.assertEqual(self.text.count(indented_helper), 1)
+        scanned = self.text.replace(indented_helper, "", 1)
+        for name in CREDENTIAL_NAMES:
+            self.assertNotIn(name, scanned)
+        self.assertIn('env_path = home / ".env"', helper_block)
         self.assertIsNone(IPV4.search(self.text))
         self.assertNotIn("http://", self.text)
         self.assertNotIn("hostPath:", self.text)
