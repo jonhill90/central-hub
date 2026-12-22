@@ -1,0 +1,9 @@
+# Made-up example (STD-0004 rule 5). Real values go only in gcp.tfvars (git-ignored).
+# Copy to gcp.tfvars and pass -var-file=gcp.tfvars.
+infra_project_id             = "prj-example-infra"
+ai_foundry_project_id        = "prj-example-ai-foundry"
+primary_region               = "us-central1"
+audit_dataset_id             = "agent_audit_logs"
+audit_dataset_location       = "US"
+audit_sink_name              = "agent-audit-logs-to-bq"
+enable_ai_foundry_audit_sink = true
