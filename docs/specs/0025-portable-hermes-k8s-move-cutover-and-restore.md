@@ -37,7 +37,7 @@ Live drill and restore timings (`rto_seconds`, `restore_rto_seconds`) are `[not 
 | --- | --- | --- | --- |
 | Drill | Running, authoritative | None (sleep pod only; `--role smoke` sets dispatch false) | No cluster gateway runs and chat credentials are stripped on export and import |
 | `PR-cut-1` through import | Stopped after backup step | `replicas: 0`; import pod sleeps | Git holds replicas at `0` under `selfHeal: true`; no VPS or cluster gateway runs |
-| `PR-cut-2` live smoke | Stopped | One `Recreate` pod (`--role cutover` dispatch true) | VPS stays down; chat credentials exist only after owner sign-in post-authoritative |
+| `PR-cut-2` live smoke | Stopped | One `Recreate` pod (`--role cutover` dispatch true) | VPS stays down; owner signs in and tests one real channel during live smoke before declaring the target authoritative |
 | Post-authoritative | Stopped | Cluster authoritative | Rollback PR returns replicas to `0` before `docker start hermes` |
 
 ## Out of scope
