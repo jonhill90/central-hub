@@ -20,6 +20,7 @@
     vps_app_host_harden: false
     vps_app_host_hostname: ""
     vps_app_host_hostname_file: ""
+    vps_app_host_hermes_graphify_sync_enabled: false
   pre_tasks:
     - name: Refuse anything but a rehearsal VM, a known runtime, the staging directory and no hardening
       tags: [rehearsal_guard]
