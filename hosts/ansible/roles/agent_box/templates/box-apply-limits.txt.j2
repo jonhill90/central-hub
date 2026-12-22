@@ -13,6 +13,9 @@ path hosts/ansible/ansible.cfg
 path hosts/ansible/requirements.yml
 # Installed as azure-cert.py and run by the opnsense-offbox unit as the keys user.
 path hosts/ansible/roles/k8s_backup/files/c1-backup-azure-cert.py
+# Installed root-owned for hermes-c1-ops (Role hermes-c1-ops cannot hash-pin pod specs).
+path hosts/kubernetes/home/c1/apps/hermes-agent/move/import-pod-c1-drill.yaml
+path hosts/kubernetes/home/c1/apps/hermes-agent/move/restore-c1-backup-pod.yaml
 
 # In the role's defaults, only these keys may change by a self-apply: pinned tools, each with its SHA-256 where
 # it has one. Not Ansible's own pins: a self-apply runs from that virtual environment and must not replace it.
@@ -54,6 +57,8 @@ dir {{ agent_box_inventory_dir }}
 dir {{ agent_box_inventory_work_dir }}
 dir {{ agent_box_inventory_sealed_dir }}
 box {{ agent_box_libexec_dir }}/editable-values.yml
+dir {{ agent_box_libexec_dir }}/hermes-c1-ops-manifests
+box {{ agent_box_libexec_dir }}/hermes-c1-ops-manifests/*.yaml
 user {{ agent_box_user }}
 user {{ agent_box_keys_user }}
 user {{ agent_box_host_user }}

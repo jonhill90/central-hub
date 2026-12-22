@@ -774,7 +774,10 @@ expect(len(es) == 1 and es[0]["metadata"]["name"] == "hermes-agent-env"
        and es[0]["spec"]["secretStoreRef"] == {"kind": "ClusterSecretStore", "name": "openbao"}
        and es[0]["spec"]["dataFrom"] == [{"extract": {"key": "c1/hermes-agent"}}],
        "c1: ExternalSecret reads ClusterSecretStore/openbao via extract c1/hermes-agent")
-expect(not kinds(c1, "Secret"), "c1: no chart-managed env Secret alongside the ExternalSecret")
+env_secrets = [s for s in kinds(c1, "Secret")
+               if not (s.get("type") == "kubernetes.io/service-account-token"
+                       and s["metadata"].get("name") == "hermes-c1-ops-token")]
+expect(not env_secrets, "c1: no chart-managed env Secret alongside the ExternalSecret")
 expect(len(kinds(c1, "CronJob")) == 1, "c1: one SQLite backup CronJob renders")
 expect(not kinds(gke, "ExternalSecret") and not kinds(gke, "CronJob"),
        "gke: no ExternalSecret and no c1 backup CronJob")

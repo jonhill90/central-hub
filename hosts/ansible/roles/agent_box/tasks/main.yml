@@ -842,6 +842,31 @@
     mode: "0644"
   tags: [wrappers]
 
+- name: Manifest folder for hermes-c1-ops, root-owned
+  ansible.builtin.file:
+    path: "{{ agent_box_libexec_dir }}/hermes-c1-ops-manifests"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  register: agent_box_hermes_c1_ops_manifests_dir
+  tags: [wrappers]
+
+- name: Reviewed c1 drill and restore manifests for hermes-c1-ops, root-owned
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../kubernetes/home/c1/apps/hermes-agent/move/{{ item }}"
+    dest: "{{ agent_box_libexec_dir }}/hermes-c1-ops-manifests/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - import-pod-c1-drill.yaml
+    - restore-c1-backup-pod.yaml
+  loop_control:
+    label: "{{ agent_box_libexec_dir }}/hermes-c1-ops-manifests/{{ item }}"
+  when: not (ansible_check_mode and agent_box_hermes_c1_ops_manifests_dir is changed)
+  tags: [wrappers]
+
 - name: Front scripts that sessions run
   ansible.builtin.template:
     src: front.sh.j2
