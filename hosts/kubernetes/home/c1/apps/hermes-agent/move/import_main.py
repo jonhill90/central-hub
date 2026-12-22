@@ -499,11 +499,16 @@ def _maybe_rewrite(role: str, home: Path) -> None:
     if spec is None or spec.loader is None:
         raise MoveFail("rewrite")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    apply = getattr(module, "apply", None)
-    if not callable(apply):
-        raise MoveFail("rewrite")
-    result = apply(role, home)
+    try:
+        spec.loader.exec_module(module)
+        apply = getattr(module, "apply", None)
+        if not callable(apply):
+            raise MoveFail("rewrite")
+        result = apply(role, home)
+    except MoveFail:
+        raise
+    except Exception:
+        raise MoveFail("rewrite") from None
     if not isinstance(result, dict):
         raise MoveFail("rewrite")
     backend = result.get("terminal_backend")
