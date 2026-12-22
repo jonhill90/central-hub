@@ -54,6 +54,7 @@ plugins:
         home_allow: []
         binds:
           - {src: /opt/data/knowledge/agent-notebook, readonly: true}
+          - {src: /opt/data/knowledge/graphify-out, readonly: true}
           - {src: /opt/data/workspace/repos, readonly: true}
           - {src: /opt/data/workspace/worktrees, readonly: true}
           - {src: /opt/data/workspace/pr-bundles, readonly: true}

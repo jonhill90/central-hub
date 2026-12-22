@@ -72,6 +72,68 @@
     group: root
     mode: "0755"
 
+# Ensure data/knowledge and data/knowledge/graphify-out exist as real hermes-owned 0750 directories without following
+# any symlink (the read-only bubblewrap bind source for all seven profiles).
+- name: Hermes's knowledge and graphify-out folders created without following a symlink
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - -c
+      - |
+        import os, pwd, stat, sys
+        home = sys.argv[1]
+        pw = pwd.getpwnam("hermes")
+        D = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = os.open("/", D)
+        changed = False
+        parts = [p for p in home.split("/") if p] + ["data", "knowledge", "graphify-out"]
+        for idx, part in enumerate(parts):
+            try:
+                nfd = os.open(part, D, dir_fd=fd)
+            except FileNotFoundError:
+                if idx < len(parts) - 2:
+                    os.close(fd)
+                    sys.exit(0)
+                os.mkdir(part, 0o750, dir_fd=fd)
+                nfd = os.open(part, D, dir_fd=fd)
+                os.fchown(nfd, pw.pw_uid, pw.pw_gid)
+                os.fchmod(nfd, 0o750)
+                changed = True
+            except OSError:
+                os.close(fd)
+                raise SystemExit(f"{part} on the way to Hermes's graphify-out folder is a symlink or not a folder; refusing")
+            else:
+                if idx >= len(parts) - 2:
+                    st = os.fstat(nfd)
+                    if not stat.S_ISDIR(st.st_mode):
+                        os.close(nfd)
+                        os.close(fd)
+                        raise SystemExit(f"{part} in Hermes's knowledge path is not a folder; refusing")
+                    if st.st_uid != pw.pw_uid or st.st_gid != pw.pw_gid:
+                        os.fchown(nfd, pw.pw_uid, pw.pw_gid)
+                        changed = True
+                    if (st.st_mode & 0o777) != 0o750:
+                        os.fchmod(nfd, 0o750)
+                        changed = True
+            os.close(fd)
+            fd = nfd
+        os.close(fd)
+        if changed:
+            print("changed: ensured data/knowledge/graphify-out")
+      - "{{ ansible_facts.getent_passwd['hermes'][4] }}"
+  register: vps_app_host_hermes_graphify_dirs
+  changed_when: "'changed:' in (vps_app_host_hermes_graphify_dirs.stdout | default(''))"
+
+- name: The AST-only Graphify sync script, root-owned
+  ansible.builtin.copy:
+    src: hermes-graphify-sync.sh
+    dest: "{{ vps_app_host_hermes_graphify_sync_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: vps_app_host_hermes_graphify_sync_enabled | bool
+
 - name: Look for the Webapp inspector's unit
   ansible.builtin.stat:
     path: /etc/systemd/system/hermes-webapp-inspector.service
@@ -125,7 +187,7 @@
   register: vps_app_host_hermes_inspector_script
   changed_when: "'changed:' in (vps_app_host_hermes_inspector_script.stdout | default(''))"
 
-- name: The agent-notebook and mirror sync services and timers
+- name: The agent-notebook, mirror and Graphify sync services and timers
   ansible.builtin.template:
     src: "{{ item }}.j2"
     dest: "/etc/systemd/system/{{ item }}"
@@ -134,7 +196,11 @@
     mode: "0644"
   loop: >-
     {{ ((['agent-notebook-sync.service', 'agent-notebook-sync.timer'] if (vps_app_host_agent_notebook_sync_enabled | bool)
-    else []) + ['hermes-repo-mirror-sync.service', 'hermes-repo-mirror-sync.timer']) }}
+    else []) + ['hermes-repo-mirror-sync.service', 'hermes-repo-mirror-sync.timer']
+    + (['hermes-graphify-sync.service', 'hermes-graphify-sync.timer'] if (vps_app_host_hermes_graphify_sync_enabled | bool)
+    else [])) }}
+  loop_control:
+    label: "/etc/systemd/system/{{ item }}"
   register: vps_app_host_hermes_sync_units
 
 - name: The sync timers enabled and started
@@ -145,5 +211,8 @@
     daemon_reload: "{{ (vps_app_host_hermes_sync_units is changed) or (vps_app_host_hermes_inspector_removed is changed) }}"
   loop: >-
     {{ (['agent-notebook-sync.timer'] if (vps_app_host_agent_notebook_sync_enabled | bool) else [])
-    + ['hermes-repo-mirror-sync.timer'] }}
+    + ['hermes-repo-mirror-sync.timer']
+    + (['hermes-graphify-sync.timer'] if (vps_app_host_hermes_graphify_sync_enabled | bool) else []) }}
+  loop_control:
+    label: "{{ item }}"
   when: not (ansible_check_mode and (vps_app_host_hermes_sync_units is changed))

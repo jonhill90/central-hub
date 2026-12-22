@@ -70,6 +70,7 @@ vps_app_host_backup_src: vps-backup.py
 # root-only next to vps-backup (docs/runbooks/move-hermes-between-hosts.md).
 vps_app_host_move_export_path: /usr/local/sbin/hermes-move-export
 vps_app_host_move_ship_path: /usr/local/sbin/hermes-move-ship
+vps_app_host_qdrant_snapshot_path: /usr/local/sbin/hermes-qdrant-snapshot
 vps_app_host_guard_path: /usr/local/sbin/vps-apps-docker-user
 # Docker's package repository for RHEL, which AlmaLinux 10 uses, and its signing key.
 vps_app_host_docker_repo: https://download.docker.com/linux/rhel/$releasever/$basearch/stable
@@ -105,7 +106,7 @@ vps_app_host_rex_bridge_enabled: false
 vps_app_host_rex_bridge_path: /usr/local/bin/rex-chat-bridge.py
 
 # Every Hermes profile runs its terminal in bubblewrap with this shared working folder (the host's ~hermes/sandbox-work,
-# bound by Compose). Every profile sees the shared read-only binds (the agent-notebook). Only the named profiles in the
+# bound by Compose). Every profile sees the shared read-only binds (agent-notebook and graphify-out). Only the named profiles in the
 # workspace list see /opt/data/workspace read-write, to run worktree-pr.sh. Profiles in the network list keep bubblewrap's
 # network profile (`--share-net`); every other profile, default and any dynamically forged profile included, gets the
 # restricted profile (`--unshare-net`, read-only cwd). The read-only profiles, including default, see the artifact binds
@@ -120,6 +121,7 @@ vps_app_host_hermes_readonly_profiles: [default, architect, verifier, ops, resea
 vps_app_host_hermes_network_profiles: [ops, researcher]
 vps_app_host_hermes_shared_readonly_binds:
   - /opt/data/knowledge/agent-notebook
+  - /opt/data/knowledge/graphify-out
 vps_app_host_hermes_readonly_binds:
   - /opt/data/workspace/repos
   - /opt/data/workspace/worktrees
@@ -154,6 +156,11 @@ vps_app_host_agent_notebook_repo: git@github.com:jonhill90/agent-notebook.git
 vps_app_host_agent_notebook_key: /root/.ssh/agent_notebook_ro
 vps_app_host_agent_notebook_sync_path: /usr/local/sbin/sync-agent-notebook.sh
 vps_app_host_hermes_mirror_sync_path: /usr/local/bin/hermes-repo-mirror-sync.sh
+# Opt-in deterministic AST-only Graphify graph sync timer ($0 LLM calls; stages outside git mirrors and swaps into
+# /home/hermes/data/knowledge/graphify-out/). Default false so CI rehearsals stay unchanged until explicitly enabled.
+vps_app_host_hermes_graphify_sync_enabled: false
+vps_app_host_hermes_graphify_sync_path: /usr/local/bin/hermes-graphify-sync.sh
+vps_app_host_hermes_graphify_sync_interval: 6h
 
 # Opt-in Paperclip localhost delegation bridge (#1233): remains false by default per D-0013 / STD-0004 because
 # ops_bridges.yml asserts non-empty private Paperclip UUIDs. Enable in private inventory with:

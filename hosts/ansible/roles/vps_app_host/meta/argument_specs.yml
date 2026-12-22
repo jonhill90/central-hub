@@ -26,6 +26,7 @@ argument_specs:
       vps_app_host_backup_src: {type: str, description: "The file installed as vps-backup: the role's vps-backup.py, or CI's stand-in in its rehearsal."}
       vps_app_host_move_export_path: {type: path, description: "Where the root-only Hermes move export tool is installed."}
       vps_app_host_move_ship_path: {type: path, description: "Where the root-only Hermes move ship tool is installed."}
+      vps_app_host_qdrant_snapshot_path: {type: path, description: "Where the root-only Hermes Qdrant snapshot portability CLI is installed."}
       vps_app_host_guard_path: {type: path, description: "Where the DOCKER-USER guard script is installed."}
       vps_app_host_docker_repo: {type: str, description: "Docker's RHEL package repository."}
       vps_app_host_docker_gpg_key: {type: str, description: "The key Docker's packages are signed with."}
@@ -74,7 +75,7 @@ argument_specs:
       vps_app_host_hermes_shared_readonly_binds:
         type: list
         elements: path
-        description: "Absolute read-only bubblewrap binds every Hermes profile gets (the agent-notebook). Never under /opt/data/workspace."
+        description: "Absolute read-only bubblewrap binds every Hermes profile gets (agent-notebook and graphify-out). Never under /opt/data/workspace."
       vps_app_host_hermes_bubblewrap_ref: {type: str, description: "The bubblewrap plugin's pinned 40-character commit, read from hermes-pack.yaml."}
       vps_app_host_hermes_skills:
         type: list
@@ -85,6 +86,9 @@ argument_specs:
       vps_app_host_agent_notebook_key: {type: path, description: "The host's read-only deploy key for that remote (never in git)."}
       vps_app_host_agent_notebook_sync_path: {type: path, description: "Where sync-agent-notebook.sh is installed."}
       vps_app_host_hermes_mirror_sync_path: {type: path, description: "Where hermes-repo-mirror-sync.sh is installed."}
+      vps_app_host_hermes_graphify_sync_enabled: {type: bool, description: "Install and schedule the deterministic AST-only Graphify graph sync timer."}
+      vps_app_host_hermes_graphify_sync_path: {type: path, description: "Where hermes-graphify-sync.sh is installed."}
+      vps_app_host_hermes_graphify_sync_interval: {type: str, description: "systemd OnUnitActiveSec interval for the Graphify graph sync timer."}
       vps_app_host_paperclip_bridge_enabled: {type: bool, description: "Install and run the least-privilege Paperclip localhost delegation bridge."}
       vps_app_host_paperclip_bridge_path: {type: path, description: "Where paperclip-delegation-bridge.py is installed."}
       vps_app_host_paperclip_bridge_config_path: {type: path, description: "Path to the Paperclip delegation bridge JSON config file (no secrets)."}

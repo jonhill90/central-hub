@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # The native Hermes build (runbook hermes-orchestration-and-sandboxes.md), run for real against stand-ins:
 #  (a) the declarative files: seven distributions (default, architect, builder, verifier, ops, researcher, curator)
-#      with Mem0 OSS on default, researcher and curator and memory.provider "" on the other four, each mem0 profile's
+#      with Mem0 OSS on default, architect, ops, researcher and curator and memory.provider "" on builder and verifier, each mem0 profile's
 #      mem0.json (mode oss, its own collection on the internal hermes-qdrant server, OmniRoute, no key), the guard hook, bubblewrap and the
 #      read-only/read-write split; old profiles ship
 #      all seven profiles ship a promoted SOUL.md, the six specialists also ship a SOUL.md.proposed with "## Ask first"
 #      (default ships none); each profile declares the keyless parallel web backend and bubblewrap memory_mb 2048;
-#      hermes-pack.yaml pins every catalog plugin to a 40-character SHA (including mem0 for default, researcher and curator),
+#      hermes-pack.yaml pins every catalog plugin to a 40-character SHA (including mem0 for default, architect, ops, researcher and curator),
 #      keeps the unlicensed and replaced plugins absent, and disables the cloud browser plugins only when they are
 #      enabled; Compose binds sandbox-work; Hermes has no OPENAI_BASE_URL anywhere.
 #  (b) files/hermes-native-build.py with a `docker` stand-in that runs each container step on this machine and a
@@ -137,10 +137,10 @@ def load(name, path):
     loader.exec_module(mod)
     return mod
 
-NB, WS, CWD = "/opt/data/knowledge/agent-notebook", "/opt/data/workspace", "/var/tmp/hermes-sandbox-work"
+NB, GO, WS, CWD = "/opt/data/knowledge/agent-notebook", "/opt/data/knowledge/graphify-out", "/opt/data/workspace", "/var/tmp/hermes-sandbox-work"
 PROFILES = ("default", "architect", "builder", "verifier", "ops", "researcher", "curator")
 NEW_PROFILES = ("architect", "researcher", "curator")
-MEM0_PROFILES = ("default", "researcher", "curator")
+MEM0_PROFILES = ("default", "architect", "ops", "researcher", "curator")
 CLAUDE_PROFILES = ("default", "architect", "verifier")
 defaults = yaml.safe_load((role / "defaults/main.yml").read_text())
 hermes_dir = apps / "hermes"
@@ -192,9 +192,10 @@ binds = {p: d["plugins"]["entries"]["bubblewrap"]["settings"]["binds"] for p, d 
 RO_PROFILES = ("default", "architect", "verifier", "ops", "researcher", "curator")
 check([b for b in binds["builder"] if not b["readonly"]] == [{"src": WS, "readonly": False}] and
       all(b["readonly"] for p in RO_PROFILES for b in binds[p]) and
-      all({"src": NB, "readonly": True} in binds[p] for p in binds) and binds["ops"] == binds["verifier"] and
+      all({"src": NB, "readonly": True} in binds[p] for p in binds) and
+      all({"src": GO, "readonly": True} in binds[p] for p in binds) and binds["ops"] == binds["verifier"] and
       all(binds[p] == binds["verifier"] for p in ("architect", "researcher", "curator")),
-      "only builder has a read-write bind (the workspace); every profile reads the agent-notebook read-only", binds)
+      "only builder has a read-write bind (the workspace); every profile reads agent-notebook and graphify-out read-only", binds)
 BWRAP_PROFILE = {"default": "restricted", "architect": "restricted", "verifier": "restricted",
                  "curator": "restricted", "builder": "workspace", "ops": "network", "researcher": "network"}
 check({p: d["plugins"]["entries"]["bubblewrap"]["settings"].get("profile") for p, d in dist.items()} == BWRAP_PROFILE,
@@ -273,8 +274,8 @@ check(all(re.fullmatch(r"[0-9a-f]{40}", p["ref"]) for p in pack["plugins"]) and
       set(pack["absent"]) >= {"holographic", "grounded-recall", "hermes-app-push", "hermes-app-widgets", "qqbot", "weixin"} and
       not set(refs) & set(pack["absent"]) and
       {d for d, p in refs.items() if "verifier" in p["profiles"]} == {"bubblewrap", "hermes-security", "hermes-lcm-x", "claude-subscription-directsdk-experimental"} and
-      {d for d, p in refs.items() if "ops" in p["profiles"]} == {"bubblewrap", "hermes-security", "hermes-lcm-x"} and
-      {d for d, p in refs.items() if "architect" in p["profiles"]} == {"bubblewrap", "hermes-security", "hermes-lcm-x", "claude-subscription-directsdk-experimental"} and
+      {d for d, p in refs.items() if "ops" in p["profiles"]} == {"bubblewrap", "hermes-security", "mem0", "hermes-lcm-x"} and
+      {d for d, p in refs.items() if "architect" in p["profiles"]} == {"bubblewrap", "hermes-security", "mem0", "hermes-lcm-x", "claude-subscription-directsdk-experimental"} and
       {d for d, p in refs.items() if "researcher" in p["profiles"]} == {"bubblewrap", "hermes-security", "mem0", "hermes-lcm-x"} and
       {d for d, p in refs.items() if "curator" in p["profiles"]} == {"bubblewrap", "hermes-security", "memory-wiki", "mem0", "hermes-lcm-x"} and
       {d for d, p in refs.items() if "builder" in p["profiles"]} == {"bubblewrap", "hermes-security", "write-gate", "hermes-lcm-x"} and
@@ -292,11 +293,11 @@ check(all(re.fullmatch(r"[0-9a-f]{40}", p["ref"]) for p in pack["plugins"]) and
                             "catalog": "bot-forge", "dir": "bot-forge", "profiles": ["default"]} and
       refs["mem0"] == {"repo": "mem0ai/mem0", "ref": "43849c6e9d4d773b83a8144b6373aedc67241a5d",
                        "subdir": "integrations/hermes-plugin-mem0", "catalog": "mem0", "dir": "mem0",
-                       "profiles": ["default", "researcher", "curator"]} and
+                       "profiles": ["default", "architect", "ops", "researcher", "curator"]} and
       {b["name"] for b in pack["bundled"]} == {"security-guidance", "disk-cleanup"} and
       all(set(b["profiles"]) >= set(PROFILES) for b in pack["bundled"]) and
       pack["disabled_bundled"] == ["browser-browseruse", "browser-browserbase", "browser-firecrawl"],
-      "every plugin is pinned to a 40-character SHA, per profile, mem0 only on default/researcher/curator, and the absent set is removed", refs)
+      "every plugin is pinned to a 40-character SHA, per profile, mem0 only on default/architect/ops/researcher/curator, and the absent set is removed", refs)
 for p in MEM0_PROFILES:
     raw = (hermes_dir / "profiles" / p / "mem0.json").read_text()
     cfg = json.loads(raw)
@@ -312,7 +313,11 @@ for p in MEM0_PROFILES:
           '"api_key"' not in raw and "MEM0_API_KEY" not in raw and "MEM0_HOST" not in raw and '"url"' not in raw and type(cfg["oss"]["vector_store"]["config"]["port"]) is int,
           f"{p}: mem0.json is mode oss with OmniRoute LLM/embedder, its own collection on hermes-qdrant and no cloud key/host", cfg)
 check(all(not (hermes_dir / "profiles" / p / "mem0.json").exists() for p in PROFILES if p not in MEM0_PROFILES),
-      "the other four profiles ship no mem0.json and stay on the built-in memory baseline")
+      "builder and verifier ship no mem0.json and stay on the built-in memory baseline")
+check(all(dist[p]["auxiliary"].get("memory_query_rewrite") ==
+          {"provider": "omniroute", "model": "openrouter/deepseek/deepseek-v4.1-flash-1214", "timeout": 8}
+          for p in MEM0_PROFILES),
+      "every mem0 profile declares auxiliary.memory_query_rewrite on OmniRoute DeepSeek (timeout 8)")
 compose = yaml.safe_load((apps / "compose.yaml").read_text())
 check("${HERMES_HOME:?}/sandbox-work:/var/tmp/hermes-sandbox-work" in compose["services"]["hermes"]["volumes"],
       "Compose binds ~hermes/sandbox-work at the sandbox cwd")
@@ -339,10 +344,22 @@ check(defaults["vps_app_host_hermes_network_profiles"] == ["ops", "researcher"] 
       "role defaults, vps-apply proof constants and the seven distributions agree on workspace and network profiles")
 glue = (role / "tasks/hermes_host.yml").read_text()
 check(all(s in glue for s in ("central_hub_guard.sh", "worktree-pr.sh", "sync-agent-notebook.sh.j2",
-                              "hermes-repo-mirror-sync.sh", "hermes-webapp-inspector.service",
-                              "hermes_webapp_inspector.py")) and
+                              "hermes-repo-mirror-sync.sh", "hermes-graphify-sync.sh",
+                              "hermes-webapp-inspector.service", "hermes_webapp_inspector.py")) and
       "agent-notebook" not in (role / "files/hermes-repo-mirror-sync.sh").read_text().split("\nset -euo pipefail", 1)[1],
-      "the guard, worktree-pr.sh and both syncs are codified, the inspector removed, no notebook clone in the mirror")
+      "the guard, worktree-pr.sh, notebook/mirror/graphify syncs are codified, the inspector removed, no notebook clone in the mirror")
+check(defaults["vps_app_host_hermes_graphify_sync_enabled"] is False and
+      defaults["vps_app_host_qdrant_snapshot_path"] == "/usr/local/sbin/hermes-qdrant-snapshot" and
+      "hermes-qdrant-snapshot.py" in (role / "tasks/main.yml").read_text(),
+      "graphify sync defaults opt-in false and hermes-qdrant-snapshot is installed root-only via tasks/main.yml")
+gsync = (role / "files/hermes-graphify-sync.sh").read_text()
+gsync_path = t / "gsync.sh"
+gsync_path.write_text(gsync)
+check(subprocess.run(["bash", "-n", str(gsync_path)]).returncode == 0 and
+      "OPENAI_API_KEY" in gsync and "-u OPENAI_API_KEY" in gsync and
+      "--no-links" in gsync and "--exclude=.git" in gsync and
+      "graphify-out" in gsync and "check_no_symlink_chain" in gsync,
+      "hermes-graphify-sync.sh parses, clears provider keys, excludes .git/symlinks, and checks symlink chains")
 
 # (b) files/hermes-native-build.py with stand-ins.
 build = load("hermes_native_build", role / "files/hermes-native-build.py")
@@ -1221,7 +1238,7 @@ check(r_rot.returncode == 0 and all(cfg == {"url": "http://hermes-qdrant:6333", 
                                      mode == 0o600 for p, (cfg, mode) in rot_live.items()) and
       all(f"{p} mem0.json" in r_rot.stdout for p in MEM0_PROFILES) and
       QDRANT_KEY not in rot_out and "\"api_key\"" not in (hermes_dir / "profiles/default/mem0.json").read_text(),
-      "rotating qdrant.env rewrites all three runtime mem0.json 0600 with the new key, Git mem0.json unchanged",
+      "rotating qdrant.env rewrites all five runtime mem0.json 0600 with the new key, Git mem0.json unchanged",
       (r_rot.stdout, r_rot.stderr[-800:]))
 qenv.write_text(f"QDRANT__SERVICE__API_KEY={QDRANT_KEY}\n")
 os.chmod(qenv, 0o600)
@@ -1723,9 +1740,9 @@ check(defaults["vps_app_host_hermes_sandbox_cwd"] == CWD and defaults["vps_app_h
       defaults["vps_app_host_hermes_workspace_profiles"] == ["builder"]
       and defaults["vps_app_host_hermes_readonly_profiles"] == ["default", "architect", "verifier", "ops", "researcher", "curator"] and
       defaults["vps_app_host_hermes_network_profiles"] == ["ops", "researcher"] and
-      defaults["vps_app_host_hermes_shared_readonly_binds"] == [NB] and
+      defaults["vps_app_host_hermes_shared_readonly_binds"] == [NB, GO] and
       "hermes-pack.yaml" in defaults["vps_app_host_hermes_bubblewrap_ref"],
-      "defaults: builder writes the workspace and keeps network only on ops/researcher; default/architect/verifier/ops/researcher/curator read; everyone reads the notebook")
+      "defaults: builder writes the workspace and keeps network only on ops/researcher; default/architect/verifier/ops/researcher/curator read; everyone reads agent-notebook and graphify-out")
 BW = refs["bubblewrap"]["ref"]
 data, log, bin_ = t / "data", t / "docker.log", t / "bin"
 bin_.mkdir()
@@ -1770,7 +1787,7 @@ cfg.write_text(yaml.safe_dump(doc, sort_keys=False))
 (bin_ / "docker").chmod(0o755)
 env = {**os.environ, "PATH": f"{bin_}:{os.environ.get('PATH', '')}"}
 RO = defaults["vps_app_host_hermes_readonly_binds"]
-def run(workspace=("builder",), readonly=("default", "verifier"), artifacts=RO, shared=(NB,), path=None,
+def run(workspace=("builder",), readonly=("default", "verifier"), artifacts=RO, shared=(NB, GO), path=None,
         memory_mb="2048", network=("ops", "researcher")):
     log.write_text("")
     net_arg = network if isinstance(network, str) else json.dumps(list(network))
@@ -1822,8 +1839,8 @@ check(st["default"]["binds"][0] == {"src": "/opt/data/kanban/workspaces", "reado
 for p in ("builder", "verifier"):
     check(st[p]["binds"] == binds[p] and st[p].get("home_allow", []) == dist[p]["plugins"]["entries"]["bubblewrap"]["settings"]["home_allow"],
           f"{p}: the task's binds and home_allow equal its distribution's", st[p])
-check(st["ops"]["binds"] == [{"src": NB, "readonly": True}] and not st["ops"].get("home_allow"),
-      "a profile outside both lists reads only the agent-notebook", st["ops"])
+check(st["ops"]["binds"] == [{"src": NB, "readonly": True}, {"src": GO, "readonly": True}] and not st["ops"].get("home_allow"),
+      "a profile outside both lists reads only agent-notebook and graphify-out", st["ops"])
 proof = apply_.hermes_sandbox_proof(data)
 check(proof == "pass (6/6 profiles: terminal.backend bubblewrap, home_default_deny all, profile parity)",
       "the proof passes after the task", proof)

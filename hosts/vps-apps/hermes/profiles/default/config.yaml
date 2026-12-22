@@ -51,7 +51,7 @@ gateway:
   bot_loop_guard: {max_events: 60, max_hops: 8}
   api_server: {max_concurrent_runs: 24}
 # Mem0 OSS only (mode oss, the shared hermes-qdrant server, OmniRoute); settings in mem0.json, no cloud key.
-# architect, builder, verifier and ops stay on the built-in baseline.
+# builder and verifier stay on the built-in baseline.
 memory:
   provider: mem0
 # Autonomy limits, raised in Stage 9 from Hermes's own audit of /opt/hermes. loops.max_ticks 0 means no tick cap.
@@ -102,6 +102,7 @@ plugins:
         home_allow: []
         binds:
           - {src: /opt/data/knowledge/agent-notebook, readonly: true}
+          - {src: /opt/data/knowledge/graphify-out, readonly: true}
           - {src: /opt/data/workspace/repos, readonly: true}
           - {src: /opt/data/workspace/worktrees, readonly: true}
           - {src: /opt/data/workspace/pr-bundles, readonly: true}

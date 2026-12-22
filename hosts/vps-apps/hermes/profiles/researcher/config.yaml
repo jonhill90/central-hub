@@ -20,7 +20,7 @@ auxiliary:
   title_generation: {enabled: true, model_upgrade_enabled: true, provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214, timeout: 30}
   memory_query_rewrite: {provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214, timeout: 8}
 # Mem0 OSS only (mode oss, the shared hermes-qdrant server, OmniRoute); settings in mem0.json, no cloud key.
-# architect, builder, verifier and ops stay on the built-in baseline.
+# builder and verifier stay on the built-in baseline.
 memory:
   provider: mem0
 # Autonomy limits, raised in Stage 9 from Hermes's own audit of /opt/hermes. loops.max_ticks 0 means no tick cap.
@@ -55,6 +55,7 @@ plugins:
         home_allow: []
         binds:
           - {src: /opt/data/knowledge/agent-notebook, readonly: true}
+          - {src: /opt/data/knowledge/graphify-out, readonly: true}
           - {src: /opt/data/workspace/repos, readonly: true}
           - {src: /opt/data/workspace/worktrees, readonly: true}
           - {src: /opt/data/workspace/pr-bundles, readonly: true}
