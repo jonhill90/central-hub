@@ -134,6 +134,11 @@ resource "google_storage_bucket" "gcf_v2_sources" {
   public_access_prevention    = "enforced"
   force_destroy               = false
 
+  # Preserve Google-managed defaults (Console CORS and 3-version archived delete rule).
+  lifecycle {
+    ignore_changes = [cors, lifecycle_rule]
+  }
+
   depends_on = [google_project_service.infra]
 }
 
