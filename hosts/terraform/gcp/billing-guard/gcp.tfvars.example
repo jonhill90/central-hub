@@ -1,0 +1,13 @@
+# Made-up example (STD-0004 rule 5). Real values go only in gcp.tfvars (git-ignored).
+# Copy to gcp.tfvars and pass -var-file=gcp.tfvars.
+infra_project_id     = "prj-example-infra"
+target_project_ids   = ["prj-example-ai-foundry", "prj-example-k8s"]
+budget_topic_id      = "projects/prj-example-infra/topics/budget-alerts"
+kill_switch_sa_email = "budget-kill-switch@prj-example-infra.iam.gserviceaccount.com"
+
+primary_region       = "us-central1"
+function_name        = "billing-kill-switch"
+dry_run                      = true
+allowed_budget_display_names = ["monthly-budget-35-usd", "credit-pool-budget-300-usd"]
+bigquery_dataset_id  = "billing_export"
+bigquery_location    = "US"
