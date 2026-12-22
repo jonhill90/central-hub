@@ -73,6 +73,7 @@ LIMIT 200;
 
 ```sql
 SELECT
+  'activity' AS log_stream,
   timestamp,
   resource.labels.project_id AS project_id,
   protopayload_auditlog.authenticationInfo.principalEmail AS principal_email,
@@ -81,6 +82,23 @@ SELECT
   auth.granted AS permission_granted,
   auth.resource AS target_resource
 FROM `prj-example-infra.agent_audit_logs.cloudaudit_googleapis_com_activity`,
+  UNNEST(protopayload_auditlog.authorizationInfo) AS auth
+WHERE timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)
+  AND (
+    protopayload_auditlog.serviceName = 'aiplatform.googleapis.com'
+    OR auth.granted = FALSE
+  )
+UNION ALL
+SELECT
+  'policy' AS log_stream,
+  timestamp,
+  resource.labels.project_id AS project_id,
+  protopayload_auditlog.authenticationInfo.principalEmail AS principal_email,
+  protopayload_auditlog.methodName AS method_name,
+  auth.permission AS permission_checked,
+  auth.granted AS permission_granted,
+  auth.resource AS target_resource
+FROM `prj-example-infra.agent_audit_logs.cloudaudit_googleapis_com_policy`,
   UNNEST(protopayload_auditlog.authorizationInfo) AS auth
 WHERE timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)
   AND (
