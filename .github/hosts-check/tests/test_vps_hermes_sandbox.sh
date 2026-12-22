@@ -1318,6 +1318,280 @@ r_fix, _ = native()
 check(r_fix.returncode == 0 and mem_drift.read_text() == mem_expected and
       (mem_drift.stat().st_mode & 0o777) == 0o600,
       "once qdrant.env is valid again the runtime mem0.json is repaired", r_fix.stderr[-600:])
+# On-host mcp_servers persistence & read-only hub-mcp derivation (D-0013: private URL stays out of git).
+RO_MCP_PROFILES = ("architect", "researcher", "curator", "ops")
+FORBIDDEN_MCP_PROFILES = ("builder", "verifier")
+EXPECTED_HUB_MCP_RO_TOOLS = [
+    "hub_orient", "notebook_search", "notebook_read", "c1_read", "github_read",
+    "graph_query", "graph_stats", "loop_runs", "loop_run_detail", "loop_graphs",
+    "work_list", "work_get", "ontology_read", "facts_neighbors", "facts_path",
+    "facts_blast_radius", "facts_contradictions", "rag_search",
+    "chat_list_threads", "chat_read_thread", "approval_list",
+    "gateway_policy_status", "gateway_list_tools", "hub_capability_list",
+    "hub_capability_query", "lease_list", "glossary_check",
+]
+check(list(build.HUB_MCP_RO_TOOLS) == EXPECTED_HUB_MCP_RO_TOOLS and len(EXPECTED_HUB_MCP_RO_TOOLS) == 27,
+      "HUB_MCP_RO_TOOLS matches the exact independent 27-tool read-only allowlist",
+      list(build.HUB_MCP_RO_TOOLS))
+check(all(yaml.safe_load((cdata / "profiles" / p / "config.yaml").read_text()).get("mcp_servers") == {}
+          for p in FORBIDDEN_MCP_PROFILES),
+      "builder and verifier stay strictly mcp_servers: {} even before default has hub-mcp")
+# Configure on-host hub-mcp on default (RFC 2606 dummy URL), add custom-ro on architect + force architect reinstall,
+# and inject forbidden hub-mcp onto builder and verifier to verify fail-closed stripping.
+TEST_HUB_URL = "https://mcp.example.invalid/mcp"
+TEST_HUB_ENTRY = {
+    "url": TEST_HUB_URL,
+    "transport": "http",
+    "auth": "oauth",
+    "oauth": {"client_id": "hub-mcp", "flow": "browser", "scope": "openid profile email offline_access"},
+    "timeout": 60,
+}
+def_cfg_path = cdata / "config.yaml"
+def_doc = yaml.safe_load(def_cfg_path.read_text()) or {}
+def_doc["mcp_servers"] = {"hub-mcp": copy.deepcopy(TEST_HUB_ENTRY)}
+def_cfg_path.write_text(yaml.safe_dump(def_doc, sort_keys=False))
+arch_cfg_path = cdata / "profiles/architect/config.yaml"
+arch_doc = yaml.safe_load(arch_cfg_path.read_text()) or {}
+arch_doc["mcp_servers"] = {"custom-ro": {"url": "https://custom.example.invalid/mcp"}}
+arch_cfg_path.write_text(yaml.safe_dump(arch_doc, sort_keys=False))
+(cdata / "profiles/architect/SOUL.md").write_text("stale architect soul forcing profile install\n")
+for fp in FORBIDDEN_MCP_PROFILES:
+    fcfg_path = cdata / "profiles" / fp / "config.yaml"
+    fdoc = yaml.safe_load(fcfg_path.read_text()) or {}
+    fdoc["mcp_servers"] = {"hub-mcp": copy.deepcopy(TEST_HUB_ENTRY), "other": {"url": "https://other.example.invalid/mcp"}}
+    fcfg_path.write_text(yaml.safe_dump(fdoc, sort_keys=False))
+r_mcp1, calls_mcp1 = native()
+combined_mcp1 = r_mcp1.stdout + "\n" + r_mcp1.stderr
+calls_mcp1_text = json.dumps(calls_mcp1)
+expected_ro_hub = {**copy.deepcopy(TEST_HUB_ENTRY), "tools": {"include": list(EXPECTED_HUB_MCP_RO_TOOLS)}}
+def_after = yaml.safe_load(def_cfg_path.read_text()) or {}
+ro_after = {p: yaml.safe_load((cdata / "profiles" / p / "config.yaml").read_text()) or {} for p in RO_MCP_PROFILES}
+forb_after = {p: yaml.safe_load((cdata / "profiles" / p / "config.yaml").read_text()) or {} for p in FORBIDDEN_MCP_PROFILES}
+check(r_mcp1.returncode == 0 and
+      "architect installed from its distribution" in r_mcp1.stdout and
+      TEST_HUB_URL not in combined_mcp1 and "mcp.example.invalid" not in combined_mcp1 and
+      "custom.example.invalid" not in combined_mcp1 and
+      "mcp.example.invalid" not in calls_mcp1_text and "custom.example.invalid" not in calls_mcp1_text and
+      def_after.get("mcp_servers") == {"hub-mcp": TEST_HUB_ENTRY} and
+      all(ro_after[p].get("mcp_servers", {}).get("hub-mcp") == expected_ro_hub for p in RO_MCP_PROFILES) and
+      ro_after["architect"]["mcp_servers"].get("custom-ro") == {"url": "https://custom.example.invalid/mcp"} and
+      all(forb_after[p].get("mcp_servers") == {} for p in FORBIDDEN_MCP_PROFILES),
+      "architect/researcher/curator/ops derive read-only 27-tool hub-mcp and preserve custom MCPs across reinstall; builder/verifier are stripped to mcp_servers: {}; URL never in stdout/stderr/argv",
+      (r_mcp1.stdout, r_mcp1.stderr[-600:], {p: d.get("mcp_servers") for p, d in forb_after.items()}))
+r_mcp2, calls_mcp2 = native()
+check(r_mcp2.returncode == 0 and "changed:" not in r_mcp2.stdout and
+      not any(c[:2] == ["profile", "install"] or c[:2] == ["config", "set"] or c[2:4] == ["config", "set"] for c in calls_mcp2),
+      "Pass 2 after hub-mcp persistence is idempotent (changed=0)", (r_mcp2.stdout, calls_mcp2))
+# Drift: widening ops's hub-mcp (dropping tools.include) is tightened back; reinstalling researcher keeps RO hub-mcp.
+ops_cfg_path = cdata / "profiles/ops/config.yaml"
+ops_doc = yaml.safe_load(ops_cfg_path.read_text()) or {}
+ops_doc["mcp_servers"]["hub-mcp"].pop("tools", None)
+ops_cfg_path.write_text(yaml.safe_dump(ops_doc, sort_keys=False))
+(cdata / "profiles/researcher/SOUL.md").write_text("reinstall researcher trigger\n")
+r_mcp3, calls_mcp3 = native()
+ops_after3 = yaml.safe_load(ops_cfg_path.read_text()) or {}
+res_after3 = yaml.safe_load((cdata / "profiles/researcher/config.yaml").read_text()) or {}
+check(r_mcp3.returncode == 0 and
+      ops_after3.get("mcp_servers", {}).get("hub-mcp") == expected_ro_hub and
+      res_after3.get("mcp_servers", {}).get("hub-mcp") == expected_ro_hub and
+      "ops mcp_servers" in r_mcp3.stdout and "researcher installed from its distribution" in r_mcp3.stdout and
+      not any(c[:2] == ["profile", "install"] and "ops" in json.dumps(c) for c in calls_mcp3),
+      "widened hub-mcp on ops is tightened back to 27 RO tools without reinstall; reinstalled researcher retains RO hub-mcp",
+      (r_mcp3.stdout, calls_mcp3))
+r_mcp4, _ = native()
+check(r_mcp4.returncode == 0 and "changed:" not in r_mcp4.stdout,
+      "Pass 2 after drift repair is idempotent (changed=0)", r_mcp4.stdout)
+# Failure-safety across interrupted runs: reinstall architect (with custom-ro), then abort on a later profile (curator symlink).
+# Because architect's mcp_servers is staged into its install tar and verified immediately, custom-ro + RO hub-mcp survive the abort.
+(cdata / "profiles/architect/SOUL.md").write_text("interrupted run reinstall trigger\n")
+cur_dir = cdata / "profiles/curator"
+cur_real = cdata / "profiles/curator.real-mcp-test"
+cur_dir.rename(cur_real)
+cur_dir.symlink_to(t)
+r_mcp_abort, _ = native()
+cur_dir.unlink()
+cur_real.rename(cur_dir)
+arch_after_abort = yaml.safe_load(arch_cfg_path.read_text()) or {}
+check(r_mcp_abort.returncode != 0 and
+      arch_after_abort.get("mcp_servers", {}).get("custom-ro") == {"url": "https://custom.example.invalid/mcp"} and
+      arch_after_abort.get("mcp_servers", {}).get("hub-mcp") == expected_ro_hub,
+      "interrupted build after architect reinstall never loses architect's custom MCPs or RO hub-mcp",
+      (r_mcp_abort.returncode, arch_after_abort.get("mcp_servers")))
+# Explicitly disabled default hub-mcp propagates enabled: false to all four RO specialists.
+def_doc["mcp_servers"]["hub-mcp"]["enabled"] = False
+def_cfg_path.write_text(yaml.safe_dump(def_doc, sort_keys=False))
+r_mcp_dis, _ = native()
+ro_dis = {p: yaml.safe_load((cdata / "profiles" / p / "config.yaml").read_text()) or {} for p in RO_MCP_PROFILES}
+check(r_mcp_dis.returncode == 0 and
+      all(ro_dis[p].get("mcp_servers", {}).get("hub-mcp", {}).get("enabled") is False for p in RO_MCP_PROFILES),
+      "explicitly disabled default hub-mcp propagates enabled: false to all four RO specialists",
+      {p: ro_dis[p].get("mcp_servers", {}).get("hub-mcp", {}).get("enabled") for p in RO_MCP_PROFILES})
+# Fail-closed on invalid default hub-mcp: strips hub-mcp from specialists (never keeps stale valid entry) while keeping custom-ro.
+def_doc["mcp_servers"]["hub-mcp"] = {"url": TEST_HUB_URL, "headers": {"Authorization": "Bearer leak"}}
+def_cfg_path.write_text(yaml.safe_dump(def_doc, sort_keys=False))
+r_mcp_inv, _ = native()
+ro_inv = {p: yaml.safe_load((cdata / "profiles" / p / "config.yaml").read_text()) or {} for p in RO_MCP_PROFILES}
+check(r_mcp_inv.returncode == 0 and
+      all("hub-mcp" not in (ro_inv[p].get("mcp_servers") or {}) for p in RO_MCP_PROFILES) and
+      ro_inv["architect"].get("mcp_servers", {}).get("custom-ro") == {"url": "https://custom.example.invalid/mcp"},
+      "invalid default hub-mcp fails closed by removing hub-mcp from specialists while preserving custom-ro",
+      {p: ro_inv[p].get("mcp_servers") for p in RO_MCP_PROFILES})
+# Restore valid default hub-mcp and verify MCP-specific symlink refusal on ops/config.yaml.
+def_doc["mcp_servers"]["hub-mcp"] = copy.deepcopy(TEST_HUB_ENTRY)
+def_cfg_path.write_text(yaml.safe_dump(def_doc, sort_keys=False))
+r_mcp_rest, _ = native()
+check(r_mcp_rest.returncode == 0 and
+      all(yaml.safe_load((cdata / "profiles" / p / "config.yaml").read_text()).get("mcp_servers", {}).get("hub-mcp") == expected_ro_hub
+          for p in RO_MCP_PROFILES),
+      "restoring valid default hub-mcp re-provisions RO hub-mcp onto all four specialists")
+mcp_sym_victim = t / "mcp-symlink-victim.yaml"
+mcp_sym_victim.write_text("untouched: true\n")
+ops_cfg_backup = ops_cfg_path.read_text()
+ops_cfg_path.unlink()
+ops_cfg_path.symlink_to(mcp_sym_victim)
+r_mcp_sym, _ = native()
+ops_cfg_path.unlink()
+ops_cfg_path.write_text(ops_cfg_backup)
+check(r_mcp_sym.returncode != 0 and "symlink" in r_mcp_sym.stderr and
+      mcp_sym_victim.read_text() == "untouched: true\n",
+      "a symlinked profile config.yaml stops MCP sync fail-closed without touching the symlink target",
+      (r_mcp_sym.returncode, r_mcp_sym.stderr[-400:]))
+# Malformed YAML (syntax error, constructor ValueError e.g. !!int, and cyclic aliases) fails closed without disclosing YAML content/URLs.
+YAML_SENTINEL = "secret-yaml-sentinel.example.invalid"
+for label, target_cfg in (("default", def_cfg_path), ("architect", arch_cfg_path)):
+    orig_yaml = target_cfg.read_text()
+    for kind_label, bad_body, want_msg in (
+        ("syntax error", f"mcp_servers:\n  hub-mcp:\n    url: [https://{YAML_SENTINEL}/mcp\n", "is not valid YAML"),
+        ("constructor error", f"mcp_servers:\n  hub-mcp:\n    port: !!int {YAML_SENTINEL}\n", "is not valid YAML"),
+        ("cyclic alias", f"mcp_servers:\n  custom: &loop\n    self: *loop\n    url: https://{YAML_SENTINEL}/mcp\n", "cyclic YAML reference"),
+        ("cyclic !!pairs tuple", f"mcp_servers:\n  custom: &loop !!pairs [{{self: *loop}}, {{url: https://{YAML_SENTINEL}/mcp}}]\n", "cyclic YAML reference"),
+    ):
+        target_cfg.write_text(bad_body)
+        r_bad_yaml, _ = native()
+        target_cfg.write_text(orig_yaml)
+        bad_yaml_out = r_bad_yaml.stdout + "\n" + r_bad_yaml.stderr
+        check(r_bad_yaml.returncode != 0 and want_msg in r_bad_yaml.stderr and
+              YAML_SENTINEL not in bad_yaml_out,
+              f"malformed {label} config.yaml ({kind_label}) fails closed without disclosing YAML excerpts",
+              (r_bad_yaml.returncode, bad_yaml_out[-400:]))
+# Shared acyclic YAML aliases (DAG) validate in linear time without exponential blowup, and deep DAGs (>64) are still refused.
+import time as _time
+dag_yaml = "a0: &a0 [0]\n" + "".join(f"a{i}: &a{i} [*a{i-1}, *a{i-1}]\n" for i in range(1, 31))
+t0_dag = _time.monotonic()
+dag_doc = build._safe_load_mapping(dag_yaml, "dag-test")
+dag_elapsed = _time.monotonic() - t0_dag
+check(isinstance(dag_doc, dict) and dag_elapsed < 1.0 and build._same_value(dag_doc, copy.deepcopy(dag_doc)),
+      "30-level shared YAML alias DAG validates and compares in linear time (<1s)", f"{dag_elapsed:.3f}s")
+deep_dag_yaml = "a0: &a0 [0]\n" + "".join(f"a{i}: &a{i} [*a{i-1}, *a{i-1}]\n" for i in range(1, 66))
+try:
+    build._safe_load_mapping(deep_dag_yaml, "deep-dag")
+    check(False, "65-level shared YAML alias DAG is refused by max nesting depth")
+except SystemExit as exc:
+    check("exceeds maximum nesting depth" in str(exc),
+          "65-level shared YAML alias DAG is refused by max nesting depth", str(exc))
+for leaf_label, leaf_yaml in (
+    ("inline empty list", "root: " + "[" * 63 + "[]" + "]" * 63 + "\n"),
+    ("pre-memoized empty alias", "empty: &empty []\nroot: " + "[" * 63 + "*empty" + "]" * 63 + "\n"),
+    ("post-referenced empty anchor", "root: " + "[" * 63 + "&empty []" + "]" * 63 + "\nempty: *empty\n"),
+):
+    d_b64 = build._safe_load_mapping(leaf_yaml, "boundary-64")
+    check(isinstance(d_b64, dict), f"depth-64 empty container ({leaf_label}) is accepted independent of alias order")
+# Config-bearing write_config/profile install suppresses all raw stderr (even forged diagnostic prefixes) and never widens 0400/0600 permissions; staged tar uses 0600.
+os.chmod(ops_cfg_path, 0o400)
+ops_doc_perm = yaml.safe_load(ops_cfg_path.read_text()) or {}
+ops_doc_perm["mcp_servers"]["hub-mcp"].pop("tools", None)
+os.chmod(ops_cfg_path, 0o600)
+ops_cfg_path.write_text(yaml.safe_dump(ops_doc_perm, sort_keys=False))
+os.chmod(ops_cfg_path, 0o400)
+r_mcp_perm, _ = native()
+check(r_mcp_perm.returncode == 0 and (ops_cfg_path.stat().st_mode & 0o777) == 0o600 and
+      yaml.safe_load(ops_cfg_path.read_text())["mcp_servers"]["hub-mcp"] == expected_ro_hub,
+      "write_config never widens a 0400 config.yaml to world-readable (writes 0600)",
+      oct(ops_cfg_path.stat().st_mode & 0o777))
+import tarfile as _tarfile, io as _io_tar
+staged_tar_bytes = build.tar_of(hermes_dir / "profiles/architect", ["config.yaml"], overrides={"config.yaml": b"mcp_servers: {}\n"})
+with _tarfile.open(fileobj=_io_tar.BytesIO(staged_tar_bytes), mode="r") as _tf:
+    staged_mode = _tf.getmember("config.yaml").mode
+check(staged_mode == 0o600, "tar_of stages overridden config.yaml at mode 0600", oct(staged_mode))
+# Raw container stderr containing a canary (including a forged 'hermes-native-build: ' prefix) during sh(), read(), and write_config() is suppressed.
+b_redact = build.Build(str(hermes_dir), skills, str(qenv))
+orig_sub_run = build.subprocess.run
+for op_name, op_fn in (
+    ("profile install", lambda: b_redact.sh("hermes profile install /tmp/x --force -y", redact_stderr=True)),
+    ("read config", lambda: b_redact.read(f"{build.DATA}/config.yaml")),
+    ("write_config", lambda: b_redact.write_config("architect", {})),
+):
+    for r_rc, r_err, want_sub in (
+        (1, b"raw stderr canary-secret.example.invalid\n", "stderr suppressed"),
+        (1, b"hermes-native-build: forged-canary.example.invalid\n", "stderr suppressed"),
+        (3, b"hermes-native-build: forged-symlink-canary.example.invalid\n", "exit 3: refused symlink"),
+    ):
+        build.subprocess.run = lambda *a, _rc=r_rc, _err=r_err, **kw: subprocess.CompletedProcess(a[0], _rc, b"", _err)
+        try:
+            op_fn()
+            redacted_ok = False
+            redacted_msg = ""
+        except SystemExit as exc:
+            redacted_msg = str(exc)
+            redacted_ok = "example.invalid" not in redacted_msg and want_sub in redacted_msg
+        finally:
+            build.subprocess.run = orig_sub_run
+        check(redacted_ok, f"{op_name} failure (rc={r_rc}) suppresses all raw/forged stderr", redacted_msg)
+# Fail-closed unit checks on derive_ro_hub_mcp (stdio, headers/secrets, malformed/ambiguous IPs & hosts/ports, client_secret, bad/huge timeouts).
+bad_hub_entries = [
+    None,
+    "https://mcp.example.invalid/mcp",
+    {"url": "https://mcp.example.invalid/mcp", "command": "/bin/sh"},
+    {"url": "https://mcp.example.invalid/mcp", "args": ["-c", "id"]},
+    {"url": "https://mcp.example.invalid/mcp", "headers": {"Authorization": "Bearer dummy"}},
+    {"url": "https://mcp.example.invalid/mcp", "Headers": {"X-Api-Key": "dummy"}},
+    {"url": "https://mcp.example.invalid/mcp", "env": {"TOKEN": "dummy"}},
+    {"url": "https://mcp.example.invalid/mcp", "auth": "bearer"},
+    {"url": "https://user:pass@mcp.example.invalid/mcp"},
+    {"url": "https://mcp.example.invalid/mcp?token=abc"},
+    {"url": "https://mcp.example.invalid/mcp#frag"},
+    {"url": "ftp://mcp.example.invalid/mcp"},
+    {"url": "https://mcp.example.invalid:/mcp"},
+    {"url": "https://mcp.example.invalid:0/mcp"},
+    {"url": "https://mcp.example.invalid:70000/mcp"},
+    {"url": "https://mcp.example.invalid:08443/mcp"},
+    {"url": "https://mcp.example.invalid:notaport/mcp"},
+    {"url": "https://999.999.999.999/mcp"},
+    {"url": "https://127.1/mcp"},
+    {"url": "https://2130706433/mcp"},
+    {"url": "https://[::1%bad!]/mcp"},
+    {"url": "https://bad..host.invalid/mcp"},
+    {"url": "https://-bad.invalid/mcp"},
+    {"url": "https://bad_host.invalid/mcp"},
+    {"url": "https://mcp.example.invalid" + "./mcp"},
+    {"url": "https://mcp.example.invalid/mcp", "auth": "oauth", "oauth": {"client_id": "hub-mcp", "client_secret": "dummy"}},
+    {"url": "https://mcp.example.invalid/mcp", "timeout": True},
+    {"url": "https://mcp.example.invalid/mcp", "timeout": float("inf")},
+    {"url": "https://mcp.example.invalid/mcp", "timeout": float("nan")},
+    {"url": "https://mcp.example.invalid/mcp", "timeout": 10**400},
+    {"url": "https://mcp.example.invalid/mcp", "timeout": 86401},
+    {"url": "https://mcp.example.invalid/mcp", "timeout": 0},
+]
+check(all(build.derive_ro_hub_mcp(bad) is None for bad in bad_hub_entries),
+      "derive_ro_hub_mcp fails closed on stdio, static headers/env/secrets, malformed hosts/ports, client_secret and invalid/oversized timeouts",
+      [bad for bad in bad_hub_entries if build.derive_ro_hub_mcp(bad) is not None])
+# When default has no hub-mcp, an unsafe hub-mcp on an RO profile is removed and a valid one is preserved with RO tools.
+def_doc.pop("mcp_servers", None)
+def_cfg_path.write_text(yaml.safe_dump(def_doc, sort_keys=False))
+cur_cfg_path = cdata / "profiles/curator/config.yaml"
+cur_doc = yaml.safe_load(cur_cfg_path.read_text()) or {}
+cur_doc["mcp_servers"] = {"hub-mcp": {"url": TEST_HUB_URL, "command": "/bin/sh"}}
+cur_cfg_path.write_text(yaml.safe_dump(cur_doc, sort_keys=False))
+r_mcp5, _ = native()
+cur_after5 = yaml.safe_load(cur_cfg_path.read_text()) or {}
+arch_after5 = yaml.safe_load(arch_cfg_path.read_text()) or {}
+check(r_mcp5.returncode == 0 and cur_after5.get("mcp_servers") == {} and
+      arch_after5.get("mcp_servers", {}).get("hub-mcp") == expected_ro_hub,
+      "without default hub-mcp, unsafe hub-mcp on curator is stripped while valid RO hub-mcp on architect is kept",
+      (cur_after5.get("mcp_servers"), arch_after5.get("mcp_servers")))
+r_mcp6, _ = native()
+check(r_mcp6.returncode == 0 and "changed:" not in r_mcp6.stdout,
+      "Pass 2 without default hub-mcp is idempotent (changed=0)", r_mcp6.stdout)
 # central_hub_guard.sh boundary: live mem0.json and qdrant.env are blocked; Git profiles/*/mem0.json stays readable.
 guard_script = role / "files/central_hub_guard.sh"
 def guard_run(tool, field, value):
