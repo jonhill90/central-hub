@@ -33,7 +33,7 @@ flowchart LR
 ## Run order (no state sharing)
 
 1. Apply `../foundation` first and read `project_ids` (`infra` and `ai_foundry`).
-2. Copy the example and fill in the private values:
+1. Copy the example and fill in the private values:
 
 ```sh
 install -d -m 0700 "$HOME/.local/state/central-hub"
@@ -42,7 +42,7 @@ tofu init -backend-config="path=$HOME/.local/state/central-hub/gcp-agent-platfor
 tofu plan -var-file=gcp.tfvars
 ```
 
-3. Cloud Logging creates each partitioned table (`cloudaudit_googleapis_com_activity`, `cloudaudit_googleapis_com_data_access`, `cloudaudit_googleapis_com_policy`, `cloudaudit_googleapis_com_system_event`) lazily after the first matching audit event lands (`[not tested]` until live apply and first event).
+1. Cloud Logging creates each partitioned table (`cloudaudit_googleapis_com_activity`, `cloudaudit_googleapis_com_data_access`, `cloudaudit_googleapis_com_policy`, `cloudaudit_googleapis_com_system_event`) lazily after the first matching audit event lands (`[not tested]` until live apply and first event).
 
 ## Read-only `agent-platform-access-audit` SQL queries
 
