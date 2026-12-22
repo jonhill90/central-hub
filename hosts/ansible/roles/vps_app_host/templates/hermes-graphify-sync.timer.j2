@@ -1,0 +1,12 @@
+# Written by role vps_app_host.
+[Unit]
+Description=Periodic AST-only Graphify graph refresh for Hermes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec={{ vps_app_host_hermes_graphify_sync_interval }}
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

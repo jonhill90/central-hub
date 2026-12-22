@@ -1,0 +1,11 @@
+# Written by role vps_app_host.
+[Unit]
+Description=Refresh deterministic AST-only Graphify graphs for Hermes read-only mirrors
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart={{ vps_app_host_hermes_graphify_sync_path }}
+Nice=10
+IOSchedulingClass=idle

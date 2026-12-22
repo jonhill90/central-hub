@@ -20,11 +20,13 @@ providers:
 auxiliary:
   compression: {provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214, timeout: 120}
   title_generation: {enabled: true, model_upgrade_enabled: true, provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214, timeout: 30}
+  memory_query_rewrite: {provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214, timeout: 8}
   # Pin vision off the Google Ultra allowance so image reading survives an exhausted monthly quota.
   vision: {provider: openai-codex, model: gpt-6-sol}
-# Built-in memory baseline; the Memory Experiment and Promotion Contract allows reviewed probes.
+# Mem0 OSS only (mode oss, the shared hermes-qdrant server, OmniRoute); settings in mem0.json, no cloud key.
+# builder and verifier stay on the built-in baseline.
 memory:
-  provider: ""
+  provider: mem0
 # Autonomy limits, raised in Stage 9 from Hermes's own audit of /opt/hermes. loops.max_ticks 0 means no tick cap.
 goals: {max_turns: 150}
 loops: {max_ticks: 0}
@@ -59,6 +61,7 @@ plugins:
         home_allow: []
         binds:
           - {src: /opt/data/knowledge/agent-notebook, readonly: true}
+          - {src: /opt/data/knowledge/graphify-out, readonly: true}
           - {src: /opt/data/workspace/repos, readonly: true}
           - {src: /opt/data/workspace/worktrees, readonly: true}
           - {src: /opt/data/workspace/pr-bundles, readonly: true}

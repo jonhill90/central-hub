@@ -41,7 +41,7 @@ plugins:
     subdir: integrations/hermes-plugin-mem0
     catalog: mem0
     dir: mem0
-    profiles: [default, researcher, curator]
+    profiles: [default, architect, ops, researcher, curator]
   - repo: electricsheephq/lcm-x
     ref: 7701a91e07567420dba987f2759ff78ffe1f8ea4
     subdir: plugin

@@ -52,6 +52,7 @@ plugins:
         binds:
           - {src: /opt/data/workspace, readonly: false}
           - {src: /opt/data/knowledge/agent-notebook, readonly: true}
+          - {src: /opt/data/knowledge/graphify-out, readonly: true}
 hooks:
   pre_tool_call:
     - matcher: terminal|read_file|write_file|patch|search_files|execute_code
