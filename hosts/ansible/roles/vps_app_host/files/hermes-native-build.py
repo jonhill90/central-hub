@@ -17,6 +17,10 @@ hermes user (`docker exec -u hermes hermes ...`), so root never writes through a
      ships SOUL.md.proposed and no SOUL.md is installed without writing SOUL.md (a person promotes the proposal). Then
      this waits for the installer's background plugin copies (plugins/.install-*, not its .install-metadata.json) to finish. `hermes profile install` refuses
      the name default, so default gets each differing key with `hermes config set` and its SOUL.md written.
+     On-host `mcp_servers` stay out of git (D-0013): `architect`, `researcher`, `curator` and `ops` preserve their
+     non-managed `mcp_servers` across distribution reinstalls and derive a read-only `hub-mcp` entry (pinned to the
+     27-tool read-only `tools.include` allowlist) from `default`'s live `mcp_servers.hub-mcp` when present; `builder`
+     and `verifier` never receive `hub-mcp` and are held strictly at `mcp_servers: {}`.
   2. Skills. Every profile keeps the bundled-skill opt-out (.no-bundled-skills). A skills JSON list is the fleet.
      A mapping {"fleet": [...], "profiles": {name: [...]}} adds per-profile image skills. skill-audiences.yaml limits
      a Central Hub skill to named profiles; unlisted skills are fleet-wide. An obsolete paperclip-bridge directory
@@ -39,14 +43,18 @@ hermes user (`docker exec -u hermes hermes ...`), so root never writes through a
 Prints `changed: ...` for each change (the role restarts the gateway on one) and never prints a value from a
 profile's config. Exits 0 with nothing done when Hermes has no data yet (a host before its first start).
 """
+import copy
 import io
+import ipaddress
 import json
+import math
 import re
 import subprocess
 import sys
 import tarfile
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -67,7 +75,7 @@ BUNDLED_DISABLE_ALIASES = {"browser-browseruse": ("browser-browseruse", "browser
 # with O_NOFOLLOW (dir_fd), so a symlinked folder anywhere on the way is refused, never followed; new files are made
 # with O_CREAT | O_EXCL | O_NOFOLLOW under a random name and renamed into place in their verified folder.
 #   skills <home> <tmp> <pairs JSON>   copy each skill folder into <home>/skills/<rel> when absent or different
-#   write <home> <name> [mode]         write stdin to <home>/<name> atomically (mode 0600 or 0644, default 0644)
+#   write <home> <name> [mode]         write stdin to <home>/<name> atomically (mode 0600, 0640 or 0644, default 0644)
 #   filemode <home> <name>             print the file's octal permission bits ("0600"), or "N" when absent
 #   plugins <home> <names JSON>        print {name: dir|empty|missing|symlink|other} for <home>/plugins/<name>
 #   envkey <home> <VAR>                ensure <home>/.env carries <VAR> from os.environ (0600, atomic, never printed)
@@ -217,7 +225,7 @@ if hfd is None:
 if cmd == "write":
     name = sys.argv[3]
     mode = int(sys.argv[4], 8) if len(sys.argv) > 4 and sys.argv[4] else 0o644
-    if mode not in (0o600, 0o644):
+    if mode not in (0o600, 0o640, 0o644):
         die(f"refusing unsupported mode {mode:o} for {name}")
     if kind(name, hfd) not in (None, "file"):
         die(f"{home}/{name} is a symlink or not a file")
@@ -431,12 +439,21 @@ class Build:
         self.memory = {}
 
     # Talking to the container, always as the hermes user.
-    def sh(self, script, *args, stdin=None, check=True):
+    def sh(self, script, *args, stdin=None, check=True, redact_stderr=False):
         argv = ["docker", "exec", "-i", "-u", "hermes", CONTAINER, "sh", "-c", script, "sh", *args]
         r = subprocess.run(argv, input=stdin if stdin is not None else b"", capture_output=True)
         if check and r.returncode != 0:
+            if redact_stderr:
+                # Never forward any container stderr on config-bearing operations; map known exit
+                # codes locally so forged prefixes cannot disclose config values.
+                if r.returncode == 3:
+                    detail = "(exit 3: refused symlink, non-file, or unsupported mode; stderr suppressed)"
+                else:
+                    detail = f"(exit {r.returncode}; stderr suppressed)"
+            else:
+                detail = r.stderr.decode(errors="replace")[-2000:]
             raise SystemExit(f"hermes-native-build: a step inside the container failed: {script.split()[0]} ...\n"
-                             + r.stderr.decode(errors="replace")[-2000:])
+                             + detail)
         return r
 
     def hermes(self, profile, *args, check=True):
@@ -452,7 +469,7 @@ class Build:
         failure, stops the build: a failed probe is never read as "absent"."""
         # FSOPS opens every folder on the way with O_NOFOLLOW, so a symlinked ancestor is refused too.
         folder, name = path.rsplit("/", 1)
-        out = self.fsops("read", folder, name).stdout
+        out = self.fsops("read", folder, name, redact_stderr=True).stdout
         tag, body = out[:1], out[1:]
         if tag == b"F":
             return body.decode()
@@ -464,14 +481,14 @@ class Build:
         """A file's exact octal permission bits ("0600"), or "N" when it does not exist. A symlink or non-file, or
         any Docker or container failure, stops the build: a failed probe is never read as a safe mode."""
         folder, name = path.rsplit("/", 1)
-        mode = self.fsops("filemode", folder, name).stdout.decode().strip()
+        mode = self.fsops("filemode", folder, name, redact_stderr=True).stdout.decode().strip()
         if mode == "N" or re.fullmatch(r"[0-7]{4}", mode):
             return mode
         raise SystemExit(f"hermes-native-build: reading the mode of {path} gave no answer")
 
-    def fsops(self, *args, stdin=b""):
+    def fsops(self, *args, stdin=b"", redact_stderr=False):
         return self.sh('OPT_OUT="$2" exec "$1" -I -c "$3" "$4" "$5" "$6" "$7"', PYTHON, OPT_OUT, FSOPS,
-                       *(list(args) + [""] * (4 - len(args))), stdin=stdin)
+                       *(list(args) + [""] * (4 - len(args))), stdin=stdin, redact_stderr=redact_stderr)
 
     def note(self, what):
         self.changed.append(what)
@@ -480,6 +497,15 @@ class Build:
     @staticmethod
     def home(profile):
         return DATA if profile == "default" else f"{DATA}/profiles/{profile}"
+
+    def write_config(self, name, doc):
+        """Atomically write a profile's config.yaml via FSOPS over stdin (O_NOFOLLOW, no argv or stderr
+        disclosure). Never widens permissions: preserves 0600/0640/0644 and defaults all other modes to 0600."""
+        home = self.home(name)
+        cur_mode = self.file_mode(f"{home}/config.yaml")
+        mode = cur_mode if cur_mode in ("0600", "0640", "0644") else "0600"
+        payload = yaml.safe_dump(doc, sort_keys=False).encode("utf-8")
+        self.fsops("write", home, "config.yaml", mode, stdin=payload, redact_stderr=True)
 
     # 1. Profiles.
     def profiles(self):
@@ -494,7 +520,16 @@ class Build:
                 names.append(p.name)
         if "default" not in names:
             raise SystemExit("hermes-native-build: profiles/default is missing")
-        for name in names:
+        # Read default's live config.yaml first (fail closed without exposing YAML excerpts) so
+        # named profiles derive or clear hub-mcp consistently before any destructive reinstall.
+        default_live = _safe_load_mapping(self.read(f"{DATA}/config.yaml"), "default/config.yaml")
+        default_mcp = default_live.get("mcp_servers")
+        if default_mcp is not None and not isinstance(default_mcp, dict):
+            raise SystemExit("hermes-native-build: default/config.yaml mcp_servers must be a mapping")
+        default_has_hub = isinstance(default_mcp, dict) and "hub-mcp" in default_mcp
+        default_ro_hub = derive_ro_hub_mcp(default_mcp.get("hub-mcp")) if default_has_hub else None
+        ordered = ["default"] + [n for n in names if n != "default"]
+        for name in ordered:
             if not NAME.match(name):
                 raise SystemExit(f"hermes-native-build: bad profile folder name {name!r}")
             src = pdir / name
@@ -515,10 +550,8 @@ class Build:
             soul = soul_path.read_text() if soul_path.is_file() else None
             cron_path = src / "cron" / "jobs.json"
             cron_want = cron_path.read_text() if cron_path.is_file() else None
-            live_text = self.read(f"{self.home(name)}/config.yaml")
-            live = (yaml.safe_load(live_text) or {}) if live_text is not None else None
             if name == "default":
-                live_doc = live or {}
+                live_doc = default_live
                 live_dyn = sorted(set(self.live_profiles()) - set(names))
                 eff_want = merge_dynamic_default_routes(want, live_doc, live_dyn)
                 for key, value in drift(eff_want, live_doc):
@@ -530,16 +563,43 @@ class Build:
                     self.fsops("write", DATA, "SOUL.md", stdin=soul.encode())
                     self.note("default SOUL.md")
                 continue
+            live_text = self.read(f"{self.home(name)}/config.yaml")
+            live = _safe_load_mapping(live_text, f"profiles/{name}/config.yaml") if live_text is not None else None
+            live_mcp_present = live is not None and "mcp_servers" in live
+            live_mcp = live.get("mcp_servers") if live is not None else None
+            should_set_mcp, want_mcp = compute_profile_mcp(name, live_mcp, default_has_hub, default_ro_hub)
             soul_ok = True if soul is None else self.read(f"{self.home(name)}/SOUL.md") == soul
             cron_ok = True if cron_want is None else cron_matches(cron_want, self.read(f"{self.home(name)}/cron/jobs.json"))
             if live is not None and not drift(want, live) and soul_ok and cron_ok:
+                if should_set_mcp and (not live_mcp_present or not _same_value(live_mcp, want_mcp)):
+                    updated = copy.deepcopy(live)
+                    updated["mcp_servers"] = copy.deepcopy(want_mcp)
+                    self.write_config(name, updated)
+                    self.note(f"{name} mcp_servers")
                 continue
+            # Stage desired mcp_servers into the distribution tar (over stdin, never argv) so
+            # the distribution installer writes preserved/derived MCP entries immediately,
+            # preventing loss if a later profile fails.
+            overrides = None
+            if should_set_mcp:
+                staged_cfg = copy.deepcopy(want)
+                staged_cfg["mcp_servers"] = copy.deepcopy(want_mcp)
+                overrides = {"config.yaml": yaml.safe_dump(staged_cfg, sort_keys=False).encode("utf-8")}
             # `--force` replaces the profile folder: first refuse a symlink at profiles/ or profiles/<name>.
             self.fsops("guard", self.home(name))
             self.sh('d=$(mktemp -d) && tar -x -C "$d" && hermes profile install "$d" --force -y; rc=$?; '
-                    'rm -rf "$d"; exit $rc', stdin=tar_of(src, (p.name for p in sorted(src.iterdir()) if p.name != "SOUL.md.proposed")))
+                    'rm -rf "$d"; exit $rc',
+                    stdin=tar_of(src, (p.name for p in sorted(src.iterdir()) if p.name != "SOUL.md.proposed"),
+                                 overrides=overrides),
+                    redact_stderr=True)
             self.note(f"{name} installed from its distribution")
             self.settle(name)
+            if should_set_mcp:
+                post_doc = _safe_load_mapping(self.read(f"{self.home(name)}/config.yaml"), f"profiles/{name}/config.yaml")
+                if "mcp_servers" not in post_doc or not _same_value(post_doc.get("mcp_servers"), want_mcp):
+                    post_doc["mcp_servers"] = copy.deepcopy(want_mcp)
+                    self.write_config(name, post_doc)
+                    self.note(f"{name} mcp_servers")
 
     def settle(self, name):
         deadline = time.monotonic() + SETTLE_SECONDS
@@ -846,6 +906,265 @@ HERMES_QDRANT_HOST, HERMES_QDRANT_PORT = "hermes-qdrant", 6333
 ALLOWED_MEM0_EMBEDDERS = {
     "openrouter/baai/bge-m3": 1024,
 }
+# Read-only hub-mcp allowlist (27 tools: 25 core read-only tools plus lease_list and glossary_check;
+# zero write/mutation tools). Derived on-host from default's mcp_servers.hub-mcp so the private URL
+# stays out of git (D-0013). builder and verifier never get hub-mcp and stay strictly mcp_servers: {}.
+HUB_MCP_RO_PROFILES = frozenset({"architect", "researcher", "curator", "ops"})
+HUB_MCP_FORBIDDEN_PROFILES = frozenset({"builder", "verifier"})
+HUB_MCP_RO_TOOLS = (
+    "hub_orient",
+    "notebook_search",
+    "notebook_read",
+    "c1_read",
+    "github_read",
+    "graph_query",
+    "graph_stats",
+    "loop_runs",
+    "loop_run_detail",
+    "loop_graphs",
+    "work_list",
+    "work_get",
+    "ontology_read",
+    "facts_neighbors",
+    "facts_path",
+    "facts_blast_radius",
+    "facts_contradictions",
+    "rag_search",
+    "chat_list_threads",
+    "chat_read_thread",
+    "approval_list",
+    "gateway_policy_status",
+    "gateway_list_tools",
+    "hub_capability_list",
+    "hub_capability_query",
+    "lease_list",
+    "glossary_check",
+)
+_ALLOWED_MCP_TRANSPORTS = frozenset({"http", "streamable-http", "streamable_http", "sse"})
+_ALLOWED_OAUTH_URL_KEYS = frozenset({"redirect_uri", "authorization_url", "token_url", "registration_url"})
+_ALLOWED_OAUTH_STR_KEYS = frozenset({"client_id", "client_name", "flow", "scope", "resource", "audience"})
+_ALLOWED_OAUTH_INT_KEYS = frozenset({"redirect_port", "callback_port"})
+_ALLOWED_OAUTH_BOOL_KEYS = frozenset({"pkce", "use_pkce"})
+_ALLOWED_OAUTH_KEYS = (
+    _ALLOWED_OAUTH_URL_KEYS | _ALLOWED_OAUTH_STR_KEYS | _ALLOWED_OAUTH_INT_KEYS
+    | _ALLOWED_OAUTH_BOOL_KEYS | frozenset({"scopes"})
+)
+
+
+_HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+_NUMERIC_TLD_RE = re.compile(r"^(?:[0-9]+|0[xX][0-9A-Fa-f]+)$")
+_MAX_MCP_TIMEOUT_SECONDS = 86400
+
+
+_MAX_YAML_DEPTH = 64
+
+
+def _check_acyclic(obj, active, memo, label, depth=0):
+    if depth > _MAX_YAML_DEPTH:
+        raise SystemExit(f"hermes-native-build: {label} exceeds maximum nesting depth")
+    if isinstance(obj, (dict, list, tuple, set, frozenset)):
+        oid = id(obj)
+        if oid in active:
+            raise SystemExit(f"hermes-native-build: {label} contains a cyclic YAML reference")
+        if oid in memo:
+            height = memo[oid]
+            if depth + height > _MAX_YAML_DEPTH:
+                raise SystemExit(f"hermes-native-build: {label} exceeds maximum nesting depth")
+            return height
+        active.add(oid)
+        max_child = -1
+        try:
+            if isinstance(obj, dict):
+                for k, v in obj.items():
+                    max_child = max(max_child, _check_acyclic(k, active, memo, label, depth + 1))
+                    max_child = max(max_child, _check_acyclic(v, active, memo, label, depth + 1))
+            else:
+                for item in obj:
+                    max_child = max(max_child, _check_acyclic(item, active, memo, label, depth + 1))
+        finally:
+            active.remove(oid)
+        height = 1 + max_child
+        memo[oid] = height
+        return height
+    return 0
+
+
+def _safe_load_mapping(text, label):
+    """Parse a YAML config document as an acyclic mapping without ever echoing YAML excerpts or values."""
+    if text is None:
+        return {}
+    try:
+        doc = yaml.safe_load(text)
+    except Exception:
+        raise SystemExit(f"hermes-native-build: {label} is not valid YAML") from None
+    if doc is None:
+        return {}
+    if not isinstance(doc, dict):
+        raise SystemExit(f"hermes-native-build: {label} must be a mapping")
+    _check_acyclic(doc, set(), {}, label)
+    return doc
+
+
+def _is_valid_host(host):
+    if not host or len(host) > 253 or host.endswith(".") or ".." in host or "%" in host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    labels = host.split(".")
+    if _NUMERIC_TLD_RE.fullmatch(labels[-1]):
+        return False
+    return all(_HOST_LABEL_RE.fullmatch(label) for label in labels)
+
+
+def _is_clean_http_url(url):
+    """True when url is an http(s) URL with a strict RFC 1123 hostname or IP, optional port in 1..65535
+    (no empty port), and no whitespace, control characters, embedded credentials, query string, or fragment."""
+    if not isinstance(url, str) or not url:
+        return False
+    if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in url):
+        return False
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if parsed.query or parsed.fragment:
+        return False
+    if not _is_valid_host(parsed.hostname):
+        return False
+    if port is not None and not (1 <= port <= 65535):
+        return False
+    # Reject empty ports ("host:"), non-canonical ports, or stray brackets/colons in netloc.
+    host_part = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+    expected_netloc = f"{host_part}:{port}" if port is not None else host_part
+    if parsed.netloc.lower() != expected_netloc.lower():
+        return False
+    return True
+
+
+def _no_control_str(val):
+    return isinstance(val, str) and bool(val) and not any(ord(c) < 0x20 or ord(c) == 0x7F for c in val)
+
+
+def compute_profile_mcp(name, live_mcp, default_has_hub, default_ro_hub):
+    """Compute (should_set, desired_mcp_servers) for a named profile.
+    - builder/verifier: always strictly {}.
+    - architect/researcher/curator/ops: preserve non-hub-mcp entries; when default declares hub-mcp,
+      derive its sanitized 27-tool read-only entry (or fail closed and drop hub-mcp if default's
+      entry is invalid); when default omits hub-mcp, sanitize any existing specialist hub-mcp to
+      read-only or drop it if invalid.
+    - any other named profile: preserve existing dict mcp_servers if present (never auto-add hub-mcp)."""
+    if name in HUB_MCP_FORBIDDEN_PROFILES:
+        return True, {}
+    base = copy.deepcopy(live_mcp) if isinstance(live_mcp, dict) else None
+    if name in HUB_MCP_RO_PROFILES:
+        if default_has_hub:
+            if default_ro_hub is not None:
+                if base is None:
+                    base = {}
+                base["hub-mcp"] = copy.deepcopy(default_ro_hub)
+            elif base is not None and "hub-mcp" in base:
+                del base["hub-mcp"]
+        elif base is not None and "hub-mcp" in base:
+            sanitized = derive_ro_hub_mcp(base["hub-mcp"])
+            if sanitized is not None:
+                base["hub-mcp"] = sanitized
+            else:
+                del base["hub-mcp"]
+    if base is not None:
+        return True, base
+    if live_mcp is not None:
+        return True, {}
+    return False, None
+
+
+def derive_ro_hub_mcp(entry):
+    """Build a sanitized read-only hub-mcp server entry from an on-host hub-mcp mapping (typically
+    default's mcp_servers.hub-mcp). Fail closed: returns None on non-mappings, stdio commands,
+    non-empty static headers/env, non-oauth auth, malformed URLs, or secret-bearing oauth fields.
+    Always pins tools.include to the 27-tool HUB_MCP_RO_TOOLS allowlist."""
+    if not isinstance(entry, dict):
+        return None
+    for k, v in entry.items():
+        if not isinstance(k, str):
+            return None
+        kl = k.lower()
+        if kl in ("command", "args"):
+            return None
+        if any(w in kl for w in ("header", "env", "secret", "token", "password", "api_key", "apikey",
+                                 "credential", "authorization", "cookie")):
+            if v not in (None, {}, []):
+                return None
+    url = entry.get("url")
+    if not _is_clean_http_url(url):
+        return None
+    out = {"url": url}
+    if "auth" in entry and entry["auth"] is not None:
+        if entry["auth"] != "oauth":
+            return None
+        out["auth"] = "oauth"
+    if "oauth" in entry and entry["oauth"] is not None:
+        raw_oauth = entry["oauth"]
+        if not isinstance(raw_oauth, dict):
+            return None
+        clean_oauth = {}
+        for k, v in raw_oauth.items():
+            if not isinstance(k, str) or k not in _ALLOWED_OAUTH_KEYS:
+                return None
+            if v is None:
+                continue
+            if k in _ALLOWED_OAUTH_URL_KEYS:
+                if not _is_clean_http_url(v):
+                    return None
+                clean_oauth[k] = v
+            elif k in _ALLOWED_OAUTH_STR_KEYS:
+                if not _no_control_str(v):
+                    return None
+                clean_oauth[k] = v
+            elif k in _ALLOWED_OAUTH_INT_KEYS:
+                if type(v) is not int or v < 1 or v > 65535:
+                    return None
+                clean_oauth[k] = v
+            elif k in _ALLOWED_OAUTH_BOOL_KEYS:
+                if not isinstance(v, bool):
+                    return None
+                clean_oauth[k] = v
+            elif k == "scopes":
+                if isinstance(v, str) and _no_control_str(v):
+                    clean_oauth[k] = v
+                elif isinstance(v, list) and all(_no_control_str(x) for x in v):
+                    clean_oauth[k] = list(v)
+                else:
+                    return None
+        if clean_oauth:
+            out["oauth"] = clean_oauth
+    if "enabled" in entry and entry["enabled"] is not None:
+        if not isinstance(entry["enabled"], bool):
+            return None
+        out["enabled"] = entry["enabled"]
+    if "transport" in entry and entry["transport"] is not None:
+        if not isinstance(entry["transport"], str) or entry["transport"] not in _ALLOWED_MCP_TRANSPORTS:
+            return None
+        out["transport"] = entry["transport"]
+    for tkey in ("timeout", "connect_timeout"):
+        if tkey in entry and entry[tkey] is not None:
+            tv = entry[tkey]
+            if isinstance(tv, bool) or not isinstance(tv, (int, float)):
+                return None
+            if isinstance(tv, float) and not math.isfinite(tv):
+                return None
+            if tv <= 0 or tv > _MAX_MCP_TIMEOUT_SECONDS:
+                return None
+            out[tkey] = tv
+    out["tools"] = {"include": list(HUB_MCP_RO_TOOLS)}
+    return out
 
 
 def validate_mem0_config(text, profile):
@@ -1166,7 +1485,6 @@ def merge_dynamic_default_routes(want, live, live_dynamic_profiles):
     whose profile directory no longer exists on disk."""
     if not live_dynamic_profiles:
         return want
-    import copy
     eff = copy.deepcopy(want)
     dyn = set(live_dynamic_profiles)
     live_rooms = (live.get("hosted_rooms") or {}).get("profiles") or {}
@@ -1212,18 +1530,32 @@ def at(doc, key):
     return doc
 
 
-def _same_value(a, b):
+def _same_value(a, b, _seen=None):
     """Strict equality that never conflates Python bool with int (True != 1, False != 0)."""
     if isinstance(a, bool) or isinstance(b, bool):
         return type(a) is type(b) and a == b
     if isinstance(a, dict) and isinstance(b, dict):
         if len(a) != len(b):
             return False
+        pair = (id(a), id(b))
+        if _seen is None:
+            _seen = set()
+        if pair in _seen:
+            return True
+        _seen.add(pair)
         amap = {(type(k), k): v for k, v in a.items()}
         bmap = {(type(k), k): v for k, v in b.items()}
-        return amap.keys() == bmap.keys() and all(_same_value(amap[tk], bmap[tk]) for tk in amap)
+        return amap.keys() == bmap.keys() and all(_same_value(amap[tk], bmap[tk], _seen) for tk in amap)
     if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(_same_value(x, y) for x, y in zip(a, b))
+        if len(a) != len(b):
+            return False
+        pair = (id(a), id(b))
+        if _seen is None:
+            _seen = set()
+        if pair in _seen:
+            return True
+        _seen.add(pair)
+        return all(_same_value(x, y, _seen) for x, y in zip(a, b))
     return a == b
 
 
@@ -1239,11 +1571,19 @@ def encode(value):
     return json.dumps(value)
 
 
-def tar_of(folder, names):
+def tar_of(folder, names, overrides=None):
     """A tar stream of the named entries of folder, regular files and folders only."""
+    overrides = overrides or {}
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
         for n in names:
+            if n in overrides:
+                raw = overrides[n]
+                info = tarfile.TarInfo(name=n)
+                info.size = len(raw)
+                info.mode = 0o600
+                tar.addfile(info, io.BytesIO(raw))
+                continue
             p = Path(folder) / n
             if p.is_symlink():
                 raise SystemExit(f"hermes-native-build: {p} is a symlink")
