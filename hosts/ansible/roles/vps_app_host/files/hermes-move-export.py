@@ -54,9 +54,16 @@ DROP_BASENAMES = frozenset({
 # the pod manifest carry the same rules.
 DROP_SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx", ".jks", ".age", ".kubeconfig")
 DROP_PREFIXES = ("id_rsa", "id_ed25519", "id_ecdsa")
+# Top-level host-runtime caches and nested backup trees that are neither
+# portable state nor guaranteed symlink-free (e.g. Python/Node venvs under
+# installs/ and historical backup snapshots under backups/). Dropped before
+# packing so portable bundles fit 10Gi PVCs without weakening symlink refusal
+# anywhere in actual Hermes state.
+SKIP_TOP_DIRS = frozenset({"installs", "backups"})
 _FOLDED_BASENAMES = frozenset(item.casefold() for item in DROP_BASENAMES)
 _FOLDED_SUFFIXES = tuple(item.casefold() for item in DROP_SUFFIXES)
 _FOLDED_PREFIXES = tuple(item.casefold() for item in DROP_PREFIXES)
+_FOLDED_SKIP_TOP_DIRS = frozenset(item.casefold() for item in SKIP_TOP_DIRS)
 
 DATA_ARCHIVE = "hermes-data.tar.gz"
 VECTOR_ARCHIVE = "hermes-qdrant.tar"
@@ -66,6 +73,7 @@ MANIFEST_NAME = "hermes-move.manifest.json"
 MAX_MEMBER_BYTES = 8 * (1 << 30)
 MAX_TOTAL_BYTES = 32 * (1 << 30)
 MAX_MEMBERS = 100_000
+MAX_RAW_MEMBERS = 1_000_000
 MAX_MANIFEST_BYTES = 32 * (1 << 20)
 _FOLDER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 _HEX = re.compile(r"[0-9a-f]{64}")
@@ -93,6 +101,11 @@ def _parts(name: str) -> list[str] | None:
     return parts
 
 
+def _is_root_dir(member: tarfile.TarInfo) -> bool:
+    """True for the harmless '.' or './' root directory entry emitted by `tar -C dir .`."""
+    return member.isdir() and member.name in (".", "./") and member.size == 0
+
+
 def member_blocked(member: tarfile.TarInfo) -> bool:
     """True for a tar member the move must refuse rather than copy."""
     if _parts(member.name) is None:
@@ -106,6 +119,11 @@ def member_blocked(member: tarfile.TarInfo) -> bool:
     return False
 
 
+def _in_skip_top_dir(name: str) -> bool:
+    parts = _parts(name)
+    return parts is not None and parts[0].casefold() in _FOLDED_SKIP_TOP_DIRS
+
+
 # Case-insensitive .env*, *token*, and *secret* segment matching deliberately
 # prioritizes zero-leakage over arbitrary filenames like tokenizer.json or
 # skills/token-count/SKILL.md (zero hits in tracked Hermes profiles and skills).
@@ -113,6 +131,8 @@ def _omitted(name: str) -> bool:
     parts = _parts(name)
     if parts is None:
         return False
+    if parts[0].casefold() in _FOLDED_SKIP_TOP_DIRS:
+        return True
     for part in parts:
         folded = part.casefold()
         if (
@@ -120,6 +140,7 @@ def _omitted(name: str) -> bool:
             or folded.startswith(".env")
             or "token" in folded
             or "secret" in folded
+            or folded.endswith("auth.json")
             or folded.endswith(_FOLDED_SUFFIXES)
             or folded.startswith(_FOLDED_PREFIXES)
         ):
@@ -265,6 +286,11 @@ def _scan(path: Path) -> None:
             try:
                 with tarfile.open(fileobj=handle, mode="r:") as archive:
                     for member in archive:
+                        if _is_root_dir(member):
+                            count += 1
+                            if count > MAX_MEMBERS:
+                                raise MoveFail("member")
+                            continue
                         count += 1
                         if count > MAX_MEMBERS or member_blocked(member):
                             raise MoveFail("member")
@@ -284,7 +310,9 @@ def _scan(path: Path) -> None:
 def _repack(src: Path, dst: Path) -> int:
     stripped = 0
     total = 0
+    raw_total = 0
     count = 0
+    raw_count = 0
     src_fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
     dst_fd = os.open(dst, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
@@ -292,6 +320,36 @@ def _repack(src: Path, dst: Path) -> int:
             try:
                 with tarfile.open(fileobj=src_fh, mode="r:gz") as src_tf, tarfile.open(fileobj=dst_fh, mode="w:gz") as dst_tf:
                     for member in src_tf:
+                        raw_count += 1
+                        if raw_count > MAX_RAW_MEMBERS:
+                            raise MoveFail("member")
+                        if _is_root_dir(member):
+                            continue
+                        if _parts(member.name) is None:
+                            raise MoveFail("member")
+                        if member.size < 0 or member.size > MAX_MEMBER_BYTES:
+                            raise MoveFail("member")
+                        if member.islnk() or member.isdev() or member.isfifo():
+                            raise MoveFail("member")
+                        raw_total += member.size if member.isfile() else 0
+                        if raw_total > MAX_TOTAL_BYTES:
+                            raise MoveFail("member")
+                        if _in_skip_top_dir(member.name):
+                            # Host-runtime caches/snapshots (installs/, backups/) are omitted
+                            # completely; symlinks are only tolerated on descendant paths
+                            # (len(parts) >= 2) and never reach the portable bundle.
+                            parts = _parts(member.name)
+                            if member.issym() and (parts is None or len(parts) < 2):
+                                raise MoveFail("member")
+                            if not (member.isdir() or member.isfile() or member.issym()):
+                                raise MoveFail("member")
+                            stripped += 1
+                            if member.isfile():
+                                payload = src_tf.extractfile(member)
+                                if payload is None:
+                                    raise MoveFail("member")
+                                _discard(payload, member.size)
+                            continue
                         count += 1
                         if count > MAX_MEMBERS or member_blocked(member):
                             raise MoveFail("member")
