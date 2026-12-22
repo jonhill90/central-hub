@@ -358,8 +358,17 @@ class RestoreManifestTests(unittest.TestCase):
         self.assertNotIn("env", main)
 
     def test_manifest_carries_no_secret_values_or_private_address(self):
+        docs = [doc for doc in yaml.safe_load_all(self.text) if doc]
+        pod_text = yaml.safe_dump(next(doc for doc in docs if doc["kind"] == "Pod"))
+        cm = next(doc for doc in docs if doc["kind"] == "ConfigMap")
+        script_text = cm["data"]["restore_main.py"]
         for name in CREDENTIAL_NAMES:
-            self.assertNotIn(name, self.text)
+            self.assertNotIn(name, pod_text)
+            if name != ".env":
+                self.assertNotIn(name, script_text)
+        # Only _doctor_with_temp_env may mention the temporary empty .env marker.
+        self.assertEqual(script_text.count(".env"), 3)
+        self.assertIn('env_path = home / ".env"', script_text)
         self.assertIsNone(IPV4.search(self.text))
         self.assertNotIn("http://", self.text)
         self.assertNotIn("hostPath:", self.text)
@@ -433,6 +442,37 @@ class RestoreModuleTests(unittest.TestCase):
                     "profiles__a__state.db.bak", "auth.json", "secrets.tar"):
             with self.subTest(name=bad):
                 self.assertIsNone(module.classify(bad))
+
+    def test_doctor_with_temp_env_creates_0600_marker_and_removes_it(self):
+        import os
+        import tempfile
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("hermes_c1_restore_env", RESTORE)
+        self.assertIsNotNone(spec)
+        assert spec and spec.loader
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            seen = {}
+
+            def fake_cmd(argv, cwd):
+                env_path = cwd / ".env"
+                seen["argv"] = argv
+                seen["mode"] = os.lstat(env_path).st_mode & 0o777
+                return 0
+
+            with mock.patch.object(module, "_command", side_effect=fake_cmd):
+                self.assertEqual(module._doctor_with_temp_env(home), 0)
+            self.assertEqual(seen["argv"], ["hermes", "doctor"])
+            self.assertEqual(seen["mode"], 0o600)
+            self.assertFalse((home / ".env").exists())
+
+            (home / ".env").write_text("existing\n")
+            with self.assertRaises(module.RestoreFail):
+                module._doctor_with_temp_env(home)
+            self.assertEqual((home / ".env").read_text(), "existing\n")
 
 
 if __name__ == "__main__":
