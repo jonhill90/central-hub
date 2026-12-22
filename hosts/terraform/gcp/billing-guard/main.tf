@@ -78,6 +78,10 @@ resource "google_storage_bucket_object" "kill_switch_source" {
 
 # ---- Dedicated least-privilege Cloud Build service account -------------------------------
 
+data "google_project" "infra" {
+  project_id = var.infra_project_id
+}
+
 resource "google_service_account" "kill_switch_builder" {
   project      = var.infra_project_id
   account_id   = "billing-guard-builder"
@@ -117,6 +121,12 @@ resource "google_artifact_registry_repository_iam_member" "kill_switch_builder_a
 
 resource "google_storage_bucket_iam_member" "kill_switch_builder_source_viewer" {
   bucket = google_storage_bucket.function_source.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.kill_switch_builder.email}"
+}
+
+resource "google_storage_bucket_iam_member" "kill_switch_builder_gcf_sources_viewer" {
+  bucket = "gcf-v2-sources-${data.google_project.infra.number}-${var.primary_region}"
   role   = "roles/storage.objectViewer"
   member = "serviceAccount:${google_service_account.kill_switch_builder.email}"
 }
@@ -184,6 +194,7 @@ resource "google_cloudfunctions2_function" "kill_switch" {
     google_project_iam_member.kill_switch_builder_log_writer,
     google_artifact_registry_repository_iam_member.kill_switch_builder_artifact_writer,
     google_storage_bucket_iam_member.kill_switch_builder_source_viewer,
+    google_storage_bucket_iam_member.kill_switch_builder_gcf_sources_viewer,
   ]
 }
 

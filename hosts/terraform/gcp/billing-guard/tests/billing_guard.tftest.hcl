@@ -2,6 +2,11 @@
 # Zero GCP API calls, zero paid resources created. Values are made up (RFC 5737 / example names).
 
 mock_provider "google" {
+  mock_data "google_project" {
+    defaults = {
+      number = "111111111111"
+    }
+  }
   mock_resource "google_service_account" {
     defaults = {
       id    = "projects/prj-example-infra/serviceAccounts/billing-guard-builder@prj-example-infra.iam.gserviceaccount.com"
@@ -78,6 +83,10 @@ run "kill_switch_function_and_dry_run_zero_billing_iam" {
   assert {
     condition     = google_storage_bucket_iam_member.kill_switch_builder_source_viewer.bucket == "prj-example-infra-billing-guard-src" && google_storage_bucket_iam_member.kill_switch_builder_source_viewer.role == "roles/storage.objectViewer" && google_storage_bucket_iam_member.kill_switch_builder_source_viewer.member == "serviceAccount:billing-guard-builder@prj-example-infra.iam.gserviceaccount.com"
     error_message = "The dedicated build SA must hold bucket-scoped roles/storage.objectViewer on function_source."
+  }
+  assert {
+    condition     = google_storage_bucket_iam_member.kill_switch_builder_gcf_sources_viewer.bucket == "gcf-v2-sources-111111111111-us-central1" && google_storage_bucket_iam_member.kill_switch_builder_gcf_sources_viewer.role == "roles/storage.objectViewer" && google_storage_bucket_iam_member.kill_switch_builder_gcf_sources_viewer.member == "serviceAccount:billing-guard-builder@prj-example-infra.iam.gserviceaccount.com"
+    error_message = "The dedicated build SA must hold bucket-scoped roles/storage.objectViewer on the GCF v2 staging bucket."
   }
   assert {
     condition     = output.kill_switch_builder_sa_email == "billing-guard-builder@prj-example-infra.iam.gserviceaccount.com"
