@@ -362,6 +362,14 @@ class KillSwitchTests(unittest.TestCase):
                 kill_switch.handle_budget_alert({"data": 123}, object()),
                 {"action": "ignored", "reason": "malformed_payload"},
             )
+            self.assertEqual(
+                kill_switch.handle_budget_alert({"message": "bad", "data": encoded}, object()),
+                {"action": "ignored", "reason": "malformed_payload"},
+            )
+            self.assertEqual(
+                kill_switch.handle_budget_alert({"data": {"message": None, "data": encoded}}, object()),
+                {"action": "ignored", "reason": "malformed_payload"},
+            )
             urlopen.assert_not_called()
 
 

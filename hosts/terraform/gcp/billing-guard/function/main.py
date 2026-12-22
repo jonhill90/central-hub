@@ -87,8 +87,10 @@ def _extract_budget_payload(cloud_event: object) -> dict | None:
     if not isinstance(data, dict):
         return None
 
-    message = data.get("message")
-    if isinstance(message, dict):
+    if "message" in data:
+        message = data["message"]
+        if not isinstance(message, dict):
+            return None
         encoded = message.get("data")
     elif isinstance(data.get("data"), str):
         # Nested {"data": {"data": "<base64>"}} shape (CloudEvent wrapper around event dict).
