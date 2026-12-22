@@ -539,14 +539,14 @@ components:
     checked: 2026-11-14
   - name: OpenTofu providers
     kind: software
-    used-for: Proxmox, local files and time in OpenTofu (bpg/proxmox, hashicorp/local, hashicorp/time)
+    used-for: Proxmox, local files, time and archive packaging in OpenTofu (bpg/proxmox, hashicorp/local, hashicorp/time, hashicorp/archive)
     licence: MPL-2.0
     licence-source: https://raw.githubusercontent.com/bpg/terraform-provider-proxmox/main/LICENSE
     paid-edition: none found; the bpg provider's README names sponsors only
     paid-edition-source: https://raw.githubusercontent.com/bpg/terraform-provider-proxmox/main/README.md
     verdict: pass
-    sources: [provider:bpg/proxmox, provider:hashicorp/local, provider:hashicorp/time]
-    checked: 2026-11-14
+    sources: [provider:bpg/proxmox, provider:hashicorp/local, provider:hashicorp/time, provider:hashicorp/archive]
+    checked: 2026-12-22
   - name: Ansible
     kind: software
     used-for: machine code under hosts/ansible (ansible-core, ansible.posix, community.general, oxlorg.opnsense)
@@ -1000,8 +1000,8 @@ components:
     paid-edition-source: https://cloud.google.com/pricing
     verdict: hosted
     exit-path: workloads run on AlmaLinux 10 with Docker Compose and Caddy (D-0046, D-0049) with no proprietary runtime dependencies; vps-backup moves them to another VPS or Proxmox, and restic or standard object export copies bucket artifacts to local disk
-    sources: [provider:hashicorp/google]
-    checked: 2026-12-12
+    sources: [provider:hashicorp/google, url:cloudbilling.googleapis.com, url:metadata.google.internal]
+    checked: 2026-12-22
   - name: Cloudflare
     kind: hosted
     used-for: public DNS for certificate challenges

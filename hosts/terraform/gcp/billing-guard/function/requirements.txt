@@ -1,0 +1,1 @@
+# Pure Python 3.12 standard library only; Cloud Functions v2 runtime provides functions-framework.
