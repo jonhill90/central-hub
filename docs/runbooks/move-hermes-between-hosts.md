@@ -7,7 +7,7 @@ runner: the owner (the only cluster write lane), with an agent lane preparing Gi
 outcome: the target runs Hermes on the imported data, the VPS hermes stays stopped until the owner declares the target authoritative, and the nightly c1 SQLite snapshot is proven restorable
 needs: a passing VPS backup folder, an age recipient and the pinned age binary on the owner workstation, kubectl access to c1, the committed move renderer and pod manifests, and the OpenBao key c1/hermes-agent
 private-values: []
-files: [hosts/kubernetes/home/c1/apps/hermes-agent/move/render_import_job.py, hosts/kubernetes/home/c1/apps/hermes-agent/move/import-pod-c1-drill.yaml, hosts/kubernetes/home/c1/apps/hermes-agent/move/render_restore_pod.py, hosts/kubernetes/home/c1/apps/hermes-agent/move/restore_main.py, hosts/kubernetes/home/c1/apps/hermes-agent/move/restore-c1-backup-pod.yaml, hosts/kubernetes/home/c1/apps/hermes-agent/values-c1.yaml]
+files: [hosts/ansible/roles/vps_app_host/files/hermes-move-export.py, hosts/ansible/roles/vps_app_host/files/hermes-move-ship.py, hosts/ansible/roles/vps_app_host/tasks/main.yml, hosts/ansible/roles/vps_app_host/defaults/main.yml, hosts/kubernetes/home/c1/apps/hermes-agent/move/render_import_job.py, hosts/kubernetes/home/c1/apps/hermes-agent/move/import_main.py, hosts/kubernetes/home/c1/apps/hermes-agent/move/import-pod-c1-drill.yaml, hosts/kubernetes/home/c1/apps/hermes-agent/move/import-pod-gke-drill.yaml, hosts/kubernetes/home/c1/apps/hermes-agent/move/render_restore_pod.py, hosts/kubernetes/home/c1/apps/hermes-agent/move/restore_main.py, hosts/kubernetes/home/c1/apps/hermes-agent/move/restore-c1-backup-pod.yaml, hosts/kubernetes/home/c1/apps/hermes-agent/values-c1.yaml]
 last-tested:
 superseded-by:
 ---
@@ -42,17 +42,59 @@ flowchart LR
   provider value.
 - Stop if any of these is untrue.
 
+## Bundle workflow rules
+
+The `vps_app_host` role installs the two bundle tools root-only from reviewed
+`main`: `/usr/local/sbin/hermes-move-export` and `/usr/local/sbin/hermes-move-ship`.
+Every move bundle follows these rules; the steps below run them in this order.
+
+- Export only a backup folder whose `manifest.json` says `result: pass`; any
+  other folder is refused before writing anything.
+- Write the plaintext bundle and the ciphertext directory outside the backup
+  folder. Export refuses a destination inside the backup folder (and the
+  reverse); ship refuses a bundle or destination inside `--backup-dir`.
+- Neither tool opens sibling archives in the backup folder (`secrets.tar`,
+  `paperclip.dump`, `omniroute-data.tar`). Only `hermes-data.tar.gz` and, when
+  the manifest lists it, `hermes-qdrant.tar` enter the bundle.
+- Export repacks `hermes-data.tar.gz` and strips credential names at every
+  depth: env files, auth and credential JSON, a live `mem0.json`, private keys
+  and key stores, age files, `kubeconfig`, token files and `.ssh`. Import runs
+  the same removal on extraction, so the target never keeps one either.
+  Case-insensitive `.env*`, `*token*`, and `*secret*` segment matching
+  deliberately prioritizes zero-leakage over arbitrary filenames such as
+  `tokenizer.json` or `skills/token-count/SKILL.md` (zero hits in tracked Hermes
+  profiles and skills).
+- The age recipient file stays owner-only and out of Git; ship prints no
+  recipient value and never passes the recipient through a shell.
+- Ship checks the new ciphertext (regular, mode 0600, non-empty, same size and
+  sha256) before removing the plaintext bundle, keeps it plus six earlier
+  generations, and never prunes the ciphertext it just wrote. On any failure
+  the plaintext bundle stays and no partial ciphertext remains.
+- Only the age ciphertext leaves the VPS; do not copy the plaintext bundle.
+
 ## Steps
 
-1. Export and ship that passing VPS backup folder, then pull the encrypted bundle to the
-   owner workstation.
-   why: the drill in the next step needs a bundle, so the bundle must be exported before
-   the VPS is touched; the export strips credential basenames and the ship step encrypts
-   the archive with age, so the move bundle can cross the network without carrying
-   secrets.
-   Run the existing export and ship steps on the passing folder from "Before you start".
-   expect: an age-encrypted `hermes-move-<utc>.tar.age` file exists on the owner
+1. On the VPS, export the passing backup folder into a plaintext bundle, ship it
+   into an age ciphertext, then pull the ciphertext to the owner workstation.
+   why: the drill in the next step needs a bundle, so the bundle must be exported
+   before the VPS is touched; the export strips credential names and the ship
+   step encrypts the archive with age, so the move bundle can cross the network
+   without carrying secrets.
+   Run as root on the VPS, outside the backup folder:
+
+   ```bash
+   /usr/local/sbin/hermes-move-export --backup-dir <passing-backup-folder> --dest <staging-dir>
+   /usr/local/sbin/hermes-move-ship --bundle <staging-dir>/hermes-move.tar --recipient-file <owner-only-recipient-file> --dest <ciphertext-dir> --backup-dir <passing-backup-folder>
+   ```
+
+   Then pull `<ciphertext-dir>/hermes-move-<utc>.tar.age` to the owner
    workstation.
+   ※ the tools are installed root-only by `vps_app_host` and the rules above.
+   expect: export prints `hermes-move-export: pass` and a
+   `hermes-move-export: bundle bytes=<n> sha256=<64 hex>` line; ship prints
+   `hermes-move-ship: plaintext removed`, `hermes-move-ship: retain <n>` and
+   `hermes-move-ship: pass`; an age-encrypted `hermes-move-<utc>.tar.age` file
+   exists on the owner workstation.
 
 2. Run the throwaway-PVC import drill on c1 by hand.
    why: the drill proves the bundle imports and rewrites into a fresh empty claim before
@@ -83,10 +125,20 @@ flowchart LR
 
 5. Export and ship that passing backup folder, then pull the encrypted bundle to the
    owner workstation.
-   why: the export strips credential basenames and the ship step encrypts the archive with
-   age, so the cutover bundle can cross the network without carrying secrets.
-   Run the existing export and ship steps on that folder.
-   expect: an age-encrypted `hermes-move-<utc>.tar.age` file exists on the owner
+   why: the export strips credential names and the ship step encrypts the archive with
+   age, so the cutover bundle can cross the network without carrying secrets; wait for
+   the backup from step 4 to report pass before exporting it.
+   Run as root on the VPS, outside the fresh backup folder:
+
+   ```bash
+   /usr/local/sbin/hermes-move-export --backup-dir <fresh-passing-backup-folder> --dest <staging-dir>
+   /usr/local/sbin/hermes-move-ship --bundle <staging-dir>/hermes-move.tar --recipient-file <owner-only-recipient-file> --dest <ciphertext-dir> --backup-dir <fresh-passing-backup-folder>
+   ```
+
+   Then pull the new ciphertext to the owner workstation.
+   ※ the bundle workflow rules above apply unchanged.
+   expect: export prints `hermes-move-export: pass` and `hermes-move-ship: pass`;
+   an age-encrypted `hermes-move-<utc>.tar.age` file exists on the owner
    workstation.
 
 6. Render and apply the cutover pod for the fresh claim, import, and run the cutover

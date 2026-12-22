@@ -2,9 +2,9 @@
 """Import a Hermes move bundle into a pod home.
 
 --extract reads the bundle (a path, or - for stdin), checks members, and
-drops credential basenames that are still inside. --role checks each recorded
-database, then runs doctor and sessions. A sibling rewrite module is used only
-when that file is present.
+drops credential basenames and credential-name patterns that are still inside.
+--role checks each recorded database, then runs doctor and sessions. A sibling
+rewrite module is used only when that file is present.
 """
 
 from __future__ import annotations
@@ -32,10 +32,27 @@ DROP_BASENAMES = frozenset({
     "credentials.json",
     "secrets.env",
     "qdrant.env",
+    "mem0.json",
     "id_rsa",
     "id_ed25519",
     "id_ecdsa",
+    "age.key",
+    ".netrc",
+    ".pgpass",
+    ".git-credentials",
+    ".npmrc",
+    ".pypirc",
+    "kubeconfig",
+    "token.json",
+    "tokens.json",
+    "secrets.json",
+    ".ssh",
 })
+DROP_SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx", ".jks", ".age", ".kubeconfig")
+DROP_PREFIXES = ("id_rsa", "id_ed25519", "id_ecdsa")
+_FOLDED_BASENAMES = frozenset(item.casefold() for item in DROP_BASENAMES)
+_FOLDED_SUFFIXES = tuple(item.casefold() for item in DROP_SUFFIXES)
+_FOLDED_PREFIXES = tuple(item.casefold() for item in DROP_PREFIXES)
 
 DATA_ARCHIVE = "hermes-data.tar.gz"
 VECTOR_ARCHIVE = "hermes-qdrant.tar"
@@ -83,12 +100,23 @@ def member_blocked(member: tarfile.TarInfo) -> bool:
     return False
 
 
+def _dropped_part(part: str) -> bool:
+    folded = part.casefold()
+    return (
+        folded in _FOLDED_BASENAMES
+        or folded.startswith(".env")
+        or "token" in folded
+        or "secret" in folded
+        or folded.endswith(_FOLDED_SUFFIXES)
+        or folded.startswith(_FOLDED_PREFIXES)
+    )
+
+
 def _omitted(name: str) -> bool:
     parts = _parts(name)
     if parts is None:
         return False
-    folded = {item.casefold() for item in DROP_BASENAMES}
-    return any(part.casefold() in folded for part in parts)
+    return any(_dropped_part(part) for part in parts)
 
 
 def _safe_rel(name: str) -> str | None:
@@ -102,10 +130,6 @@ def _under(root: Path, child: Path) -> bool:
     root_text = str(root)
     child_text = str(child)
     return child_text == root_text or child_text.startswith(root_text + os.sep)
-
-
-def _folded() -> set[str]:
-    return {item.casefold() for item in DROP_BASENAMES}
 
 
 def _real_dir(path: Path, code: str) -> Path:
@@ -262,7 +286,6 @@ def _extract_tree(archive_path: Path, tree: Path) -> int:
 
 def _purge(root: Path) -> int:
     removed = 0
-    folded = _folded()
     for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
         kept = []
         for dirname in dirnames:
@@ -273,7 +296,7 @@ def _purge(root: Path) -> int:
                 raise MoveFail("member") from None
             if stat.S_ISLNK(st.st_mode):
                 raise MoveFail("member")
-            if dirname.casefold() in folded:
+            if _dropped_part(dirname):
                 shutil.rmtree(path)
                 removed += 1
             else:
@@ -287,14 +310,13 @@ def _purge(root: Path) -> int:
                 raise MoveFail("member") from None
             if stat.S_ISLNK(st.st_mode):
                 raise MoveFail("member")
-            if filename.casefold() in folded:
+            if _dropped_part(filename):
                 os.unlink(path)
                 removed += 1
     return removed
 
 
 def _contains_omitted(root: Path) -> bool:
-    folded = _folded()
     for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
         for entry in (*dirnames, *filenames):
             path = Path(dirpath) / entry
@@ -304,7 +326,7 @@ def _contains_omitted(root: Path) -> bool:
                 raise MoveFail("member") from None
             if stat.S_ISLNK(st.st_mode):
                 raise MoveFail("member")
-            if entry.casefold() in folded:
+            if _dropped_part(entry):
                 return True
     return False
 

@@ -402,7 +402,8 @@ check(runbook.count("why:") >= 8 and runbook.count("expect:") >= 8,
 move_order = ["replicaCount: 0", "docker stop hermes", "vps-backup", "import_main.py",
               "--role cutover", "existingClaim: hermes-agent-live", "replicaCount: 1",
               "docker start hermes"]
-positions = [runbook.find(token) for token in move_order]
+runbook_body = runbook.split("---", 2)[2] if runbook.startswith("---") else runbook
+positions = [runbook_body.find(token) for token in move_order]
 check(all(pos >= 0 for pos in positions) and positions == sorted(positions),
       "move runbook names the cutover order tokens in order",
       str(list(zip(move_order, positions))))
