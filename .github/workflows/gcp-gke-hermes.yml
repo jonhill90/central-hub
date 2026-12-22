@@ -88,8 +88,19 @@ jobs:
         env:
           CHART: oci://ghcr.io/jyje/hermes-agent-helm/hermes-agent@sha256:9caa3e5ead9945db4bba799dd5929c25738fbf55e46c305f8c503e0f0919e66b
         run: |
+          wait_flags=(--wait --timeout 10m)
+          expect_zero=0
+          if grep -qE '^replicaCount:[[:space:]]*0([[:space:]]|#|$)' hosts/kubernetes/gcp/gke-autopilot/hermes-agent/values-gke.yaml; then
+            wait_flags=(--timeout 10m)
+            expect_zero=1
+          fi
           helm upgrade --install hermes-agent "$CHART" \
             --namespace hermes-agent \
             -f hosts/kubernetes/home/c1/apps/hermes-agent/values-hardened.yaml \
             -f hosts/kubernetes/gcp/gke-autopilot/hermes-agent/values-gke.yaml \
-            --wait --timeout 10m
+            "${wait_flags[@]}"
+          kubectl -n hermes-agent get deploy hermes-agent -o wide
+          if [ "$expect_zero" -eq 1 ]; then
+            replicas="$(kubectl -n hermes-agent get deploy hermes-agent -o jsonpath='{.spec.replicas}')"
+            test "$replicas" = "0" || { echo "Expected spec.replicas=0, got '$replicas'" >&2; exit 1; }
+          fi
