@@ -63,14 +63,22 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          trap 'rm -f "$RUNNER_TEMP/openrouter-key" "$RUNNER_TEMP/google-key"' EXIT
+          trap 'rm -f "$RUNNER_TEMP/openrouter-key" "$RUNNER_TEMP/google-key" "$RUNNER_TEMP/google-err"' EXIT
           gcloud secrets versions access latest --secret=hermes-openrouter-api-key \
             --project="$GCP_PROJECT_ID" > "$RUNNER_TEMP/openrouter-key"
-          gcloud secrets versions access latest --secret=hermes-google-api-key \
-            --project="$GCP_PROJECT_ID" > "$RUNNER_TEMP/google-key"
+          args=(--from-file=OPENROUTER_API_KEY="$RUNNER_TEMP/openrouter-key")
+          if gcloud secrets versions access latest --secret=hermes-google-api-key \
+            --project="$GCP_PROJECT_ID" > "$RUNNER_TEMP/google-key" 2> "$RUNNER_TEMP/google-err"; then
+            args+=(--from-file=GOOGLE_API_KEY="$RUNNER_TEMP/google-key")
+          elif grep -qE '^ERROR: \(gcloud\.secrets\.versions\.access\) (NOT_FOUND:|.*has no enabled versions)' "$RUNNER_TEMP/google-err" \
+            && ! grep -qE 'PERMISSION_DENIED|UNAUTHENTICATED|INTERNAL|UNAVAILABLE|DEADLINE_EXCEEDED' "$RUNNER_TEMP/google-err"; then
+            echo "::notice::hermes-google-api-key has no enabled version; syncing OPENROUTER_API_KEY only."
+          else
+            echo "::error::Failed to access hermes-google-api-key (non-NOT_FOUND error); refusing to continue." >&2
+            exit 1
+          fi
           kubectl -n hermes-agent create secret generic hermes-agent-secrets \
-            --from-file=OPENROUTER_API_KEY="$RUNNER_TEMP/openrouter-key" \
-            --from-file=GOOGLE_API_KEY="$RUNNER_TEMP/google-key" \
+            "${args[@]}" \
             --dry-run=client -o yaml | kubectl apply --server-side -f -
       - name: Run pinned OCI helm upgrade
         env:
