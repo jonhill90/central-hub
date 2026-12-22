@@ -463,8 +463,8 @@ class RestoreModuleTests(unittest.TestCase):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
 
-        with tempfile.TemporaryDirectory(dir="/private/tmp") as raw:
-            home = Path(raw)
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()
             seen = {}
 
             def fake_cmd(argv, h):
