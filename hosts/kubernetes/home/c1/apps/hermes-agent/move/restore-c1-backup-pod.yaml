@@ -431,7 +431,8 @@ spec:
           mountPath: /opt/data
           subPath: hermes-home
         - name: seed
-          mountPath: /opt/seed
+          mountPath: /opt/seed/config.yaml
+          subPath: config.yaml
           readOnly: true
         - name: move
           mountPath: /opt/move
