@@ -76,6 +76,51 @@ resource "google_storage_bucket_object" "kill_switch_source" {
   source = data.archive_file.kill_switch_source.output_path
 }
 
+# ---- Dedicated least-privilege Cloud Build service account -------------------------------
+
+resource "google_service_account" "kill_switch_builder" {
+  project      = var.infra_project_id
+  account_id   = "billing-guard-builder"
+  display_name = "Keyless Cloud Build service account for billing-kill-switch"
+
+  depends_on = [google_project_service.infra]
+}
+
+resource "google_project_iam_member" "kill_switch_builder_log_writer" {
+  project = var.infra_project_id
+  role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${google_service_account.kill_switch_builder.email}"
+}
+
+resource "google_artifact_registry_repository" "kill_switch_images" {
+  project       = var.infra_project_id
+  location      = var.primary_region
+  repository_id = "${var.function_name}-images"
+  description   = "Dedicated Docker repository for billing-kill-switch Cloud Functions v2 container images."
+  format        = "DOCKER"
+
+  labels = {
+    managed_by = "opentofu"
+    workload   = "billing-guard"
+  }
+
+  depends_on = [google_project_service.infra]
+}
+
+resource "google_artifact_registry_repository_iam_member" "kill_switch_builder_artifact_writer" {
+  project    = google_artifact_registry_repository.kill_switch_images.project
+  location   = google_artifact_registry_repository.kill_switch_images.location
+  repository = google_artifact_registry_repository.kill_switch_images.name
+  role       = "roles/artifactregistry.writer"
+  member     = "serviceAccount:${google_service_account.kill_switch_builder.email}"
+}
+
+resource "google_storage_bucket_iam_member" "kill_switch_builder_source_viewer" {
+  bucket = google_storage_bucket.function_source.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.kill_switch_builder.email}"
+}
+
 # ---- Keyless Cloud Functions v2 (Cloud Run-backed) budget kill-switch --------------------
 
 resource "google_cloudfunctions2_function" "kill_switch" {
@@ -85,8 +130,10 @@ resource "google_cloudfunctions2_function" "kill_switch" {
   description = "Keyless Pub/Sub subscriber that detaches Cloud Billing from target projects when costAmount >= budgetAmount."
 
   build_config {
-    runtime     = "python312"
-    entry_point = "handle_budget_alert"
+    runtime           = "python312"
+    entry_point       = "handle_budget_alert"
+    service_account   = google_service_account.kill_switch_builder.id
+    docker_repository = google_artifact_registry_repository.kill_switch_images.id
 
     source {
       storage_source {
@@ -132,7 +179,12 @@ resource "google_cloudfunctions2_function" "kill_switch" {
     }
   }
 
-  depends_on = [google_project_service.infra]
+  depends_on = [
+    google_project_service.infra,
+    google_project_iam_member.kill_switch_builder_log_writer,
+    google_artifact_registry_repository_iam_member.kill_switch_builder_artifact_writer,
+    google_storage_bucket_iam_member.kill_switch_builder_source_viewer,
+  ]
 }
 
 # ---- Strictly least-privilege IAM (no SA keys, no org-wide billing admin) ----------------

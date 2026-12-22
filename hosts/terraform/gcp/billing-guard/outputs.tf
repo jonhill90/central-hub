@@ -33,6 +33,11 @@ output "kill_switch_sa_email" {
   value       = var.kill_switch_sa_email
 }
 
+output "kill_switch_builder_sa_email" {
+  description = "Email of the dedicated least-privilege Cloud Build service account for billing-kill-switch."
+  value       = google_service_account.kill_switch_builder.email
+}
+
 output "target_project_ids" {
   description = "Workload project IDs configured for billing detach (roles/billing.projectManager is granted only when dry_run is false)."
   value       = var.target_project_ids
