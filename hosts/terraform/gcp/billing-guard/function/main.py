@@ -76,18 +76,33 @@ def _parse_bounded_decimal(value: object) -> Decimal | None:
 
 
 def _extract_budget_payload(cloud_event: object) -> dict | None:
-    """Decode and validate a Pub/Sub CloudEvent envelope into a JSON object."""
+    """Decode and validate a Pub/Sub CloudEvent or GCF v2 background-event dict into JSON."""
     data = getattr(cloud_event, "data", None)
     if data is None and isinstance(cloud_event, dict):
-        data = cloud_event.get("data", cloud_event)
+        if "message" in cloud_event:
+            data = cloud_event
+        else:
+            data = cloud_event.get("data", cloud_event)
+            if isinstance(data, str):
+                # GCF v2 2-arg background event passes {"data": "<base64>", "attributes": ...}.
+                return _decode_budget_base64(data)
     if not isinstance(data, dict):
         return None
 
-    message = data.get("message")
-    if not isinstance(message, dict):
+    if "message" in data:
+        message = data["message"]
+        if not isinstance(message, dict):
+            return None
+        encoded = message.get("data")
+    elif isinstance(data.get("data"), str):
+        # Nested {"data": {"data": "<base64>"}} shape (CloudEvent wrapper around event dict).
+        encoded = data.get("data")
+    else:
         return None
+    return _decode_budget_base64(encoded)
 
-    encoded = message.get("data")
+
+def _decode_budget_base64(encoded: object) -> dict | None:
     if not isinstance(encoded, str) or not encoded:
         return None
 
@@ -146,8 +161,9 @@ def _detach_project_billing(project_id: str, token: str, timeout_s: float = 10.0
             raise RuntimeError(f"Unexpected Cloud Billing status {resp.status} for {project_id}")
 
 
-def handle_budget_alert(cloud_event: object) -> dict[str, object]:
-    """Handle a Cloud Billing Pub/Sub budget notification CloudEvent."""
+def handle_budget_alert(cloud_event: object, context: object = None) -> dict[str, object]:
+    """Handle a Cloud Billing Pub/Sub notification (CloudEvent or 2-arg GCF v2 event)."""
+    _ = context
     dry_run = _is_dry_run(os.environ.get("DRY_RUN"))
 
     allowed_list, allowlist_valid = _parse_json_string_list(
