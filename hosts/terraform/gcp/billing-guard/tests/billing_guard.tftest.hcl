@@ -129,6 +129,16 @@ run "rejects_live_arming_without_budget_allowlist" {
   expect_failures = [google_cloudfunctions2_function.kill_switch]
 }
 
+run "rejects_whitespace_padded_budget_allowlist_entry" {
+  command = plan
+
+  variables {
+    allowed_budget_display_names = [" monthly-budget-35-usd "]
+  }
+
+  expect_failures = [var.allowed_budget_display_names]
+}
+
 run "rejects_non_us_primary_region" {
   command = plan
 

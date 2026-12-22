@@ -120,24 +120,37 @@ class KillSwitchTests(unittest.TestCase):
                 "budgetAmount": 35,
             }
         )
-        # Empty allowlist must fail closed in live mode.
-        for empty_val in ("", "[]"):
-            with mock.patch.dict(
-                os.environ, {"DRY_RUN": "false", "ALLOWED_BUDGET_DISPLAY_NAMES": empty_val}
-            ), mock.patch("urllib.request.urlopen") as urlopen:
-                result = kill_switch.handle_budget_alert(valid_event)
-            self.assertEqual(result, {"action": "ignored", "reason": "empty_budget_allowlist"})
-            urlopen.assert_not_called()
-
-        # Malformed allowlist must fail closed in BOTH dry-run and live mode.
+        # Empty allowlist must fail closed in BOTH dry-run and live mode.
         for dry_run_val in ("true", "false"):
-            for bad_val in ("not-json", '{"a": 1}', "[123]", '[""]'):
+            for empty_val in ("", "[]"):
+                with mock.patch.dict(
+                    os.environ,
+                    {"DRY_RUN": dry_run_val, "ALLOWED_BUDGET_DISPLAY_NAMES": empty_val},
+                ), mock.patch("urllib.request.urlopen") as urlopen:
+                    result = kill_switch.handle_budget_alert(valid_event)
+                self.assertEqual(result, {"action": "ignored", "reason": "empty_budget_allowlist"})
+                urlopen.assert_not_called()
+
+        # Malformed or whitespace-padded allowlist must fail closed in BOTH dry-run and live mode.
+        for dry_run_val in ("true", "false"):
+            for bad_val in ("not-json", '{"a": 1}', "[123]", '[""]', '[" A "]'):
                 with mock.patch.dict(
                     os.environ, {"DRY_RUN": dry_run_val, "ALLOWED_BUDGET_DISPLAY_NAMES": bad_val}
                 ), mock.patch("urllib.request.urlopen") as urlopen:
                     result = kill_switch.handle_budget_alert(valid_event)
                 self.assertEqual(result, {"action": "ignored", "reason": "invalid_budget_allowlist"})
                 urlopen.assert_not_called()
+
+        # Whitespace-padded allowlist entry [" A "] must NOT match budgetDisplayName "A".
+        event_a = _make_cloud_event(
+            {"budgetDisplayName": "A", "costAmount": 40, "budgetAmount": 35}
+        )
+        with mock.patch.dict(
+            os.environ, {"DRY_RUN": "false", "ALLOWED_BUDGET_DISPLAY_NAMES": '[" A "]'}
+        ), mock.patch("urllib.request.urlopen") as urlopen:
+            result = kill_switch.handle_budget_alert(event_a)
+        self.assertEqual(result, {"action": "ignored", "reason": "invalid_budget_allowlist"})
+        urlopen.assert_not_called()
 
         # Missing or empty budgetDisplayName must fail closed.
         for bad_payload in (

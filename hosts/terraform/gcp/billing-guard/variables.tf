@@ -75,8 +75,8 @@ variable "allowed_budget_display_names" {
   default     = []
 
   validation {
-    condition     = alltrue([for name in var.allowed_budget_display_names : length(trimspace(name)) > 0])
-    error_message = "allowed_budget_display_names entries must be non-empty strings."
+    condition     = alltrue([for name in var.allowed_budget_display_names : name != "" && name == trimspace(name)])
+    error_message = "allowed_budget_display_names entries must be non-empty strings without leading or trailing whitespace."
   }
 }
 

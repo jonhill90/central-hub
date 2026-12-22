@@ -47,9 +47,9 @@ def _parse_json_string_list(raw: str | None) -> tuple[list[str], bool]:
         return [], False
     out: list[str] = []
     for item in parsed:
-        if not isinstance(item, str) or not item.strip():
+        if not isinstance(item, str) or not item or item != item.strip():
             return [], False
-        out.append(item.strip())
+        out.append(item)
     return out, True
 
 
@@ -157,7 +157,7 @@ def handle_budget_alert(cloud_event: object) -> dict[str, object]:
         _log("ERROR", "invalid_allowed_budget_display_names")
         return {"action": "ignored", "reason": "invalid_budget_allowlist"}
     allowed_budgets = set(allowed_list)
-    if not dry_run and not allowed_budgets:
+    if not allowed_budgets:
         _log("ERROR", "empty_allowed_budget_display_names")
         return {"action": "ignored", "reason": "empty_budget_allowlist"}
 
@@ -170,7 +170,7 @@ def handle_budget_alert(cloud_event: object) -> dict[str, object]:
     if not isinstance(budget_name, str) or not budget_name.strip():
         _log("WARNING", "ignored_missing_budget_display_name")
         return {"action": "ignored", "reason": "missing_budget_display_name"}
-    if allowed_budgets and budget_name not in allowed_budgets:
+    if budget_name not in allowed_budgets:
         _log("INFO", "ignored_budget_not_allowlisted", budget_display_name=budget_name)
         return {"action": "ignored", "reason": "budget_not_allowlisted"}
 
