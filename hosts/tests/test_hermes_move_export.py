@@ -713,12 +713,13 @@ class ImportTests(unittest.TestCase):
         bindir = self.tmp / "bin"
         bindir.mkdir(mode=0o700)
         fake = bindir / "hermes"
-        fake.write_text("#!/bin/sh\nexit 0\n")
+        fake.write_text("#!/bin/sh\nif [ \"$1\" = \"doctor\" ]; then test -f .env && test ! -s .env || exit 9; fi\nexit 0\n")
         os.chmod(fake, 0o700)
         env = dict(os.environ)
         env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
         smoke = _run(copy, ["--role", "smoke", "--home", str(home)], env=env)
         self.assertEqual(smoke.returncode, 0, smoke.stderr)
+        self.assertFalse((home / ".env").exists())
         self.assertIn("hermes-move-import: rewrite skipped", smoke.stdout.splitlines())
         self.assertIn("hermes-move-import: pass", smoke.stdout.splitlines())
         cutover = _run(copy, ["--role", "cutover", "--home", str(home)], env=env)

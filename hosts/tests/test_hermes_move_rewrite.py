@@ -224,7 +224,7 @@ class DefaultProfileRewriteTests(RewriteFixture):
         )
         self.assertEqual(doc["memory"]["provider"], "")
         self.assertEqual(doc["model"], config_before["model"])
-        self.assertEqual(doc["auxiliary"]["vision"], config_before["auxiliary"]["vision"])
+        self.assertNotIn("vision", doc.get("auxiliary") or {})
         self.assertNotIn("omniroute", doc.get("providers") or {})
         self.assertNotIn(
             "omniroute",
@@ -403,12 +403,16 @@ class EveryProfileRewriteTests(RewriteFixture):
                 else:
                     self.assertEqual(doc["model"], before["model"])
                 if "vision" in (before.get("auxiliary") or {}):
-                    self.assertEqual(doc["auxiliary"]["vision"], before["auxiliary"]["vision"])
+                    self.assertNotIn("vision", doc.get("auxiliary") or {})
                 self.assertNotIn("omni" + "route", doc.get("providers") or {})
                 self.assertFalse(_has_omniroute_provider(doc))
                 self.assertNotIn("omniroute", config.read_text(encoding="utf-8"))
                 for key, value in (doc.get("auxiliary") or {}).items():
-                    if isinstance(value, dict) and value.get("provider") != "openai-codex":
+                    if isinstance(value, dict):
+                        self.assertNotIn(
+                            value.get("provider"),
+                            {"openai-codex", "xai-oauth", "nous", "minimax-oauth"},
+                        )
                         original = (before.get("auxiliary") or {}).get(key)
                         if isinstance(original, dict) and original.get("provider") == "omni" + "route":
                             self.assertEqual(value, _repointed(original), key)
@@ -475,6 +479,8 @@ class OmniRouteRerouteTests(RewriteFixture):
                 for key, item in (before.get("auxiliary") or {}).items():
                     if isinstance(item, dict) and item.get("provider") == "omni" + "route":
                         self.assertEqual(doc["auxiliary"][key], _repointed(item), key)
+                    elif isinstance(item, dict) and item.get("provider") in {"openai-codex", "xai-oauth", "nous", "minimax-oauth"}:
+                        self.assertNotIn(key, doc.get("auxiliary") or {}, key)
                     else:
                         self.assertEqual((doc.get("auxiliary") or {}).get(key), item, key)
         self.assertGreaterEqual(repointed, 4)
@@ -519,7 +525,7 @@ class OmniRouteRerouteTests(RewriteFixture):
             "model": "deepseek/deepseek-v4.1-flash-1214",
             "timeout": 30,
         })
-        self.assertEqual(doc["auxiliary"]["vision"], {"provider": "openai-codex", "model": "gpt-6-sol"})
+        self.assertNotIn("vision", doc["auxiliary"])
         self.assertNotIn("strange", doc["plugins"]["entries"])
         self.assertNotIn("omniroute", (root / "config.yaml").read_text(encoding="utf-8"))
 

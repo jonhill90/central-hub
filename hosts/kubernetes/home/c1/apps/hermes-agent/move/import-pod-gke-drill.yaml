@@ -583,6 +583,32 @@ data:
         _emit(f"hermes-move-import: soul unchanged {unchanged}")
 
 
+    def _doctor_with_temp_env(home: Path) -> int:
+        """Run hermes doctor with a temporary empty 0600 .env if absent.
+
+        Credentials arrive via Kubernetes envFrom, and _contains_omitted rejects a
+        persisted .env file, so remove the empty marker right after doctor exits.
+        """
+        env_path = home / ".env"
+        created = False
+        try:
+            fd = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            os.close(fd)
+            created = True
+        except FileExistsError:
+            pass
+        except OSError:
+            raise MoveFail("env") from None
+        try:
+            return _command(["hermes", "doctor"], home)
+        finally:
+            if created:
+                try:
+                    os.unlink(env_path)
+                except OSError:
+                    pass
+
+
     def _command(argv: list[str], home: Path) -> int:
         try:
             completed = subprocess.run(argv, cwd=str(home), capture_output=True)
@@ -629,7 +655,7 @@ data:
             raise MoveFail("manifest")
         _emit(f"hermes-move-import: stripped {count}")
         _maybe_rewrite(role, home)
-        if _command(["hermes", "doctor"], home) != 0:
+        if _doctor_with_temp_env(home) != 0:
             raise MoveFail("doctor")
         _emit("hermes-move-import: doctor exit 0")
         if _command(["hermes", "sessions", "list"], home) != 0:
@@ -808,6 +834,7 @@ data:
 
 
     OPENROUTER_PREFIX = "openrouter/"
+    STRIPPED_OAUTH_PROVIDERS = frozenset({"openai-codex", "xai-oauth", "nous", "minimax-oauth"})
 
 
     def _repoint_entry(entry: dict) -> dict | None:
@@ -894,7 +921,13 @@ data:
 
         if "auxiliary" in doc:
             cleaned = _rewrite_provider_entries(doc["auxiliary"])
-            if cleaned is _DROP:
+            if isinstance(cleaned, dict):
+                cleaned = {
+                    task: entry
+                    for task, entry in cleaned.items()
+                    if not (isinstance(entry, dict) and entry.get("provider") in STRIPPED_OAUTH_PROVIDERS)
+                }
+            if cleaned is _DROP or cleaned == {}:
                 doc.pop("auxiliary", None)
             else:
                 doc["auxiliary"] = cleaned
@@ -1227,6 +1260,9 @@ spec:
       command:
         - sleep
         - "1800"
+      envFrom:
+        - secretRef:
+            name: hermes-agent-secrets
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
