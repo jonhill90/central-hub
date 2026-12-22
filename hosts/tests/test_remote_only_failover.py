@@ -184,11 +184,11 @@ class GitProfileRouteTests(unittest.TestCase):
 
     def test_existing_remote_order_is_kept_after_local_is_removed(self):
         docs = self.docs
-        sonnet = {"provider": "claude-subscription-directsdk-experimental", "model": "sonnet"}
+        codex = {"provider": "openai-codex", "model": "gpt-6-sol"}
         deepseek = {"provider": "omniroute", "model": REMOTE_MODEL}
         grok = {"provider": "xai-oauth", "model": "grok-4.7"}
         for name in ("default", "architect"):
-            self.assertEqual(docs[name]["fallback_model"], [sonnet, deepseek, grok])
+            self.assertEqual(docs[name]["fallback_model"], [codex, deepseek, grok])
         for name in ("builder", "ops", "researcher", "curator"):
             self.assertEqual(docs[name]["fallback_model"], [grok])
             self.assertEqual(docs[name]["model"], {"provider": "omniroute", "default": REMOTE_MODEL})
