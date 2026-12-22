@@ -130,14 +130,14 @@ case $action in
     need_config
     # One minimal live OpenRouter chat completion inside the running Deployment. The
     # script reads OPENROUTER_API_KEY from the pod's env, requests the fixed allowlisted
-    # probe model ("openai/gpt-4o-mini"), and prints only the HTTP status, whether the
+    # probe model ("deepseek/deepseek-v4.1-flash-1214"), and prints only the HTTP status, whether the
     # response model matched that fixed literal, and the latency in milliseconds; it
     # never prints the key, headers, request body, response body, env fallback, or raw
     # response model field.
     probe=$(cat <<'PY'
 import json, os, time, urllib.error, urllib.request
 
-PROBE_MODEL = "openai/gpt-4o-mini"
+PROBE_MODEL = "deepseek/deepseek-v4.1-flash-1214"
 started = time.monotonic()
 # Sentinel status=0 indicates missing OPENROUTER_API_KEY or a transport/request error.
 key = os.environ.get("OPENROUTER_API_KEY")

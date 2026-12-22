@@ -77,7 +77,7 @@ pass logs-63-chars "$kp=30s logs -n hermes-agent $p63 --tail=200" logs "$p63"
 # The inference probe must read the key inside the pod, send a fixed allowlisted model, and never echo keys, env fallbacks, or raw model strings.
 probe_src=$(bash -c 'sed -n "/^    probe=\$(cat <<.PY./,/^PY$/p" "$1"' _ "$t/hermes-c1-ops.sh")
 if [[ $probe_src == *'os.environ.get("OPENROUTER_API_KEY")'* ]] \
-   && [[ $probe_src == *'PROBE_MODEL = "openai/gpt-4o-mini"'* ]] \
+   && [[ $probe_src == *'PROBE_MODEL = "deepseek/deepseek-v4.1-flash-1214"'* ]] \
    && [[ $probe_src == *'print(f"inference-probe: status={status} model_matched={matched_str} latency_ms={latency}")'* ]] \
    && [[ $probe_src != *"OPENROUTER_MODEL"* && $probe_src != *"print(key"* && $probe_src != *"print(value"* && $probe_src != *"print(os.environ"* && $probe_src != *"print(headers"* && $probe_src != *"print(raw"* ]]; then
   echo "ok   inference-probe reads the key in-pod and prints only status, model_matched and latency"
@@ -130,7 +130,7 @@ class FakeResp:
 
 cases = [
     ({"model": "sk-or-v1-SYNTHETIC-CREDENTIAL-MARKER"}, "false", ["sk-", "SYNTHETIC-CREDENTIAL-MARKER", "SECRET-KEY-MARKER", "ENV-FALLBACK-MARKER"]),
-    ({"model": "openai/gpt-4o-mini"}, "true", ["sk-", "SECRET-KEY-MARKER", "ENV-FALLBACK-MARKER"]),
+    ({"model": "deepseek/deepseek-v4.1-flash-1214"}, "true", ["sk-", "SECRET-KEY-MARKER", "ENV-FALLBACK-MARKER"]),
     ({"model": "anthropic/claude-3.5-sonnet"}, "false", ["anthropic/claude-3.5-sonnet", "sk-"]),
 ]
 for payload, expected_matched, forbidden in cases:
