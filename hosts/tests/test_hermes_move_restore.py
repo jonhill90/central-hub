@@ -100,7 +100,7 @@ class RestoreTests(unittest.TestCase):
             "#!/bin/sh\n"
             f'printf "%s\\n" "$*" >> "{self.log}"\n'
             f'if [ "$1" = "sessions" ]; then exit {sessions_rc}; fi\n'
-            f'if [ "$1" = "doctor" ]; then exit {doctor_rc}; fi\n'
+            f'if [ "$1" = "doctor" ]; then test -f .env && test ! -s .env || exit 9; exit {doctor_rc}; fi\n'
             "exit 0\n",
             encoding="utf-8",
         )
@@ -366,9 +366,20 @@ class RestoreManifestTests(unittest.TestCase):
             self.assertNotIn(name, pod_text)
             if name != ".env":
                 self.assertNotIn(name, script_text)
-        # Only _doctor_with_temp_env may mention the temporary empty .env marker.
-        self.assertEqual(script_text.count(".env"), 3)
-        self.assertIn('env_path = home / ".env"', script_text)
+        # Every .env reference in restore_main.py must live inside _doctor_with_temp_env.
+        import ast
+        tree = ast.parse(script_text)
+        outside = []
+        for lineno, line in enumerate(script_text.splitlines(), 1):
+            if ".env" in line:
+                fn = next(
+                    (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_doctor_with_temp_env"),
+                    None,
+                )
+                self.assertIsNotNone(fn)
+                if not (fn.lineno <= lineno <= fn.end_lineno):
+                    outside.append((lineno, line))
+        self.assertEqual(outside, [])
         self.assertIsNone(IPV4.search(self.text))
         self.assertNotIn("http://", self.text)
         self.assertNotIn("hostPath:", self.text)
@@ -444,35 +455,59 @@ class RestoreModuleTests(unittest.TestCase):
                 self.assertIsNone(module.classify(bad))
 
     def test_doctor_with_temp_env_creates_0600_marker_and_removes_it(self):
-        import os
-        import tempfile
         from unittest import mock
 
         spec = importlib.util.spec_from_file_location("hermes_c1_restore_env", RESTORE)
         self.assertIsNotNone(spec)
         assert spec and spec.loader
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory(dir="/private/tmp") as raw:
+            home = Path(raw)
             seen = {}
 
-            def fake_cmd(argv, cwd):
-                env_path = cwd / ".env"
-                seen["argv"] = argv
-                seen["mode"] = os.lstat(env_path).st_mode & 0o777
+            def fake_cmd(argv, h):
+                env_p = h / ".env"
+                st = os.lstat(env_p)
+                seen["mode"] = st.st_mode & 0o777
+                seen["size"] = st.st_size
                 return 0
 
-            with mock.patch.object(module, "_command", side_effect=fake_cmd):
-                self.assertEqual(module._doctor_with_temp_env(home), 0)
-            self.assertEqual(seen["argv"], ["hermes", "doctor"])
-            self.assertEqual(seen["mode"], 0o600)
+            with mock.patch.object(mod, "_command", fake_cmd):
+                self.assertEqual(mod._doctor_with_temp_env(home), 0)
+            self.assertEqual(seen, {"mode": 0o600, "size": 0})
             self.assertFalse((home / ".env").exists())
 
-            (home / ".env").write_text("existing\n")
-            with self.assertRaises(module.RestoreFail):
-                module._doctor_with_temp_env(home)
-            self.assertEqual((home / ".env").read_text(), "existing\n")
+            # Collision: existing regular file preserved and refused.
+            (home / ".env").write_text("keep")
+            with self.assertRaises(mod.RestoreFail):
+                mod._doctor_with_temp_env(home)
+            self.assertEqual((home / ".env").read_text(), "keep")
+            (home / ".env").unlink()
+
+            # Symlink collision refused.
+            target = home / "target"
+            target.write_text("safe")
+            (home / ".env").symlink_to(target)
+            with self.assertRaises(mod.RestoreFail):
+                mod._doctor_with_temp_env(home)
+            self.assertTrue((home / ".env").is_symlink())
+            self.assertEqual(target.read_text(), "safe")
+            (home / ".env").unlink()
+
+            # os.close() failure still unlinks the marker and raises RestoreFail.
+            with mock.patch.object(mod.os, "close", side_effect=OSError("close")),                  mock.patch.object(mod, "_command", return_value=0):
+                with self.assertRaises(mod.RestoreFail):
+                    mod._doctor_with_temp_env(home)
+            self.assertFalse((home / ".env").exists())
+
+            # os.unlink() failure fails closed.
+            with mock.patch.object(mod.os, "unlink", side_effect=OSError("unlink")),                  mock.patch.object(mod, "_command", return_value=0):
+                with self.assertRaises(mod.RestoreFail):
+                    mod._doctor_with_temp_env(home)
+            if (home / ".env").exists():
+                (home / ".env").unlink()
 
 
 if __name__ == "__main__":

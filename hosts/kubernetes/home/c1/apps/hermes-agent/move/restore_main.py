@@ -207,18 +207,24 @@ def _doctor_with_temp_env(home: Path) -> int:
     env_path = home / ".env"
     try:
         fd = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        os.close(fd)
     except OSError:
         raise RestoreFail("env") from None
+    close_failed = False
     unlink_failed = False
+    rc = 1
     try:
-        rc = _command(["hermes", "doctor"], home)
+        try:
+            os.close(fd)
+        except OSError:
+            close_failed = True
+        if not close_failed:
+            rc = _command(["hermes", "doctor"], home)
     finally:
         try:
             os.unlink(env_path)
         except OSError:
             unlink_failed = True
-    if unlink_failed:
+    if close_failed or unlink_failed:
         raise RestoreFail("env")
     return rc
 
