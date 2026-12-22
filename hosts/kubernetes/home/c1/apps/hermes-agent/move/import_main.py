@@ -104,7 +104,9 @@ def _dropped_part(part: str) -> bool:
     folded = part.casefold()
     return (
         folded in _FOLDED_BASENAMES
-        or folded.startswith(".env.")
+        or folded.startswith(".env")
+        or "token" in folded
+        or "secret" in folded
         or folded.endswith(_FOLDED_SUFFIXES)
         or folded.startswith(_FOLDED_PREFIXES)
     )

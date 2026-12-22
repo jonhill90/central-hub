@@ -114,7 +114,9 @@ def _omitted(name: str) -> bool:
         folded = part.casefold()
         if (
             folded in _FOLDED_BASENAMES
-            or folded.startswith(".env.")
+            or folded.startswith(".env")
+            or "token" in folded
+            or "secret" in folded
             or folded.endswith(_FOLDED_SUFFIXES)
             or folded.startswith(_FOLDED_PREFIXES)
         ):
