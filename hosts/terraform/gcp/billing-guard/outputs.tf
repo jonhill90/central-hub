@@ -34,7 +34,7 @@ output "kill_switch_sa_email" {
 }
 
 output "target_project_ids" {
-  description = "Project IDs granted roles/billing.projectManager for automatic billing detach."
+  description = "Workload project IDs configured for billing detach (roles/billing.projectManager is granted only when dry_run is false)."
   value       = var.target_project_ids
 }
 

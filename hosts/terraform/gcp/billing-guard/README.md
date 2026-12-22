@@ -15,8 +15,8 @@ flowchart LR
 
 - Project APIs on `<prefix>-infra`: `cloudbilling`, `cloudfunctions`, `run`, `eventarc`, `cloudbuild`, `artifactregistry`, `bigquery`, and `storage`.
 - Keyless Cloud Functions v2 (Cloud Run-backed) subscriber (`billing-kill-switch`, `python312` standard library only, `ALLOW_INTERNAL_ONLY`, `available_memory = "256M"`, `min_instance_count = 0`, `max_instance_count = 1`) bound to `var.kill_switch_sa_email` and triggered by `var.budget_topic_id`.
-- Strictly least-privilege IAM: `roles/billing.projectManager` on each project in `var.target_project_ids`, `roles/eventarc.eventReceiver` on `var.infra_project_id`, and `roles/run.invoker` on the function's Cloud Run v2 service. No service account JSON keys and no organization-wide billing admin role.
-- Safe `dry_run = true` default: logs `dry_run_would_detach_billing` without calling `projects.updateBillingInfo` until explicitly set to `dry_run = false`.
+- Strictly least-privilege IAM: `roles/billing.projectManager` on each project in `var.target_project_ids` (granted only when `dry_run = false`) and `roles/run.invoker` on the function's Cloud Run v2 service. Direct Pub/Sub Eventarc triggers do not require `roles/eventarc.eventReceiver`. No service account JSON keys and no organization-wide billing admin role.
+- Safe `dry_run = true` default: holds zero `roles/billing.projectManager` grants and logs `dry_run_would_detach_billing` without calling `projects.updateBillingInfo` until explicitly set to `dry_run = false` with a non-empty `allowed_budget_display_names` allowlist.
 - BigQuery billing export dataset (`billing_export` in `US`, `delete_contents_on_destroy = false`, optional `bigquery_default_table_expiration_ms`) in `var.infra_project_id`.
 
 ## Manual one-time Cloud Billing to BigQuery export link

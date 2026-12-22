@@ -27,15 +27,15 @@ mock_provider "google" {
 }
 
 variables {
-  infra_project_id     = "prj-example-infra"
-  target_project_ids   = ["prj-example-ai-foundry", "prj-example-k8s"]
-  budget_topic_id      = "projects/prj-example-infra/topics/budget-alerts"
-  kill_switch_sa_email = "budget-kill-switch@prj-example-infra.iam.gserviceaccount.com"
-  primary_region       = "us-central1"
-  allowed_budget_names = ["monthly-budget-35-usd", "credit-pool-budget-300-usd"]
+  infra_project_id             = "prj-example-infra"
+  target_project_ids           = ["prj-example-ai-foundry", "prj-example-k8s"]
+  budget_topic_id              = "projects/prj-example-infra/topics/budget-alerts"
+  kill_switch_sa_email         = "budget-kill-switch@prj-example-infra.iam.gserviceaccount.com"
+  primary_region               = "us-central1"
+  allowed_budget_display_names = ["monthly-budget-35-usd", "credit-pool-budget-300-usd"]
 }
 
-run "kill_switch_function_and_least_privilege_iam" {
+run "kill_switch_function_and_dry_run_zero_billing_iam" {
   command = apply
 
   assert {
@@ -63,16 +63,20 @@ run "kill_switch_function_and_least_privilege_iam" {
     error_message = "DRY_RUN must default safely to true."
   }
   assert {
+    condition     = google_cloudfunctions2_function.kill_switch.service_config[0].environment_variables["ALLOWED_BUDGET_DISPLAY_NAMES"] == "[\"monthly-budget-35-usd\",\"credit-pool-budget-300-usd\"]"
+    error_message = "ALLOWED_BUDGET_DISPLAY_NAMES must be passed as JSON."
+  }
+  assert {
     condition     = google_cloudfunctions2_function.kill_switch.event_trigger[0].event_type == "google.cloud.pubsub.topic.v1.messagePublished" && google_cloudfunctions2_function.kill_switch.event_trigger[0].pubsub_topic == "projects/prj-example-infra/topics/budget-alerts" && google_cloudfunctions2_function.kill_switch.event_trigger[0].service_account_email == "budget-kill-switch@prj-example-infra.iam.gserviceaccount.com"
     error_message = "Eventarc trigger must subscribe to budget_topic_id using kill_switch_sa_email."
   }
   assert {
-    condition     = toset(keys(google_project_iam_member.kill_switch_billing_project_manager)) == toset(["prj-example-ai-foundry", "prj-example-k8s"]) && alltrue([for m in values(google_project_iam_member.kill_switch_billing_project_manager) : m.role == "roles/billing.projectManager" && m.member == "serviceAccount:budget-kill-switch@prj-example-infra.iam.gserviceaccount.com"])
-    error_message = "Each target project must grant roles/billing.projectManager only to kill_switch_sa_email."
+    condition     = length(google_project_iam_member.kill_switch_billing_project_manager) == 0
+    error_message = "Dry-run deployments must hold zero roles/billing.projectManager grants."
   }
   assert {
-    condition     = google_project_iam_member.kill_switch_eventarc_receiver.role == "roles/eventarc.eventReceiver" && google_cloud_run_v2_service_iam_member.kill_switch_invoker.role == "roles/run.invoker"
-    error_message = "The kill-switch SA must hold roles/eventarc.eventReceiver and roles/run.invoker on the function service."
+    condition     = google_cloud_run_v2_service_iam_member.kill_switch_invoker.role == "roles/run.invoker"
+    error_message = "The kill-switch SA must hold roles/run.invoker on the function service."
   }
   assert {
     condition     = contains(keys(google_project_service.infra), "cloudbilling.googleapis.com") && contains(keys(google_project_service.infra), "cloudfunctions.googleapis.com") && contains(keys(google_project_service.infra), "bigquery.googleapis.com")
@@ -97,7 +101,7 @@ run "source_bucket_and_bigquery_export_hygiene" {
   }
 }
 
-run "allows_live_arming_when_dry_run_false" {
+run "allows_live_arming_with_billing_grants_when_dry_run_false" {
   command = apply
 
   variables {
@@ -108,6 +112,21 @@ run "allows_live_arming_when_dry_run_false" {
     condition     = google_cloudfunctions2_function.kill_switch.service_config[0].environment_variables["DRY_RUN"] == "false"
     error_message = "Setting dry_run=false must propagate DRY_RUN=false."
   }
+  assert {
+    condition     = toset(keys(google_project_iam_member.kill_switch_billing_project_manager)) == toset(["prj-example-ai-foundry", "prj-example-k8s"]) && alltrue([for m in values(google_project_iam_member.kill_switch_billing_project_manager) : m.role == "roles/billing.projectManager" && m.member == "serviceAccount:budget-kill-switch@prj-example-infra.iam.gserviceaccount.com"])
+    error_message = "When dry_run=false, each target project must grant roles/billing.projectManager only to kill_switch_sa_email."
+  }
+}
+
+run "rejects_live_arming_without_budget_allowlist" {
+  command = plan
+
+  variables {
+    dry_run                      = false
+    allowed_budget_display_names = []
+  }
+
+  expect_failures = [google_cloudfunctions2_function.kill_switch]
 }
 
 run "rejects_non_us_primary_region" {

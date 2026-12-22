@@ -106,9 +106,9 @@ resource "google_cloudfunctions2_function" "kill_switch" {
     service_account_email          = var.kill_switch_sa_email
 
     environment_variables = {
-      TARGET_PROJECT_IDS   = jsonencode(var.target_project_ids)
-      ALLOWED_BUDGET_NAMES = jsonencode(var.allowed_budget_names)
-      DRY_RUN              = tostring(var.dry_run)
+      TARGET_PROJECT_IDS           = jsonencode(var.target_project_ids)
+      ALLOWED_BUDGET_DISPLAY_NAMES = jsonencode(var.allowed_budget_display_names)
+      DRY_RUN                      = tostring(var.dry_run)
     }
   }
 
@@ -125,25 +125,24 @@ resource "google_cloudfunctions2_function" "kill_switch" {
     workload   = "billing-guard"
   }
 
+  lifecycle {
+    precondition {
+      condition     = var.dry_run || length(var.allowed_budget_display_names) > 0
+      error_message = "allowed_budget_display_names must be non-empty when dry_run is false (fail-closed budget authorization)."
+    }
+  }
+
   depends_on = [google_project_service.infra]
 }
 
 # ---- Strictly least-privilege IAM (no SA keys, no org-wide billing admin) ----------------
 
 resource "google_project_iam_member" "kill_switch_billing_project_manager" {
-  for_each = toset(var.target_project_ids)
+  for_each = var.dry_run ? toset([]) : toset(var.target_project_ids)
 
   project = each.value
   role    = "roles/billing.projectManager"
   member  = "serviceAccount:${var.kill_switch_sa_email}"
-}
-
-resource "google_project_iam_member" "kill_switch_eventarc_receiver" {
-  project = var.infra_project_id
-  role    = "roles/eventarc.eventReceiver"
-  member  = "serviceAccount:${var.kill_switch_sa_email}"
-
-  depends_on = [google_project_service.infra]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "kill_switch_invoker" {

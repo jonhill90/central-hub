@@ -69,14 +69,14 @@ variable "dry_run" {
   default     = true
 }
 
-variable "allowed_budget_names" {
-  description = "Optional allowlist of Cloud Billing budgetDisplayName values permitted to trigger the kill switch. Empty list allows any budget publishing to budget_topic_id."
+variable "allowed_budget_display_names" {
+  description = "Allowlist of Cloud Billing budgetDisplayName values permitted to trigger the kill switch. Must be non-empty when dry_run is false."
   type        = list(string)
   default     = []
 
   validation {
-    condition     = alltrue([for name in var.allowed_budget_names : length(trimspace(name)) > 0])
-    error_message = "allowed_budget_names entries must be non-empty strings."
+    condition     = alltrue([for name in var.allowed_budget_display_names : length(trimspace(name)) > 0])
+    error_message = "allowed_budget_display_names entries must be non-empty strings."
   }
 }
 

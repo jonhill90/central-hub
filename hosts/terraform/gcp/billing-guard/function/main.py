@@ -3,12 +3,12 @@
 import base64
 import binascii
 import json
-import math
 import os
 import re
 import sys
 import urllib.error
 import urllib.request
+from decimal import Decimal, InvalidOperation
 
 METADATA_TOKEN_URL = (
     "http://metadata.google.internal/computeMetadata/v1/"
@@ -18,6 +18,7 @@ CLOUDBILLING_URL_TEMPLATE = (
     "https://cloudbilling.googleapis.com/v1/projects/{project_id}/billingInfo"
 )
 PROJECT_ID_RE = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
+MAX_AMOUNT_EXPONENT = 30
 
 
 def _log(severity: str, event: str, **fields: object) -> None:
@@ -26,20 +27,30 @@ def _log(severity: str, event: str, **fields: object) -> None:
     print(json.dumps(record, sort_keys=True), file=sys.stdout, flush=True)
 
 
-def _parse_string_list(raw: str) -> list[str]:
-    """Parse a JSON array or comma-separated list of non-empty strings."""
+def _reject_constant(token: str) -> None:
+    """Reject nonstandard JSON constants (NaN, Infinity, -Infinity)."""
+    raise ValueError(f"Unsupported JSON constant: {token}")
+
+
+def _parse_json_string_list(raw: str | None) -> tuple[list[str], bool]:
+    """Strictly parse a JSON array of non-empty strings. Returns (values, valid)."""
+    if raw is None:
+        return [], True
     stripped = raw.strip()
     if not stripped:
-        return []
-    if stripped.startswith("["):
-        try:
-            parsed = json.loads(stripped)
-        except json.JSONDecodeError:
-            return []
-        if not isinstance(parsed, list):
-            return []
-        return [item.strip() for item in parsed if isinstance(item, str) and item.strip()]
-    return [part.strip() for part in stripped.split(",") if part.strip()]
+        return [], True
+    try:
+        parsed = json.loads(stripped, parse_constant=_reject_constant)
+    except (json.JSONDecodeError, ValueError, TypeError):
+        return [], False
+    if not isinstance(parsed, list):
+        return [], False
+    out: list[str] = []
+    for item in parsed:
+        if not isinstance(item, str) or not item.strip():
+            return [], False
+        out.append(item.strip())
+    return out, True
 
 
 def _is_dry_run(raw: str | None) -> bool:
@@ -49,11 +60,19 @@ def _is_dry_run(raw: str | None) -> bool:
     return raw.strip().lower() != "false"
 
 
-def _is_finite_number(value: object) -> bool:
-    """Return True only for finite int/float values (rejects bool, NaN, Inf, strings)."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return False
-    return math.isfinite(float(value))
+def _parse_bounded_decimal(value: object) -> Decimal | None:
+    """Parse an exact finite Decimal within safe financial bounds (no float/bool/NaN/overflow)."""
+    if isinstance(value, bool) or not isinstance(value, (Decimal, int)):
+        return None
+    try:
+        dec = value if isinstance(value, Decimal) else Decimal(value)
+        if not dec.is_finite():
+            return None
+        if abs(dec.adjusted()) > MAX_AMOUNT_EXPONENT:
+            return None
+    except (InvalidOperation, ValueError, OverflowError):
+        return None
+    return dec
 
 
 def _extract_budget_payload(cloud_event: object) -> dict | None:
@@ -74,8 +93,20 @@ def _extract_budget_payload(cloud_event: object) -> dict | None:
 
     try:
         raw_bytes = base64.b64decode(encoded, validate=True)
-        payload = json.loads(raw_bytes.decode("utf-8"))
-    except (binascii.Error, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        payload = json.loads(
+            raw_bytes.decode("utf-8"),
+            parse_float=Decimal,
+            parse_int=Decimal,
+            parse_constant=_reject_constant,
+        )
+    except (
+        binascii.Error,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        InvalidOperation,
+        ValueError,
+        OverflowError,
+    ):
         return None
 
     return payload if isinstance(payload, dict) else None
@@ -117,32 +148,45 @@ def _detach_project_billing(project_id: str, token: str, timeout_s: float = 10.0
 
 def handle_budget_alert(cloud_event: object) -> dict[str, object]:
     """Handle a Cloud Billing Pub/Sub budget notification CloudEvent."""
+    dry_run = _is_dry_run(os.environ.get("DRY_RUN"))
+
+    allowed_list, allowlist_valid = _parse_json_string_list(
+        os.environ.get("ALLOWED_BUDGET_DISPLAY_NAMES")
+    )
+    if not allowlist_valid:
+        _log("ERROR", "invalid_allowed_budget_display_names")
+        return {"action": "ignored", "reason": "invalid_budget_allowlist"}
+    allowed_budgets = set(allowed_list)
+    if not dry_run and not allowed_budgets:
+        _log("ERROR", "empty_allowed_budget_display_names")
+        return {"action": "ignored", "reason": "empty_budget_allowlist"}
+
     payload = _extract_budget_payload(cloud_event)
     if payload is None:
         _log("WARNING", "ignored_malformed_payload")
         return {"action": "ignored", "reason": "malformed_payload"}
 
-    allowed_budgets = set(_parse_string_list(os.environ.get("ALLOWED_BUDGET_NAMES", "")))
     budget_name = payload.get("budgetDisplayName")
-    if allowed_budgets and (not isinstance(budget_name, str) or budget_name not in allowed_budgets):
+    if not isinstance(budget_name, str) or not budget_name.strip():
+        _log("WARNING", "ignored_missing_budget_display_name")
+        return {"action": "ignored", "reason": "missing_budget_display_name"}
+    if allowed_budgets and budget_name not in allowed_budgets:
         _log("INFO", "ignored_budget_not_allowlisted", budget_display_name=budget_name)
         return {"action": "ignored", "reason": "budget_not_allowlisted"}
 
-    cost_raw = payload.get("costAmount")
-    budget_raw = payload.get("budgetAmount")
-    if not _is_finite_number(cost_raw) or not _is_finite_number(budget_raw):
+    cost_amount = _parse_bounded_decimal(payload.get("costAmount"))
+    budget_amount = _parse_bounded_decimal(payload.get("budgetAmount"))
+    if cost_amount is None or budget_amount is None:
         _log("WARNING", "ignored_invalid_amounts", budget_display_name=budget_name)
         return {"action": "ignored", "reason": "invalid_amounts"}
 
-    cost_amount = float(cost_raw)
-    budget_amount = float(budget_raw)
     if cost_amount < 0 or budget_amount <= 0:
         _log(
             "WARNING",
             "ignored_nonpositive_budget_or_negative_cost",
             budget_display_name=budget_name,
-            cost_amount=cost_amount,
-            budget_amount=budget_amount,
+            cost_amount=str(cost_amount),
+            budget_amount=str(budget_amount),
         )
         return {"action": "ignored", "reason": "out_of_range_amounts"}
 
@@ -151,27 +195,24 @@ def handle_budget_alert(cloud_event: object) -> dict[str, object]:
             "INFO",
             "ignored_below_budget",
             budget_display_name=budget_name,
-            cost_amount=cost_amount,
-            budget_amount=budget_amount,
+            cost_amount=str(cost_amount),
+            budget_amount=str(budget_amount),
         )
         return {"action": "ignored", "reason": "below_budget"}
 
-    targets = [
-        p for p in _parse_string_list(os.environ.get("TARGET_PROJECT_IDS", ""))
-        if PROJECT_ID_RE.match(p)
-    ]
-    if not targets:
+    raw_targets, targets_valid = _parse_json_string_list(os.environ.get("TARGET_PROJECT_IDS"))
+    targets = [p for p in raw_targets if PROJECT_ID_RE.match(p)]
+    if not targets_valid or not targets:
         _log("WARNING", "no_valid_target_projects", budget_display_name=budget_name)
         return {"action": "ignored", "reason": "no_target_projects"}
 
-    dry_run = _is_dry_run(os.environ.get("DRY_RUN"))
     if dry_run:
         _log(
             "WARNING",
             "dry_run_would_detach_billing",
             budget_display_name=budget_name,
-            cost_amount=cost_amount,
-            budget_amount=budget_amount,
+            cost_amount=str(cost_amount),
+            budget_amount=str(budget_amount),
             target_project_ids=targets,
         )
         return {"action": "dry_run", "target_project_ids": targets}
@@ -188,8 +229,8 @@ def handle_budget_alert(cloud_event: object) -> dict[str, object]:
                 "billing_detached",
                 project_id=project_id,
                 budget_display_name=budget_name,
-                cost_amount=cost_amount,
-                budget_amount=budget_amount,
+                cost_amount=str(cost_amount),
+                budget_amount=str(budget_amount),
             )
         except (urllib.error.URLError, RuntimeError, ValueError) as exc:
             failed.append(project_id)

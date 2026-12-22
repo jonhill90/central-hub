@@ -8,6 +8,7 @@ import sys
 import unittest
 import urllib.error
 from contextlib import redirect_stdout
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
@@ -48,7 +49,7 @@ class KillSwitchTests(unittest.TestCase):
             os.environ,
             {
                 "TARGET_PROJECT_IDS": '["prj-example-ai-foundry", "prj-example-k8s"]',
-                "ALLOWED_BUDGET_NAMES": '["monthly-budget-35-usd", "credit-pool-budget-300-usd"]',
+                "ALLOWED_BUDGET_DISPLAY_NAMES": '["monthly-budget-35-usd", "credit-pool-budget-300-usd"]',
                 "DRY_RUN": "true",
             },
             clear=True,
@@ -70,6 +71,86 @@ class KillSwitchTests(unittest.TestCase):
             result = kill_switch.handle_budget_alert(event)
         self.assertEqual(result, {"action": "ignored", "reason": "below_budget"})
         urlopen.assert_not_called()
+
+    def test_exact_decimal_distinguishes_large_adjacent_integers(self) -> None:
+        # 9007199254740992 vs 9007199254740993 collapse to the same IEEE-754 float64 value.
+        event = _make_cloud_event(
+            {
+                "budgetDisplayName": "monthly-budget-35-usd",
+                "costAmount": 9007199254740992,
+                "budgetAmount": 9007199254740993,
+            }
+        )
+        with mock.patch.dict(os.environ, {"DRY_RUN": "false"}), mock.patch(
+            "urllib.request.urlopen"
+        ) as urlopen:
+            result = kill_switch.handle_budget_alert(event)
+        self.assertEqual(result, {"action": "ignored", "reason": "below_budget"})
+        urlopen.assert_not_called()
+
+    def test_rejects_oversized_int_without_overflow_or_detach(self) -> None:
+        event = _make_cloud_event(
+            {
+                "budgetDisplayName": "monthly-budget-35-usd",
+                "costAmount": 10**400,
+                "budgetAmount": 35,
+            }
+        )
+        with mock.patch.dict(os.environ, {"DRY_RUN": "false"}), mock.patch(
+            "urllib.request.urlopen"
+        ) as urlopen:
+            result = kill_switch.handle_budget_alert(event)
+        self.assertEqual(result, {"action": "ignored", "reason": "invalid_amounts"})
+        urlopen.assert_not_called()
+
+    def test_rejects_nonstandard_json_constant_anywhere_in_payload(self) -> None:
+        raw = b'{"budgetDisplayName": "monthly-budget-35-usd", "costAmount": 40, "budgetAmount": 35, "extra": NaN}'
+        with mock.patch.dict(os.environ, {"DRY_RUN": "false"}), mock.patch(
+            "urllib.request.urlopen"
+        ) as urlopen:
+            result = kill_switch.handle_budget_alert(_make_cloud_event(raw))
+        self.assertEqual(result, {"action": "ignored", "reason": "malformed_payload"})
+        urlopen.assert_not_called()
+
+    def test_fails_closed_on_empty_or_malformed_allowlist_and_missing_budget_name(self) -> None:
+        valid_event = _make_cloud_event(
+            {
+                "budgetDisplayName": "monthly-budget-35-usd",
+                "costAmount": 40,
+                "budgetAmount": 35,
+            }
+        )
+        # Empty allowlist must fail closed in live mode.
+        for empty_val in ("", "[]"):
+            with mock.patch.dict(
+                os.environ, {"DRY_RUN": "false", "ALLOWED_BUDGET_DISPLAY_NAMES": empty_val}
+            ), mock.patch("urllib.request.urlopen") as urlopen:
+                result = kill_switch.handle_budget_alert(valid_event)
+            self.assertEqual(result, {"action": "ignored", "reason": "empty_budget_allowlist"})
+            urlopen.assert_not_called()
+
+        # Malformed allowlist must fail closed in BOTH dry-run and live mode.
+        for dry_run_val in ("true", "false"):
+            for bad_val in ("not-json", '{"a": 1}', "[123]", '[""]'):
+                with mock.patch.dict(
+                    os.environ, {"DRY_RUN": dry_run_val, "ALLOWED_BUDGET_DISPLAY_NAMES": bad_val}
+                ), mock.patch("urllib.request.urlopen") as urlopen:
+                    result = kill_switch.handle_budget_alert(valid_event)
+                self.assertEqual(result, {"action": "ignored", "reason": "invalid_budget_allowlist"})
+                urlopen.assert_not_called()
+
+        # Missing or empty budgetDisplayName must fail closed.
+        for bad_payload in (
+            {"costAmount": 40, "budgetAmount": 35},
+            {"budgetDisplayName": "", "costAmount": 40, "budgetAmount": 35},
+            {"budgetDisplayName": 123, "costAmount": 40, "budgetAmount": 35},
+        ):
+            with mock.patch.dict(os.environ, {"DRY_RUN": "false"}), mock.patch(
+                "urllib.request.urlopen"
+            ) as urlopen:
+                result = kill_switch.handle_budget_alert(_make_cloud_event(bad_payload))
+            self.assertEqual(result, {"action": "ignored", "reason": "missing_budget_display_name"})
+            urlopen.assert_not_called()
 
     def test_dry_run_logs_without_calling_billing_api(self) -> None:
         event = _make_cloud_event(
@@ -200,9 +281,10 @@ class KillSwitchTests(unittest.TestCase):
             self.assertEqual(result["action"], "ignored")
             urlopen.assert_not_called()
 
-        self.assertFalse(kill_switch._is_finite_number(float("nan")))
-        self.assertFalse(kill_switch._is_finite_number(float("inf")))
-        self.assertFalse(kill_switch._is_finite_number(float("-inf")))
+        self.assertIsNone(kill_switch._parse_bounded_decimal(Decimal("NaN")))
+        self.assertIsNone(kill_switch._parse_bounded_decimal(Decimal("Infinity")))
+        self.assertIsNone(kill_switch._parse_bounded_decimal(Decimal("-Infinity")))
+        self.assertIsNone(kill_switch._parse_bounded_decimal(1.5))
 
     def test_partial_failure_continues_remaining_projects_and_raises(self) -> None:
         event = _make_cloud_event(

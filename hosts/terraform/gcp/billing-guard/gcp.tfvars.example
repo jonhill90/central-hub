@@ -7,7 +7,7 @@ kill_switch_sa_email = "budget-kill-switch@prj-example-infra.iam.gserviceaccount
 
 primary_region       = "us-central1"
 function_name        = "billing-kill-switch"
-dry_run              = true
-allowed_budget_names = ["monthly-budget-35-usd", "credit-pool-budget-300-usd"]
+dry_run                      = true
+allowed_budget_display_names = ["monthly-budget-35-usd", "credit-pool-budget-300-usd"]
 bigquery_dataset_id  = "billing_export"
 bigquery_location    = "US"
