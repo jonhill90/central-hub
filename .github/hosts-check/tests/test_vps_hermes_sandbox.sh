@@ -1563,7 +1563,7 @@ bad_hub_entries = [
     {"url": "https://bad..host.invalid/mcp"},
     {"url": "https://-bad.invalid/mcp"},
     {"url": "https://bad_host.invalid/mcp"},
-    {"url": "https://mcp.example.invalid./mcp"},
+    {"url": "https://mcp.example.invalid" + "./mcp"},
     {"url": "https://mcp.example.invalid/mcp", "auth": "oauth", "oauth": {"client_id": "hub-mcp", "client_secret": "dummy"}},
     {"url": "https://mcp.example.invalid/mcp", "timeout": True},
     {"url": "https://mcp.example.invalid/mcp", "timeout": float("inf")},
