@@ -563,6 +563,31 @@ def _maybe_rewrite(role: str, home: Path) -> None:
     _emit(f"hermes-move-import: soul unchanged {unchanged}")
 
 
+def _doctor_with_temp_env(home: Path) -> int:
+    """Run hermes doctor with a temporary empty 0600 .env marker.
+
+    Credentials arrive via Kubernetes envFrom, and _contains_omitted rejects a
+    persisted .env file, so fail closed on any collision or unlink error.
+    """
+    env_path = home / ".env"
+    try:
+        fd = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        os.close(fd)
+    except OSError:
+        raise MoveFail("env") from None
+    unlink_failed = False
+    try:
+        rc = _command(["hermes", "doctor"], home)
+    finally:
+        try:
+            os.unlink(env_path)
+        except OSError:
+            unlink_failed = True
+    if unlink_failed:
+        raise MoveFail("env")
+    return rc
+
+
 def _command(argv: list[str], home: Path) -> int:
     try:
         completed = subprocess.run(argv, cwd=str(home), capture_output=True)
@@ -609,7 +634,7 @@ def _role(role: str, home: Path) -> None:
         raise MoveFail("manifest")
     _emit(f"hermes-move-import: stripped {count}")
     _maybe_rewrite(role, home)
-    if _command(["hermes", "doctor"], home) != 0:
+    if _doctor_with_temp_env(home) != 0:
         raise MoveFail("doctor")
     _emit("hermes-move-import: doctor exit 0")
     if _command(["hermes", "sessions", "list"], home) != 0:

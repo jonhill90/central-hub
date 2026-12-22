@@ -121,6 +121,7 @@ def _mem0_paths(root: Path) -> list[Path]:
 
 
 OPENROUTER_PREFIX = "openrouter/"
+STRIPPED_OAUTH_PROVIDERS = frozenset({"openai-codex", "xai-oauth", "nous", "minimax-oauth"})
 
 
 def _repoint_entry(entry: dict) -> dict | None:
@@ -207,7 +208,13 @@ def _rewrite_doc(doc: dict, *, cutover: bool) -> dict:
 
     if "auxiliary" in doc:
         cleaned = _rewrite_provider_entries(doc["auxiliary"])
-        if cleaned is _DROP:
+        if isinstance(cleaned, dict):
+            cleaned = {
+                task: entry
+                for task, entry in cleaned.items()
+                if not (isinstance(entry, dict) and entry.get("provider") in STRIPPED_OAUTH_PROVIDERS)
+            }
+        if cleaned is _DROP or cleaned == {}:
             doc.pop("auxiliary", None)
         else:
             doc["auxiliary"] = cleaned
