@@ -205,13 +205,13 @@ check(all((d.get("security") or {}).get("protected_instruction_files") is not Fa
       "every profile keeps security.protected_instruction_files enabled")
 fast_ds = {"provider": "omniroute", "default": "openrouter/deepseek/deepseek-v4.1-flash-1214"}
 ds = {"provider": "omniroute", "model": "openrouter/deepseek/deepseek-v4.1-flash-1214"}
-claude_p, grok = "claude-subscription-directsdk-experimental", {"provider": "xai-oauth", "model": "grok-4.7"}
+claude_p, codex_fb, grok = "claude-subscription-directsdk-experimental", {"provider": "openai-codex", "model": "gpt-6-sol"}, {"provider": "xai-oauth", "model": "grok-4.7"}
 brain = {"provider": "google-ai-ultra", "default": "gemini-4-neon"}
 check(all(dist[p]["model"] == brain and
-          dist[p]["fallback_model"] == [{"provider": claude_p, "model": "sonnet"}, ds, grok]
+          dist[p]["fallback_model"] == [codex_fb, ds, grok]
           for p in ("default", "architect")) and
       dist["verifier"]["model"] == {"provider": claude_p, "default": "sonnet"} and
-      dist["verifier"]["fallback_model"] == [{"provider": "openai-codex", "model": "gpt-6-sol"}, grok] and
+      dist["verifier"]["fallback_model"] == [codex_fb, grok] and
       all(dist[p]["fallback_model"] == [grok] for p in ("builder", "ops", "researcher", "curator")) and
       all(item.get("model") != "local-first" and item.get("default") != "local-first"
           for d in dist.values() for item in (d.get("fallback_model") or [])),
@@ -348,10 +348,10 @@ check(all(s in glue for s in ("central_hub_guard.sh", "worktree-pr.sh", "sync-ag
                               "hermes-webapp-inspector.service", "hermes_webapp_inspector.py")) and
       "agent-notebook" not in (role / "files/hermes-repo-mirror-sync.sh").read_text().split("\nset -euo pipefail", 1)[1],
       "the guard, worktree-pr.sh, notebook/mirror/graphify syncs are codified, the inspector removed, no notebook clone in the mirror")
-check(defaults["vps_app_host_hermes_graphify_sync_enabled"] is False and
+check(defaults["vps_app_host_hermes_graphify_sync_enabled"] is True and
       defaults["vps_app_host_qdrant_snapshot_path"] == "/usr/local/sbin/hermes-qdrant-snapshot" and
       "hermes-qdrant-snapshot.py" in (role / "tasks/main.yml").read_text(),
-      "graphify sync defaults opt-in false and hermes-qdrant-snapshot is installed root-only via tasks/main.yml")
+      "graphify sync defaults enabled true and hermes-qdrant-snapshot is installed root-only via tasks/main.yml")
 gsync = (role / "files/hermes-graphify-sync.sh").read_text()
 gsync_path = t / "gsync.sh"
 gsync_path.write_text(gsync)

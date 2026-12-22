@@ -156,9 +156,10 @@ vps_app_host_agent_notebook_repo: git@github.com:jonhill90/agent-notebook.git
 vps_app_host_agent_notebook_key: /root/.ssh/agent_notebook_ro
 vps_app_host_agent_notebook_sync_path: /usr/local/sbin/sync-agent-notebook.sh
 vps_app_host_hermes_mirror_sync_path: /usr/local/bin/hermes-repo-mirror-sync.sh
-# Opt-in deterministic AST-only Graphify graph sync timer ($0 LLM calls; stages outside git mirrors and swaps into
-# /home/hermes/data/knowledge/graphify-out/). Default false so CI rehearsals stay unchanged until explicitly enabled.
-vps_app_host_hermes_graphify_sync_enabled: false
+# Deterministic AST-only Graphify graph sync timer ($0 LLM calls; stages outside git mirrors and swaps into
+# /home/hermes/data/knowledge/graphify-out/). Enabled by default so vps-apply keeps the timer live (vps-apply writes
+# a minimal local inventory without extra-vars overrides).
+vps_app_host_hermes_graphify_sync_enabled: true
 vps_app_host_hermes_graphify_sync_path: /usr/local/bin/hermes-graphify-sync.sh
 vps_app_host_hermes_graphify_sync_interval: 6h
 

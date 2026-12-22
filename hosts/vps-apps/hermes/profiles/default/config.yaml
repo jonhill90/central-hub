@@ -3,7 +3,7 @@ model:
   provider: google-ai-ultra
   default: gemini-4-neon
 fallback_model:
-  - {provider: claude-subscription-directsdk-experimental, model: sonnet}
+  - {provider: openai-codex, model: gpt-6-sol}
   - {provider: omniroute, model: openrouter/deepseek/deepseek-v4.1-flash-1214}
   - {provider: xai-oauth, model: grok-4.7}
 # OmniRoute v12 provider. key_env names the variable; the key value is not in this file.

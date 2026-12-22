@@ -79,7 +79,7 @@ Every profile has a failover chain. Automatic chains are remote only. If every r
 
 | Profiles | Primary | Fallbacks, in order |
 | --- | --- | --- |
-| `default`, `architect` | `google-ai-ultra/gemini-4-neon` | Claude by subscription (`sonnet`), OmniRoute DeepSeek, `xai-oauth/grok-4.7` |
+| `default`, `architect` | `google-ai-ultra/gemini-4-neon` | `openai-codex/gpt-6-sol`, OmniRoute DeepSeek, `xai-oauth/grok-4.7` |
 | `verifier` | Claude by subscription (`sonnet`) | `openai-codex/gpt-6-sol`, `xai-oauth/grok-4.7` |
 | `builder`, `ops`, `researcher`, `curator` | OmniRoute DeepSeek | `xai-oauth/grok-4.7` |
 
