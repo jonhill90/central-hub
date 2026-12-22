@@ -563,7 +563,190 @@ def _maybe_rewrite(role: str, home: Path) -> None:
     _emit(f"hermes-move-import: soul unchanged {unchanged}")
 
 
-def _doctor_with_temp_env(home: Path) -> int:
+DOCTOR_TIMEOUT_SECONDS = 180
+_ANSI_SGR_RE = re.compile(r"\x1b\[[0-9;]*m")
+_DOCTOR_SUMMARY_HEADER_RE = re.compile(r"^Found\s+(\d+)\s+issue\(s\)\s+to\s+address:$")
+_DOCTOR_SUMMARY_ITEM_RE = re.compile(r"^(\d+)\.\s+(.+)$")
+_DOCTOR_ADVISORY_ISSUES = frozenset({
+    "Run 'hermes setup' to configure missing API keys for full tool access",
+    "Run 'hermes doctor --fix' or 'hermes setup' to migrate config",
+})
+_DOCTOR_TIP_LINE = "Tip: run 'hermes doctor --fix' to auto-fix what's possible."
+_DOCTOR_FATAL_MARKERS = (
+    "Traceback (most recent call last):",
+    "SyntaxError:",
+    "ImportError:",
+    "ModuleNotFoundError:",
+    "PermissionError:",
+    "DatabaseError",
+    "OperationalError",
+    "IntegrityError",
+    "CorruptStoreError",
+)
+_DOCTOR_CORE_WARN_PREFIXES = (
+    "Could not validate ",
+    "No API key found",
+    "config.yaml not found",
+    "Config backend ",
+    "SQLite version probe failed",
+    "Could not list Hermes databases",
+    "The disk holding ",
+    "Security advisory check failed",
+    "MCP security check failed",
+    "Could not check tool availability",
+    "WAL file is large",
+)
+
+
+def _doctor_lines(text: str) -> list[str]:
+    if "✗" in text or any(marker in text for marker in _DOCTOR_FATAL_MARKERS):
+        raise MoveFail("doctor")
+    cleaned = _ANSI_SGR_RE.sub("", text).replace("\r\n", "\n")
+    if "\x1b" in cleaned:
+        raise MoveFail("doctor")
+    lines: list[str] = []
+    for raw in cleaned.split("\n"):
+        for part in raw.split("\r"):
+            lines.append(part.strip())
+    return lines
+
+
+def _check_doctor_hard_lines(lines: list[str], *, require_openrouter: bool) -> bool:
+    """Reject fatal markers, ✗ lines, or core warnings; return True if OpenRouter warned."""
+    openrouter_warned = False
+    for line in lines:
+        if not line:
+            continue
+        if "✗" in line or any(marker in line for marker in _DOCTOR_FATAL_MARKERS):
+            raise MoveFail("doctor")
+        if line.startswith("⚠"):
+            body = line[1:].lstrip("\ufe0e\ufe0f").strip()
+            if any(body.startswith(prefix) for prefix in _DOCTOR_CORE_WARN_PREFIXES):
+                raise MoveFail("doctor")
+            if "state.db" in body:
+                raise MoveFail("doctor")
+            if body == "OpenRouter API" or body.startswith("OpenRouter API "):
+                openrouter_warned = True
+                if require_openrouter:
+                    raise MoveFail("doctor")
+    return openrouter_warned
+
+
+def _evaluate_doctor(
+    rc: int,
+    stdout: str,
+    stderr: str,
+    home: Path,
+    *,
+    require_openrouter: bool = True,
+) -> int:
+    """Validate hermes doctor exit status and output fail-closed.
+
+    Returns 0 when rc == 0 (after verifying no fatal/core failure lines or
+    non-SGR escape sequences appeared in stdout/stderr), or the count of
+    allowlisted non-core advisories when rc == 1 and every core check passed
+    with zero hard failures. Raises MoveFail("doctor") on any core failure,
+    unknown issue, crash, or empty rc == 1 output without echoing raw output.
+    """
+    if rc not in (0, 1):
+        raise MoveFail("doctor")
+    out_lines = _doctor_lines(stdout)
+    err_lines = _doctor_lines(stderr)
+    if any(_DOCTOR_SUMMARY_HEADER_RE.fullmatch(line) for line in err_lines if line):
+        raise MoveFail("doctor")
+    has_openrouter_warn = _check_doctor_hard_lines(
+        [*out_lines, *err_lines],
+        require_openrouter=require_openrouter,
+    )
+    if rc == 0:
+        if any(_DOCTOR_SUMMARY_HEADER_RE.fullmatch(line) for line in out_lines if line):
+            raise MoveFail("doctor")
+        return 0
+    if not any(out_lines):
+        raise MoveFail("doctor")
+    has_banner = False
+    has_config_ok = False
+    has_cred_ok = False
+    openrouter_configured = False
+    has_openrouter_ok = False
+    has_memory_ok = False
+    has_state_db_ok = False
+    summary_idx: int | None = None
+    summary_expected = 0
+    for idx, line in enumerate(out_lines):
+        if not line:
+            continue
+        header_match = _DOCTOR_SUMMARY_HEADER_RE.fullmatch(line)
+        if header_match is not None:
+            if not has_banner or summary_idx is not None:
+                raise MoveFail("doctor")
+            summary_idx = idx
+            summary_expected = int(header_match.group(1))
+            continue
+        if not has_banner:
+            if "Hermes Doctor" in line:
+                has_banner = True
+                continue
+            if line.startswith(("✓", "⚠")) or _DOCTOR_SUMMARY_ITEM_RE.fullmatch(line):
+                raise MoveFail("doctor")
+            continue
+        if summary_idx is not None:
+            continue
+        if line.startswith("✓"):
+            body = line[1:].strip()
+            if "config.yaml exists" in body or body.startswith("Config backend:"):
+                has_config_ok = True
+            if body.startswith("API key or custom endpoint configured"):
+                has_cred_ok = True
+                if "for provider 'openrouter'" in body.casefold():
+                    openrouter_configured = True
+            if body == "OpenRouter API" or body.startswith("OpenRouter API "):
+                has_openrouter_ok = True
+            if (body == "Built-in memory active"
+                    or body.startswith("Built-in memory active ")
+                    or body.endswith(" provider active")):
+                has_memory_ok = True
+            if "state.db exists (" in body:
+                has_state_db_ok = True
+    if not (has_banner and has_config_ok and has_cred_ok and has_memory_ok):
+        raise MoveFail("doctor")
+    if (require_openrouter or openrouter_configured) and (not has_openrouter_ok or has_openrouter_warn):
+        raise MoveFail("doctor")
+    try:
+        has_state_db_file = stat.S_ISREG(os.lstat(home / "state.db").st_mode)
+    except OSError:
+        has_state_db_file = False
+    if has_state_db_file and not has_state_db_ok:
+        raise MoveFail("doctor")
+    if summary_idx is None or summary_expected < 1:
+        raise MoveFail("doctor")
+    issues: list[str] = []
+    expected_num = 1
+    saw_tip = False
+    for line in out_lines[summary_idx + 1 :]:
+        if not line:
+            continue
+        if line == _DOCTOR_TIP_LINE:
+            if saw_tip or len(issues) != summary_expected:
+                raise MoveFail("doctor")
+            saw_tip = True
+            continue
+        if saw_tip:
+            raise MoveFail("doctor")
+        item_match = _DOCTOR_SUMMARY_ITEM_RE.fullmatch(line)
+        if item_match is None or int(item_match.group(1)) != expected_num:
+            raise MoveFail("doctor")
+        issue_text = item_match.group(2).strip()
+        if issue_text not in _DOCTOR_ADVISORY_ISSUES:
+            raise MoveFail("doctor")
+        issues.append(issue_text)
+        expected_num += 1
+    if len(issues) != summary_expected:
+        raise MoveFail("doctor")
+    return len(issues)
+
+
+def _doctor_with_temp_env(home: Path) -> tuple[int, str, str]:
     """Run hermes doctor with a temporary empty 0600 .env marker.
 
     Credentials arrive via Kubernetes envFrom, and _contains_omitted rejects a
@@ -572,20 +755,43 @@ def _doctor_with_temp_env(home: Path) -> int:
     env_path = home / ".env"
     try:
         fd = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        os.close(fd)
     except OSError:
         raise MoveFail("env") from None
+    close_failed = False
     unlink_failed = False
+    result: tuple[int, str, str] = (1, "", "")
     try:
-        rc = _command(["hermes", "doctor"], home)
+        try:
+            os.close(fd)
+        except OSError:
+            close_failed = True
+        if not close_failed:
+            result = _command_capture(["hermes", "doctor"], home)
     finally:
         try:
             os.unlink(env_path)
         except OSError:
             unlink_failed = True
-    if unlink_failed:
+    if close_failed or unlink_failed:
         raise MoveFail("env")
-    return rc
+    return result
+
+
+def _command_capture(argv: list[str], home: Path) -> tuple[int, str, str]:
+    try:
+        completed = subprocess.run(
+            argv,
+            cwd=str(home),
+            capture_output=True,
+            timeout=DOCTOR_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return 124, "", ""
+    except OSError:
+        return 127, "", ""
+    stdout = completed.stdout.decode("utf-8", errors="replace") if completed.stdout else ""
+    stderr = completed.stderr.decode("utf-8", errors="replace") if completed.stderr else ""
+    return completed.returncode, stdout, stderr
 
 
 def _command(argv: list[str], home: Path) -> int:
@@ -634,9 +840,18 @@ def _role(role: str, home: Path) -> None:
         raise MoveFail("manifest")
     _emit(f"hermes-move-import: stripped {count}")
     _maybe_rewrite(role, home)
-    if _doctor_with_temp_env(home) != 0:
-        raise MoveFail("doctor")
-    _emit("hermes-move-import: doctor exit 0")
+    doctor_rc, doctor_stdout, doctor_stderr = _doctor_with_temp_env(home)
+    advisories = _evaluate_doctor(
+        doctor_rc,
+        doctor_stdout,
+        doctor_stderr,
+        home,
+        require_openrouter=(role != "vps"),
+    )
+    if doctor_rc == 0:
+        _emit("hermes-move-import: doctor exit 0")
+    else:
+        _emit(f"hermes-move-import: doctor ok (rc=1, advisories={advisories})")
     if _command(["hermes", "sessions", "list"], home) != 0:
         raise MoveFail("sessions")
     _emit("hermes-move-import: sessions exit 0")

@@ -737,13 +737,13 @@ class ImportTests(unittest.TestCase):
         home = self.tmp / "env-fail-home"
         home.mkdir(mode=0o700)
         with mock.patch.object(mod.os, "open", side_effect=FileExistsError), \
-             mock.patch.object(mod, "_command") as cmd:
+             mock.patch.object(mod, "_command_capture") as cmd:
             with self.assertRaises(mod.MoveFail) as ctx:
                 mod._doctor_with_temp_env(home)
         self.assertEqual(ctx.exception.code, "env")
         cmd.assert_not_called()
         with mock.patch.object(mod.os, "unlink", side_effect=PermissionError), \
-             mock.patch.object(mod, "_command", return_value=0) as cmd:
+             mock.patch.object(mod, "_command_capture", return_value=(0, "", "")) as cmd:
             with self.assertRaises(mod.MoveFail) as ctx:
                 mod._doctor_with_temp_env(home)
         self.assertEqual(ctx.exception.code, "env")
@@ -752,11 +752,215 @@ class ImportTests(unittest.TestCase):
         if env_path.exists():
             env_path.unlink()
         (home / ".env").symlink_to(self.tmp / "nonexistent-target")
-        with mock.patch.object(mod, "_command") as cmd:
+        with mock.patch.object(mod, "_command_capture") as cmd:
             with self.assertRaises(mod.MoveFail) as ctx:
                 mod._doctor_with_temp_env(home)
         self.assertEqual(ctx.exception.code, "env")
         cmd.assert_not_called()
+        (home / ".env").unlink()
+        with mock.patch.object(mod.os, "close", side_effect=OSError("close")), \
+             mock.patch.object(mod, "_command_capture", return_value=(0, "", "")) as cmd:
+            with self.assertRaises(mod.MoveFail) as ctx:
+                mod._doctor_with_temp_env(home)
+        self.assertEqual(ctx.exception.code, "env")
+        cmd.assert_not_called()
+        self.assertFalse((home / ".env").exists())
+
+    def test_doctor_evaluation_accepts_optional_advisories_and_fails_closed(self):
+        mod = _load("import_main_doctor_eval", IMPORT)
+        home = self.tmp / "doctor-eval-home"
+        home.mkdir(mode=0o700)
+        (home / "state.db").write_bytes(self.db)
+
+        advisory_stdout = (
+            "\x1b[36m┌─────────────────────────────────────────────────────────┐\x1b[0m\n"
+            "\x1b[36m│                 🩺 Hermes Doctor                        │\x1b[0m\n"
+            "\x1b[36m└─────────────────────────────────────────────────────────┘\x1b[0m\n"
+            "\n"
+            "◆ Configuration Files\n"
+            "  \x1b[32m✓\x1b[0m ~/./.env file exists\n"
+            "  \x1b[32m✓\x1b[0m API key or custom endpoint configured (for provider 'openrouter')\n"
+            "  \x1b[32m✓\x1b[0m ~/./config.yaml exists\n"
+            "  \x1b[33m⚠\x1b[0m Config version outdated (v57 → v59) (new settings available)\n"
+            "\n"
+            "◆ Directory Structure\n"
+            "  \x1b[32m✓\x1b[0m ~/./state.db exists (97 sessions)\n"
+            "\n"
+            "◆ API Connectivity\n"
+            "  Running 43 connectivity checks in parallel…\r                                        \r\n"
+            "  \x1b[32m✓\x1b[0m IPv6 route (no IPv6 route — IPv4 only)\n"
+            "  \x1b[32m✓\x1b[0m OpenRouter API\n"
+            "\n"
+            "◆ Tool Availability\n"
+            "  \x1b[33m⚠\x1b[0m discord (missing DISCORD_BOT_TOKEN)\n"
+            "  \x1b[33m⚠\x1b[0m image_gen (image generation unavailable)\n"
+            "  \x1b[33m⚠\x1b[0m x_search (missing XAI_API_KEY)\n"
+            "\n"
+            "◆ Memory Provider\n"
+            "  \x1b[32m✓\x1b[0m Built-in memory active (no external provider configured — this is fine)\n"
+            "\n"
+            "────────────────────────────────────────────────────────────\n"
+            "  \x1b[33mFound 1 issue(s) to address:\x1b[0m\n"
+            "\n"
+            "  1. Run 'hermes setup' to configure missing API keys for full tool access\n"
+            "\n"
+            "  Tip: run 'hermes doctor --fix' to auto-fix what's possible.\n"
+        )
+        # (a) rc=0 passes immediately
+        self.assertEqual(mod._evaluate_doctor(0, "", "", home), 0)
+        # (b) rc=1 with allowlisted optional-key advisory passes
+        self.assertEqual(mod._evaluate_doctor(1, advisory_stdout, "⚠ install out of sync\n", home), 1)
+        # rc=1 with both allowlisted advisories (tool keys + config migrate) passes
+        two_advisories = advisory_stdout.replace(
+            "Found 1 issue(s) to address:\x1b[0m\n\n  1. Run 'hermes setup' to configure missing API keys for full tool access",
+            "Found 2 issue(s) to address:\x1b[0m\n\n"
+            "  1. Run 'hermes doctor --fix' or 'hermes setup' to migrate config\n"
+            "  2. Run 'hermes setup' to configure missing API keys for full tool access",
+        )
+        self.assertEqual(mod._evaluate_doctor(1, two_advisories, "", home), 2)
+
+        # (c) Core failures, unrecognized X lines, tracebacks, unknown issues, and DB failures fail closed
+        fail_cases = {
+            "empty_output": (1, "", ""),
+            "whitespace_only": (1, "   \n\t\n", ""),
+            "rc_2": (2, advisory_stdout, ""),
+            "rc_127": (127, "", ""),
+            "rc_124_timeout": (124, "", ""),
+            "rc_signal": (-9, advisory_stdout, ""),
+            "cross_in_stdout": (1, advisory_stdout.replace("OpenRouter API", "✗ OpenRouter API (invalid API key)"), ""),
+            "cross_hidden_before_cr": (1, advisory_stdout.replace(
+                "Running 43 connectivity checks in parallel…\r",
+                "✗ Hidden failure\rRunning 43 connectivity checks in parallel…\r",
+            ), ""),
+            "cross_in_stderr": (1, advisory_stdout, "  ✗ Fatal error on stderr\n"),
+            "traceback_stdout": (1, advisory_stdout + "\nTraceback (most recent call last):\n", ""),
+            "traceback_stderr": (1, advisory_stdout, "Traceback (most recent call last):\nRuntimeError: boom\n"),
+            "missing_openrouter_ok": (1, advisory_stdout.replace("  \x1b[32m✓\x1b[0m OpenRouter API\n", ""), ""),
+            "openrouter_warn": (1, advisory_stdout.replace("  \x1b[32m✓\x1b[0m OpenRouter API", "  ⚠ OpenRouter API (not configured)"), ""),
+            "missing_config_ok": (1, advisory_stdout.replace("  \x1b[32m✓\x1b[0m ~/./config.yaml exists\n", ""), ""),
+            "config_validate_warn": (1, advisory_stdout.replace(
+                "Config version outdated (v57 → v59) (new settings available)",
+                "Could not validate model/provider config (bad yaml)",
+            ), ""),
+            "missing_cred_ok": (1, advisory_stdout.replace(
+                "  \x1b[32m✓\x1b[0m API key or custom endpoint configured (for provider 'openrouter')\n", ""
+            ), ""),
+            "missing_memory_ok": (1, advisory_stdout.replace(
+                "  \x1b[32m✓\x1b[0m Built-in memory active (no external provider configured — this is fine)\n", ""
+            ), ""),
+            "missing_state_db_ok": (1, advisory_stdout.replace("  \x1b[32m✓\x1b[0m ~/./state.db exists (97 sessions)\n", ""), ""),
+            "state_db_warn": (1, advisory_stdout + "", ""),
+            "core_api_key_issue": (1, advisory_stdout.replace(
+                "Run 'hermes setup' to configure missing API keys for full tool access",
+                "Run 'hermes setup' to configure API keys",
+            ), ""),
+            "unknown_summary_issue": (1, advisory_stdout.replace(
+                "Run 'hermes setup' to configure missing API keys for full tool access",
+                "Check OPENROUTER_API_KEY in .env",
+            ), ""),
+            "summary_count_mismatch": (1, advisory_stdout.replace("Found 1 issue(s)", "Found 2 issue(s)"), ""),
+            "missing_summary": (1, advisory_stdout.split("────")[0], ""),
+            "missing_banner": (1, advisory_stdout.replace("Hermes Doctor", "Other Tool"), ""),
+            "extra_line_after_tip": (1, advisory_stdout + "\n  2. Unexpected extra line\n", ""),
+            "rc0_with_cross": (0, "  ✗ Broken provider\n", ""),
+            "rc0_with_traceback": (0, "", "Traceback (most recent call last):\nRuntimeError: boom\n"),
+            "rc0_with_core_warn_stderr": (0, "", "  ⚠ state.db write-health probe could not run\n"),
+            "rc0_with_summary_issues": (0, advisory_stdout, ""),
+            "alt_provider_openrouter_warn": (1, advisory_stdout.replace(
+                "API key or custom endpoint configured (for provider 'openrouter')",
+                "API key or custom endpoint configured (for provider 'google-ai-ultra')",
+            ).replace(
+                "  \x1b[32m✓\x1b[0m OpenRouter API",
+                "  \x1b[33m⚠\x1b[0m OpenRouter API (not configured)",
+            ), ""),
+            "core_warn_on_stderr": (1, advisory_stdout, "  ⚠ state.db write-health probe could not run\n"),
+            "osc_concealed_cross": (1, "\x1b]0;✗ hidden failure\r\x07" + advisory_stdout, ""),
+            "non_sgr_escape": (1, "\x1b]0;title\x07" + advisory_stdout, ""),
+            "pre_banner_duplicate_summary": (1, (
+                "  Found 1 issue(s) to address:\n"
+                "  1. Check OPENROUTER_API_KEY in .env\n"
+                + advisory_stdout
+            ), ""),
+            "duplicate_summary_after_banner": (1, advisory_stdout + "\n  Found 1 issue(s) to address:\n", ""),
+            "summary_on_stderr_rc0": (0, "", "  Found 1 issue(s) to address:\n  1. Broken config\n"),
+            "summary_on_stderr_rc1": (1, advisory_stdout, "  Found 1 issue(s) to address:\n  1. Broken config\n"),
+            "warning_variation_selector_rc0": (0, "", "  \u26a0\ufe0f OpenRouter API (not configured)\n"),
+            "warning_variation_selector_rc1": (1, advisory_stdout, "  \u26a0\ufe0f Could not validate config\n"),
+        }
+        fail_cases["state_db_warn"] = (
+            1,
+            advisory_stdout.replace(
+                "  \x1b[32m✓\x1b[0m ~/./state.db exists (97 sessions)",
+                "  \x1b[32m✓\x1b[0m ~/./state.db exists (97 sessions)\n  ⚠ ~/./state.db write-health probe could not run",
+            ),
+            "",
+        )
+        for label, (rc, out, err) in fail_cases.items():
+            with self.subTest(case=label):
+                with self.assertRaises(mod.MoveFail) as ctx:
+                    mod._evaluate_doctor(rc, out, err, home)
+                self.assertEqual(ctx.exception.code, "doctor")
+
+        # VPS role (require_openrouter=False) may use another provider when OpenRouter is not configured.
+        vps_stdout = advisory_stdout.replace(
+            "API key or custom endpoint configured (for provider 'openrouter')",
+            "API key or custom endpoint configured (for provider 'google-ai-ultra')",
+        ).replace(
+            "  \x1b[32m✓\x1b[0m OpenRouter API",
+            "  \x1b[33m⚠\x1b[0m OpenRouter API (not configured)",
+        )
+        self.assertEqual(mod._evaluate_doctor(1, vps_stdout, "", home, require_openrouter=False), 1)
+
+    def test_role_emits_non_secret_advisory_summary_on_rc1_without_raw_echo(self):
+        bundle = self._bundle_from_export()
+        home = self.tmp / "home-doctor-advisory"
+        home.mkdir(mode=0o700)
+        proc = _run(IMPORT, ["--extract", str(bundle), "--home", str(home)])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        bindir = self.tmp / "bin-doctor-advisory"
+        bindir.mkdir(mode=0o700)
+        fake = bindir / "hermes"
+        fake.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = "doctor" ]; then\n'
+            '  test -f .env && test ! -s .env || exit 9\n'
+            "  cat <<'EOF'\n"
+            "│ Hermes Doctor │\n"
+            "◆ Configuration Files\n"
+            "  ✓ ~/./.env file exists\n"
+            "  ✓ API key or custom endpoint configured (for provider 'openrouter')\n"
+            "  ✓ ~/./config.yaml exists\n"
+            "◆ Directory Structure\n"
+            "  ✓ ~/./state.db exists (2 sessions)\n"
+            "◆ API Connectivity\n"
+            "  ✓ OpenRouter API\n"
+            "◆ Tool Availability\n"
+            "  ⚠ discord (missing DISCORD_BOT_TOKEN)\n"
+            "  ⚠ x_search (missing XAI_API_KEY)\n"
+            "  ⚠ image_gen (image generation unavailable)\n"
+            "◆ Memory Provider\n"
+            "  ✓ Built-in memory active (no external provider configured)\n"
+            "  Found 1 issue(s) to address:\n"
+            "  1. Run 'hermes setup' to configure missing API keys for full tool access\n"
+            "EOF\n"
+            '  printf "%s\\n" "DOCTOR-RAW-STDERR-MARKER" >&2\n'
+            "  exit 1\n"
+            "fi\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        os.chmod(fake, 0o700)
+        env = dict(os.environ)
+        env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+        role = _run(IMPORT, ["--role", "smoke", "--home", str(home)], env=env)
+        self.assertEqual(role.returncode, 0, role.stderr)
+        lines = role.stdout.splitlines()
+        self.assertIn("hermes-move-import: doctor ok (rc=1, advisories=1)", lines)
+        self.assertNotIn("hermes-move-import: doctor exit 0", lines)
+        self.assertIn("hermes-move-import: pass", lines)
+        for leaked in ("DISCORD_BOT_TOKEN", "XAI_API_KEY", "DOCTOR-RAW-STDERR-MARKER", "Hermes Doctor"):
+            self.assertNotIn(leaked, role.stdout)
+            self.assertNotIn(leaked, role.stderr)
 
     def test_rewrite_failure_is_labelled_and_stops_the_import(self):
         tool = self.tmp / "tool-bad-rewrite"
