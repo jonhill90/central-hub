@@ -77,6 +77,17 @@
     group: root
     mode: "0700"
 
+- name: Hermes move export and ship tools, root-only, for the move runbook
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - {src: hermes-move-export.py, dest: "{{ vps_app_host_move_export_path }}"}
+    - {src: hermes-move-ship.py, dest: "{{ vps_app_host_move_ship_path }}"}
+
 - name: The backup service and four-hour timer units
   ansible.builtin.template:
     src: "{{ item }}.j2"

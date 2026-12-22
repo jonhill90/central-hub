@@ -4,7 +4,8 @@
 Reads that folder and writes only under --dest. Stdlib only. The live data
 root and the container runtime are not contacted. Sibling archives other than
 the Hermes data archive (and the vector archive, when the manifest lists it)
-are not opened.
+are not opened. Credential basenames, env variants, key stores and private
+keys are stripped from the repacked data archive at every depth.
 """
 
 from __future__ import annotations
@@ -31,10 +32,31 @@ DROP_BASENAMES = frozenset({
     "credentials.json",
     "secrets.env",
     "qdrant.env",
+    "mem0.json",
     "id_rsa",
     "id_ed25519",
     "id_ecdsa",
+    "age.key",
+    ".netrc",
+    ".pgpass",
+    ".git-credentials",
+    ".npmrc",
+    ".pypirc",
+    "kubeconfig",
+    "token.json",
+    "tokens.json",
+    "secrets.json",
+    ".ssh",
 })
+# Suffix and prefix matches widen the stripped set beyond exact basenames, so a
+# renamed credential (profiles/a/.env.local, keys/private.pem, id_rsa.pub) is
+# still dropped at any depth. Kept next to the basenames so the import tool and
+# the pod manifest carry the same rules.
+DROP_SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx", ".jks", ".age", ".kubeconfig")
+DROP_PREFIXES = ("id_rsa", "id_ed25519", "id_ecdsa")
+_FOLDED_BASENAMES = frozenset(item.casefold() for item in DROP_BASENAMES)
+_FOLDED_SUFFIXES = tuple(item.casefold() for item in DROP_SUFFIXES)
+_FOLDED_PREFIXES = tuple(item.casefold() for item in DROP_PREFIXES)
 
 DATA_ARCHIVE = "hermes-data.tar.gz"
 VECTOR_ARCHIVE = "hermes-qdrant.tar"
@@ -88,8 +110,16 @@ def _omitted(name: str) -> bool:
     parts = _parts(name)
     if parts is None:
         return False
-    folded = {item.casefold() for item in DROP_BASENAMES}
-    return any(part.casefold() in folded for part in parts)
+    for part in parts:
+        folded = part.casefold()
+        if (
+            folded in _FOLDED_BASENAMES
+            or folded.startswith(".env.")
+            or folded.endswith(_FOLDED_SUFFIXES)
+            or folded.startswith(_FOLDED_PREFIXES)
+        ):
+            return True
+    return False
 
 
 def _safe_rel(name: str) -> str | None:

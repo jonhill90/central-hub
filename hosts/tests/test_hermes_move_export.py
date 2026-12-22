@@ -41,7 +41,8 @@ VALUES = REPO_ROOT / "hosts/kubernetes/home/c1/apps/hermes-agent/values-hardened
 C1_YAML = REPO_ROOT / "hosts/kubernetes/home/c1/apps/hermes-agent/move/import-pod-c1-drill.yaml"
 GKE_YAML = REPO_ROOT / "hosts/kubernetes/home/c1/apps/hermes-agent/move/import-pod-gke-drill.yaml"
 
-# The move spec's basename list. Hard-coded here so emptying the tool's copy fails this file.
+# The move spec's basename list, widened with the moved credential suffixes and
+# prefixes. Hard-coded here so emptying the tool's copy fails this file.
 SPEC_OMIT = frozenset({
     "auth.json",
     ".env",
@@ -49,10 +50,24 @@ SPEC_OMIT = frozenset({
     "credentials.json",
     "secrets.env",
     "qdrant.env",
+    "mem0.json",
     "id_rsa",
     "id_ed25519",
     "id_ecdsa",
+    "age.key",
+    ".netrc",
+    ".pgpass",
+    ".git-credentials",
+    ".npmrc",
+    ".pypirc",
+    "kubeconfig",
+    "token.json",
+    "tokens.json",
+    "secrets.json",
+    ".ssh",
 })
+SPEC_SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx", ".jks", ".age", ".kubeconfig")
+SPEC_PREFIXES = ("id_rsa", "id_ed25519", "id_ecdsa")
 MARKER = b"CREDENTIAL-MARKER"
 IPV4 = __import__("re").compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 
@@ -185,11 +200,29 @@ def _passing_entries(db: bytes) -> list[tuple[str, str, bytes]]:
         ("id_ed25519", MARKER),
         ("id_ecdsa", MARKER),
         ("Auth.json", MARKER),
+        ("profiles/default/mem0.json", MARKER),
+        (".env.local", MARKER),
+        ("profiles/builder/.env.production", MARKER),
+        ("hermes.env", MARKER),
+        ("keys/private.pem", MARKER),
+        ("keys/server.key", MARKER),
+        ("keys/client.p12", MARKER),
+        ("keys/old.age", MARKER),
+        ("id_rsa.pub", MARKER),
+        ("id_ed25519_sk", MARKER),
+        ("home/.ssh/id_custom", MARKER),
+        ("kube/config.kubeconfig", MARKER),
+        ("token.json", MARKER),
+        ("secrets.json", MARKER),
     ]
     kept = [
         ("state.db", db),
         ("keep.txt", b"kept-marker"),
         ("notes/auth.json.bak", b"not-a-basename-match"),
+        ("notes/public.key.txt", b"near-miss-suffix"),
+        ("notes/env.md", b"near-miss-env"),
+        ("notes/secrets.json.bak", b"near-miss-json"),
+        ("notes/config.yaml", b"kept-config"),
     ]
     return [("file", name, payload) for name, payload in (*kept, *omitted)]
 
@@ -219,6 +252,18 @@ def _basenames(names: list[str]) -> set[str]:
     return found
 
 
+def _name_omitted(name: str) -> bool:
+    parts = [part for part in name.split("/") if part not in ("", ".")]
+    folded = {item.casefold() for item in SPEC_OMIT}
+    suffixes = tuple(item.casefold() for item in SPEC_SUFFIXES)
+    prefixes = tuple(item.casefold() for item in SPEC_PREFIXES)
+    for part in parts:
+        low = part.casefold()
+        if low in folded or low.startswith(".env.") or low.endswith(suffixes) or low.startswith(prefixes):
+            return True
+    return False
+
+
 class ExportTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory(prefix="hermes-move-test.")
@@ -244,6 +289,10 @@ class ExportTests(unittest.TestCase):
         importer = _load("hermes_move_import_list", IMPORT)
         self.assertEqual(export.DROP_BASENAMES, SPEC_OMIT)
         self.assertEqual(importer.DROP_BASENAMES, SPEC_OMIT)
+        self.assertEqual(export.DROP_SUFFIXES, SPEC_SUFFIXES)
+        self.assertEqual(importer.DROP_SUFFIXES, SPEC_SUFFIXES)
+        self.assertEqual(export.DROP_PREFIXES, SPEC_PREFIXES)
+        self.assertEqual(importer.DROP_PREFIXES, SPEC_PREFIXES)
         self.assertEqual(export.MAX_MEMBER_BYTES, importer.MAX_MEMBER_BYTES)
         self.assertGreater(export.MAX_MEMBER_BYTES, 1 << 30)
 
@@ -256,7 +305,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(proc.stderr, "")
         lines = proc.stdout.splitlines()
         self.assertEqual(lines[0], "hermes-move-export: source backup-pass pass")
-        self.assertEqual(lines[1], "hermes-move-export: stripped 12")
+        self.assertEqual(lines[1], "hermes-move-export: stripped 26")
         self.assertIn("hermes-move-export: warn same-device", lines)
         self.assertRegex(lines[-2], r"^hermes-move-export: bundle bytes=\d+ sha256=[0-9a-f]{64}$")
         self.assertEqual(lines[-1], "hermes-move-export: pass")
@@ -282,7 +331,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(manifest["source_folder"], "backup-pass")
         self.assertEqual(manifest["source_sha256"], _sha256(backup.root / "hermes-data.tar.gz"))
         self.assertEqual(manifest["data_sha256"], hashlib.sha256(data).hexdigest())
-        self.assertEqual(manifest["stripped"], 12)
+        self.assertEqual(manifest["stripped"], 26)
         self.assertEqual(manifest["sqlite"], _sqlite_manifest())
         self.assertEqual(manifest["sqlite_skipped"], ["vanished.db"])
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as inner:
@@ -292,7 +341,14 @@ class ExportTests(unittest.TestCase):
         self.assertNotIn("auth.json", {base.casefold() for base in bases})
         self.assertIn("state.db", names)
         self.assertIn("keep.txt", names)
-        self.assertIn("notes/auth.json.bak", names)
+        for kept_name in (
+            "notes/auth.json.bak",
+            "notes/public.key.txt",
+            "notes/env.md",
+            "notes/secrets.json.bak",
+            "notes/config.yaml",
+        ):
+            self.assertIn(kept_name, names)
         db_bytes = _member_bytes(data, "state.db")
         db_path = self.tmp / "restored.db"
         db_path.write_bytes(db_bytes)
@@ -522,7 +578,7 @@ class ImportTests(unittest.TestCase):
         self.assertTrue((home / "state.db").is_file())
         self.assertTrue((home / "keep.txt").is_file())
         self.assertTrue((home / "carried" / "hermes-qdrant.tar").is_file())
-        self.assertFalse(any(path.name.casefold() in {item.casefold() for item in SPEC_OMIT}
+        self.assertFalse(any(_name_omitted(path.relative_to(home).as_posix())
                              for path in home.rglob("*") if path.is_file()))
         self.assertNotIn(MARKER, b"".join(path.read_bytes() for path in home.rglob("*") if path.is_file()
                                           and path.suffix != ".tar"))
@@ -659,6 +715,10 @@ class ImportTests(unittest.TestCase):
         _gzip_with(gzip_path, [
             ("file", "state.db", self.db),
             ("file", "a/./auth.json", MARKER),
+            ("file", ".env.local", MARKER),
+            ("file", "keys/private.pem", MARKER),
+            ("file", "home/.ssh/id_custom", MARKER),
+            ("file", "profiles/default/mem0.json", MARKER),
         ])
         digest = _sha256(gzip_path)
         manifest = {
@@ -680,9 +740,13 @@ class ImportTests(unittest.TestCase):
         proc = _run(IMPORT, ["--extract", str(bundle), "--home", str(home)])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertFalse((home / "a" / "auth.json").exists())
+        self.assertFalse((home / ".env.local").exists())
+        self.assertFalse((home / "keys" / "private.pem").exists())
+        self.assertFalse((home / "home" / ".ssh").exists())
+        self.assertFalse((home / "profiles" / "default" / "mem0.json").exists())
         self.assertNotIn(MARKER, (home / "state.db").read_bytes())
         role = _run(IMPORT, ["--role", "smoke", "--home", str(home)])
-        self.assertIn("hermes-move-import: stripped 1", role.stdout)
+        self.assertIn("hermes-move-import: stripped 5", role.stdout)
 
     def test_extract_rejects_a_dotdot_member_and_writes_nothing_outside(self):
         gzip_path = self.tmp / "data.tar.gz"
