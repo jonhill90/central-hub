@@ -66,11 +66,16 @@ jobs:
           trap 'rm -f "$RUNNER_TEMP/openrouter-key" "$RUNNER_TEMP/google-key"' EXIT
           gcloud secrets versions access latest --secret=hermes-openrouter-api-key \
             --project="$GCP_PROJECT_ID" > "$RUNNER_TEMP/openrouter-key"
-          gcloud secrets versions access latest --secret=hermes-google-api-key \
-            --project="$GCP_PROJECT_ID" > "$RUNNER_TEMP/google-key"
+          args=(--from-file=OPENROUTER_API_KEY="$RUNNER_TEMP/openrouter-key")
+          if [ -n "$(gcloud secrets versions list hermes-google-api-key --project="$GCP_PROJECT_ID" --filter='state=ENABLED' --limit=1 --format='value(name)')" ]; then
+            gcloud secrets versions access latest --secret=hermes-google-api-key \
+              --project="$GCP_PROJECT_ID" > "$RUNNER_TEMP/google-key"
+            args+=(--from-file=GOOGLE_API_KEY="$RUNNER_TEMP/google-key")
+          else
+            echo "::notice::hermes-google-api-key has no enabled version; syncing OPENROUTER_API_KEY only."
+          fi
           kubectl -n hermes-agent create secret generic hermes-agent-secrets \
-            --from-file=OPENROUTER_API_KEY="$RUNNER_TEMP/openrouter-key" \
-            --from-file=GOOGLE_API_KEY="$RUNNER_TEMP/google-key" \
+            "${args[@]}" \
             --dry-run=client -o yaml | kubectl apply --server-side -f -
       - name: Run pinned OCI helm upgrade
         env:
