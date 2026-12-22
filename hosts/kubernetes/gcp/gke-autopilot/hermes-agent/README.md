@@ -4,10 +4,16 @@ This directory holds the GKE Autopilot overlay (`values-gke.yaml`) for the share
 `jyje/hermes-agent-helm` 1.33.0 chart. Slice 1 deploys on `c1` first; the GKE overlay is
 kept here so CI and offline renders exercise the same shared base.
 
+Slice 4 holds this overlay at `replicaCount: 0` until the GKE cutover import flips it to 1,
+because GKE has no live release yet and a later `helm upgrade` must not start a gateway on
+an empty disk. It uses the same `move/render_import_job.py` renderer and sleep pod as c1
+(`move/import-pod-gke-drill.yaml`, `runtimeClassName: gvisor`, `standard-rwo`); the
+GCS-uploading backup CronJob is still deferred to the GKE rollout.
+
 ## Shape (Scenario A)
 
 - **Compute:** `500m` vCPU / `1Gi` memory / `1Gi` ephemeral-storage requested, limits
-  `2` CPU / `2Gi` memory, one replica, `strategy.type: Recreate`.
+  `2` CPU / `2Gi` memory, `replicaCount: 0` hold until import, `strategy.type: Recreate`.
 - **Isolation:** `runtimeClassName: gvisor`, PSS `restricted` namespace, read-only root
   filesystem, `/run` and `/tmp` memory `emptyDir`s (inherited from
   `hosts/kubernetes/home/c1/apps/hermes-agent/values-hardened.yaml`), `NetworkPolicy`

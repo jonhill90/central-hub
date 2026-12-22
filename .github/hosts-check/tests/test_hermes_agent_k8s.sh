@@ -237,6 +237,27 @@ for name, doc in (("values-c1.yaml", c1v), ("values-gke.yaml", gke)):
 
 # --- 4. c1 overlay -----------------------------------------------------------------------------
 check((c1v.get("persistence") or {}).get("storageClass") == "local-path", "c1 persistence.storageClass is local-path")
+
+
+def c1_hold_violations(doc):
+    bad = []
+    if "replicaCount" in doc:
+        bad.append("replicaCount")
+    if "existingClaim" in (doc.get("persistence") or {}):
+        bad.append("persistence.existingClaim")
+    return bad
+
+
+check(not c1_hold_violations(c1v),
+      "c1 values have no replicaCount and no persistence.existingClaim (cutover PRs own both)",
+      str(c1_hold_violations(c1v)))
+mutated = dict(c1v)
+mutated["replicaCount"] = 0
+check(bool(c1_hold_violations(mutated)), "mutation: adding replicaCount to c1 values fails the hold pin")
+mutated = dict(c1v)
+mutated["persistence"] = dict(c1v.get("persistence") or {})
+mutated["persistence"]["existingClaim"] = "hermes-agent-live"
+check(bool(c1_hold_violations(mutated)), "mutation: adding persistence.existingClaim to c1 values fails the hold pin")
 res = c1v.get("resources") or {}
 check((res.get("requests") or {}).get("cpu") == "100m" and (res.get("requests") or {}).get("memory") == "512Mi",
       "c1 resources.requests are 100m / 512Mi (fits the 92%-reserved c1 worker)")
@@ -324,6 +345,7 @@ check(pod_cpu_m + backup_cpu_m <= 230,
       f"the worker is 92% CPU-reserved, sum is {pod_cpu_m + backup_cpu_m}m")
 
 # --- 5. GKE Autopilot overlay (Scenario A) -----------------------------------------------------
+check(gke.get("replicaCount") == 0, "gke replicaCount is 0 (hold until the GKE cutover import)")
 check(gke.get("runtimeClassName") == "gvisor", "gke runtimeClassName is gvisor")
 check((gke.get("persistence") or {}).get("storageClass") == "standard-rwo", "gke persistence.storageClass is standard-rwo")
 gres = ((gke.get("resources") or {}).get("requests") or {})
@@ -339,6 +361,216 @@ check("kind: Application" not in text_gke and "type: LoadBalancer" not in text_g
       "gke overlay declares no in-cluster Argo CD Application, LoadBalancer or Ingress object")
 check("terminal" not in gke or (gke.get("config", {}).get("terminal", {}).get("backend") in (None, "local")),
       "gke keeps terminal.backend local from the base")
+
+# --- 5b. Move runbook, READMEs, drill pods and restore pod --------------------------------------
+
+move_dir = c1 / "apps/hermes-agent/move"
+runbook_file = root / "docs/runbooks/move-hermes-between-hosts.md"
+runbooks_index = root / "docs/runbooks/README.md"
+private_ip = re.compile(r"(?<![\d.])(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|169\.254\.)")
+
+check("move-hermes-between-hosts.md" in readme, "c1 README links the move runbook")
+check("move/import-pod-c1-drill.yaml" in readme, "c1 README links the owner-run import drill pod")
+check("owner-run" in readme.lower() and "not Argo" in readme
+      and "extraResources" in readme,
+      "c1 README says the drill is owner-run and not Argo/extraResources")
+check("scale to 0" not in readme.lower(), "c1 README drops the old scale-to-0 restoration wording")
+check("never the import target" in readme, "c1 README says the pilot claim is never the import target")
+check("restore-c1-backup-pod.yaml" in readme and "hermes-restore-drill" in readme
+      and "hermes-agent-restore" in readme,
+      "c1 README names the restore pod and its throwaway claim")
+check("DB-only" in readme and "not a full-host restore" in readme,
+      "c1 README says the nightly backup is DB-only and the drill is not a full-host restore")
+
+gke_readme = (root / "hosts/kubernetes/gcp/gke-autopilot/hermes-agent/README.md").read_text()
+check("replicaCount: 0" in gke_readme and "gvisor" in gke_readme and "GCS" in gke_readme
+      and "render_import_job.py" in gke_readme,
+      "gke README states the replicaCount 0 hold, gvisor, same renderer and deferred GCS backup")
+
+check(runbook_file.is_file(), "docs/runbooks/move-hermes-between-hosts.md exists")
+runbook = runbook_file.read_text() if runbook_file.is_file() else ""
+check("(move-hermes-between-hosts.md)" in runbooks_index.read_text(),
+      "docs/runbooks/README.md lists the move runbook row")
+check(not private_ip.search(runbook), "move runbook carries no private IPv4 address")
+front = runbook.split("---", 2)[1] if runbook.startswith("---") else ""
+for needle, label in (("kind: manual", "kind manual"), ("status: draft", "status draft"),
+                      ("private-values: []", "private-values []")):
+    check(needle in front, f"move runbook front matter has {label}")
+check(runbook.count("why:") >= 8 and runbook.count("expect:") >= 8,
+      "move runbook gives every step a why and an expect check line",
+      f"why={runbook.count('why:')} expect={runbook.count('expect:')}")
+move_order = ["replicaCount: 0", "docker stop hermes", "vps-backup", "import_main.py",
+              "--role cutover", "existingClaim: hermes-agent-live", "replicaCount: 1",
+              "docker start hermes"]
+positions = [runbook.find(token) for token in move_order]
+check(all(pos >= 0 for pos in positions) and positions == sorted(positions),
+      "move runbook names the cutover order tokens in order",
+      str(list(zip(move_order, positions))))
+def numbered_step(text, num):
+    match = re.search(rf"(?ms)^\s*{num}\.\s(.*?)(?=^\s*(?:\d+\.\s|##\s)|\Z)", text)
+    return match.group(1) if match else ""
+
+step8 = numbered_step(runbook, 8)
+step9 = numbered_step(runbook, 9)
+if_fails = runbook.split("## If it fails", 1)[1].split("\n## ", 1)[0] if "## If it fails" in runbook else ""
+revert_claim = re.compile(r"claimName:\s*hermes-agent(?!-live)")
+check("existingClaim: hermes-agent-live" in step8 and "claimName: hermes-agent-live" in step8
+      and "hermes-agent-sqlite-backup" in step8,
+      "move runbook step 8 sets both existingClaim and the backup CronJob claimName to hermes-agent-live")
+check("get cronjob hermes-agent-sqlite-backup" in step8 and "claimName" in step8,
+      "move runbook step 8 includes the CronJob claim verify command")
+check(bool(re.search(r"same commit", step8, re.I)) and "order matters" in step8,
+      "move runbook step 8 says the Deployment and CronJob claim changes land in the same commit and order matters")
+check(bool(revert_claim.search(step9)),
+      "move runbook step 9 revert-PR rollback restores the backup CronJob claim to hermes-agent")
+check(bool(revert_claim.search(if_fails)),
+      "move runbook If it fails restores the backup CronJob claim to hermes-agent")
+check("expected and harmless" in step8 and "no backup runs in that window" in step8
+      and "window short" in step8,
+      "move runbook step 8 explains the Pending backup Job between PR-cut-1 and PR-cut-2")
+check("default claim again" in step9 and "--source-claim" in step9,
+      "move runbook step 9 says to render drills with the default claim after the revert")
+steps_text = runbook.split("## Steps", 1)[1] if "## Steps" in runbook else ""
+first_steps = [line for line in steps_text.splitlines() if re.match(r"^\d+[.)]\s", line)]
+check(bool(first_steps) and "export" in first_steps[0].lower(),
+      "move runbook exports a drill bundle before the import drill step")
+check(not re.search(r"(?m)^\d+\)\s", steps_text), "move runbook uses one step numbering style (no stray 10))")
+if steps_text:
+    export_at = steps_text.lower().find("export")
+    drill_at = steps_text.find("import drill")
+    check(export_at >= 0 and drill_at > export_at,
+          "move runbook order: export before the import drill")
+else:
+    check(False, "move runbook order: export before the import drill", "no ## Steps section")
+for needle, label in (("03:10", "03:10 UTC window start"), ("03:25", "03:25 UTC window end"),
+                      ("03:15", "03:15 UTC backup"), ("225m", "225m of 230m headroom"),
+                      ("Pending", "Pending pod guidance"),
+                      ("kubectl -n hermes-agent get pods", "kubectl get pods check")):
+    check(needle in runbook, f"move runbook overlap/Pending guidance names {label}")
+
+
+def manifest_docs(path):
+    try:
+        return [doc for doc in yaml.safe_load_all(path.read_text()) if isinstance(doc, dict)]
+    except Exception as exc:  # noqa: BLE001
+        bad(f"{path.name} is valid YAML", str(exc))
+        return []
+
+
+drill_cpu_m = 0
+for name, target_claim, storage_class in (
+    ("import-pod-c1-drill.yaml", "hermes-agent-drill", "local-path"),
+    ("import-pod-gke-drill.yaml", "hermes-agent-drill", "standard-rwo"),
+):
+    path = move_dir / name
+    docs = manifest_docs(path)
+    pods = [doc for doc in docs if doc.get("kind") == "Pod"]
+    check(len(pods) == 1, f"{name} has one Pod")
+    if not pods:
+        continue
+    spec = pods[0].get("spec") or {}
+    check(spec.get("activeDeadlineSeconds") == 3600, f"{name} activeDeadlineSeconds is 3600")
+    init = spec.get("initContainers") or []
+    init_mounts = {m.get("name"): m for m in (init[0].get("volumeMounts") or [])} if init else {}
+    init_args = " ".join(str(item) for item in (init[0].get("args") or [])) if init else ""
+    check(len(init) == 1 and init[0].get("name") == "prepare-hermes-home"
+          and (init_mounts.get("home") or {}).get("mountPath") == "/mnt/data"
+          and "mkdir -p /mnt/data/hermes-home && chmod 0700 /mnt/data/hermes-home" in init_args,
+          f"{name} has the prepare-hermes-home init container at /mnt/data")
+    containers = spec.get("containers") or []
+    check(len(containers) == 1 and containers[0].get("name") == "move", f"{name} has one move container")
+    if containers:
+        res_c = containers[0].get("resources") or {}
+        req_c = res_c.get("requests") or {}
+        lim_c = res_c.get("limits") or {}
+        check(req_c.get("cpu") == "25m" and req_c.get("memory") == "512Mi"
+              and str(lim_c.get("cpu")) == "1" and lim_c.get("memory") == "1Gi",
+              f"{name} requests 25m CPU / 512Mi and limits 1 CPU / 1Gi",
+              str(res_c))
+        drill_cpu_m = cpu_m(req_c.get("cpu")) if req_c.get("cpu") is not None else 0
+        vm = {m.get("name"): m for m in (containers[0].get("volumeMounts") or [])}
+        check((vm.get("home") or {}).get("mountPath") == "/opt/data"
+              and (vm.get("home") or {}).get("subPath") == "hermes-home",
+              f"{name} main container keeps subPath hermes-home at /opt/data")
+    vols = {v.get("name"): v for v in (spec.get("volumes") or [])}
+    check(((vols.get("home") or {}).get("persistentVolumeClaim") or {}).get("claimName") == target_claim,
+          f"{name} mounts claim {target_claim}")
+    pvcs = [doc for doc in docs if doc.get("kind") == "PersistentVolumeClaim"]
+    check(len(pvcs) == 1 and (pvcs[0].get("spec") or {}).get("storageClassName") == storage_class,
+          f"{name} keeps its drill PVC on {storage_class}")
+
+restore_path = move_dir / "restore-c1-backup-pod.yaml"
+check(restore_path.is_file(), "move/restore-c1-backup-pod.yaml exists")
+restore_docs = manifest_docs(restore_path) if restore_path.is_file() else []
+restore_by_kind = {doc.get("kind"): doc for doc in restore_docs}
+restore_pvc = restore_by_kind.get("PersistentVolumeClaim") or {}
+restore_cm = restore_by_kind.get("ConfigMap") or {}
+restore_pod = restore_by_kind.get("Pod") or {}
+check((restore_pvc.get("metadata") or {}).get("name") == "hermes-agent-restore"
+      and (restore_pvc.get("spec") or {}).get("storageClassName") == "local-path"
+      and (((restore_pvc.get("spec") or {}).get("resources") or {}).get("requests") or {}).get("storage") == "10Gi",
+      "restore PVC is hermes-agent-restore, 10Gi local-path")
+check((restore_cm.get("metadata") or {}).get("name") == "hermes-restore"
+      and "restore_main.py" in (restore_cm.get("data") or {}),
+      "restore ConfigMap hermes-restore embeds restore_main.py")
+restore_spec = restore_pod.get("spec") or {}
+restore_containers = restore_spec.get("containers") or []
+restore_main = restore_containers[0] if restore_containers else {}
+restore_mounts = {m.get("name"): m for m in (restore_main.get("volumeMounts") or [])}
+restore_vols = {v.get("name"): v for v in (restore_spec.get("volumes") or [])}
+check((restore_mounts.get("source") or {}).get("mountPath") == "/opt/source"
+      and (restore_mounts.get("source") or {}).get("subPath") == "hermes-home"
+      and (restore_mounts.get("source") or {}).get("readOnly") is True,
+      "restore pod mounts the live claim at /opt/source read-only (subPath hermes-home)")
+check(((restore_vols.get("source") or {}).get("persistentVolumeClaim") or {}).get("claimName") == "hermes-agent",
+      "restore pod source volume is claim hermes-agent")
+check(((restore_vols.get("data") or {}).get("persistentVolumeClaim") or {}).get("claimName") == "hermes-agent-restore"
+      and (restore_mounts.get("data") or {}).get("subPath") == "hermes-home"
+      and not (restore_mounts.get("data") or {}).get("readOnly"),
+      "restore pod writes the throwaway claim hermes-agent-restore at /opt/data")
+check(((restore_vols.get("seed") or {}).get("configMap") or {}).get("name") == "hermes-agent-config"
+      and (restore_mounts.get("seed") or {}).get("mountPath") == "/opt/seed"
+      and (restore_mounts.get("seed") or {}).get("readOnly") is True,
+      "restore pod mounts chart ConfigMap hermes-agent-config at /opt/seed read-only")
+check(((restore_vols.get("move") or {}).get("configMap") or {}).get("name") == "hermes-restore"
+      and (restore_mounts.get("move") or {}).get("mountPath") == "/opt/move"
+      and (restore_mounts.get("move") or {}).get("readOnly") is True,
+      "restore pod mounts the restore script at /opt/move read-only")
+restore_aff = ((restore_spec.get("affinity") or {}).get("podAffinity") or {}).get("requiredDuringSchedulingIgnoredDuringExecution") or []
+check(len(restore_aff) == 1 and restore_aff[0].get("topologyKey") == "kubernetes.io/hostname"
+      and (restore_aff[0].get("labelSelector") or {}).get("matchLabels") == {
+          "app.kubernetes.io/name": "hermes-agent", "app.kubernetes.io/instance": "hermes-agent"},
+      "restore pod is co-scheduled on the hermes-agent pod's node (podAffinity hostname)")
+rpsc = restore_spec.get("securityContext") or {}
+rsc = restore_main.get("securityContext") or {}
+check(rpsc.get("runAsNonRoot") is True and rpsc.get("runAsUser") == 10000 and rpsc.get("runAsGroup") == 10000
+      and rpsc.get("fsGroup") == 10000 and (rpsc.get("seccompProfile") or {}).get("type") == "RuntimeDefault"
+      and rsc.get("allowPrivilegeEscalation") is False and rsc.get("readOnlyRootFilesystem") is True
+      and (rsc.get("capabilities") or {}).get("drop") == ["ALL"],
+      "restore pod is PSS restricted like the import pod")
+rres = restore_main.get("resources") or {}
+rreq = rres.get("requests") or {}
+rlim = rres.get("limits") or {}
+check(rreq.get("cpu") == "25m" and rreq.get("memory") == "512Mi"
+      and str(rlim.get("cpu")) == "1" and rlim.get("memory") == "1Gi",
+      "restore pod requests 25m CPU / 512Mi and limits 1 CPU / 1Gi", str(rres))
+check(restore_main.get("command") == ["sleep", "1800"]
+      and restore_spec.get("activeDeadlineSeconds") == 3600,
+      "restore pod sleeps 1800 and has activeDeadlineSeconds 3600")
+restore_text = restore_path.read_text() if restore_path.is_file() else ""
+for banned in ("secrets.tar", "auth.json", ".credentials.json", "credentials.json",
+               "secrets.env", "qdrant.env", "id_rsa", "id_ed25519", "id_ecdsa"):
+    check(banned not in restore_text, f"restore manifest names no credential basename {banned}")
+check(not private_ip.search(restore_text), "restore manifest carries no private IPv4 address")
+check("kind: Secret" not in restore_text and not restore_main.get("env"),
+      "restore manifest carries no secret values")
+restore_cpu = cpu_m(rreq.get("cpu")) if rreq.get("cpu") is not None else 0
+check(pod_cpu_m + backup_cpu_m + drill_cpu_m <= 230,
+      f"c1 pod + backup + drill pod CPU requests fit the ~230m worker headroom ({pod_cpu_m}m + {backup_cpu_m}m + {drill_cpu_m}m)",
+      "the worker is 92% CPU-reserved")
+check(pod_cpu_m + restore_cpu <= 230,
+      f"c1 pod + restore pod CPU requests fit the ~230m worker headroom ({pod_cpu_m}m + {restore_cpu}m)",
+      "the restore drill runs after the backup Job finishes")
 
 # --- 6. Secret store allowance -----------------------------------------------------------------
 store = load(store_file)
@@ -478,15 +710,15 @@ c1, gke = docs(sys.argv[1]), docs(sys.argv[2])
 IMAGE = "docker.io/nousresearch/hermes-agent:v1.0.7@sha256:23c880e74ba785f7a6a39455a712bf2a1d4c798d63aa29034919a1464383c68f"
 PRIVATE = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"]
 
-for label, objs, runtime, storage, env_from_custom in (
-    ("c1", c1, "", "local-path", False),
-    ("gke", gke, "gvisor", "standard-rwo", True),
+for label, objs, runtime, storage, env_from_custom, expected_replicas in (
+    ("c1", c1, "", "local-path", False, 1),
+    ("gke", gke, "gvisor", "standard-rwo", True, 0),
 ):
     deps = kinds(objs, "Deployment")
     expect(len(deps) == 1, f"{label}: one Deployment")
     dep, pod = deps[0], deps[0]["spec"]["template"]["spec"]
-    expect(dep["spec"]["replicas"] == 1 and dep["spec"]["strategy"]["type"] == "Recreate",
-           f"{label}: Deployment is 1 replica with strategy Recreate")
+    expect(dep["spec"]["replicas"] == expected_replicas and dep["spec"]["strategy"]["type"] == "Recreate",
+           f"{label}: Deployment is {expected_replicas} replica(s) with strategy Recreate")
     expect(pod.get("automountServiceAccountToken") is False, f"{label}: ServiceAccount token not mounted")
     expect(pod.get("runtimeClassName", "") == runtime, f"{label}: runtimeClassName is {runtime!r}")
     psc = pod["securityContext"]

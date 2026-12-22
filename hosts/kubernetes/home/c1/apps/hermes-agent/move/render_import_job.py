@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Print the Hermes move import pod for c1 or GKE.
 
-The image is copied from values-hardened.yaml. A drill claim also gets a 10Gi
-volume. Other claim names are a pod only, so a production volume is not created
-again. Stdlib only.
+The image is copied from values-hardened.yaml. A drill claim always gets a 10Gi
+volume; any other claim gets one only with --create-claim, so an existing
+production volume is never created again. The pilot claim hermes-agent is
+refused (the pilot already holds a state.db, review item A6). Stdlib only.
 """
 
 from __future__ import annotations
@@ -16,8 +17,26 @@ APP_DIR = Path(__file__).resolve().parents[1]
 VALUES = APP_DIR / "values-hardened.yaml"
 MOVE_DIR = Path(__file__).resolve().parent
 DRILL_CLAIM = "hermes-agent-drill"
+PILOT_CLAIM = "hermes-agent"
 NAMESPACE = "hermes-agent"
 POD_NAME = "hermes-move-import"
+RESOURCES = [
+    "      resources:",
+    "        requests:",
+    "          cpu: 25m",
+    "          memory: 512Mi",
+    "        limits:",
+    "          cpu: \"1\"",
+    "          memory: 1Gi",
+]
+HARDENED_CONTAINER = [
+    "      securityContext:",
+    "        allowPrivilegeEscalation: false",
+    "        readOnlyRootFilesystem: true",
+    "        capabilities:",
+    "          drop:",
+    "            - ALL",
+]
 _CLAIM = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?")
 _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 
@@ -97,6 +116,7 @@ def _pod(target: str, claim: str, image: str) -> str:
         "spec:",
         "  restartPolicy: Never",
         "  automountServiceAccountToken: false",
+        "  activeDeadlineSeconds: 3600",
     ]
     if target == "gke":
         lines.append("  runtimeClassName: gvisor")
@@ -108,6 +128,20 @@ def _pod(target: str, claim: str, image: str) -> str:
         "    fsGroup: 10000",
         "    seccompProfile:",
         "      type: RuntimeDefault",
+        "  initContainers:",
+        "    - name: prepare-hermes-home",
+        f"      image: {image}",
+        "      imagePullPolicy: IfNotPresent",
+        "      command:",
+        "        - /bin/sh",
+        "        - -ec",
+        "      args:",
+        "        - mkdir -p /mnt/data/hermes-home && chmod 0700 /mnt/data/hermes-home",
+        *HARDENED_CONTAINER,
+        *RESOURCES,
+        "      volumeMounts:",
+        "        - name: home",
+        "          mountPath: /mnt/data",
         "  containers:",
         "    - name: move",
         f"      image: {image}",
@@ -115,12 +149,8 @@ def _pod(target: str, claim: str, image: str) -> str:
         "      command:",
         "        - sleep",
         "        - \"1800\"",
-        "      securityContext:",
-        "        allowPrivilegeEscalation: false",
-        "        readOnlyRootFilesystem: true",
-        "        capabilities:",
-        "          drop:",
-        "            - ALL",
+        *HARDENED_CONTAINER,
+        *RESOURCES,
         "      volumeMounts:",
         "        - name: home",
         "          mountPath: /opt/data",
@@ -146,14 +176,16 @@ def _pod(target: str, claim: str, image: str) -> str:
     return "\n".join(lines)
 
 
-def render(target: str, claim: str) -> str:
+def render(target: str, claim: str, create_claim: bool = False) -> str:
     if target not in {"c1", "gke"}:
         raise MoveFail("target")
+    if claim == PILOT_CLAIM:
+        raise MoveFail("claim")
     if _CLAIM.fullmatch(claim) is None or not 1 <= len(claim) <= 63:
         raise MoveFail("claim")
     storage = "local-path" if target == "c1" else "standard-rwo"
     docs = []
-    if claim == DRILL_CLAIM:
+    if claim == DRILL_CLAIM or create_claim:
         docs.append(_claim_doc(claim, storage))
     docs.append(_configmap())
     docs.append(_pod(target, claim, _image()))
@@ -163,8 +195,9 @@ def render(target: str, claim: str) -> str:
     return text
 
 
-def _parse(argv: list[str]) -> tuple[str, str]:
+def _parse(argv: list[str]) -> tuple[str, str, bool]:
     target = claim = None
+    create_claim = False
     index = 0
     while index < len(argv):
         item = argv[index]
@@ -176,16 +209,20 @@ def _parse(argv: list[str]) -> tuple[str, str]:
             claim = argv[index + 1]
             index += 2
             continue
+        if item == "--create-claim" and not create_claim:
+            create_claim = True
+            index += 1
+            continue
         raise MoveFail("args")
     if target is None or claim is None:
         raise MoveFail("args")
-    return target, claim
+    return target, claim, create_claim
 
 
 def main(argv: list[str] | None = None) -> int:
     try:
-        target, claim = _parse(sys.argv[1:] if argv is None else argv)
-        sys.stdout.write(render(target, claim))
+        target, claim, create_claim = _parse(sys.argv[1:] if argv is None else argv)
+        sys.stdout.write(render(target, claim, create_claim))
     except MoveFail as exc:
         sys.stderr.write(f"hermes-move-render: fail {exc.code}\n")
         return 1

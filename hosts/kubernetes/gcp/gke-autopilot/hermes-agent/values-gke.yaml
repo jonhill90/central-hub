@@ -12,6 +12,8 @@
 # and referenced through extraEnvFrom; none are in Git (D-0013). The values files stay identical across
 # clusters; only this overlay names GKE specifics.
 
+replicaCount: 0
+
 # GKE Sandbox (gVisor) kernel boundary for the pod-as-sandbox execution backend.
 runtimeClassName: gvisor
 

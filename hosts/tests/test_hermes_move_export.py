@@ -29,6 +29,8 @@ import types
 import unittest
 from pathlib import Path
 
+import yaml
+
 sys.dont_write_bytecode = True
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -730,8 +732,8 @@ class ImportTests(unittest.TestCase):
 
 
 class RenderTests(unittest.TestCase):
-    def _render(self, target: str, claim: str = "hermes-agent-drill") -> str:
-        proc = _run(RENDER, ["--target", target, "--claim", claim])
+    def _render(self, target: str, claim: str = "hermes-agent-drill", *extra: str) -> str:
+        proc = _run(RENDER, ["--target", target, "--claim", claim, *extra])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stderr, "")
         return proc.stdout
@@ -787,13 +789,62 @@ class RenderTests(unittest.TestCase):
         self.assertIn("storageClassName: standard-rwo", text)
         self.assertEqual(text, GKE_YAML.read_text(encoding="utf-8"))
 
-    def test_production_claim_is_a_pod_without_a_new_volume_claim(self):
-        text = self._render("c1", "hermes-agent")
-        self.assertIn("claimName: hermes-agent", text)
+    def test_drill_pod_has_resources_init_container_and_deadline(self):
+        for target in ("c1", "gke"):
+            with self.subTest(target=target):
+                docs = [doc for doc in yaml.safe_load_all(self._render(target)) if doc]
+                pod = next(doc for doc in docs if doc.get("kind") == "Pod")
+                self.assertEqual(pod["spec"]["activeDeadlineSeconds"], 3600)
+                self.assertEqual(pod["spec"]["restartPolicy"], "Never")
+                init = pod["spec"]["initContainers"]
+                self.assertEqual([item["name"] for item in init], ["prepare-hermes-home"])
+                prep = init[0]
+                self.assertIs(prep["securityContext"]["allowPrivilegeEscalation"], False)
+                self.assertIs(prep["securityContext"]["readOnlyRootFilesystem"], True)
+                self.assertEqual(prep["securityContext"]["capabilities"]["drop"], ["ALL"])
+                self.assertIn("mountPath: /mnt/data", self._render(target))
+                mounts = {mount["name"]: mount for mount in prep["volumeMounts"]}
+                self.assertEqual(mounts["home"]["mountPath"], "/mnt/data")
+                self.assertIn("mkdir -p /mnt/data/hermes-home && chmod 0700 /mnt/data/hermes-home",
+                              " ".join(prep["args"]))
+                expected = {
+                    "requests": {"cpu": "25m", "memory": "512Mi"},
+                    "limits": {"cpu": "1", "memory": "1Gi"},
+                }
+                self.assertEqual(prep["resources"], expected)
+                main = pod["spec"]["containers"][0]
+                self.assertEqual(main["name"], "move")
+                self.assertEqual(main["resources"], expected)
+                main_mounts = {mount["name"]: mount for mount in main["volumeMounts"]}
+                self.assertEqual(main_mounts["home"]["mountPath"], "/opt/data")
+                self.assertEqual(main_mounts["home"]["subPath"], "hermes-home")
+
+    def test_create_claim_emits_a_pvc_for_any_claim_name(self):
+        text = self._render("c1", "hermes-agent-live", "--create-claim")
+        self.assertIn("kind: PersistentVolumeClaim", text)
+        self.assertIn("name: hermes-agent-live", text)
+        self.assertIn("claimName: hermes-agent-live", text)
+        self.assertIn("storageClassName: local-path", text)
+        gke = self._render("gke", "hermes-agent-live", "--create-claim")
+        self.assertIn("kind: PersistentVolumeClaim", gke)
+        self.assertIn("storageClassName: standard-rwo", gke)
+
+    def test_live_claim_without_create_claim_is_a_pod_only(self):
+        text = self._render("c1", "hermes-agent-live")
+        self.assertIn("claimName: hermes-agent-live", text)
         self.assertNotIn("kind: PersistentVolumeClaim", text)
         self.assertNotIn("omniroute-llm", text)
         self.assertNotIn("http://", text)
         self.assertIsNone(IPV4.search(text))
+
+    def test_pilot_claim_is_refused(self):
+        for target in ("c1", "gke"):
+            for extra in ((), ("--create-claim",)):
+                with self.subTest(target=target, extra=extra):
+                    proc = _run(RENDER, ["--target", target, "--claim", "hermes-agent", *extra])
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertIn("fail claim", proc.stderr)
+                    self.assertEqual(proc.stdout, "")
 
 
 if __name__ == "__main__":
