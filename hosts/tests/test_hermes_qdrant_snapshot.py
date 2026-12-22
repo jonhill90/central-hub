@@ -483,6 +483,35 @@ class QdrantSnapshotTests(unittest.TestCase):
         self.assertNotIn(TEST_KEY.lower(), (out_conf + err_conf).lower())
         self.assertEqual(self.server.uploads, [])
 
+        # 5. Dry-run import refuses prefix-<64-hex>.snapshot filename and never echoes TEST_KEY.
+        pref_imp = self.root / "bad-imp-prefixed"
+        pref_imp.mkdir(mode=0o700)
+        pref_fname = f"prefix-{TEST_KEY}.snapshot"
+        (pref_imp / pref_fname).write_bytes(blob)
+        (pref_imp / "SHA256SUMS").write_text(f"{digest}  {pref_fname}\n", encoding="utf-8")
+        (pref_imp / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "created_at": "2026-12-22T00:00:00Z",
+                    "collections": [
+                        {
+                            "collection": "hermes_ops",
+                            "filename": pref_fname,
+                            "snapshot_name": pref_fname,
+                            "size": len(blob),
+                            "sha256": digest,
+                        }
+                    ],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        rc_pref, out_pref, err_pref = self._run(["import", "--in-dir", str(pref_imp)])
+        self.assertNotEqual(rc_pref, 0)
+        self.assertNotIn(TEST_KEY.lower(), (out_pref + err_pref).lower())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -233,7 +233,7 @@ def _parse_unique_json(raw: bytes, label: str) -> Any:
 
 
 def _reject_key_reflection(value: str, label: str, api_key: str | None) -> None:
-    if QDRANT_KEY_RE.fullmatch(value):
+    if re.search(r"[0-9a-fA-F]{64}", value):
         raise SnapshotError(f"invalid {label}")
     if api_key and api_key.lower() in value.lower():
         raise SnapshotError(f"invalid {label}")
