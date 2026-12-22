@@ -51,7 +51,11 @@ jobs:
           kind: Namespace
           metadata:
             name: hermes-agent
+            annotations:
+              meta.helm.sh/release-name: hermes-agent
+              meta.helm.sh/release-namespace: hermes-agent
             labels:
+              app.kubernetes.io/managed-by: Helm
               pod-security.kubernetes.io/enforce: restricted
               pod-security.kubernetes.io/enforce-version: latest
               pod-security.kubernetes.io/audit: restricted
