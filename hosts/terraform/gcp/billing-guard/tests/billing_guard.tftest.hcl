@@ -85,8 +85,12 @@ run "kill_switch_function_and_dry_run_zero_billing_iam" {
     error_message = "The dedicated build SA must hold bucket-scoped roles/storage.objectViewer on function_source."
   }
   assert {
-    condition     = google_storage_bucket_iam_member.kill_switch_builder_gcf_sources_viewer.bucket == "gcf-v2-sources-111111111111-us-central1" && google_storage_bucket_iam_member.kill_switch_builder_gcf_sources_viewer.role == "roles/storage.objectViewer" && google_storage_bucket_iam_member.kill_switch_builder_gcf_sources_viewer.member == "serviceAccount:billing-guard-builder@prj-example-infra.iam.gserviceaccount.com"
-    error_message = "The dedicated build SA must hold bucket-scoped roles/storage.objectViewer on the GCF v2 staging bucket."
+    condition     = google_storage_bucket.gcf_v2_sources.project == "prj-example-infra" && google_storage_bucket.gcf_v2_sources.name == "gcf-v2-sources-111111111111-us-central1" && google_storage_bucket.gcf_v2_sources.location == "us-central1" && google_storage_bucket.gcf_v2_sources.storage_class == "STANDARD" && google_storage_bucket.gcf_v2_sources.uniform_bucket_level_access == true && google_storage_bucket.gcf_v2_sources.public_access_prevention == "enforced" && google_storage_bucket.gcf_v2_sources.force_destroy == false
+    error_message = "Managed GCF v2 staging bucket must enforce uniform access, public access prevention, and force_destroy=false."
+  }
+  assert {
+    condition     = google_storage_bucket_iam_member.kill_switch_builder_gcf_sources_viewer.bucket == google_storage_bucket.gcf_v2_sources.name && google_storage_bucket_iam_member.kill_switch_builder_gcf_sources_viewer.bucket == "gcf-v2-sources-111111111111-us-central1" && google_storage_bucket_iam_member.kill_switch_builder_gcf_sources_viewer.role == "roles/storage.objectViewer" && google_storage_bucket_iam_member.kill_switch_builder_gcf_sources_viewer.member == "serviceAccount:billing-guard-builder@prj-example-infra.iam.gserviceaccount.com"
+    error_message = "The dedicated build SA must hold bucket-scoped roles/storage.objectViewer on the managed GCF v2 staging bucket."
   }
   assert {
     condition     = output.kill_switch_builder_sa_email == "billing-guard-builder@prj-example-infra.iam.gserviceaccount.com"
@@ -136,6 +140,10 @@ run "source_bucket_and_bigquery_export_hygiene" {
   assert {
     condition     = google_storage_bucket.function_source.uniform_bucket_level_access == true && google_storage_bucket.function_source.public_access_prevention == "enforced" && google_storage_bucket.function_source.force_destroy == false
     error_message = "Source bucket must enforce uniform access, public access prevention, and force_destroy=false."
+  }
+  assert {
+    condition     = google_storage_bucket.gcf_v2_sources.uniform_bucket_level_access == true && google_storage_bucket.gcf_v2_sources.public_access_prevention == "enforced" && google_storage_bucket.gcf_v2_sources.force_destroy == false
+    error_message = "Managed GCF v2 staging bucket must enforce uniform access, public access prevention, and force_destroy=false."
   }
   assert {
     condition     = google_bigquery_dataset.billing_export.dataset_id == "billing_export" && google_bigquery_dataset.billing_export.location == "US" && google_bigquery_dataset.billing_export.delete_contents_on_destroy == false

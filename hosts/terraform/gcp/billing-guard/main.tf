@@ -125,8 +125,20 @@ resource "google_storage_bucket_iam_member" "kill_switch_builder_source_viewer" 
   member = "serviceAccount:${google_service_account.kill_switch_builder.email}"
 }
 
+resource "google_storage_bucket" "gcf_v2_sources" {
+  project                     = var.infra_project_id
+  name                        = "gcf-v2-sources-${data.google_project.infra.number}-${var.primary_region}"
+  location                    = var.primary_region
+  storage_class               = "STANDARD"
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  force_destroy               = false
+
+  depends_on = [google_project_service.infra]
+}
+
 resource "google_storage_bucket_iam_member" "kill_switch_builder_gcf_sources_viewer" {
-  bucket = "gcf-v2-sources-${data.google_project.infra.number}-${var.primary_region}"
+  bucket = google_storage_bucket.gcf_v2_sources.name
   role   = "roles/storage.objectViewer"
   member = "serviceAccount:${google_service_account.kill_switch_builder.email}"
 }
