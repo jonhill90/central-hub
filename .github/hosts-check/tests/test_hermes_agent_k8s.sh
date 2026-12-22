@@ -530,9 +530,10 @@ check(((restore_vols.get("data") or {}).get("persistentVolumeClaim") or {}).get(
       and not (restore_mounts.get("data") or {}).get("readOnly"),
       "restore pod writes the throwaway claim hermes-agent-restore at /opt/data")
 check(((restore_vols.get("seed") or {}).get("configMap") or {}).get("name") == "hermes-agent-config"
-      and (restore_mounts.get("seed") or {}).get("mountPath") == "/opt/seed"
+      and (restore_mounts.get("seed") or {}).get("mountPath") == "/opt/seed/config.yaml"
+      and (restore_mounts.get("seed") or {}).get("subPath") == "config.yaml"
       and (restore_mounts.get("seed") or {}).get("readOnly") is True,
-      "restore pod mounts chart ConfigMap hermes-agent-config at /opt/seed read-only")
+      "restore pod mounts chart ConfigMap hermes-agent-config config.yaml at /opt/seed/config.yaml via subPath read-only")
 check(((restore_vols.get("move") or {}).get("configMap") or {}).get("name") == "hermes-restore"
       and (restore_mounts.get("move") or {}).get("mountPath") == "/opt/move"
       and (restore_mounts.get("move") or {}).get("readOnly") is True,
