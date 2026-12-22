@@ -198,3 +198,106 @@ extraResources:
                   emptyDir:
                     medium: Memory
                     sizeLimit: 64Mi
+
+  # The scoped write lane for Hermes on c1 (docs/runbooks/move-hermes-between-hosts.md):
+  # the agent box wrapper hermes-c1-ops uses this token. It is namespace-scoped to
+  # hermes-agent only: no ClusterRole, no ClusterRoleBinding, no secrets access and
+  # no other namespace. Delete is limited by resourceNames to the drill and restore
+  # pods, their ConfigMaps and their throwaway PVCs; the live pilot claim
+  # (hermes-agent or hermes-agent-live) and the chart ConfigMap hermes-agent-config
+  # are never targets. The pod spec sets automountServiceAccountToken: false; the
+  # wrapper reads the mounted kubeconfig from /etc/agent-keys.
+  - apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: hermes-c1-ops
+      namespace: hermes-agent
+      labels:
+        app.kubernetes.io/name: hermes-c1-ops
+        app.kubernetes.io/part-of: hermes-agent
+    automountServiceAccountToken: false
+
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: hermes-c1-ops-token
+      namespace: hermes-agent
+      labels:
+        app.kubernetes.io/name: hermes-c1-ops
+        app.kubernetes.io/part-of: hermes-agent
+      annotations:
+        kubernetes.io/service-account.name: hermes-c1-ops
+    type: kubernetes.io/service-account-token
+
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: hermes-c1-ops
+      namespace: hermes-agent
+      labels:
+        app.kubernetes.io/name: hermes-c1-ops
+        app.kubernetes.io/part-of: hermes-agent
+    # Boundary note: Kubernetes RBAC cannot restrict `pods: create` to a pod spec hash,
+    # and `pods/exec` (`create`) on `deploy/hermes-agent` permits indirect access to
+    # env-mounted secrets (such as OPENROUTER_API_KEY). The audited root-owned
+    # hermes-c1-ops.sh wrapper (invoked via fixed sudoers argv) and its root-owned
+    # manifest copies are therefore the enforceable argv/spec gate. Independently, this
+    # Role blocks direct Secret reads (zero `secrets` verbs), cross-namespace access,
+    # cluster-scoped mutations (no ClusterRole/ClusterRoleBinding), and deleting the
+    # pilot/live PVCs (`hermes-agent`, `hermes-agent-live`) or `hermes-agent-config`.
+    rules:
+      # Read and create the drill and restore pods; delete only the two exact
+      # pod names from move/import-pod-c1-drill.yaml and move/restore-c1-backup-pod.yaml.
+      - apiGroups: [""]
+        resources: ["pods"]
+        verbs: ["get", "list", "watch", "create"]
+      - apiGroups: [""]
+        resources: ["pods"]
+        verbs: ["delete"]
+        resourceNames: ["hermes-move-import", "hermes-restore-drill"]
+      - apiGroups: [""]
+        resources: ["pods/log"]
+        verbs: ["get"]
+      - apiGroups: [""]
+        resources: ["pods/exec"]
+        verbs: ["create"]
+      # Read and create PVCs; delete only the two throwaway drill and restore claims.
+      - apiGroups: [""]
+        resources: ["persistentvolumeclaims"]
+        verbs: ["get", "list", "watch", "create"]
+      - apiGroups: [""]
+        resources: ["persistentvolumeclaims"]
+        verbs: ["delete"]
+        resourceNames: ["hermes-agent-drill", "hermes-agent-restore"]
+      # Read and create ConfigMaps; delete only the two embedded move/restore scripts.
+      - apiGroups: [""]
+        resources: ["configmaps"]
+        verbs: ["get", "list", "watch", "create"]
+      - apiGroups: [""]
+        resources: ["configmaps"]
+        verbs: ["delete"]
+        resourceNames: ["hermes-move-import", "hermes-restore"]
+      # Read-only view of the live workload for status.
+      - apiGroups: ["apps"]
+        resources: ["deployments"]
+        verbs: ["get", "list", "watch"]
+      - apiGroups: ["batch"]
+        resources: ["jobs", "cronjobs"]
+        verbs: ["get", "list", "watch"]
+
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: hermes-c1-ops
+      namespace: hermes-agent
+      labels:
+        app.kubernetes.io/name: hermes-c1-ops
+        app.kubernetes.io/part-of: hermes-agent
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: hermes-c1-ops
+    subjects:
+      - kind: ServiceAccount
+        name: hermes-c1-ops
+        namespace: hermes-agent

@@ -201,6 +201,14 @@ agent_box_wrappers:
   - name: c1-read
     args: ["get *", "describe *", "logs *", "top *", events, "events *", "explain *", api-resources,
            "api-resources *", api-versions, version, "version *", "auth can-i *"]
+  # The scoped write lane for Hermes on c1 (files/hermes-c1-ops.sh): the hermes-agent
+  # namespace only, through service account hermes-c1-ops (Role hermes-c1-ops in
+  # hosts/kubernetes/home/c1/apps/hermes-agent/values-c1.yaml). Each action is one fixed
+  # kubectl call; the only variable arguments are the UTC restore stamp and a pod name
+  # for logs, both checked by the wrapper.
+  - name: hermes-c1-ops
+    args: [status, apply-drill, exec-import, apply-restore, "exec-restore *", exec-smoke,
+           inference-probe, cleanup-drill, cleanup-restore, "logs *"]
 
 # OpenTofu for the wrappers, the same version CI uses (.github/hosts-check/install-tools.sh),
 # checked against the release's SHA256SUMS.
