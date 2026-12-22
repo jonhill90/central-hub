@@ -100,3 +100,4 @@ The agent that writes the code does not edit the acceptance criteria in the same
 | 0022 | [Remove Starter-Hub's code and CI from central-hub now that its own repository's CI passes, and keep the rebuild script's stage list and --fit tested here](0022-remove-starter-hub-after-standalone-repo-ci-pass.md) | proposed | 2026-12-07 |
 | 0023 | [Cut the VPS over to Docker Compose behind its tailnet-only Caddy, publish Paperclip on the tailnet address, and let the host take an STD-0001 hostname](0023-vps-docker-compose-cutover-paperclip-tailnet-and-hostname.md) | proposed | 2026-12-07 |
 | 0024 | [Seed loop-engine's starter workbench on c1 at each pod start, with the app's idempotent, keyless seed-starter](0024-c1-loop-engine-starter-workbench-seed.md) | proposed | 2026-12-07 |
+| 0025 | [Move portable Hermes across VPS, c1, and GKE with scoped c1 cutover and nightly restore drill](0025-portable-hermes-k8s-move-cutover-and-restore.md) | proposed | 2026-12-22 |
