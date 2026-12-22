@@ -30,7 +30,7 @@ Google Cloud provides no public API or OpenTofu/Terraform resource to enable or 
 ## Run order (no state sharing)
 
 1. Apply `../foundation` with `enable_budget_kill_switch = true` and read its outputs `project_ids`, `budget_topic_id`, and `budget_kill_switch_service_account_email`.
-2. Copy the example and fill in the private values (keep `dry_run = true` for initial smoke testing, then set `dry_run = false` when ready to arm automatic billing detach):
+1. Copy the example and fill in the private values (keep `dry_run = true` for initial smoke testing, then set `dry_run = false` when ready to arm automatic billing detach):
 
 ```sh
 install -d -m 0700 "$HOME/.local/state/central-hub"
@@ -39,7 +39,7 @@ tofu init -backend-config="path=$HOME/.local/state/central-hub/gcp-billing-guard
 tofu plan -var-file=gcp.tfvars
 ```
 
-3. If the kill switch detaches a workload project, re-attaching billing requires a human operator with `roles/billing.user` on the billing account after resolving the runaway spend.
+1. If the kill switch detaches a workload project, re-attaching billing requires a human operator with `roles/billing.user` on the billing account after resolving the runaway spend.
 
 ## Validate offline
 
