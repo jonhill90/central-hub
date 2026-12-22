@@ -128,10 +128,10 @@ flowchart LR
    The VPS Hermes stays stopped.
    Exact YAML lines in `hosts/kubernetes/home/c1/apps/hermes-agent/values-c1.yaml`: set
    the top-level `replicaCount: 1` and under `persistence:` add
-   `  existingClaim: hermes-agent-live`; in the same file change the backup CronJob's
+   `existingClaim: hermes-agent-live`; in the same file change the backup CronJob's
    `volumes.data.persistentVolumeClaim` line near line 196 from
-   `                    claimName: hermes-agent` to
-   `                    claimName: hermes-agent-live`.
+   `claimName: hermes-agent` to
+   `claimName: hermes-agent-live`.
    expect: the Deployment rolls to 1/1 on claim `hermes-agent-live` and the CronJob spec
    shows claim `hermes-agent-live`.
    Check with
@@ -149,8 +149,8 @@ flowchart LR
    gateways at once.
    Merge a revert PR that puts `replicaCount: 0` back, drops
    `existingClaim: hermes-agent-live`, and in the SAME commit restores the backup
-   CronJob's claim from `                    claimName: hermes-agent-live` to
-   `                    claimName: hermes-agent` (the pilot claim is again the Deployment's
+   CronJob's claim from `claimName: hermes-agent-live` to
+   `claimName: hermes-agent` (the pilot claim is again the Deployment's
    claim); wait for the Deployment to reach 0/0 and the CronJob spec to show
    `hermes-agent`, then run `docker start hermes` on the VPS.
    After the revert, render future restore drills with the default claim again (omit
