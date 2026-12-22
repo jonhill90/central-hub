@@ -79,11 +79,13 @@ def _extract_budget_payload(cloud_event: object) -> dict | None:
     """Decode and validate a Pub/Sub CloudEvent or GCF v2 background-event dict into JSON."""
     data = getattr(cloud_event, "data", None)
     if data is None and isinstance(cloud_event, dict):
-        data = cloud_event.get("data", cloud_event)
-        if isinstance(data, str):
-            # GCF v2 2-arg background event passes {"data": "<base64>", "attributes": ...}.
-            encoded = data
-            return _decode_budget_base64(encoded)
+        if "message" in cloud_event:
+            data = cloud_event
+        else:
+            data = cloud_event.get("data", cloud_event)
+            if isinstance(data, str):
+                # GCF v2 2-arg background event passes {"data": "<base64>", "attributes": ...}.
+                return _decode_budget_base64(data)
     if not isinstance(data, dict):
         return None
 
