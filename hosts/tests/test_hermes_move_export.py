@@ -1032,5 +1032,64 @@ class RenderTests(unittest.TestCase):
                     self.assertEqual(proc.stdout, "")
 
 
+class SkipTopDirsTests(unittest.TestCase):
+    def test_drops_top_level_installs_and_backups_including_symlinks_and_sqlite_entries(self):
+        export = _load("export_skip_top_dirs", EXPORT)
+        importer = _load("import_skip_top_dirs", IMPORT)
+        self.assertEqual(export.SKIP_TOP_DIRS, importer.SKIP_TOP_DIRS)
+        self.assertTrue(export._omitted("installs/abc/python"))
+        self.assertTrue(export._omitted("Backups/old/state.db"))
+        self.assertTrue(importer._omitted("installs/abc/python"))
+        self.assertFalse(export._omitted("profiles/ops/backups/keep.db"))
+        self.assertFalse(importer._omitted("profiles/ops/backups/keep.db"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            backup_dir = root / "20261222T000000Z-owner"
+            backup_dir.mkdir(mode=0o700)
+            dest = root / "out"
+            dest.mkdir(mode=0o700)
+            src_tar = backup_dir / "hermes-data.tar.gz"
+            with tarfile.open(src_tar, "w:gz") as tf:
+                for kind, name, payload in (
+                    ("dir", ".", b""),
+                    ("dir", "./", b""),
+                    ("file", "state.db", b"STATE"),
+                    ("file", "installs/venv/bin/python", b"BIN"),
+                    ("symlink", "installs/venv/bin/python3", b"python"),
+                    ("symlink", "backups/old/link", b"target"),
+                    ("file", "backups/old/state.db", b"OLD"),
+                    ("file", "shared/provider-auth.json", b"SECRET-AUTH"),
+                    ("file", "profiles/ops/backups/keep.db", b"KEEP"),
+                ):
+                    info = _member(kind, name, payload)
+                    tf.addfile(info, io.BytesIO(payload) if kind == "file" else None)
+            manifest = {
+                "result": "pass",
+                "files": {"hermes-data.tar.gz": {"sha256": _sha256(src_tar)}},
+                "sqlite": {
+                    "state.db": {"integrity": "ok"},
+                    "backups/old/state.db": {"integrity": "ok"},
+                    "profiles/ops/backups/keep.db": {"integrity": "ok"},
+                },
+            }
+            (backup_dir / "manifest.json").write_text(json.dumps(manifest))
+
+            proc = _run(EXPORT, ["--backup-dir", str(backup_dir), "--dest", str(dest)])
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            bundle = dest / "hermes-move.tar"
+            with tarfile.open(bundle, "r") as outer:
+                inner_manifest = json.loads(outer.extractfile("hermes-move.manifest.json").read())
+                self.assertEqual(
+                    sorted(inner_manifest["sqlite"].keys()),
+                    ["profiles/ops/backups/keep.db", "state.db"],
+                )
+                inner_bytes = outer.extractfile("hermes-data.tar.gz").read()
+            with tarfile.open(fileobj=io.BytesIO(inner_bytes), mode="r:gz") as inner:
+                names = [m.name for m in inner.getmembers()]
+                self.assertEqual(sorted(names), ["profiles/ops/backups/keep.db", "state.db"])
+                self.assertTrue(all(not m.issym() for m in inner.getmembers()))
+
+
 if __name__ == "__main__":
     unittest.main()

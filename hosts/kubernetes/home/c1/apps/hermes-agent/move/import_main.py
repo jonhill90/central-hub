@@ -50,9 +50,11 @@ DROP_BASENAMES = frozenset({
 })
 DROP_SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx", ".jks", ".age", ".kubeconfig")
 DROP_PREFIXES = ("id_rsa", "id_ed25519", "id_ecdsa")
+SKIP_TOP_DIRS = frozenset({"installs", "backups"})
 _FOLDED_BASENAMES = frozenset(item.casefold() for item in DROP_BASENAMES)
 _FOLDED_SUFFIXES = tuple(item.casefold() for item in DROP_SUFFIXES)
 _FOLDED_PREFIXES = tuple(item.casefold() for item in DROP_PREFIXES)
+_FOLDED_SKIP_TOP_DIRS = frozenset(item.casefold() for item in SKIP_TOP_DIRS)
 
 DATA_ARCHIVE = "hermes-data.tar.gz"
 VECTOR_ARCHIVE = "hermes-qdrant.tar"
@@ -87,6 +89,11 @@ def _parts(name: str) -> list[str] | None:
     return parts
 
 
+def _is_root_dir(member: tarfile.TarInfo) -> bool:
+    """True for the harmless '.' or './' root directory entry emitted by `tar -C dir .`."""
+    return member.isdir() and member.name in (".", "./") and member.size == 0
+
+
 def member_blocked(member: tarfile.TarInfo) -> bool:
     """True for a tar member the move must refuse rather than copy."""
     if _parts(member.name) is None:
@@ -107,6 +114,7 @@ def _dropped_part(part: str) -> bool:
         or folded.startswith(".env")
         or "token" in folded
         or "secret" in folded
+        or folded.endswith("auth.json")
         or folded.endswith(_FOLDED_SUFFIXES)
         or folded.startswith(_FOLDED_PREFIXES)
     )
@@ -116,6 +124,8 @@ def _omitted(name: str) -> bool:
     parts = _parts(name)
     if parts is None:
         return False
+    if parts[0].casefold() in _FOLDED_SKIP_TOP_DIRS:
+        return True
     return any(_dropped_part(part) for part in parts)
 
 
@@ -222,6 +232,8 @@ def _walk_blocked(path: Path, gz: bool) -> None:
     count = 0
     try:
         for member in archive:
+            if _is_root_dir(member):
+                continue
             count += 1
             if count > MAX_MEMBERS or member_blocked(member):
                 raise MoveFail("member")
@@ -244,6 +256,8 @@ def _extract_tree(archive_path: Path, tree: Path) -> int:
     count = 0
     try:
         for member in archive:
+            if _is_root_dir(member):
+                continue
             count += 1
             if count > MAX_MEMBERS or member_blocked(member):
                 raise MoveFail("member")
