@@ -83,19 +83,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-swap_root="$(runuser -u hermes -- mktemp -d "${OUT_DIR}/.swap-XXXXXX")"
-cleanup_all() {
-  if [ -n "${swap_root:-}" ] && [ ! -L "$swap_root" ] && [ -d "$swap_root" ]; then
-    case "$swap_root" in
-      "${OUT_DIR}/.swap-"*)
-        runuser -u hermes -- rm -rf -- "$swap_root"
-        ;;
-    esac
-  fi
-  cleanup
-}
-trap cleanup_all EXIT
-
 stage_base="$(basename "$stage_root")"
 failures=0
 updated=0
@@ -140,14 +127,12 @@ for entry in "${corpora[@]}"; do
     fi
   fi
 
-  # Clear provider API keys in the exec environment so AST-only updates never trigger LLM calls.
-  if ! docker exec -u hermes "$CONTAINER" env \
-      -u OPENAI_API_KEY \
-      -u ANTHROPIC_API_KEY \
-      -u OPENROUTER_API_KEY \
-      -u GEMINI_API_KEY \
-      -u GOOGLE_API_KEY \
-      -u XAI_API_KEY \
+  # Run with a minimal allowlisted environment so Graphify inherits zero container credentials.
+  if ! docker exec -u hermes "$CONTAINER" env -i \
+      PATH=/usr/local/bin:/usr/bin:/bin \
+      HOME=/tmp \
+      LANG=C.UTF-8 \
+      LC_ALL=C.UTF-8 \
       "$GRAPHIFY_BIN" update "$container_stage_src"; then
     echo "hermes-graphify-sync: graphify update failed for ${name}" >&2
     failures=$((failures + 1))
@@ -160,31 +145,199 @@ for entry in "${corpora[@]}"; do
     continue
   fi
 
-  if [ -n "$(runuser -u hermes -- find "$stage_out" -type l -print -quit)" ]; then
-    echo "hermes-graphify-sync: refusing symlink inside generated output for ${name}" >&2
+  # Publish files in place using O_NOFOLLOW dir_fds, staging each file via O_CREAT|O_EXCL|O_NOFOLLOW + fsync
+  # and atomically replacing graph.json last (zero gap where graph.json disappears, zero symlink TOCTOU,
+  # zero rollback deletion risk).
+  if ! runuser -u hermes -- python3 -I -c '
+import os, secrets, stat, sys
+
+out_dir, name, src_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+if not name or "/" in name or name in (".", "..") or "\x00" in name:
+    raise SystemExit("invalid corpus name")
+
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+CHUNK = 1024 * 1024
+
+def open_dir_chain(raw, create_leaf=False):
+    if not raw.startswith("/"):
+        raise SystemExit(f"non-absolute path: {raw}")
+    parts = [p for p in raw.split("/") if p]
+    if not parts or any(p in (".", "..") for p in parts):
+        raise SystemExit(f"invalid path: {raw}")
+    fd = os.open("/", DIR_FLAGS)
+    for idx, part in enumerate(parts):
+        try:
+            nfd = os.open(part, DIR_FLAGS, dir_fd=fd)
+        except FileNotFoundError:
+            if not create_leaf or idx < len(parts) - 1:
+                os.close(fd)
+                raise SystemExit(f"missing directory: {raw}")
+            os.mkdir(part, 0o750, dir_fd=fd)
+            nfd = os.open(part, DIR_FLAGS, dir_fd=fd)
+            os.fchmod(nfd, 0o750)
+        except OSError:
+            os.close(fd)
+            raise SystemExit(f"symlink or non-directory in path: {part}")
+        os.close(fd)
+        fd = nfd
+    return fd
+
+def open_subdir(parent_fd, part, create=False):
+    if not part or "/" in part or part in (".", "..") or "\x00" in part:
+        raise SystemExit(f"invalid directory entry: {part}")
+    try:
+        fd = os.open(part, DIR_FLAGS, dir_fd=parent_fd)
+    except FileNotFoundError:
+        if not create:
+            raise
+        os.mkdir(part, 0o750, dir_fd=parent_fd)
+        fd = os.open(part, DIR_FLAGS, dir_fd=parent_fd)
+        os.fchmod(fd, 0o750)
+    except OSError:
+        raise SystemExit(f"symlink or non-directory: {part}")
+    st = os.fstat(fd)
+    if not stat.S_ISDIR(st.st_mode):
+        os.close(fd)
+        raise SystemExit(f"not a directory: {part}")
+    return fd
+
+def fsync_dir(fd):
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+
+def collect_tree(root_fd):
+    dirs = set()
+    files = []
+    def walk(dfd, rel):
+        for entry in sorted(os.listdir(dfd)):
+            st = os.stat(entry, dir_fd=dfd, follow_symlinks=False)
+            if stat.S_ISLNK(st.st_mode):
+                raise SystemExit(f"refusing symlink in generated output: {entry}")
+            if stat.S_ISDIR(st.st_mode):
+                sub_rel = rel + (entry,)
+                dirs.add(sub_rel)
+                sfd = open_subdir(dfd, entry, create=False)
+                try:
+                    walk(sfd, sub_rel)
+                finally:
+                    os.close(sfd)
+            elif stat.S_ISREG(st.st_mode):
+                files.append((rel, entry))
+            else:
+                raise SystemExit(f"refusing non-regular entry in generated output: {entry}")
+    walk(root_fd, ())
+    return dirs, files
+
+def ensure_rel_dir(base_fd, rel):
+    cur = os.dup(base_fd)
+    for part in rel:
+        nxt = open_subdir(cur, part, create=True)
+        os.close(cur)
+        cur = nxt
+    os.fchmod(cur, 0o750)
+    return cur
+
+def publish_file(s_root_fd, d_root_fd, rel, fname):
+    s_dir = ensure_rel_dir(s_root_fd, rel)
+    d_dir = ensure_rel_dir(d_root_fd, rel)
+    tmp = f".{fname}.tmp-{secrets.token_hex(8)}"
+    tfd = None
+    try:
+        sfd = os.open(fname, os.O_RDONLY | os.O_NOFOLLOW | NONBLOCK, dir_fd=s_dir)
+        try:
+            sst = os.fstat(sfd)
+            if not stat.S_ISREG(sst.st_mode):
+                raise SystemExit(f"source entry is not a regular file: {fname}")
+            try:
+                dst_st = os.stat(fname, dir_fd=d_dir, follow_symlinks=False)
+                if not stat.S_ISREG(dst_st.st_mode):
+                    raise SystemExit(f"refusing to replace non-regular destination entry: {fname}")
+            except FileNotFoundError:
+                pass
+            tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640, dir_fd=d_dir)
+            while True:
+                buf = os.read(sfd, CHUNK)
+                if not buf:
+                    break
+                view = memoryview(buf)
+                written = 0
+                while written < len(view):
+                    n = os.write(tfd, view[written:])
+                    if n <= 0:
+                        raise SystemExit(f"short write publishing {fname}")
+                    written += n
+            os.fchmod(tfd, 0o640)
+            os.fsync(tfd)
+            os.close(tfd)
+            tfd = None
+        finally:
+            os.close(sfd)
+        os.replace(tmp, fname, src_dir_fd=d_dir, dst_dir_fd=d_dir)
+        fsync_dir(d_dir)
+    except Exception:
+        if tfd is not None:
+            os.close(tfd)
+        try:
+            os.unlink(tmp, dir_fd=d_dir)
+        except OSError:
+            pass
+        raise
+    finally:
+        os.close(s_dir)
+        os.close(d_dir)
+
+def prune_stale(d_root_fd, keep_dirs, keep_files):
+    def walk(dfd, rel):
+        for entry in list(os.listdir(dfd)):
+            try:
+                st = os.stat(entry, dir_fd=dfd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                raise SystemExit(f"refusing symlink in destination output: {entry}")
+            if stat.S_ISDIR(st.st_mode):
+                sub_rel = rel + (entry,)
+                sfd = open_subdir(dfd, entry, create=False)
+                try:
+                    walk(sfd, sub_rel)
+                finally:
+                    os.close(sfd)
+                if sub_rel not in keep_dirs:
+                    try:
+                        os.rmdir(entry, dir_fd=dfd)
+                    except OSError:
+                        pass
+            elif stat.S_ISREG(st.st_mode):
+                if (rel, entry) not in keep_files:
+                    os.unlink(entry, dir_fd=dfd)
+    walk(d_root_fd, ())
+    fsync_dir(d_root_fd)
+
+out_fd = open_dir_chain(out_dir, create_leaf=False)
+try:
+    dst_fd = open_subdir(out_fd, name, create=True)
+finally:
+    os.close(out_fd)
+src_fd = open_dir_chain(src_dir, create_leaf=False)
+try:
+    src_dirs, src_files = collect_tree(src_fd)
+    if ((), "graph.json") not in src_files:
+        raise SystemExit("graph.json missing from generated output")
+    os.fchmod(dst_fd, 0o750)
+    ordered = sorted(src_files, key=lambda item: (item == ((), "graph.json"), item))
+    for rel, fname in ordered:
+        publish_file(src_fd, dst_fd, rel, fname)
+    prune_stale(dst_fd, src_dirs, set(src_files))
+finally:
+    os.close(src_fd)
+    os.close(dst_fd)
+' "$OUT_DIR" "$name" "$stage_out"; then
+    echo "hermes-graphify-sync: atomic publish failed for ${name}" >&2
     failures=$((failures + 1))
     continue
-  fi
-
-  runuser -u hermes -- chmod -R u=rwX,g=rX,o= "$stage_out"
-
-  # Atomic same-filesystem swap with rollback if moving the new output into place fails.
-  new_dir="${swap_root}/${name}.new"
-  old_dir="${swap_root}/${name}.old"
-  runuser -u hermes -- mv "$stage_out" "$new_dir"
-  if [ -d "$dst" ]; then
-    runuser -u hermes -- mv "$dst" "$old_dir"
-  fi
-  if ! runuser -u hermes -- mv "$new_dir" "$dst"; then
-    if [ -d "$old_dir" ]; then
-      runuser -u hermes -- mv "$old_dir" "$dst" || true
-    fi
-    echo "hermes-graphify-sync: atomic swap failed for ${name}" >&2
-    failures=$((failures + 1))
-    continue
-  fi
-  if [ -d "$old_dir" ]; then
-    runuser -u hermes -- rm -rf -- "$old_dir"
   fi
   runuser -u hermes -- rm -rf -- "$stage_src"
   updated=$((updated + 1))

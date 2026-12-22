@@ -356,10 +356,42 @@ gsync = (role / "files/hermes-graphify-sync.sh").read_text()
 gsync_path = t / "gsync.sh"
 gsync_path.write_text(gsync)
 check(subprocess.run(["bash", "-n", str(gsync_path)]).returncode == 0 and
-      "OPENAI_API_KEY" in gsync and "-u OPENAI_API_KEY" in gsync and
+      "env -i" in gsync and "PATH=/usr/local/bin:/usr/bin:/bin" in gsync and "HOME=/tmp" in gsync and
+      "OPENAI_API_KEY" not in gsync and "O_NOFOLLOW" in gsync and "O_EXCL" in gsync and "os.replace" in gsync and
       "--no-links" in gsync and "--exclude=.git" in gsync and
       "graphify-out" in gsync and "check_no_symlink_chain" in gsync,
-      "hermes-graphify-sync.sh parses, clears provider keys, excludes .git/symlinks, and checks symlink chains")
+      "hermes-graphify-sync.sh parses, uses env -i allowlist, excludes .git/symlinks, and publishes via O_NOFOLLOW + os.replace")
+check("Look for the Graphify sync timer unit when disabled" in glue and
+      "The Graphify sync timer stopped and disabled when opt-in is false" in glue,
+      "hermes_host.yml stats and stops/disables hermes-graphify-sync.timer when opt-in is false")
+# Exercise hermes-graphify-sync.sh's inline atomic publisher directly (supports ordered replace, graph.json last, symlink refusal).
+pub_code = gsync.split("runuser -u hermes -- python3 -I -c '\n", 1)[1].split("\n' \"$OUT_DIR\"", 1)[0]
+gout, gsrc = t / "gout", t / "gsrc"
+gout.mkdir(); (gsrc / "sub").mkdir(parents=True)
+(gout / "central-hub").mkdir()
+(gout / "central-hub/graph.json").write_text('{"v": 0}\n')
+(gout / "central-hub/stale.txt").write_text("old\n")
+(gsrc / "graph.json").write_text('{"v": 1}\n')
+(gsrc / "sub/notes.md").write_text("ok\n")
+pub_r = subprocess.run([sys.executable, "-I", "-c", pub_code, str(gout), "central-hub", str(gsrc)], capture_output=True, text=True)
+check(pub_r.returncode == 0 and
+      (gout / "central-hub/graph.json").read_text() == '{"v": 1}\n' and
+      (gout / "central-hub/sub/notes.md").read_text() == "ok\n" and
+      not (gout / "central-hub/stale.txt").exists() and
+      ((gout / "central-hub/graph.json").stat().st_mode & 0o777) == 0o640,
+      "graphify publisher atomically updates files, prunes stale entries, and sets 0640", (pub_r.stdout, pub_r.stderr))
+(gsrc / "evil").symlink_to("/etc/passwd")
+pub_sym = subprocess.run([sys.executable, "-I", "-c", pub_code, str(gout), "central-hub", str(gsrc)], capture_output=True, text=True)
+(gsrc / "evil").unlink()
+check(pub_sym.returncode != 0 and "symlink" in pub_sym.stderr and
+      (gout / "central-hub/graph.json").read_text() == '{"v": 1}\n',
+      "graphify publisher refuses symlink in generated output and leaves existing graph.json untouched", pub_sym.stderr)
+dst_link = gout / "linked-repo"
+dst_link.symlink_to(t / "gout")
+pub_dst_sym = subprocess.run([sys.executable, "-I", "-c", pub_code, str(gout), "linked-repo", str(gsrc)], capture_output=True, text=True)
+dst_link.unlink()
+check(pub_dst_sym.returncode != 0 and "symlink" in pub_dst_sym.stderr,
+      "graphify publisher refuses symlinked destination corpus directory", pub_dst_sym.stderr)
 
 # (b) files/hermes-native-build.py with stand-ins.
 build = load("hermes_native_build", role / "files/hermes-native-build.py")

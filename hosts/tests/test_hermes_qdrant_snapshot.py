@@ -386,6 +386,103 @@ class QdrantSnapshotTests(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("duplicate JSON key", err)
 
+    def test_refuses_api_key_as_collection_name_and_never_leaks(self) -> None:
+        # 1. Explicit --collections matching the API key (or uppercase variant) is refused cleanly.
+        for col in (TEST_KEY, TEST_KEY.upper(), "a" * 65):
+            out_dir = self.root / f"keycol-{len(col)}-{col[:4]}"
+            rc, out, err = self._run(
+                [
+                    "export",
+                    "--out-dir",
+                    str(out_dir),
+                    "--collections",
+                    col,
+                    "--env-file",
+                    str(self.env_file),
+                    "--base-url",
+                    self.base_url,
+                ]
+            )
+            self.assertNotEqual(rc, 0)
+            self.assertNotIn(TEST_KEY.lower(), (out + err).lower())
+            self.assertFalse((out_dir / "manifest.json").exists())
+            self.assertFalse((out_dir / "SHA256SUMS").exists())
+
+        # 2. Malicious Qdrant server returning the API key as a collection name is refused before writing files.
+        self.server.collections[TEST_KEY] = b"reflected"
+        try:
+            out_dir = self.root / "reflect"
+            rc, out, err = self._run(
+                ["export", "--out-dir", str(out_dir), "--env-file", str(self.env_file), "--base-url", self.base_url]
+            )
+            self.assertNotEqual(rc, 0)
+            self.assertIn("invalid collection name", err)
+            self.assertNotIn(TEST_KEY.lower(), (out + err).lower())
+            self.assertFalse((out_dir / "manifest.json").exists())
+            self.assertFalse((out_dir / "SHA256SUMS").exists())
+        finally:
+            self.server.collections.pop(TEST_KEY, None)
+
+        # 3. Normal export never contains API key in stdout, stderr, manifest.json, or SHA256SUMS.
+        clean_dir = self.root / "clean-keycheck"
+        rc, out, err = self._run(
+            ["export", "--out-dir", str(clean_dir), "--env-file", str(self.env_file), "--base-url", self.base_url]
+        )
+        self.assertEqual(rc, 0, err)
+        for content in (
+            out,
+            err,
+            (clean_dir / "manifest.json").read_text(encoding="utf-8"),
+            (clean_dir / "SHA256SUMS").read_text(encoding="utf-8"),
+        ):
+            self.assertNotIn(TEST_KEY.lower(), content.lower())
+
+        # 4. Import refuses a manifest holding the API key as collection name (both dry-run and --confirm).
+        bad_imp = self.root / "bad-imp-keycol"
+        bad_imp.mkdir(mode=0o700)
+        blob = b"data"
+        digest = hashlib.sha256(blob).hexdigest()
+        fname = f"{TEST_KEY}.snapshot"
+        (bad_imp / fname).write_bytes(blob)
+        (bad_imp / "SHA256SUMS").write_text(f"{digest}  {fname}\n", encoding="utf-8")
+        (bad_imp / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "created_at": "2026-12-22T00:00:00Z",
+                    "collections": [
+                        {
+                            "collection": TEST_KEY,
+                            "filename": fname,
+                            "snapshot_name": fname,
+                            "size": len(blob),
+                            "sha256": digest,
+                        }
+                    ],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        rc_dry, out_dry, err_dry = self._run(["import", "--in-dir", str(bad_imp)])
+        self.assertNotEqual(rc_dry, 0)
+        self.assertNotIn(TEST_KEY.lower(), (out_dry + err_dry).lower())
+        rc_conf, out_conf, err_conf = self._run(
+            [
+                "import",
+                "--in-dir",
+                str(bad_imp),
+                "--confirm",
+                "--env-file",
+                str(self.env_file),
+                "--base-url",
+                self.base_url,
+            ]
+        )
+        self.assertNotEqual(rc_conf, 0)
+        self.assertNotIn(TEST_KEY.lower(), (out_conf + err_conf).lower())
+        self.assertEqual(self.server.uploads, [])
+
 
 if __name__ == "__main__":
     unittest.main()

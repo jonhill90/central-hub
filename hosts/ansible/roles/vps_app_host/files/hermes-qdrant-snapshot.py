@@ -51,7 +51,7 @@ MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024 * 1024
 CHUNK_SIZE = 1024 * 1024
 
 QDRANT_KEY_RE = re.compile(r"^[0-9a-f]{64}$")
-COLLECTION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+COLLECTION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 SNAPSHOT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.snapshot$")
 FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.snapshot$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -66,8 +66,12 @@ class SnapshotError(RuntimeError):
 
 
 def _scrub(text: str, api_key: str | None) -> str:
-    if api_key and api_key in text:
-        return text.replace(api_key, "[redacted]")
+    if api_key:
+        lower_key = api_key.lower()
+        if api_key in text:
+            text = text.replace(api_key, "[redacted]")
+        if lower_key in text.lower():
+            text = re.sub(re.escape(api_key), "[redacted]", text, flags=re.IGNORECASE)
     return text
 
 
@@ -228,25 +232,35 @@ def _parse_unique_json(raw: bytes, label: str) -> Any:
         raise SnapshotError(f"{label} is not valid JSON") from None
 
 
-def _validate_collection_name(name: Any) -> str:
+def _reject_key_reflection(value: str, label: str, api_key: str | None) -> None:
+    if QDRANT_KEY_RE.fullmatch(value):
+        raise SnapshotError(f"invalid {label}")
+    if api_key and api_key.lower() in value.lower():
+        raise SnapshotError(f"invalid {label}")
+
+
+def _validate_collection_name(name: Any, api_key: str | None = None) -> str:
     if not isinstance(name, str) or not COLLECTION_RE.fullmatch(name) or ".." in name:
         raise SnapshotError("invalid collection name")
+    _reject_key_reflection(name, "collection name", api_key)
     return name
 
 
-def _validate_snapshot_name(name: Any) -> str:
+def _validate_snapshot_name(name: Any, api_key: str | None = None) -> str:
     if not isinstance(name, str) or not SNAPSHOT_NAME_RE.fullmatch(name) or ".." in name:
         raise SnapshotError("invalid snapshot name")
+    _reject_key_reflection(name, "snapshot name", api_key)
     return name
 
 
-def _validate_filename(name: Any) -> str:
+def _validate_filename(name: Any, api_key: str | None = None) -> str:
     if not isinstance(name, str) or not FILENAME_RE.fullmatch(name) or ".." in name:
         raise SnapshotError("invalid snapshot filename")
+    _reject_key_reflection(name, "snapshot filename", api_key)
     return name
 
 
-def _parse_collections_arg(values: list[str] | None) -> list[str] | None:
+def _parse_collections_arg(values: list[str] | None, api_key: str | None = None) -> list[str] | None:
     if not values:
         return None
     out: list[str] = []
@@ -256,7 +270,7 @@ def _parse_collections_arg(values: list[str] | None) -> list[str] | None:
             name = item.strip()
             if not name:
                 raise SnapshotError("empty collection name in --collections")
-            _validate_collection_name(name)
+            _validate_collection_name(name, api_key=api_key)
             if name not in seen:
                 seen.add(name)
                 out.append(name)
@@ -555,6 +569,7 @@ def _parse_checksums(raw: bytes) -> dict[str, str]:
 def _load_and_validate_bundle(
     in_fd: int,
     selected: list[str] | None,
+    api_key: str | None = None,
 ) -> list[dict[str, Any]]:
     manifest_raw = _read_regular_nofollow(in_fd, MANIFEST_NAME, MANIFEST_NAME, MAX_MANIFEST_BYTES)
     sums_raw = _read_regular_nofollow(in_fd, SUMS_NAME, SUMS_NAME, MAX_SUMS_BYTES)
@@ -579,9 +594,9 @@ def _load_and_validate_bundle(
             raise SnapshotError(f"{MANIFEST_NAME} entry must be an object")
         if set(entry) != ALLOWED_ENTRY_KEYS:
             raise SnapshotError(f"{MANIFEST_NAME} entry has missing or unsupported key(s)")
-        col = _validate_collection_name(entry["collection"])
-        fname = _validate_filename(entry["filename"])
-        _validate_snapshot_name(entry["snapshot_name"])
+        col = _validate_collection_name(entry["collection"], api_key=api_key)
+        fname = _validate_filename(entry["filename"], api_key=api_key)
+        _validate_snapshot_name(entry["snapshot_name"], api_key=api_key)
         size = entry["size"]
         sha = entry["sha256"]
         if type(size) is not int or size < 0 or size > MAX_SNAPSHOT_BYTES:
@@ -613,11 +628,11 @@ def _load_and_validate_bundle(
     return chosen
 
 
-def cmd_export(args: argparse.Namespace) -> dict[str, Any]:
+def cmd_export(args: argparse.Namespace) -> tuple[dict[str, Any], str]:
     api_key = read_qdrant_api_key(args.env_file)
     try:
         endpoint = _resolve_endpoint(args.base_url, args.container)
-        selected = _parse_collections_arg(args.collections)
+        selected = _parse_collections_arg(args.collections, api_key=api_key)
         out_dir = os.path.abspath(args.out_dir) if not os.path.isabs(args.out_dir) else args.out_dir
         if ".." in args.out_dir.split("/"):
             raise SnapshotError("--out-dir must not contain traversal segments")
@@ -629,7 +644,11 @@ def cmd_export(args: argparse.Namespace) -> dict[str, Any]:
                 raw_cols = result.get("collections") if isinstance(result, dict) else None
                 if not isinstance(raw_cols, list):
                     raise SnapshotError("Qdrant /collections returned unexpected payload")
-                names = sorted(_validate_collection_name(item.get("name")) for item in raw_cols if isinstance(item, dict))
+                names = sorted(
+                    _validate_collection_name(item.get("name"), api_key=api_key)
+                    for item in raw_cols
+                    if isinstance(item, dict)
+                )
                 if len(names) != len(raw_cols):
                     raise SnapshotError("Qdrant /collections returned malformed collection entry")
                 selected = names
@@ -639,8 +658,10 @@ def cmd_export(args: argparse.Namespace) -> dict[str, Any]:
             for col in sorted(selected):
                 created = _request_json(endpoint, "POST", f"/collections/{col}/snapshots", api_key, args.timeout)
                 result = created.get("result")
-                snap_name = _validate_snapshot_name(result.get("name") if isinstance(result, dict) else None)
-                filename = _validate_filename(f"{col}.snapshot")
+                snap_name = _validate_snapshot_name(
+                    result.get("name") if isinstance(result, dict) else None, api_key=api_key
+                )
+                filename = _validate_filename(f"{col}.snapshot", api_key=api_key)
                 size, sha = _download_snapshot(endpoint, col, snap_name, out_fd, filename, api_key, args.timeout)
                 entries.append(
                     {
@@ -658,46 +679,55 @@ def cmd_export(args: argparse.Namespace) -> dict[str, Any]:
                 "created_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
                 "collections": entries,
             }
-            _atomic_write_nofollow(out_fd, SUMS_NAME, "".join(sum_lines).encode("utf-8"), 0o600)
-            _atomic_write_nofollow(out_fd, MANIFEST_NAME, (json.dumps(manifest, indent=2) + "\n").encode("utf-8"), 0o600)
-            return {
-                "ok": True,
-                "action": "export",
-                "count": len(entries),
-                "collections": [
-                    {"collection": e["collection"], "filename": e["filename"], "size": e["size"], "sha256": e["sha256"]}
-                    for e in entries
-                ],
-            }
+            sums_text = _scrub("".join(sum_lines), api_key)
+            manifest_text = _scrub(json.dumps(manifest, indent=2) + "\n", api_key)
+            _atomic_write_nofollow(out_fd, SUMS_NAME, sums_text.encode("utf-8"), 0o600)
+            _atomic_write_nofollow(out_fd, MANIFEST_NAME, manifest_text.encode("utf-8"), 0o600)
+            return (
+                {
+                    "ok": True,
+                    "action": "export",
+                    "count": len(entries),
+                    "collections": [
+                        {"collection": e["collection"], "filename": e["filename"], "size": e["size"], "sha256": e["sha256"]}
+                        for e in entries
+                    ],
+                },
+                api_key,
+            )
         finally:
             os.close(out_fd)
     except SnapshotError as exc:
         raise SnapshotError(_scrub(str(exc), api_key)) from None
 
 
-def cmd_import(args: argparse.Namespace) -> dict[str, Any]:
+def cmd_import(args: argparse.Namespace) -> tuple[dict[str, Any], str | None]:
     if args.priority not in ALLOWED_PRIORITIES:
         raise SnapshotError(f"--priority must be one of {', '.join(ALLOWED_PRIORITIES)}")
     if ".." in args.in_dir.split("/"):
         raise SnapshotError("--in-dir must not contain traversal segments")
     in_dir = os.path.abspath(args.in_dir) if not os.path.isabs(args.in_dir) else args.in_dir
-    selected = _parse_collections_arg(args.collections)
-    in_fd = _open_dir_nofollow(in_dir, "--in-dir", create=False)
+    api_key = read_qdrant_api_key(args.env_file) if args.confirm else None
     try:
-        entries = _load_and_validate_bundle(in_fd, selected)
-        if not args.confirm:
-            return {
-                "ok": True,
-                "action": "import",
-                "dry_run": True,
-                "count": len(entries),
-                "collections": [
-                    {"collection": e["collection"], "filename": e["filename"], "size": e["size"], "sha256": e["sha256"]}
-                    for e in entries
-                ],
-            }
-        api_key = read_qdrant_api_key(args.env_file)
+        selected = _parse_collections_arg(args.collections, api_key=api_key)
+        in_fd = _open_dir_nofollow(in_dir, "--in-dir", create=False)
         try:
+            entries = _load_and_validate_bundle(in_fd, selected, api_key=api_key)
+            if not args.confirm:
+                return (
+                    {
+                        "ok": True,
+                        "action": "import",
+                        "dry_run": True,
+                        "count": len(entries),
+                        "collections": [
+                            {"collection": e["collection"], "filename": e["filename"], "size": e["size"], "sha256": e["sha256"]}
+                            for e in entries
+                        ],
+                    },
+                    api_key,
+                )
+            assert api_key is not None
             endpoint = _resolve_endpoint(args.base_url, args.container)
             for entry in entries:
                 _upload_snapshot(
@@ -711,20 +741,23 @@ def cmd_import(args: argparse.Namespace) -> dict[str, Any]:
                     api_key,
                     args.timeout,
                 )
-            return {
-                "ok": True,
-                "action": "import",
-                "dry_run": False,
-                "count": len(entries),
-                "collections": [
-                    {"collection": e["collection"], "filename": e["filename"], "size": e["size"], "sha256": e["sha256"]}
-                    for e in entries
-                ],
-            }
-        except SnapshotError as exc:
-            raise SnapshotError(_scrub(str(exc), api_key)) from None
-    finally:
-        os.close(in_fd)
+            return (
+                {
+                    "ok": True,
+                    "action": "import",
+                    "dry_run": False,
+                    "count": len(entries),
+                    "collections": [
+                        {"collection": e["collection"], "filename": e["filename"], "size": e["size"], "sha256": e["sha256"]}
+                        for e in entries
+                    ],
+                },
+                api_key,
+            )
+        finally:
+            os.close(in_fd)
+    except SnapshotError as exc:
+        raise SnapshotError(_scrub(str(exc), api_key)) from None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -753,18 +786,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
+    api_key: str | None = None
     try:
         args = parser.parse_args(argv)
         if args.timeout <= 0 or args.timeout > 3600:
             raise SnapshotError("--timeout must be between 1 and 3600 seconds")
         if args.command == "export":
-            result = cmd_export(args)
+            result, api_key = cmd_export(args)
         else:
-            result = cmd_import(args)
-        sys.stdout.write(json.dumps(result, indent=2) + "\n")
+            result, api_key = cmd_import(args)
+        sys.stdout.write(_scrub(json.dumps(result, indent=2) + "\n", api_key))
         return 0
     except SnapshotError as exc:
-        sys.stderr.write(f"hermes-qdrant-snapshot: {exc}\n")
+        sys.stderr.write(_scrub(f"hermes-qdrant-snapshot: {exc}\n", api_key))
         return 1
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else 1

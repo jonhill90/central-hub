@@ -216,3 +216,18 @@
   loop_control:
     label: "{{ item }}"
   when: not (ansible_check_mode and (vps_app_host_hermes_sync_units is changed))
+
+- name: Look for the Graphify sync timer unit when disabled
+  ansible.builtin.stat:
+    path: /etc/systemd/system/hermes-graphify-sync.timer
+  register: vps_app_host_hermes_graphify_timer_unit
+  when: not (vps_app_host_hermes_graphify_sync_enabled | bool)
+
+- name: The Graphify sync timer stopped and disabled when opt-in is false
+  ansible.builtin.systemd_service:
+    name: hermes-graphify-sync.timer
+    enabled: false
+    state: stopped
+  when:
+    - not (vps_app_host_hermes_graphify_sync_enabled | bool)
+    - vps_app_host_hermes_graphify_timer_unit.stat.exists | default(false)
