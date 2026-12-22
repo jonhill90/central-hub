@@ -150,9 +150,9 @@ services:
       HOME: /home/node
       OPENCLAW_NO_AUTO_UPDATE: "1"
       DO_NOT_TRACK: "1"
-      # Cap main-thread V8 old-space to 1024 MiB inside the 3 GiB container so V8 GCs before
-      # main heap + 15+ worker threads breach the 2.4 GiB (80%) memory pressure threshold.
-      NODE_OPTIONS: "--max-old-space-size=1024"
+      # Cap main-thread V8 old-space to 1536 MiB inside the 3 GiB container to avoid JS heap
+      # pressure alerts while keeping main heap + worker threads well under the 3 GiB limit.
+      NODE_OPTIONS: "--max-old-space-size=1536"
 
   hermes:
     <<: *app
@@ -193,10 +193,19 @@ services:
       # Mem0's vector store; no other container is on it.
       hermes-qdrant: {}
     # sandbox-work is every profile's bubblewrap terminal cwd (terminal.cwd, runbook hermes-orchestration-and-sandboxes.md):
-    # on the host, so a container recreate keeps a sandbox's scratch work. vps_app_host makes it, owned by hermes.
+    # on the host, so a container recreate keeps a sandbox's scratch work. The seven read-only host folders are bound
+    # under /opt/hermes-ro/ (outside HERMES_HOME=/opt/data) so upstream bubblewrap's is_sensitive_source never drops
+    # them when home_default_deny=all. vps_app_host creates every host folder owned by hermes before compose up.
     volumes:
       - "${HERMES_HOME:?}/data:/opt/data"
       - "${HERMES_HOME:?}/sandbox-work:/var/tmp/hermes-sandbox-work"
+      - "${HERMES_HOME:?}/data/knowledge/agent-notebook:/opt/hermes-ro/agent-notebook:ro"
+      - "${HERMES_HOME:?}/data/knowledge/graphify-out:/opt/hermes-ro/graphify-out:ro"
+      - "${HERMES_HOME:?}/data/knowledge/interoperable-context:/opt/hermes-ro/interoperable-context:ro"
+      - "${HERMES_HOME:?}/data/workspace/repos:/opt/hermes-ro/repos:ro"
+      - "${HERMES_HOME:?}/data/workspace/worktrees:/opt/hermes-ro/worktrees:ro"
+      - "${HERMES_HOME:?}/data/workspace/pr-bundles:/opt/hermes-ro/pr-bundles:ro"
+      - "${HERMES_HOME:?}/data/kanban/attachments:/opt/hermes-ro/kanban-attachments:ro"
     env_file: ["${HERMES_SECRETS_FILE:-${HERMES_HOME:?}/.config/vps-apps/secrets.env}"]
     environment:
       HERMES_UID: "${HERMES_UID:?}"

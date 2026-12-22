@@ -14,7 +14,7 @@ Hard fail-closed boundaries:
   secret-like patterns from returned outputs.
 - HTTP(S)-only MCP registration (no arbitrary stdio command execution, no
   embedded credentials or secret query params).
-- Realpath + symlink-checked read-only binds strictly under /opt/data/knowledge/.
+- Realpath + symlink-checked read-only binds strictly under allowlisted knowledge subdirs of /opt/hermes-ro/.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 import yaml
 
 DATA_ROOT = Path(os.environ.get("HERMES_HOME") or "/opt/data")
+RO_BIND_ROOT = Path(os.environ.get("HERMES_RO_ROOT") or "/opt/hermes-ro")
 BUBBLEWRAP_SHA = "e4bebe24b33aabd1680aec8409b6d79699b3a8d0"
 OMNIROUTE_V1 = "http://omniroute-llm:20128/v1"
 DEEPSEEK_MODEL = "openrouter/deepseek/deepseek-v4.1-flash-1214"
@@ -41,7 +42,7 @@ SANDBOX_CWD = "/var/tmp/hermes-sandbox-work"
 SANDBOX_MEMORY_MB = 2048
 WEB_BACKEND = "parallel"
 GUARD_HOOK = "/opt/data/hooks/central_hub_guard.sh"
-DEFAULT_NOTEBOOK_BIND = "/opt/data/knowledge/agent-notebook"
+DEFAULT_NOTEBOOK_BIND = "/opt/hermes-ro/agent-notebook"
 
 CORE_PROFILES = frozenset({"architect", "builder", "verifier", "ops", "researcher", "curator"})
 PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -92,7 +93,8 @@ ALLOWED_CONFIG_ROOTS = frozenset({
     "web",
 })
 SECRET_KEY_WORDS = ("secret", "token", "password", "api_key", "apikey", "credential", "private_key", "authorization", "auth_header", "cookie")
-ALLOWED_RO_BIND_ROOT = "/opt/data/knowledge"
+ALLOWED_RO_BIND_ROOT = "/opt/hermes-ro"
+ALLOWED_RO_KNOWLEDGE_SUBDIRS = frozenset({"agent-notebook", "graphify-out", "interoperable-context"})
 REDACT_RE = re.compile(r"(?i)(?:bearer\s+\S+|(?:api[_-]?key|token|password|secret|authorization)\s*[:=]\s*\S+|sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{20,})")
 
 
@@ -246,18 +248,24 @@ def _sync_env_key_atomic(profile_dir: Path, var: str) -> bool:
 
 
 def _validate_ro_binds(extra: list[str] | None, *, knowledge_root: Path | None = None) -> list[dict[str, Any]]:
-    """Validate all read-only binds (including default agent-notebook) strictly under /opt/data/knowledge (realpath + zero symlinks)."""
+    """Validate all read-only binds (including default agent-notebook) strictly under allowlisted knowledge subdirs of /opt/hermes-ro/ (realpath + zero symlinks)."""
     binds: list[str] = []
-    root_path = knowledge_root if knowledge_root is not None else Path(ALLOWED_RO_BIND_ROOT)
+    root_path = knowledge_root if knowledge_root is not None else RO_BIND_ROOT
     for raw in [DEFAULT_NOTEBOOK_BIND, *(extra or [])]:
         if not isinstance(raw, str) or not raw.startswith("/") or "\x00" in raw:
             raise ValueError(f"invalid read-only bind path {raw!r}")
         if ".." in raw.split("/"):
             raise ValueError(f"path traversal refused in bind {raw!r}")
         norm = posixpath.normpath(raw)
-        if norm != ALLOWED_RO_BIND_ROOT and not norm.startswith(ALLOWED_RO_BIND_ROOT + "/"):
-            raise ValueError(f"read-only bind {raw!r} must stay under {ALLOWED_RO_BIND_ROOT}/")
-        rel = norm[len(ALLOWED_RO_BIND_ROOT):].lstrip("/")
+        if not norm.startswith(ALLOWED_RO_BIND_ROOT + "/"):
+            raise ValueError(f"read-only bind {raw!r} must be a subdirectory under {ALLOWED_RO_BIND_ROOT}/")
+        rel = norm[len(ALLOWED_RO_BIND_ROOT) + 1:]
+        top_subdir = rel.split("/", 1)[0]
+        if top_subdir not in ALLOWED_RO_KNOWLEDGE_SUBDIRS:
+            raise ValueError(
+                f"read-only bind {raw!r} is outside allowlisted knowledge subdirectories "
+                f"({', '.join(sorted(ALLOWED_RO_KNOWLEDGE_SUBDIRS))})"
+            )
         if root_path.is_symlink() or not root_path.is_dir():
             raise ValueError(f"knowledge root {root_path} is missing or a symlink")
         cur = root_path
@@ -494,7 +502,7 @@ def handle_profile_wire(args: dict[str, Any], **kwargs: Any) -> str:
 
     try:
         pdir = _validate_profile(profile, allow_default=False, allow_core=False)
-        binds = _validate_ro_binds(args.get("binds_ro"), knowledge_root=DATA_ROOT / "knowledge")
+        binds = _validate_ro_binds(args.get("binds_ro"), knowledge_root=RO_BIND_ROOT)
     except ValueError as exc:
         return json.dumps({"ok": False, "error": str(exc)})
 
@@ -1342,7 +1350,7 @@ def register(ctx: Any) -> None:
                     "binds_ro": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Optional extra read-only bind paths strictly under /opt/data/knowledge/.",
+                        "description": "Optional extra read-only bind paths strictly under /opt/hermes-ro/{agent-notebook,graphify-out,interoperable-context}/.",
                     },
                 },
                 "required": ["action"],

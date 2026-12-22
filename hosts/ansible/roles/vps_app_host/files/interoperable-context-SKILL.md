@@ -5,12 +5,12 @@ description: Query the live 4-store Central Hub Interoperable Context ontology g
 
 # Interoperable Context Graph Query (`interoperable-context.org/v1`)
 
-The unified 4-store knowledge graph (`agent-notebook`, `c1-facts-db`, `hermes`, `openclaw`) is mounted read-only inside your sandbox at `/opt/data/knowledge/interoperable-context/`.
+The unified 4-store knowledge graph (`agent-notebook`, `c1-facts-db`, `hermes`, `openclaw`) is mounted read-only inside your sandbox at `/opt/hermes-ro/interoperable-context/`.
 
 ## Usage (Zero LLM Tokens)
 
 ```bash
-python3 -I /opt/data/knowledge/interoperable-context/query.py "<your query>" --hops 2 --limit 8
+python3 -I /opt/hermes-ro/interoperable-context/query.py "<your query>" --hops 2 --limit 8
 ```
 
 ## Contract

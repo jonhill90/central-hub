@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-DEFAULT_GRAPH = "/opt/data/knowledge/interoperable-context/interoperable-context.json"
+DEFAULT_GRAPH = "/opt/hermes-ro/interoperable-context/interoperable-context.json"
 STOPWORDS = frozenset({
     "what", "which", "where", "when", "does", "from", "with", "that", "this", "have", "about",
     "into", "your", "their", "there", "these", "those", "currently", "between", "regarding",

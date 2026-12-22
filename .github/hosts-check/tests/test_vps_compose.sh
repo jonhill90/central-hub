@@ -36,6 +36,18 @@ check({k: v for k, v in hermes["environment"].items() if k.startswith("API_SERVE
 check(hermes["environment"].get("HERMES_WRITE_SAFE_ROOT") == "/opt/data:/var/tmp/hermes-sandbox-work",
       "Hermes adds only the mounted sandbox cwd to HERMES_WRITE_SAFE_ROOT",
       hermes["environment"].get("HERMES_WRITE_SAFE_ROOT"))
+want_ro_vols = {
+    "${HERMES_HOME:?}/data/knowledge/agent-notebook:/opt/hermes-ro/agent-notebook:ro",
+    "${HERMES_HOME:?}/data/knowledge/graphify-out:/opt/hermes-ro/graphify-out:ro",
+    "${HERMES_HOME:?}/data/knowledge/interoperable-context:/opt/hermes-ro/interoperable-context:ro",
+    "${HERMES_HOME:?}/data/workspace/repos:/opt/hermes-ro/repos:ro",
+    "${HERMES_HOME:?}/data/workspace/worktrees:/opt/hermes-ro/worktrees:ro",
+    "${HERMES_HOME:?}/data/workspace/pr-bundles:/opt/hermes-ro/pr-bundles:ro",
+    "${HERMES_HOME:?}/data/kanban/attachments:/opt/hermes-ro/kanban-attachments:ro",
+}
+check(want_ro_vols <= set(hermes.get("volumes") or []),
+      "Hermes mounts all seven read-only host directories outside /opt/data under /opt/hermes-ro/:ro",
+      hermes.get("volumes"))
 check(doc.get("name") == "vps-apps" and set(s) == names, "project vps-apps has exactly the eleven services", sorted(s))
 
 pulled = {n: v["image"] for n, v in s.items() if "build" not in v}
@@ -217,8 +229,8 @@ check(s["valkey"]["volumes"][0] == "./valkey.conf:/etc/valkey/valkey.conf:ro" an
       "the valkey container reads hosts/vps-apps/valkey.conf and the host package's data folder")
 check(s["paperclip"]["environment"]["PAPERCLIP_DEPLOYMENT_MODE"] == "authenticated",
       "Paperclip runs in authenticated mode only (D-0046 rule 20)")
-check(s["openclaw"]["environment"].get("NODE_OPTIONS") == "--max-old-space-size=1024",
-      "OpenClaw caps main-thread V8 old-space to 1024 MiB inside its 3 GiB container",
+check(s["openclaw"]["environment"].get("NODE_OPTIONS") == "--max-old-space-size=1536",
+      "OpenClaw caps main-thread V8 old-space to 1536 MiB inside its 3 GiB container",
       s["openclaw"]["environment"].get("NODE_OPTIONS"))
 text = open(sys.argv[1]).read()
 sources = [str(vol).split(":")[0] for v in s.values() for vol in v.get("volumes", [])]

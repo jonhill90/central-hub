@@ -174,6 +174,74 @@
     group: hermes
     mode: "0700"
 
+# Compose mounts these seven read-only host folders under /opt/hermes-ro/ (outside HERMES_HOME=/opt/data, so
+# upstream bubblewrap's is_sensitive_source never drops them when home_default_deny=all). Create any missing folder
+# as hermes:hermes without following symlinks before `docker compose up`, or Docker would create root-owned ones.
+- name: Hermes's read-only bind source folders created without following a symlink
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - -c
+      - |
+        import os, pwd, stat, sys
+        home = sys.argv[1]
+        pw = pwd.getpwnam("hermes")
+        D = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        targets = (
+            ("knowledge", "agent-notebook"),
+            ("knowledge", "graphify-out"),
+            ("knowledge", "interoperable-context"),
+            ("workspace", "repos"),
+            ("workspace", "worktrees"),
+            ("workspace", "pr-bundles"),
+            ("kanban", "attachments"),
+        )
+        def open_chain(parts):
+            fd = os.open("/", D)
+            for part in parts:
+                try:
+                    nfd = os.open(part, D, dir_fd=fd)
+                except OSError:
+                    os.close(fd)
+                    raise SystemExit(f"{part} on the way to Hermes's data folder is missing, a symlink or not a folder")
+                os.close(fd)
+                fd = nfd
+            return fd
+        data_fd = open_chain([p for p in home.split("/") if p] + ["data"])
+        changed = False
+        try:
+            for rel in targets:
+                cur = os.dup(data_fd)
+                try:
+                    for part in rel:
+                        try:
+                            nfd = os.open(part, D, dir_fd=cur)
+                        except FileNotFoundError:
+                            os.mkdir(part, 0o750, dir_fd=cur)
+                            nfd = os.open(part, D, dir_fd=cur)
+                            os.fchown(nfd, pw.pw_uid, pw.pw_gid)
+                            os.fchmod(nfd, 0o750)
+                            changed = True
+                        except OSError:
+                            raise SystemExit(f"{'/'.join(rel)} contains a symlink or non-folder at {part}; refusing")
+                        else:
+                            st = os.fstat(nfd)
+                            if not stat.S_ISDIR(st.st_mode):
+                                os.close(nfd)
+                                raise SystemExit(f"{'/'.join(rel)} is not a folder at {part}; refusing")
+                        os.close(cur)
+                        cur = nfd
+                finally:
+                    os.close(cur)
+        finally:
+            os.close(data_fd)
+        if changed:
+            print("changed: ensured Hermes read-only bind source folders")
+      - "{{ ansible_facts.getent_passwd['hermes'][4] }}"
+  register: vps_app_host_hermes_ro_dirs
+  changed_when: "'changed:' in (vps_app_host_hermes_ro_dirs.stdout | default(''))"
+
 - name: Read the tailnet IPv4 address the three tailnet ports publish on
   ansible.builtin.command: tailscale ip -4
   register: vps_app_host_tailnet_ip
@@ -476,6 +544,17 @@
               + (vps_app_host_up_services if (vps_app_host_manifest_needs_secrets | bool) else []) }}"
   register: vps_app_host_up
   changed_when: "'Recreated' in vps_app_host_up.stderr or 'Created' in vps_app_host_up.stderr or 'Started' in vps_app_host_up.stderr"
+  failed_when: false
+
+- name: Verify Hermes read-only bind mounts immediately after compose up
+  ansible.builtin.include_tasks: hermes_verify_ro_mounts.yml
+  vars:
+    vps_app_host_hermes_verify_require_running: "{{ (vps_app_host_up.rc | default(1)) == 0 }}"
+
+- name: Fail if bringing the Compose project up failed
+  ansible.builtin.fail:
+    msg: "docker compose up failed (rc={{ vps_app_host_up.rc }}): {{ vps_app_host_up.stderr | default('') }}"
+  when: (vps_app_host_up.rc | default(0)) != 0
 
 - name: Configure OpenClaw allowed origin and narrow trustedProxy for Caddy
   ansible.builtin.command:
@@ -540,8 +619,23 @@
 # A fresh start, so Hermes writes its gateway state again as the folder's owner.
 - name: Make Hermes's container again after its data folder changed owner
   ansible.builtin.command: docker compose --project-directory {{ vps_app_host_compose_dir }} up -d --no-deps --force-recreate hermes
+  register: vps_app_host_hermes_recreate_owner
   changed_when: true
+  failed_when: false
   when: vps_app_host_hermes_foreign.stdout | default('') | length > 0
+
+- name: Verify Hermes read-only bind mounts after owner-handover recreate
+  ansible.builtin.include_tasks: hermes_verify_ro_mounts.yml
+  vars:
+    vps_app_host_hermes_verify_require_running: "{{ (vps_app_host_hermes_recreate_owner.rc | default(1)) == 0 }}"
+  when: vps_app_host_hermes_foreign.stdout | default('') | length > 0
+
+- name: Fail if recreating Hermes after owner handover failed
+  ansible.builtin.fail:
+    msg: "hermes owner-handover recreate failed (rc={{ vps_app_host_hermes_recreate_owner.rc }})"
+  when:
+    - vps_app_host_hermes_foreign.stdout | default('') | length > 0
+    - (vps_app_host_hermes_recreate_owner.rc | default(0)) != 0
 
 - name: Configure Hermes gateway single-process Webapp on :9119 and narrow trusted_proxies for Caddy
   ansible.builtin.command:
@@ -628,8 +722,23 @@
       - --force-recreate
       - --no-deps
       - hermes
+  register: vps_app_host_hermes_recreate_webapp
   changed_when: true
+  failed_when: false
   when: "'changed' in (vps_app_host_hermes_webapp.stdout | default(''))"
+
+- name: Verify Hermes read-only bind mounts after gateway Webapp recreate
+  ansible.builtin.include_tasks: hermes_verify_ro_mounts.yml
+  vars:
+    vps_app_host_hermes_verify_require_running: "{{ (vps_app_host_hermes_recreate_webapp.rc | default(1)) == 0 }}"
+  when: "'changed' in (vps_app_host_hermes_webapp.stdout | default(''))"
+
+- name: Fail if recreating Hermes after enabling gateway Webapp failed
+  ansible.builtin.fail:
+    msg: "hermes webapp recreate failed (rc={{ vps_app_host_hermes_recreate_webapp.rc }})"
+  when:
+    - "'changed' in (vps_app_host_hermes_webapp.stdout | default(''))"
+    - (vps_app_host_hermes_recreate_webapp.rc | default(0)) != 0
 
 - name: Hermes's host pieces, and the Webapp inspector removed
   ansible.builtin.include_tasks: hermes_host.yml
@@ -713,12 +822,20 @@
         if net_ws:
             raise SystemExit("Hermes profile cannot be both a workspace writer and a network profile: " + ", ".join(net_ws))
         WS, BW_SHA = "/opt/data/workspace", sys.argv[7]
+        LEGACY_RO = {
+            "/opt/data/knowledge/agent-notebook",
+            "/opt/data/knowledge/graphify-out",
+            "/opt/data/knowledge/interoperable-context",
+            "/opt/data/kanban/attachments",
+        }
         def norm_abs(raw, label):
             if not isinstance(raw, str) or not raw.startswith("/"):
                 raise SystemExit(f"Hermes {label} bind is not an absolute path")
             p = posixpath.normpath("/" + raw.lstrip("/"))
             if p in ("/", WS) or (label == "shared read-only" and p.startswith(WS + "/")):
                 raise SystemExit(f"Hermes {label} bind must not be /, the workspace root or under it")
+            if p == "/opt/data" or p.startswith("/opt/data/"):
+                raise SystemExit(f"Hermes {label} bind must sit outside /opt/data (bubblewrap drops binds under HERMES_HOME)")
             return p
         artifacts = [norm_abs(p, "read-only artifact") for p in json.loads(sys.argv[5])]
         shared = [norm_abs(p, "shared read-only") for p in json.loads(sys.argv[6])]
@@ -853,6 +970,8 @@
                 if not p:
                     return False
                 if p == "/" or p == WS or p.startswith(WS + "/") or WS.startswith(p + "/"):
+                    return True
+                if p in LEGACY_RO:
                     return True
                 return any(p == a or p.startswith(a + "/") or a.startswith(p + "/") for a in both_lists)
             wanted = [{"src": WS, "readonly": False}] if writer else []

@@ -14,12 +14,12 @@ Follow this authorized, least-privilege workflow whenever asked to investigate, 
   - `curl -fsS http://127.0.0.1:8649/routines`
   - `curl -fsS http://127.0.0.1:8649/agents`
   - `curl -fsS http://127.0.0.1:8649/issues/<ISSUE_UUID>/runs`
-- **Permanent repo docs and code (read-only on `architect`, `ops`, `verifier`; read-write on `builder`):**
-  - `/opt/data/workspace/repos/central-hub/`
-  - `/opt/data/workspace/repos/central-hub-app/`
-  - `/opt/data/workspace/repos/agent-notebook/`
+- **Permanent repo docs and code (read-only under `/opt/hermes-ro/` on `architect`, `ops`, `verifier`; read-write under `/opt/data/workspace/` on `builder`):**
+  - `/opt/hermes-ro/repos/central-hub/`
+  - `/opt/hermes-ro/repos/central-hub-app/`
+  - `/opt/hermes-ro/agent-notebook/`
 - **Unified 4-store knowledge graph (zero LLM tokens):**
-  - `python3 -I /opt/data/knowledge/interoperable-context/query.py "<query>" --hops 2 --limit 8`
+  - `python3 -I /opt/hermes-ro/interoperable-context/query.py "<query>" --hops 2 --limit 8`
 - **Contain an allowlisted failing Paperclip routine (audited):**
   - `curl -fsS -X POST http://127.0.0.1:8649/routines/<ROUTINE_UUID>/pause -H "Content-Type: application/json" -d '{"callerProfile":"architect","reason":"..."}'`
 
@@ -33,7 +33,7 @@ Follow this authorized, least-privilege workflow whenever asked to investigate, 
 ## 3. Isolated Execution (`builder`) to Cross-Family Review (`verifier`)
 
 - `builder` (`omniroute/openrouter/deepseek/deepseek-v4.1-flash-1214`) writes scratch/worktree outputs inside `/opt/data/kanban/workspaces/<task_id>` or `/opt/data/workspace/` (`worktree-pr.sh` for SHA-256 Git PR bundles), runs deterministic checks, attaches proof via `kanban_attach`, and calls `kanban_request_review` (`reviewer="verifier"`).
-- `gateway-default` automatically dispatches `verifier` (`claude-subscription-directsdk-experimental/sonnet` primary, `openai-codex/gpt-6-sol` and `xai-oauth/grok-4.7` fallbacks per `verifier/config.yaml`, distinct model family from `builder`) with read-only access to `/opt/data/workspace/repos`, `/opt/data/workspace/worktrees`, `/opt/data/workspace/pr-bundles`, and `/opt/data/kanban/attachments` to independently inspect evidence and call `kanban_complete` (`PASS`) or `kanban_request_changes` (`FAIL`). Mac/host PR verification runs read-only `codex exec -s read-only -m gpt-6.3-astra` or Claude (`sonnet`/`opus`).
+- `gateway-default` automatically dispatches `verifier` (`claude-subscription-directsdk-experimental/sonnet` primary, `openai-codex/gpt-6-sol` and `xai-oauth/grok-4.7` fallbacks per `verifier/config.yaml`, distinct model family from `builder`) with read-only access to `/opt/hermes-ro/repos`, `/opt/hermes-ro/worktrees`, `/opt/hermes-ro/pr-bundles`, and `/opt/hermes-ro/kanban-attachments` to independently inspect evidence and call `kanban_complete` (`PASS`) or `kanban_request_changes` (`FAIL`). Mac/host PR verification runs read-only `codex exec -s read-only -m gpt-6.3-astra` or Claude (`sonnet`/`opus`).
 - Because the VPS holds zero GitHub write tokens (`D-0046` rule 3), GitHub PR publication runs from an authenticated lab/jumpbox session via `handoff-pr-bundle.sh` (`--mode push-pr`). Follow `AGENTS.md` A2 verbatim: "Merge when every check on the head passed and the verifier's receipt for that exact head or diff says `status: done`. Directly squash-merge (`gh pr merge --squash --delete-branch`), never pass `--admin` or enable GitHub `--auto` auto-merge. Keep unfinished PRs as drafts." For A1 owner-gated actions (secrets and credentials, deletes or teardowns in prod, firewall, tailnet or DNS applies, money or new paid accounts, and `tofu apply` or host changes on Jon's Mac), mark the Kanban task `blocked` with exact approval requirements and bundle path.
 
 ## 4. Work Visibility

@@ -137,7 +137,7 @@ def load(name, path):
     loader.exec_module(mod)
     return mod
 
-NB, GO, WS, CWD = "/opt/data/knowledge/agent-notebook", "/opt/data/knowledge/graphify-out", "/opt/data/workspace", "/var/tmp/hermes-sandbox-work"
+NB, GO, WS, CWD = "/opt/hermes-ro/agent-notebook", "/opt/hermes-ro/graphify-out", "/opt/data/workspace", "/var/tmp/hermes-sandbox-work"
 PROFILES = ("default", "architect", "builder", "verifier", "ops", "researcher", "curator")
 NEW_PROFILES = ("architect", "researcher", "curator")
 MEM0_PROFILES = ("default", "architect", "ops", "researcher", "curator")
@@ -192,10 +192,11 @@ binds = {p: d["plugins"]["entries"]["bubblewrap"]["settings"]["binds"] for p, d 
 RO_PROFILES = ("default", "architect", "verifier", "ops", "researcher", "curator")
 check([b for b in binds["builder"] if not b["readonly"]] == [{"src": WS, "readonly": False}] and
       all(b["readonly"] for p in RO_PROFILES for b in binds[p]) and
+      all(b["src"].startswith("/opt/hermes-ro/") for p in binds for b in binds[p] if b["readonly"]) and
       all({"src": NB, "readonly": True} in binds[p] for p in binds) and
       all({"src": GO, "readonly": True} in binds[p] for p in binds) and binds["ops"] == binds["verifier"] and
       all(binds[p] == binds["verifier"] for p in ("architect", "researcher", "curator")),
-      "only builder has a read-write bind (the workspace); every profile reads agent-notebook and graphify-out read-only", binds)
+      "only builder has a read-write bind (the workspace); every profile reads agent-notebook, graphify-out and artifact binds read-only under /opt/hermes-ro/", binds)
 BWRAP_PROFILE = {"default": "restricted", "architect": "restricted", "verifier": "restricted",
                  "curator": "restricted", "builder": "workspace", "ops": "network", "researcher": "network"}
 check({p: d["plugins"]["entries"]["bubblewrap"]["settings"].get("profile") for p, d in dist.items()} == BWRAP_PROFILE,
@@ -578,12 +579,16 @@ check((cdata / f"plugins/{overlay_name}/plugin.yaml").is_file() and
 # profile-lab fail-closed security unit tests (covering all Codex Round 1 hardening cases)
 plab = load("profile_lab", hermes_dir / "plugins/profile-lab/__init__.py")
 plab.DATA_ROOT = cdata
+ro_root = t / "hermes-ro"
+plab.RO_BIND_ROOT = ro_root
 check(plab.SANDBOX_PROFILE == "restricted" and
       plab.omniroute_provider()["default_model"] == "openrouter/deepseek/deepseek-v4.1-flash-1214" and
       "local-first" in plab.omniroute_provider()["models"],
       "profile-lab defaults forged profiles to restricted bubblewrap and a remote OmniRoute model")
-(cdata / "knowledge/agent-notebook").mkdir(parents=True, exist_ok=True)
-(cdata / "knowledge/escape-link").symlink_to("/etc")
+(ro_root / "agent-notebook").mkdir(parents=True, exist_ok=True)
+(ro_root / "graphify-out").mkdir(parents=True, exist_ok=True)
+(ro_root / "repos").mkdir(parents=True, exist_ok=True)
+(ro_root / "escape-link").symlink_to("/etc")
 check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "terminal.backend", "value": "local"}))["ok"],
       "profile-lab refuses weakening terminal.backend")
 check(not json.loads(plab.handle_profile_configure({"action": "set", "profile": "forged-bot", "key": "hooks.pre_tool_call", "value": []}))["ok"],
@@ -607,12 +612,18 @@ check(not json.loads(plab.handle_profile_plugins({"action": "install", "profile"
       "profile-lab refuses installing plugins onto git-managed core profile builder")
 check(not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "builder"}))["ok"],
       "profile-lab refuses rewiring git-managed core profile builder")
-check(not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot", "binds_ro": ["/opt/data/knowledge/../.env"]}))["ok"],
+check(not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot", "binds_ro": ["/opt/hermes-ro/../.env"]}))["ok"],
       "profile-lab refuses path traversal in binds_ro")
-check(not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot", "binds_ro": ["/opt/data/knowledge/escape-link"]}))["ok"],
+check(not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot", "binds_ro": ["/opt/hermes-ro/escape-link"]}))["ok"],
       "profile-lab refuses symlinked descendant in binds_ro")
-check(not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot", "binds_ro": ["/opt/data/workspace/repos/central-hub"]}))["ok"],
-      "profile-lab refuses binds_ro outside /opt/data/knowledge/")
+check(not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot", "binds_ro": ["/opt/hermes-ro"]}))["ok"] and
+      not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot", "binds_ro": ["/opt/hermes-ro/repos"]}))["ok"] and
+      not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot", "binds_ro": ["/opt/data/workspace/repos/central-hub"]}))["ok"] and
+      not json.loads(plab.handle_profile_wire({"action": "wire", "profile": "forged-bot", "binds_ro": ["/opt/data/knowledge/agent-notebook"]}))["ok"],
+      "profile-lab refuses bare /opt/hermes-ro root, non-knowledge subdirs (/opt/hermes-ro/repos), and binds outside /opt/hermes-ro/")
+check(plab._validate_ro_binds(["/opt/hermes-ro/graphify-out"], knowledge_root=ro_root) ==
+      [{"src": "/opt/hermes-ro/agent-notebook", "readonly": True}, {"src": "/opt/hermes-ro/graphify-out", "readonly": True}],
+      "profile-lab accepts allowlisted knowledge subdirectory /opt/hermes-ro/graphify-out")
 check(not json.loads(plab.handle_profile_mcp({"action": "add", "profile": "forged-bot", "name": "bad", "url": "https://user:pass@example.invalid/mcp"}))["ok"],
       "profile-lab refuses embedded credentials in MCP URL")
 check(not json.loads(plab.handle_profile_mcp({"action": "add", "profile": "forged-bot", "name": "bad2", "url": "https://example.invalid/mcp?api_key=dummy"}))["ok"],
@@ -767,7 +778,7 @@ shutil.rmtree(cdata / "profiles/web-probe")
 for name in "abcde":
     shutil.rmtree(cdata / f"profiles/clone-{name}")
 plab._run_hermes = orig_run
-(cdata / "knowledge/escape-link").unlink()
+(ro_root / "escape-link").unlink()
 # Verify nested symlink inside __pycache__ triggers local plugin replacement (never ignored) and re-syncs pm venv
 (cdata / "plugins/profile-lab/__pycache__").mkdir(exist_ok=True)
 (cdata / "plugins/profile-lab/__pycache__/evil.pyc").symlink_to("/etc/passwd")
@@ -1743,9 +1754,360 @@ check(str(fd4 / "hooks/central_hub_guard.sh") not in found and str(fd4 / "hooks"
 recreate = next(x for x in dtasks if x.get("name") == "Make Hermes's container again after its data folder changed owner")
 check("vps_app_host_hermes_foreign.stdout" in recreate["when"], "r2 fix 4: Hermes is recreated only when the pruned look found a file")
 
-# (c) The sandbox task.
+# (c) The sandbox task and pre-compose read-only bind source folder creation.
 tasks = yaml.safe_load((role / "tasks/docker.yml").read_text())
 names = [x.get("name") for x in tasks]
+ro_dirs_task = tasks[names.index("Hermes's read-only bind source folders created without following a symlink")]
+check(names.index(ro_dirs_task["name"]) < names.index("Bring the project up"),
+      "all seven Hermes read-only bind host folders are created before docker compose up")
+ro_dirs_code = ro_dirs_task["ansible.builtin.command"]["argv"][3]
+ro_home = t / "ro-home"
+(ro_home / "data").mkdir(parents=True)
+import pwd as _pwd
+_cur_user = _pwd.getpwuid(os.getuid()).pw_name
+ro_dirs_code_test = ro_dirs_code.replace('pwd.getpwnam("hermes")', f'pwd.getpwnam({_cur_user!r})')
+r_ro1 = subprocess.run([sys.executable, "-I", "-c", ro_dirs_code_test, str(ro_home)], capture_output=True, text=True)
+want_rel_dirs = ("knowledge/agent-notebook", "knowledge/graphify-out", "knowledge/interoperable-context",
+                 "workspace/repos", "workspace/worktrees", "workspace/pr-bundles", "kanban/attachments")
+r_ro2 = subprocess.run([sys.executable, "-I", "-c", ro_dirs_code_test, str(ro_home)], capture_output=True, text=True)
+check(r_ro1.returncode == 0 and "changed:" in r_ro1.stdout and
+      all((ro_home / "data" / d).is_dir() and not (ro_home / "data" / d).is_symlink() for d in want_rel_dirs) and
+      r_ro2.returncode == 0 and "changed:" not in r_ro2.stdout,
+      "pre-compose task creates all seven Hermes read-only bind host folders once and is idempotent",
+      (r_ro1.returncode, r_ro1.stdout, r_ro1.stderr, r_ro2.stdout))
+shutil.rmtree(ro_home / "data/knowledge")
+(ro_home / "data/knowledge").symlink_to(t)
+r_ro_sym = subprocess.run([sys.executable, "-I", "-c", ro_dirs_code_test, str(ro_home)], capture_output=True, text=True)
+check(r_ro_sym.returncode != 0 and "symlink" in r_ro_sym.stderr,
+      "pre-compose read-only bind folder task refuses symlinked data subdirectories fail-closed", r_ro_sym.stderr)
+
+# Verify post-compose kernel (st_dev, st_ino) + mountinfo ro verification runs immediately after EVERY Hermes
+# start/recreate (in tasks/docker.yml, vps-apply.py, and vps-backup.py, even on Compose failure) and confirms containment.
+verify_ro_tasks = yaml.safe_load((role / "tasks/hermes_verify_ro_mounts.yml").read_text())
+verify_ro_task = verify_ro_tasks[0]
+verify_ro_script = role / "files/hermes-verify-ro-mounts.py"
+main_tasks = yaml.safe_load((role / "tasks/main.yml").read_text())
+install_verify = [x for x in main_tasks if (x.get("ansible.builtin.copy") or {}).get("src") == "hermes-verify-ro-mounts.py"]
+check(len(install_verify) == 1 and install_verify[0]["ansible.builtin.copy"].get("mode") == "0700" and
+      verify_ro_task["ansible.builtin.command"]["argv"][:3] == ["python3", "-I", "{{ vps_app_host_hermes_ro_verify_path }}"] and
+      names[names.index("Bring the project up") + 1] == "Verify Hermes read-only bind mounts immediately after compose up" and
+      names[names.index("Bring the project up") + 2] == "Fail if bringing the Compose project up failed" and
+      names[names.index("Make Hermes's container again after its data folder changed owner") + 1] == "Verify Hermes read-only bind mounts after owner-handover recreate" and
+      names[names.index("Restart Hermes after enabling gateway Webapp") + 1] == "Verify Hermes read-only bind mounts after gateway Webapp recreate" and
+      tasks[names.index("Bring the project up")].get("failed_when") is False and
+      tasks[names.index("Make Hermes's container again after its data folder changed owner")].get("failed_when") is False and
+      tasks[names.index("Restart Hermes after enabling gateway Webapp")].get("failed_when") is False,
+      "shared root-only hermes-verify-ro-mounts runs immediately after every compose up/recreate even on failure",
+      (install_verify, verify_ro_task["ansible.builtin.command"]["argv"]))
+verify_ro_code = verify_ro_script.read_text()
+v_home = t / "verify-ro-home"
+(v_home / "data").mkdir(parents=True)
+for rel in want_rel_dirs:
+    (v_home / "data" / rel).mkdir(parents=True, exist_ok=True)
+v_proc = t / "fake-proc"
+v_pid = v_proc / "4242"
+v_root = v_pid / "root" / "opt" / "hermes-ro"
+v_root.mkdir(parents=True)
+ro_map = (
+    ("knowledge/agent-notebook", "agent-notebook"),
+    ("knowledge/graphify-out", "graphify-out"),
+    ("knowledge/interoperable-context", "interoperable-context"),
+    ("workspace/repos", "repos"),
+    ("workspace/worktrees", "worktrees"),
+    ("workspace/pr-bundles", "pr-bundles"),
+    ("kanban/attachments", "kanban-attachments"),
+)
+v_bin = t / "verify-ro-bin"
+v_bin.mkdir()
+v_stop_log = t / "verify-ro-stop.log"
+v_mode_file = t / "verify-ro-mode"
+(v_bin / "docker").write_text(f"""#!{sys.executable}
+import sys, time
+from pathlib import Path
+mode = Path({str(v_mode_file)!r}).read_text().strip() if Path({str(v_mode_file)!r}).exists() else "ok"
+if sys.argv[1:3] == ["inspect", "-f"]:
+    fmt = sys.argv[3]
+    if "State.Pid" in fmt:
+        if mode == "inspect_timeout":
+            time.sleep(5)
+        if mode == "not_running":
+            print("false 0")
+            sys.exit(0)
+        if mode == "absent":
+            sys.stderr.write("Error: No such object: hermes\\n")
+            sys.exit(1)
+        if mode == "bad_pid_stop_fails":
+            print("true 0")
+            sys.exit(0)
+        print("true 4242")
+        sys.exit(0)
+    if "State.Running" in fmt:
+        if mode == "absent":
+            sys.stderr.write("Error: No such object: hermes\\n")
+            sys.exit(1)
+        if mode == "bad_utf8_post_inspect":
+            sys.stdout.buffer.write(b"\\xff\\xfefalse\\n")
+            sys.exit(0)
+        if mode == "ambiguous_absent_post_inspect":
+            sys.stderr.write("Warning: no such object\\nCannot connect to the Docker daemon\\n")
+            sys.exit(1)
+        print("true" if mode == "stop_still_running" else "false")
+        sys.exit(0)
+if sys.argv[1:3] == ["stop", "hermes"]:
+    Path({str(v_stop_log)!r}).write_text("stopped\\n")
+    if mode == "bad_utf8_stop_fail":
+        sys.stderr.buffer.write(b"\\xff\\xfestop error\\n")
+        sys.exit(1)
+    sys.exit(1 if mode == "bad_pid_stop_fails" else 0)
+sys.exit(2)
+""")
+(v_bin / "docker").chmod(0o755)
+v_env = {**os.environ, "PATH": f"{v_bin}:{os.environ.get('PATH', '')}"}
+v_code_same = verify_ro_code.replace(
+    'cfd = open_chain(croot_fd, ("opt", "hermes-ro", name), f"container {target}")',
+    'cfd = open_chain(data_fd, rel, f"container {target}")',
+)
+(v_pid / "mountinfo").write_text("\n".join(
+    f"100 1 8:1 / /opt/hermes-ro/{name} ro,relatime - ext4 /dev/sda1 rw" for _, name in ro_map
+) + "\n")
+v_mode_file.write_text("ok")
+r_v_ok = subprocess.run([sys.executable, "-I", "-c", v_code_same, str(v_home), "true", str(v_proc)],
+                        capture_output=True, text=True, env=v_env)
+check(r_v_ok.returncode == 0 and not v_stop_log.exists(),
+      "post-compose mount verification passes when all seven /opt/hermes-ro/* mounts match host inodes and mountinfo ro",
+      (r_v_ok.returncode, r_v_ok.stderr))
+# Symlink-swap race: container mounted a different directory (different inode) at /opt/hermes-ro/agent-notebook!
+for _, name in ro_map:
+    (v_root / name).mkdir(exist_ok=True)
+r_v_swap = subprocess.run([sys.executable, "-I", str(verify_ro_script), str(v_home), "true", str(v_proc)],
+                          capture_output=True, text=True, env=v_env)
+check(r_v_swap.returncode == 10 and "dev:ino mismatch" in r_v_swap.stderr and
+      "container stopped and confirmed" in r_v_swap.stderr and v_stop_log.exists(),
+      "post-compose mount verification detects symlink-swap inode mismatch, stops hermes, and exits 10 (contained)",
+      (r_v_swap.returncode, r_v_swap.stderr, v_stop_log.exists()))
+v_stop_log.unlink()
+# Failed stop: docker stop returns 1 -> must exit 20 and report CONTAINMENT FAILED, never claim container stopped.
+v_mode_file.write_text("bad_pid_stop_fails")
+r_v_failstop = subprocess.run([sys.executable, "-I", str(verify_ro_script), str(v_home), "true", str(v_proc)],
+                              capture_output=True, text=True, env=v_env)
+check(r_v_failstop.returncode == 20 and "CONTAINMENT FAILED" in r_v_failstop.stderr and
+      "container stopped and confirmed" not in r_v_failstop.stderr and v_stop_log.exists(),
+      "failed docker stop exits 20 and reports CONTAINMENT FAILED instead of claiming hermes stopped",
+      (r_v_failstop.returncode, r_v_failstop.stderr))
+v_stop_log.unlink()
+# Malformed UTF-8 emitted by failing docker stop -> must exit 20 (CONTAINMENT FAILED), never crash rc=1.
+v_mode_file.write_text("bad_utf8_stop_fail")
+r_v_utf8_stop = subprocess.run([sys.executable, "-I", str(verify_ro_script), str(v_home), "true", str(v_proc)],
+                               capture_output=True, text=True, env=v_env)
+check(r_v_utf8_stop.returncode == 20 and "CONTAINMENT FAILED" in r_v_utf8_stop.stderr and v_stop_log.exists(),
+      "malformed UTF-8 on failed docker stop exits 20 (CONTAINMENT FAILED) instead of crashing with rc=1",
+      (r_v_utf8_stop.returncode, r_v_utf8_stop.stderr))
+v_stop_log.unlink()
+# Malformed UTF-8 emitted by post-stop docker inspect -> must exit 20 (CONTAINMENT FAILED).
+v_mode_file.write_text("bad_utf8_post_inspect")
+r_v_utf8_post = subprocess.run([sys.executable, "-I", str(verify_ro_script), str(v_home), "true", str(v_proc)],
+                               capture_output=True, text=True, env=v_env)
+check(r_v_utf8_post.returncode == 20 and "CONTAINMENT FAILED" in r_v_utf8_post.stderr and v_stop_log.exists(),
+      "malformed UTF-8 on post-stop docker inspect exits 20 (CONTAINMENT FAILED)",
+      (r_v_utf8_post.returncode, r_v_utf8_post.stderr))
+v_stop_log.unlink()
+# Ambiguous multi-line stderr containing 'no such object' + daemon error -> must exit 20 (CONTAINMENT FAILED), never 10.
+v_mode_file.write_text("ambiguous_absent_post_inspect")
+r_v_ambig = subprocess.run([sys.executable, "-I", str(verify_ro_script), str(v_home), "true", str(v_proc)],
+                           capture_output=True, text=True, env=v_env)
+check(r_v_ambig.returncode == 20 and "CONTAINMENT FAILED" in r_v_ambig.stderr and v_stop_log.exists(),
+      "ambiguous post-stop inspect stderr with secondary daemon error exits 20 (CONTAINMENT FAILED)",
+      (r_v_ambig.returncode, r_v_ambig.stderr))
+v_stop_log.unlink()
+# Post-stop inspect still reports running=true -> must exit 20 and report CONTAINMENT FAILED.
+v_mode_file.write_text("stop_still_running")
+r_v_still = subprocess.run([sys.executable, "-I", str(verify_ro_script), str(v_home), "true", str(v_proc)],
+                           capture_output=True, text=True, env=v_env)
+check(r_v_still.returncode == 20 and "CONTAINMENT FAILED" in r_v_still.stderr and v_stop_log.exists(),
+      "post-stop inspect reporting running=true exits 20 and reports CONTAINMENT FAILED",
+      (r_v_still.returncode, r_v_still.stderr))
+v_stop_log.unlink()
+# docker inspect timeout -> caught and attempts docker stop hermes fail-closed.
+v_code_timeout = verify_ro_code.replace("timeout=30", "timeout=0.5")
+assert v_code_timeout != verify_ro_code
+v_mode_file.write_text("inspect_timeout")
+r_v_to = subprocess.run([sys.executable, "-I", "-c", v_code_timeout, str(v_home), "true", str(v_proc)],
+                        capture_output=True, text=True, env=v_env)
+check(r_v_to.returncode == 10 and "TimeoutExpired" in r_v_to.stderr and v_stop_log.exists(),
+      "docker inspect timeout triggers stop cleanup and exits 10 (contained)",
+      (r_v_to.returncode, r_v_to.stderr, v_stop_log.exists()))
+v_stop_log.unlink()
+# Invalid UTF-8 in mountinfo -> caught by containment boundary and stops hermes fail-closed.
+v_mode_file.write_text("ok")
+(v_pid / "mountinfo").write_bytes(b"\xff\xfe\x00\x01")
+r_v_utf8 = subprocess.run([sys.executable, "-I", str(verify_ro_script), str(v_home), "true", str(v_proc)],
+                          capture_output=True, text=True, env=v_env)
+check(r_v_utf8.returncode == 10 and "UnicodeDecodeError" in r_v_utf8.stderr and
+      "container stopped and confirmed" in r_v_utf8.stderr and v_stop_log.exists(),
+      "invalid UTF-8 in mountinfo triggers stop cleanup and confirms containment (rc=10)",
+      (r_v_utf8.returncode, r_v_utf8.stderr, v_stop_log.exists()))
+v_stop_log.unlink()
+(v_pid / "mountinfo").write_text("\n".join(
+    f"100 1 8:1 / /opt/hermes-ro/{name} ro,relatime - ext4 /dev/sda1 rw" for _, name in ro_map
+) + "\n")
+# require_running=false (compose up failed before starting hermes): exits 0 cleanly when hermes is not running
+# or absent, while still failing closed + stopping if hermes IS running with mismatched mounts; require_running=true
+# on absent fails closed.
+v_mode_file.write_text("not_running")
+r_v_notrun = subprocess.run([sys.executable, "-I", str(verify_ro_script), str(v_home), "false", str(v_proc)],
+                            capture_output=True, text=True, env=v_env)
+v_mode_file.write_text("absent")
+r_v_abs_false = subprocess.run([sys.executable, "-I", str(verify_ro_script), str(v_home), "false", str(v_proc)],
+                               capture_output=True, text=True, env=v_env)
+r_v_abs_true = subprocess.run([sys.executable, "-I", str(verify_ro_script), str(v_home), "true", str(v_proc)],
+                              capture_output=True, text=True, env=v_env)
+v_stop_log.unlink()
+v_mode_file.write_text("ok")
+r_v_failed_up_running = subprocess.run([sys.executable, "-I", str(verify_ro_script), str(v_home), "false", str(v_proc)],
+                                       capture_output=True, text=True, env=v_env)
+check(r_v_notrun.returncode == 0 and r_v_abs_false.returncode == 0 and r_v_abs_true.returncode == 10 and
+      r_v_failed_up_running.returncode == 10 and v_stop_log.exists(),
+      "require_running=false allows absent/stopped hermes after failed compose up while stopping a running tampered hermes, and require_running=true refuses absent",
+      (r_v_notrun.returncode, r_v_abs_false.returncode, r_v_abs_true.returncode, r_v_failed_up_running.returncode))
+v_stop_log.unlink()
+# Writable mountinfo regression: mountinfo reports rw instead of ro
+(v_pid / "mountinfo").write_text("\n".join(
+    f"100 1 8:1 / /opt/hermes-ro/{name} {'rw' if name == 'repos' else 'ro'},relatime - ext4 /dev/sda1 rw"
+    for _, name in ro_map
+) + "\n")
+r_v_rw = subprocess.run([sys.executable, "-I", "-c", v_code_same, str(v_home), "true", str(v_proc)],
+                        capture_output=True, text=True, env=v_env)
+check(r_v_rw.returncode == 10 and "not mounted read-only" in r_v_rw.stderr and v_stop_log.exists(),
+      "post-compose mount verification stops hermes and fails closed if any /opt/hermes-ro/* mount is not read-only",
+      (r_v_rw.returncode, r_v_rw.stderr))
+# Verify vps-apply.py restart_app("hermes") & verify_hermes_ro_mounts() across success, Compose failure,
+# UnicodeDecodeError on Compose output, rc=10 vs rc=20 vs generic crash rc=1 containment reporting, and >=120s timeout.
+import io as _io, contextlib as _ctxlib
+apply_calls = []
+orig_apply_rt = apply_.runtime
+orig_apply_sub = apply_.subprocess.run
+orig_apply_verify = apply_.verify_hermes_ro_mounts
+orig_apply_home = apply_.app_home
+try:
+    apply_.runtime = lambda: "docker"
+    apply_.app_home = lambda app: v_home
+    # 1. restart_app invokes verify_hermes_ro_mounts on ok, verifier-fail, compose-rc=1, AND UnicodeDecodeError.
+    apply_.subprocess.run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", "")
+    apply_.verify_hermes_ro_mounts = lambda require_running=True: (apply_calls.append(("ok", require_running)) or True)
+    r_ok_app = apply_.restart_app("hermes")
+    apply_.verify_hermes_ro_mounts = lambda require_running=True: (apply_calls.append(("fail_v", require_running)) or False)
+    r_bad_v = apply_.restart_app("hermes")
+    apply_.subprocess.run = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "boom")
+    apply_.verify_hermes_ro_mounts = lambda require_running=True: (apply_calls.append(("fail_up", require_running)) or True)
+    r_bad_up = apply_.restart_app("hermes")
+    def _raise_ude(argv, **kw):
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad byte")
+    apply_.subprocess.run = _raise_ude
+    apply_.verify_hermes_ro_mounts = lambda require_running=True: (apply_calls.append(("ude", require_running)) or True)
+    r_ude = apply_.restart_app("hermes")
+    # 2. Real verify_hermes_ro_mounts enforces timeout >= 120 and distinguishes rc=10 (contained) vs rc=20/rc=1/OSError.
+    apply_.verify_hermes_ro_mounts = orig_apply_verify
+    seen_timeouts = []
+    def _mk_ver(rc):
+        def _run(argv, **kw):
+            seen_timeouts.append(kw.get("timeout"))
+            return subprocess.CompletedProcess(argv, rc, "", "")
+        return _run
+    buf10, buf20, buf1, buf_os = _io.StringIO(), _io.StringIO(), _io.StringIO(), _io.StringIO()
+    apply_.subprocess.run = _mk_ver(10)
+    with _ctxlib.redirect_stderr(buf10):
+        v10 = apply_.verify_hermes_ro_mounts(True)
+    apply_.subprocess.run = _mk_ver(20)
+    with _ctxlib.redirect_stderr(buf20):
+        v20 = apply_.verify_hermes_ro_mounts(True)
+    apply_.subprocess.run = _mk_ver(1)
+    with _ctxlib.redirect_stderr(buf1):
+        v1 = apply_.verify_hermes_ro_mounts(True)
+    def _raise_os(argv, **kw):
+        seen_timeouts.append(kw.get("timeout"))
+        raise OSError("missing binary")
+    apply_.subprocess.run = _raise_os
+    with _ctxlib.redirect_stderr(buf_os):
+        v_os = apply_.verify_hermes_ro_mounts(True)
+finally:
+    apply_.runtime = orig_apply_rt
+    apply_.subprocess.run = orig_apply_sub
+    apply_.verify_hermes_ro_mounts = orig_apply_verify
+    apply_.app_home = orig_apply_home
+check(r_ok_app is not None and r_ok_app.returncode == 0 and r_bad_v is None and
+      r_bad_up is not None and r_bad_up.returncode == 1 and r_ude is None and
+      apply_calls == [("ok", True), ("fail_v", True), ("fail_up", False), ("ude", False)] and
+      all(isinstance(to, int) and to >= 120 for to in seen_timeouts) and
+      v10 is False and "container stopped and confirmed" in buf10.getvalue() and
+      v20 is False and "CONTAINMENT FAILED" in buf20.getvalue() and
+      v1 is False and "CONTAINMENT FAILED" in buf1.getvalue() and
+      v_os is False and "CONTAINMENT FAILED" in buf_os.getvalue(),
+      "vps-apply restart_app('hermes') verifies on success/failure/UnicodeDecodeError with >=120s timeout and treats only rc=10 as confirmed containment (rc=1/rc=20/error -> CONTAINMENT FAILED)",
+      (apply_calls, seen_timeouts, buf10.getvalue(), buf20.getvalue(), buf1.getvalue(), buf_os.getvalue()))
+# Verify vps-backup.py verify_hermes_ro_mounts() behaviorally (>=120s timeout, rc=10 vs rc=20/rc=1/error) and to_docker() hook.
+bak_mod = load("vps_backup_ro_test", role / "files/vps-backup.py")
+bak_timeouts = []
+orig_bak_home = bak_mod.home
+orig_bak_sub = bak_mod.subprocess.run
+try:
+    bak_mod.home = lambda app: v_home
+    def _mk_bak(rc):
+        def _run(argv, **kw):
+            bak_timeouts.append(kw.get("timeout"))
+            return subprocess.CompletedProcess(argv, rc, b"", b"")
+        return _run
+    bak_mod.subprocess.run = _mk_bak(0)
+    bak_mod.verify_hermes_ro_mounts(True)
+    bak_mod.subprocess.run = _mk_bak(10)
+    try:
+        bak_mod.verify_hermes_ro_mounts(True)
+        bak_rc10 = ""
+    except bak_mod.Fail as exc:
+        bak_rc10 = str(exc)
+    bak_mod.subprocess.run = _mk_bak(20)
+    try:
+        bak_mod.verify_hermes_ro_mounts(True)
+        bak_rc20 = ""
+    except bak_mod.Fail as exc:
+        bak_rc20 = str(exc)
+    bak_mod.subprocess.run = _mk_bak(1)
+    try:
+        bak_mod.verify_hermes_ro_mounts(True)
+        bak_rc1 = ""
+    except bak_mod.Fail as exc:
+        bak_rc1 = str(exc)
+    def _bak_err(argv, **kw):
+        bak_timeouts.append(kw.get("timeout"))
+        raise OSError("boom")
+    bak_mod.subprocess.run = _bak_err
+    try:
+        bak_mod.verify_hermes_ro_mounts(True)
+        bak_err_msg = ""
+    except bak_mod.Fail as exc:
+        bak_err_msg = str(exc)
+    def _bak_no_user(app):
+        raise KeyError(app)
+    bak_mod.home = _bak_no_user
+    try:
+        bak_mod.verify_hermes_ro_mounts(True)
+        bak_key_msg = ""
+    except bak_mod.Fail as exc:
+        bak_key_msg = str(exc)
+finally:
+    bak_mod.home = orig_bak_home
+    bak_mod.subprocess.run = orig_bak_sub
+backup_src = (role / "files/vps-backup.py").read_text()
+check(all(isinstance(to, int) and to >= 120 for to in bak_timeouts) and
+      bak_rc10 == "hermes ro-mounts (container stopped)" and
+      bak_rc20 == "hermes ro-mounts CONTAINMENT FAILED" and
+      bak_rc1 == "hermes ro-mounts CONTAINMENT FAILED" and
+      bak_err_msg == "hermes ro-mounts CONTAINMENT FAILED" and
+      bak_key_msg == "hermes ro-mounts CONTAINMENT FAILED" and
+      "verify_hermes_ro_mounts(require_running=False)" in backup_src and
+      "verify_hermes_ro_mounts(require_running=True)" in backup_src,
+      "vps-backup verify_hermes_ro_mounts uses >=120s timeout, treats only rc=10 as confirmed containment (rc=1/rc=20/KeyError/error -> CONTAINMENT FAILED), and hooks both success and failure in to_docker()",
+      (bak_timeouts, bak_rc10, bak_rc20, bak_rc1, bak_err_msg, bak_key_msg))
+
 task = tasks[names.index("Hold every Hermes profile in the bubblewrap sandbox")]
 nb = tasks[names.index("Build Hermes's profiles, skills and plugins from git with Hermes's own commands")]
 restart = tasks[names.index("Restart Hermes's gateway after a profile, plugin or sandbox changed")]
@@ -1831,6 +2193,8 @@ def run(workspace=("builder",), readonly=("default", "verifier"), artifacts=RO, 
 (data / "plugins/bubblewrap").mkdir(parents=True)
 (data / "config.yaml").write_text("model:\n  default: m\nplugins:\n  enabled:\n  - google\n  entries:\n    bubblewrap:\n"
                                   "      settings:\n        binds:\n        - {src: /opt/data/kanban/workspaces, readonly: false}\n"
+                                  "        - {src: /opt/data/knowledge/agent-notebook, readonly: true}\n"
+                                  "        - {src: /opt/data/kanban/attachments, readonly: true}\n"
                                   "        - {src: /opt/data/workspace, readonly: false}\n")
 for p in ("builder", "verifier", "researcher", "forged"):
     (data / "profiles" / p).mkdir(parents=True)
@@ -1899,8 +2263,14 @@ check(r_dr2.returncode == 0 and "changed" not in r_dr2.stdout, "and the next run
 r, _ = run(workspace=("builder", "verifier"))
 check(r.returncode != 0 and "both a workspace writer and a read-only reader: verifier" in r.stderr,
       "a profile in both lists is refused", r.stderr)
-r, _ = run(artifacts=["/opt/data/workspace/repos", "/opt/data/workspace/repos/x"])
+r, _ = run(artifacts=["/opt/hermes-ro/repos", "/opt/hermes-ro/repos/x"])
 check(r.returncode != 0 and "must not nest" in r.stderr, "nested read-only binds are refused", r.stderr)
+r, _ = run(artifacts=["/opt/data/knowledge/agent-notebook"])
+check(r.returncode != 0 and "must sit outside /opt/data" in r.stderr,
+      "a read-only bind under /opt/data is refused (bubblewrap is_sensitive_source regression guard)", r.stderr)
+r, _ = run(shared=["/opt/data/knowledge/agent-notebook"])
+check(r.returncode != 0 and "must sit outside /opt/data" in r.stderr,
+      "a shared read-only bind under /opt/data is refused", r.stderr)
 r, _ = run(shared=["/opt/data/workspace/notes"])
 check(r.returncode != 0 and "workspace root or under it" in r.stderr, "a shared bind under the workspace is refused", r.stderr)
 r, _ = run(network=("default", "ops"))
