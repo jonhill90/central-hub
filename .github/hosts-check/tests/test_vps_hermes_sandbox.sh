@@ -1143,7 +1143,7 @@ for p in PROFILES:
           not set(st[p]) & set(pack["absent"]) and not set(meta) & set(pack["absent"]),
           f"{p}: each pack plugin at its pin and enabled, local profile-lab enabled on default, bundled ones enabled, absent ones removed", (meta, st[p]))
     sk = sorted(str(x.parent.relative_to(home / "skills")) for x in (home / "skills").rglob("SKILL.md"))
-    local = ["central-hub-contract", "hermes-self-engineering"]
+    local = ["central-hub-contract", "hermes-self-engineering", "remote-agent-harnesses", "t3-code"]
     if p == "ops":
         local.append("ops-sre-diagnostics")
     if p in ("researcher", "curator"):
