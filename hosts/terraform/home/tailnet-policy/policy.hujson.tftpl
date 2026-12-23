@@ -115,7 +115,8 @@
 		// D-0046 rule 4, S1: agent sessions sign in to the VPS as deploy only, whose sudo allows vps-apply only.
 		{"action": "accept", "src": ["tag:agent"], "dst": ["tag:vps"], "users": ["deploy"]},
 		{"action": "accept", "src": ["tag:agent"], "dst": ["tag:agent-box"], "users": ["claude"]},
-		{"action": "accept", "src": ["autogroup:admin"], "dst": ["tag:agent-box"], "users": ["admin"]},
+		// Owner devices reach the agent box as wrapper-jailed claude for automated sessions and keep admin for break-glass and controller runs.
+		{"action": "accept", "src": ["autogroup:admin"], "dst": ["tag:agent-box"], "users": ["claude", "admin"]},
 		// S4: root was for the first host apply (S3) only; the box now signs in as deploy alone.
 		{"action": "accept", "src": ["tag:agent-box"], "dst": ["tag:vps"], "users": ["deploy"]},
 		{"action": "accept", "src": ["autogroup:admin"], "dst": ["tag:vps"], "users": ["root", "deploy", "autogroup:nonroot"]},

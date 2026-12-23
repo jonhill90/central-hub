@@ -45,8 +45,13 @@ run "agent_box_gets_ssh_from_agents_and_only_the_vps_out" {
   }
 
   assert {
-    condition     = strcontains(tailscale_acl.policy.acl, "{\"action\": \"accept\", \"src\": [\"autogroup:admin\"], \"dst\": [\"tag:agent-box\"], \"users\": [\"admin\"]}")
-    error_message = "The owner's devices (autogroup:admin) must reach the agent box by Tailscale SSH as user admin, for controller runs."
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"action\": \"accept\", \"src\": [\"autogroup:admin\"], \"dst\": [\"tag:agent-box\"], \"users\": [\"claude\", \"admin\"]}")
+    error_message = "The owner's devices (autogroup:admin) must reach the agent box by Tailscale SSH as user claude (automated sessions) and admin (break-glass and controller runs)."
+  }
+
+  assert {
+    condition     = length(regexall("\"src\": \\[\"autogroup:admin\"\\], \"dst\": \\[\"tag:agent-box\"\\]", tailscale_acl.policy.acl)) == 1
+    error_message = "autogroup:admin may have exactly one SSH rule to tag:agent-box, limited to users claude and admin."
   }
 
   assert {
