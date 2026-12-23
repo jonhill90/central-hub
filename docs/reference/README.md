@@ -19,7 +19,7 @@ Read from the top down. Each layer is more specific than the one above it, so a 
 | Layer | What it answers | Where it lives |
 |---|---|---|
 | 1. Definitions | What a word means here | [glossary.md](../glossary.md) |
-| 2. Standards | The rule in force now: names, the IP address plan, versions, tests, FOSS components, and private HTTPS reverse proxies | [standards/](../standards/README.md) |
+| 2. Standards | The rules in force (names, the IP address plan, versions, tests, FOSS components) and proposed standards (such as STD-0007 private HTTPS reverse proxies) | [standards/](../standards/README.md) |
 | 3. Relationships | How the parts fit and depend on each other | [architecture.md](../architecture.md) and this folder |
 | 4. Constraints | What must and must not be done, and why | [AGENTS.md](../../AGENTS.md) and [decisions/](../decisions/README.md) |
 | 5. Best practices | How to do one job well, step by step | [runbooks/](../runbooks/README.md), and the agent notebook's handbook for working knowledge |
