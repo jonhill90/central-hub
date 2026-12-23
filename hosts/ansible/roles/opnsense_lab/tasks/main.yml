@@ -71,6 +71,10 @@
   ansible.builtin.import_tasks: proxmox_web.yml
   tags: [rules, proxmox_web]
 
+- name: Local LLM rule
+  ansible.builtin.import_tasks: local_llm.yml
+  tags: [rules, local_llm]
+
 - name: DNS override
   ansible.builtin.import_tasks: dns.yml
   tags: [dns]

@@ -136,3 +136,14 @@ opnsense_lab_store_admin_sequence: 15
 # The rule's sequence number: ahead of the dev VLAN's own rules (90 and up with today's VLAN file) and clear of every
 # other rule the role numbers; the role checks both.
 opnsense_lab_proxmox_web_sequence: 16
+
+# One pass rule from the agent box to the local LLM host's HTTPS proxy on 443 (tasks/local_llm.yml, STD-0007 and
+# D-0046 rule 3). Optional and private (addresses), from the inventory; unset = no such rule, and one left from an
+# earlier run is removed. Applying a change is a firewall change on the owner's go (AGENTS.md rule 1).
+# opnsense_lab_local_llm:
+#   vlan: 30                     # the box's VLAN tag (dev)
+#   source: <address>            # VM 258's dev address
+#   address: <address>           # the local LLM host's IPv4 address (for example on VLAN 10)
+# The rule's sequence number: ahead of the dev VLAN's own rules (90 and up with today's VLAN file) and clear of every
+# other rule the role numbers; the role checks both.
+opnsense_lab_local_llm_sequence: 19

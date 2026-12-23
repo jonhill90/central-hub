@@ -207,6 +207,7 @@ check_ansible() {
   suite bash "$here/tests/test_opnsense_backup_target.sh"
   suite bash "$here/tests/test_opnsense_store_admin.sh"
   suite bash "$here/tests/test_opnsense_proxmox_web.sh"
+  suite bash "$here/tests/test_opnsense_local_llm.sh"
   suite bash "$here/tests/test_opnsense_sso.sh"
   suite bash "$here/tests/test_opnsense_sso_derive.sh"
   suite bash "$here/tests/test_opnsense_short_app_names.sh"

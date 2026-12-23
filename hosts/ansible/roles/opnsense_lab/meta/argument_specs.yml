@@ -186,6 +186,18 @@ argument_specs:
         type: int
         default: 16
         description: The Proxmox web rule's sequence number; clear of every other rule and below the box VLAN's first rule.
+      opnsense_lab_local_llm:
+        type: dict
+        required: false
+        description: One pass rule from the agent box to the local LLM host's HTTPS proxy on tcp 443 (tasks/local_llm.yml). Private.
+        options:
+          vlan: {type: int, required: true, description: "The box's VLAN tag, for example 30 (dev)."}
+          source: {type: str, required: true, description: "The box's IPv4 address, without a prefix."}
+          address: {type: str, required: true, description: "The local LLM host's IPv4 address, without a prefix."}
+      opnsense_lab_local_llm_sequence:
+        type: int
+        default: 19
+        description: The local LLM rule's sequence number; clear of every other rule and below the box VLAN's first rule.
       opnsense_lab_short_app_names:
         type: list
         elements: str

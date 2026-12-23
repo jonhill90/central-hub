@@ -1,0 +1,35 @@
+---
+# One pass rule from the agent box to the local LLM host's HTTPS proxy on tcp 443 (STD-0007, D-0046 rule 3).
+# The local LLM host sits on a separate lab VLAN (for example prod), which the dev VLAN's own rules block like
+# the rest of RFC 1918 (tasks/rules.yml). Opening only tcp 443 from the box's /32 to the local LLM host's /32
+# lets FOSS BYOK harnesses on the agent box reach local inference over HTTPS while keeping plaintext inference
+# ports, SSH, and every other lab host closed. Applying it is a firewall change on the owner's go (AGENTS.md rule 1).
+- name: Local LLM rule input is checked
+  ansible.builtin.import_tasks: local_llm_checks.yml
+
+- name: Agent box to the local LLM host on 443
+  oxlorg.opnsense.rule:
+    description: "Allow agent box to local LLM HTTPS"
+    match_fields: [description]
+    sequence: "{{ opnsense_lab_local_llm_sequence }}"
+    action: pass
+    quick: true
+    interface: ["{{ (opnsense_lab_vlans | selectattr('tag', 'equalto', opnsense_lab_local_llm.vlan) | first).ifname }}"]
+    direction: in
+    ip_protocol: inet
+    protocol: TCP
+    source_net: "{{ opnsense_lab_local_llm.source }}/32"
+    destination_net: "{{ opnsense_lab_local_llm.address }}/32"
+    destination_port: "443"
+    log: false
+  when: opnsense_lab_local_llm is defined
+  notify: Apply rule changes
+
+# With the input unset, the rule is removed, so taking the entry out of the inventory takes the rule away.
+- name: No local LLM rule when its input is unset
+  oxlorg.opnsense.rule:
+    description: "Allow agent box to local LLM HTTPS"
+    match_fields: [description]
+    state: absent
+  when: opnsense_lab_local_llm is not defined
+  notify: Apply rule changes
