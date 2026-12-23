@@ -195,8 +195,8 @@ variable "agent_box_agent_ssh_users" {
   }
 
   validation {
-    condition     = alltrue([for u in var.agent_box_agent_ssh_users : !contains(["root", "admin", "keys", "hostops", "guardops", "invops"], u)])
-    error_message = "agent_box_agent_ssh_users must never include root, admin, or key-isolation accounts (keys, hostops, guardops, invops)."
+    condition     = alltrue([for u in var.agent_box_agent_ssh_users : !contains(["root", "admin", "keys", "hostops", "guardops", "invops", "caddy"], u)])
+    error_message = "agent_box_agent_ssh_users must never include root, admin, or service/key-isolation accounts (keys, hostops, guardops, invops, caddy)."
   }
 }
 
@@ -226,7 +226,7 @@ variable "agent_box_admin_ssh_users" {
   }
 
   validation {
-    condition     = alltrue([for u in var.agent_box_admin_ssh_users : !contains(["root", "keys", "hostops", "guardops", "invops"], u)])
-    error_message = "agent_box_admin_ssh_users must never include root or key-isolation accounts (keys, hostops, guardops, invops)."
+    condition     = alltrue([for u in var.agent_box_admin_ssh_users : !contains(["root", "keys", "hostops", "guardops", "invops", "caddy"], u)])
+    error_message = "agent_box_admin_ssh_users must never include root or service/key-isolation accounts (keys, hostops, guardops, invops, caddy)."
   }
 }

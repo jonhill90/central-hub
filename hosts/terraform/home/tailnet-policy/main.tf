@@ -27,7 +27,7 @@ resource "tailscale_acl" "policy" {
     agent_box_agent_ssh_users = var.agent_box_agent_ssh_users
     agent_box_admin_ssh_users = var.agent_box_admin_ssh_users
     agent_box_agent_ssh_deny = distinct(concat(
-      ["root", "admin", "keys", "hostops", "guardops", "invops"],
+      ["root", "admin", "keys", "hostops", "guardops", "invops", "caddy"],
       [for u in var.agent_box_admin_ssh_users : u if !contains(var.agent_box_agent_ssh_users, u)],
     ))
   })

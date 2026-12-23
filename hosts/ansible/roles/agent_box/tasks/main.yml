@@ -112,6 +112,7 @@
       - >-
         agent_box_human_user not in [
           'root',
+          'admin',
           agent_box_user,
           agent_box_keys_user,
           agent_box_host_user,
@@ -126,18 +127,29 @@
       - >-
         agent_box_human_groups | intersect([
           'root',
+          'admin',
           'wheel',
           'sudo',
+          'adm',
+          'disk',
+          'systemd-journal',
+          'docker',
+          'podman',
+          'kvm',
+          agent_box_user,
           agent_box_devaddr_group,
           agent_box_keys_user,
           agent_box_host_user,
           agent_box_guard_user,
           agent_box_inventory_user,
+          agent_box_runner_user,
+          agent_box_caddy_user,
         ]) | length == 0
     fail_msg: >-
-      agent_box_human_user must be a valid Linux username distinct from root and all agent_box
-      service/session users, and agent_box_human_groups must contain only valid non-privileged
-      group names (never root, wheel, sudo, agent_box_devaddr_group, or key-isolation groups).
+      agent_box_human_user must be a valid Linux username distinct from root, admin, and all
+      agent_box session/service users, and agent_box_human_groups must contain only valid
+      non-privileged group names (never root, admin, wheel, sudo, adm, disk, systemd-journal,
+      docker, podman, kvm, agent_box_user, agent_box_devaddr_group, or service/key-isolation groups).
     quiet: true
   when: agent_box_human_user | length > 0
   tags: [users]

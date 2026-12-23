@@ -31,6 +31,6 @@ proxmox_host_address = "192.0.2.10" # home/tailnet's connector_extra_routes addr
 
 # Optional. Tailscale SSH user lists for the agent box (tag:agent-box). Defaults preserve backward
 # compatibility (["claude"] for tag:agent, ["claude", "admin"] for autogroup:admin). root and
-# key-isolation accounts (keys, hostops, guardops, invops) are always refused.
+# service/key-isolation accounts (keys, hostops, guardops, invops, caddy) are always refused.
 # agent_box_agent_ssh_users = ["agent"]
 # agent_box_admin_ssh_users = ["owner", "agent", "admin"]

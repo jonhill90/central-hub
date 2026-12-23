@@ -65,8 +65,8 @@ run "agent_box_gets_ssh_from_agents_and_only_the_vps_out" {
   }
 
   assert {
-    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": \"tag:agent\", \"dst\": [\"tag:agent-box\"], \"accept\": [\"claude\"], \"deny\": [\"root\", \"admin\", \"keys\", \"hostops\", \"guardops\", \"invops\"]}")
-    error_message = "sshTests must accept tag:agent as claude and deny root, admin, and key-isolation accounts on tag:agent-box by default."
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": \"tag:agent\", \"dst\": [\"tag:agent-box\"], \"accept\": [\"claude\"], \"deny\": [\"root\", \"admin\", \"keys\", \"hostops\", \"guardops\", \"invops\", \"caddy\"]}")
+    error_message = "sshTests must accept tag:agent as claude and deny root, admin, and service/key-isolation accounts on tag:agent-box by default."
   }
 }
 
@@ -607,8 +607,8 @@ run "agent_box_custom_ssh_users_separate_human_and_agent_accounts" {
   }
 
   assert {
-    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": \"tag:agent\", \"dst\": [\"tag:agent-box\"], \"accept\": [\"agent\"], \"deny\": [\"root\", \"admin\", \"keys\", \"hostops\", \"guardops\", \"invops\", \"owner\"]}")
-    error_message = "sshTests must accept tag:agent as agent and deny root, admin, key-isolation accounts, and the human user on tag:agent-box."
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": \"tag:agent\", \"dst\": [\"tag:agent-box\"], \"accept\": [\"agent\"], \"deny\": [\"root\", \"admin\", \"keys\", \"hostops\", \"guardops\", \"invops\", \"caddy\", \"owner\"]}")
+    error_message = "sshTests must accept tag:agent as agent and deny root, admin, service/key-isolation accounts, and the human user on tag:agent-box."
   }
 
   assert {
@@ -672,6 +672,16 @@ run "rejects_key_isolation_user_in_agent_box_admin_ssh_users" {
 
   variables {
     agent_box_admin_ssh_users = ["owner", "keys"]
+  }
+
+  expect_failures = [var.agent_box_admin_ssh_users]
+}
+
+run "rejects_caddy_in_agent_box_admin_ssh_users" {
+  command = plan
+
+  variables {
+    agent_box_admin_ssh_users = ["owner", "caddy"]
   }
 
   expect_failures = [var.agent_box_admin_ssh_users]

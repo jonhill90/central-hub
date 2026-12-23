@@ -127,6 +127,12 @@ assert u["append"] is False
 assert u["groups"] == "{{ agent_box_human_groups }}"
 assert human_task["loop"] == ["{{ agent_box_human_user }}"]
 assert human_task["loop_control"]["label"] == "{{ item }}"
+
+# 5. self_apply_inventory_vars.yml propagates declared defaults and argument_specs options
+self_apply_vars = open(role + "/tasks/self_apply_inventory_vars.yml").read()
+assert "defaults/main.yml" in self_apply_vars and "meta/argument_specs.yml" in self_apply_vars
+declared = set(defaults.keys()) | set(specs.keys())
+assert {"agent_box_user", "agent_box_human_user", "agent_box_human_groups"} <= declared
 PY
 then
   ok "1/3/4/5. defaults, argument_specs, limits, sudoers, nft, worker unit, and tasks cleanly separate human and neutral agent users"
@@ -183,6 +189,7 @@ run_case pass "empty human user skips assert cleanly" "" '[]' "claude" ""
 run_case pass "valid human user (owner) with neutral agent user (agent) and empty groups" "owner" '[]' "agent" ""
 run_case pass "valid human user (alice) with non-privileged supplementary group" "alice" '["developers"]' "agent" ""
 run_case fail "rejects root as human user" "root" '[]' "agent" ""
+run_case fail "rejects admin as human user" "admin" '[]' "agent" ""
 run_case fail "rejects human user matching agent_box_user" "agent" '[]' "agent" ""
 run_case fail "rejects human user matching keys user" "keys" '[]' "agent" ""
 run_case fail "rejects human user matching hostops user" "hostops" '[]' "agent" ""
@@ -195,6 +202,11 @@ run_case fail "rejects username starting with digit" "1owner" '[]' "agent" ""
 run_case fail "rejects devaddr group on human user" "owner" '["devaddr"]' "agent" ""
 run_case fail "rejects wheel group on human user" "owner" '["wheel"]' "agent" ""
 run_case fail "rejects sudo group on human user" "owner" '["sudo"]' "agent" ""
+run_case fail "rejects adm group on human user" "owner" '["adm"]' "agent" ""
+run_case fail "rejects docker group on human user" "owner" '["docker"]' "agent" ""
+run_case fail "rejects agent_box_user group on human user" "owner" '["agent"]' "agent" ""
+run_case fail "rejects caddy group on human user" "owner" '["caddy"]' "agent" ""
+run_case fail "rejects runner group on human user" "owner" '["ghrunner"]' "agent" "ghrunner"
 run_case fail "rejects keys group on human user" "owner" '["keys"]' "agent" ""
 run_case fail "rejects invalid group name on human user" "owner" '["Bad Group"]' "agent" ""
 
