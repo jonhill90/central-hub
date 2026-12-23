@@ -560,7 +560,18 @@ run "agent_box_https_and_control_plane_ports_are_denied_to_agent_and_vps" {
   command = plan
 
   assert {
-    condition     = strcontains(tailscale_acl.policy.acl, "\"tag:agent-box:443\", \"tag:agent-box:3773\", \"tag:agent-box:4773\", \"tag:agent-box:6768\"")
-    error_message = "The policy tests must assert that tag:agent and tag:vps are denied Caddy HTTPS (443) and raw control-plane ports on tag:agent-box (STD-0007)."
+    condition = can(regex(
+      "\"src\":\\s*\"tag:agent\",\\s*\"accept\":\\s*\\[\"tag:agent-box:22\"\\],\\s*\"deny\":\\s*\\[\"tag:agent-box:443\",\\s*\"tag:agent-box:3773\",\\s*\"tag:agent-box:4773\",\\s*\"tag:agent-box:6768\"\\]",
+      tailscale_acl.policy.acl
+    ))
+    error_message = "The policy tests must independently assert that tag:agent is accepted only on tag:agent-box:22 and denied 443, 3773, 4773, and 6768 (STD-0007)."
+  }
+
+  assert {
+    condition = can(regex(
+      "\"src\":\\s*\"tag:vps\",\\s*\"deny\":\\s*\\[[^\\]]*\"tag:agent-box:22\",\\s*\"tag:agent-box:443\",\\s*\"tag:agent-box:3773\",\\s*\"tag:agent-box:4773\",\\s*\"tag:agent-box:6768\"",
+      tailscale_acl.policy.acl
+    ))
+    error_message = "The policy tests must independently assert that tag:vps is denied tag:agent-box on 22, 443, 3773, 4773, and 6768 (STD-0007)."
   }
 }

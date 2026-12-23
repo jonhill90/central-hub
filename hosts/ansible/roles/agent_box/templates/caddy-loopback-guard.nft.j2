@@ -1,11 +1,14 @@
 # Managed by Ansible (role agent_box, STD-0007).
-# Restricts the loopback-only anonymous Rex upstream port to the Caddy reverse-proxy user so no
-# other local user on the host can bypass TLS termination and tailnet ACLs.
+# Restricts:
+#   1. The loopback-only anonymous Rex upstream port to the Caddy reverse-proxy user only.
+#   2. Local loopback connections to Caddy's own tailnet IP on TCP 443, so no local user on the
+#      host can connect to the host's own tailnet IP over lo and bypass Tailscale ACLs.
 table inet caddy_loopback_guard
 delete table inet caddy_loopback_guard
 table inet caddy_loopback_guard {
   chain output {
     type filter hook output priority -10; policy accept;
     oifname "lo" tcp dport {{ agent_box_remote_harnesses_rex_port }} meta skuid != "{{ agent_box_caddy_user }}" reject with tcp reset
+    oifname "lo" ip daddr {{ agent_box_caddy_bind_address }} tcp dport 443 reject with tcp reset
   }
 }

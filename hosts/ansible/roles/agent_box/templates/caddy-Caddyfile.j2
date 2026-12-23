@@ -29,8 +29,17 @@
 		-Server
 	}
 
+	# Reject any source outside the tailnet range OR originating locally from this host's own
+	# tailnet IP (which would bypass Tailscale ACLs over lo).
 	@not_tailnet not remote_ip 100.64.0.0/10
 	handle @not_tailnet {
+		respond 403 {
+			close
+		}
+	}
+
+	@local_self remote_ip {{ agent_box_caddy_bind_address }}
+	handle @local_self {
 		respond 403 {
 			close
 		}
@@ -39,6 +48,7 @@
 	@t3code {
 		host {{ agent_box_caddy_t3_host }}.{{ agent_box_caddy_zone }}
 		remote_ip 100.64.0.0/10
+		not remote_ip {{ agent_box_caddy_bind_address }}
 	}
 	handle @t3code {
 		reverse_proxy 127.0.0.1:{{ agent_box_remote_harnesses_t3_port }}
@@ -47,6 +57,7 @@
 	@rex {
 		host {{ agent_box_caddy_rex_host }}.{{ agent_box_caddy_zone }}
 		remote_ip 100.64.0.0/10
+		not remote_ip {{ agent_box_caddy_bind_address }}
 	}
 	handle @rex {
 		reverse_proxy 127.0.0.1:{{ agent_box_remote_harnesses_rex_port }}
@@ -55,6 +66,7 @@
 	@orca {
 		host {{ agent_box_caddy_orca_host }}.{{ agent_box_caddy_zone }}
 		remote_ip 100.64.0.0/10
+		not remote_ip {{ agent_box_caddy_bind_address }}
 	}
 	handle @orca {
 		reverse_proxy 127.0.0.1:{{ agent_box_remote_harnesses_orca_port }}

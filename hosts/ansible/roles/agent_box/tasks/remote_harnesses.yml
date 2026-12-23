@@ -16,6 +16,23 @@
     agent_box_remote_harnesses_home: "{{ ansible_facts.getent_passwd[agent_box_user][4] }}"
   tags: [remote_harnesses]
 
+- name: Look up Caddy user UID before verifying loopback guard
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ agent_box_caddy_user }}"
+  when:
+    - agent_box_caddy_enabled | bool
+    - not ansible_check_mode
+  tags: [remote_harnesses]
+
+- name: Record Caddy user UID for structural loopback guard check
+  ansible.builtin.set_fact:
+    agent_box_remote_harnesses_caddy_uid: "{{ ansible_facts.getent_passwd[agent_box_caddy_user][1] }}"
+  when:
+    - agent_box_caddy_enabled | bool
+    - not ansible_check_mode
+  tags: [remote_harnesses]
+
 - name: Verify loopback UID guard is active before configuring anonymous Rex behind Caddy
   ansible.builtin.command:
     argv: ["{{ agent_box_nft_bin }}", "list", "table", "inet", "caddy_loopback_guard"]
@@ -26,14 +43,24 @@
     - not ansible_check_mode
   tags: [remote_harnesses]
 
-- name: Assert loopback UID guard covers the Rex port before writing anonymous Rex drop-in
+- name: Assert active loopback UID guard structurally enforces Rex UID isolation and local self-443 block
   ansible.builtin.assert:
     that:
-      - ("tcp dport " ~ (agent_box_remote_harnesses_rex_port | string)) in (agent_box_remote_harnesses_guard_check.stdout | default(''))
-      - "'reject with tcp reset' in (agent_box_remote_harnesses_guard_check.stdout | default(''))"
+      - >-
+        agent_box_remote_harnesses_guard_check.stdout | default('') is search(
+          'chain output \\{\\s+type filter hook output priority filter - 10; policy accept;'
+        )
+      - >-
+        ('oifname "lo" tcp dport ' ~ (agent_box_remote_harnesses_rex_port | string) ~
+         ' meta skuid != ' ~ (agent_box_remote_harnesses_caddy_uid | string) ~
+         ' reject with tcp reset') in (agent_box_remote_harnesses_guard_check.stdout | default(''))
+      - >-
+        ('oifname "lo" ip daddr ' ~ agent_box_caddy_bind_address ~
+         ' tcp dport 443 reject with tcp reset') in (agent_box_remote_harnesses_guard_check.stdout | default(''))
     fail_msg: >-
-      caddy_loopback_guard nftables table must be active for port {{ agent_box_remote_harnesses_rex_port }}
-      before configuring anonymous loopback Rex (run with --tags caddy,remote_harnesses).
+      Active inet caddy_loopback_guard table must contain output hook rules blocking non-caddy UIDs on
+      lo:{{ agent_box_remote_harnesses_rex_port }} and blocking local lo connections to
+      {{ agent_box_caddy_bind_address }}:443 before configuring anonymous Rex (run --tags caddy,remote_harnesses).
     quiet: true
   when:
     - agent_box_caddy_enabled | bool
@@ -91,12 +118,14 @@
     mode: "0644"
     content: |
       [Service]
-      ExecStart=
       {% if agent_box_caddy_enabled | bool %}
+      ExecStartPre=/usr/bin/systemctl is-active --quiet caddy-loopback-guard.service
+      ExecStart=
       ExecStart=/usr/local/bin/rex server run --log-format text \
         --extra-listen http://127.0.0.1:{{ agent_box_remote_harnesses_rex_port }} \
         --allow-anonymous
       {% else %}
+      ExecStart=
       ExecStart=/usr/local/bin/rex server run --log-format text \
         --extra-listen tailnet://{{ agent_box_remote_harnesses_tailscale_ip }}:{{ agent_box_remote_harnesses_rex_port }} \
         --tailnet-allow-identified
@@ -176,13 +205,11 @@
     - (agent_box_remote_harnesses_rex_dropin is changed) or (agent_box_remote_harnesses_orca_dropin is changed) or (agent_box_remote_harnesses_herdr_unit is changed)
   tags: [remote_harnesses]
 
-- name: Restart changed remote harness user services when active
+- name: Restart only already-active remote harness user services whose config changed
   become: true
   become_user: "{{ agent_box_user }}"
-  ansible.builtin.systemd_service:
-    scope: user
-    name: "{{ item.unit }}"
-    state: restarted
+  ansible.builtin.command:
+    argv: [systemctl, --user, try-restart, "{{ item.unit }}"]
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ agent_box_remote_harnesses_uid }}"
   loop:
@@ -192,6 +219,7 @@
     - { unit: herdr.service, changed: "{{ agent_box_remote_harnesses_herdr_unit is changed }}" }
   loop_control:
     label: "{{ item.unit }}"
+  changed_when: true
   when:
     - not ansible_check_mode
     - agent_box_remote_harnesses_user_bus.stat.exists | default(false)
