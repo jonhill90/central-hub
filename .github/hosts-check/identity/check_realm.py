@@ -90,6 +90,24 @@ def authorize_status(client_id, redirect_uri):
         return e.code
 
 
+def device_auth_ok(client_id):
+    """RFC 8628 device authorization request via realm lab's OIDC discovery device_authorization_endpoint."""
+    base = f"http://{container_ip()}:8080"
+    with urllib.request.urlopen(f"{base}/realms/lab/.well-known/openid-configuration", timeout=10) as r:
+        endpoint = json.load(r).get("device_authorization_endpoint", "")
+    if not endpoint:
+        return False
+    req = urllib.request.Request(
+        endpoint.replace(HOST, base, 1),
+        data=urllib.parse.urlencode({"client_id": client_id, "scope": "openid"}).encode())
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            body = json.load(r)
+            return r.status == 200 and bool(body.get("device_code")) and bool(body.get("user_code"))
+    except urllib.error.HTTPError:
+        return False
+
+
 def sign_in(name, password, code=None):
     """The password grant on realm lab's token endpoint, as admin-cli; True when a token comes back."""
     ip = container_ip()
@@ -282,6 +300,19 @@ def main(src):
         if want["clientId"] == "hub-mcp":
             check("http://localhost/*" in want["redirectUris"],
                   "client hub-mcp allows localhost, where Claude Code and the MCP SDK take the redirect")
+            check("https://antigravity.google/oauth-callback" in want["redirectUris"],
+                  "client hub-mcp allows Antigravity's exact HTTPS callback")
+            check(authorize_status("hub-mcp", "https://antigravity.google/oauth-callback") == 200,
+                  "client hub-mcp takes Antigravity redirect https://antigravity.google/oauth-callback")
+            for bad_ag in ("https://antigravity.google/other", "http://antigravity.google/oauth-callback",
+                           "https://antigravity.google.evil.example.com/oauth-callback"):
+                check(authorize_status("hub-mcp", bad_ag) == 400,
+                      f"client hub-mcp refuses redirect {bad_ag}")
+            if want.get("attributes", {}).get("oauth2.device.authorization.grant.enabled") == "true":
+                check(have.get("attributes", {}).get("oauth2.device.authorization.grant.enabled") == "true",
+                      "client hub-mcp has RFC 8628 device authorization grant enabled")
+                check(device_auth_ok("hub-mcp"),
+                      "client hub-mcp answers RFC 8628 device authorization requests with device_code and user_code")
             scopes = [s["name"] for kind in ("default", "optional") for s in get(f"clients/{have['id']}/{kind}-client-scopes")]
             check("offline_access" in scopes, "client hub-mcp has client scope offline_access (Claude Code asks for it)")
         if "pkce.code.challenge.method" in want.get("attributes", {}):

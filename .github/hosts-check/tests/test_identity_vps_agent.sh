@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Opt-in least-privilege VPS agent user (k8s_identity_vps_agent_enabled) and optional hub-mcp device grant
+# Opt-in least-privilege VPS agent user (k8s_identity_vps_agent_enabled) and hub-mcp device grant toggle
 # (k8s_identity_hub_mcp_device_grant) in realm.yaml.j2, rendered as role k8s_identity renders it.
-# 1. Default (both false): no agent-vps user, no PASSWORD_AGENT_VPS placeholder, no device grant attribute;
-#    byte-for-byte identical to setting both false explicitly.
+# 1. Default (agent-vps false, device grant true): no agent-vps user, no PASSWORD_AGENT_VPS placeholder;
+#    oauth2.device.authorization.grant.enabled="true" on hub-mcp; byte-for-byte identical to setting
+#    k8s_identity_vps_agent_enabled=false and k8s_identity_hub_mcp_device_grant=true explicitly.
+#    Setting k8s_identity_hub_mcp_device_grant=false omits oauth2.device.authorization.grant.enabled only.
 # 2. Both enabled: adds one user `agent-vps` in group `/lab-viewers` only (never lab-admins, no TOTP credential,
-#    password placeholder ${PASSWORD_AGENT_VPS} declared in realm-lab-secrets), adds
+#    password placeholder ${PASSWORD_AGENT_VPS} declared in realm-lab-secrets), keeps
 #    oauth2.device.authorization.grant.enabled="true" on client hub-mcp while preserving PKCE S256 and public
-#    loopback-only client flags, and passes realm_to_json.py placeholder parity.
+#    loopback + Antigravity callback flags, and passes realm_to_json.py placeholder parity.
 # 3. Invalid or colliding k8s_identity_vps_agent_username values are refused at render time.
 # Usage: test_identity_vps_agent.sh [dir]
 set -euo pipefail
@@ -21,12 +23,19 @@ render() { # <dest> <json>
     "$here/../manifests/render.yml" -e role=k8s_identity -e template=realm.yaml.j2 -e dest="$1" -e "$2" >/dev/null 2>"$work/err")
 }
 
-# 1. Default render unchanged
+# 1. Default render (agent-vps off, hub-mcp device grant on) and explicit device-grant opt-out
 render "$out/identity-realm-vps-agent-off.yaml" '{}'
-render "$work/explicit-off.yaml" '{"k8s_identity_vps_agent_enabled":false,"k8s_identity_hub_mcp_device_grant":false}'
-cmp -s "$out/identity-realm-vps-agent-off.yaml" "$work/explicit-off.yaml" || fail "explicit false renders differently from default"
-if grep -qE 'agent-vps|PASSWORD_AGENT_VPS|oauth2\.device\.authorization\.grant\.enabled' "$out/identity-realm-vps-agent-off.yaml"; then
-  fail "default realm should not include agent-vps or hub-mcp device grant"
+render "$work/explicit-default.yaml" '{"k8s_identity_vps_agent_enabled":false,"k8s_identity_hub_mcp_device_grant":true}'
+cmp -s "$out/identity-realm-vps-agent-off.yaml" "$work/explicit-default.yaml" || fail "explicit default renders differently from default"
+if grep -qE 'agent-vps|PASSWORD_AGENT_VPS' "$out/identity-realm-vps-agent-off.yaml"; then
+  fail "default realm should not include agent-vps"
+fi
+if ! grep -qE 'oauth2\.device\.authorization\.grant\.enabled: "true"' "$out/identity-realm-vps-agent-off.yaml"; then
+  fail "default realm should enable hub-mcp device grant"
+fi
+render "$work/device-off.yaml" '{"k8s_identity_vps_agent_enabled":false,"k8s_identity_hub_mcp_device_grant":false}'
+if grep -qE 'agent-vps|PASSWORD_AGENT_VPS|oauth2\.device\.authorization\.grant\.enabled' "$work/device-off.yaml"; then
+  fail "explicit false should omit agent-vps and hub-mcp device grant"
 fi
 
 # 2. Opt-in enabled
@@ -36,10 +45,10 @@ render "$work/proxmox-on.yaml" '{"k8s_identity_vps_agent_enabled":true,"k8s_iden
 python3 "$here/../identity/realm_to_json.py" "$work/proxmox-on.yaml" "$work/realm.json" >/dev/null ||
   fail "realm_to_json.py refused the opt-in realm"
 
-python3 - "$out/identity-realm-vps-agent-on.yaml" "$out/identity-realm-vps-agent-off.yaml" <<'PY' || fail "opt-in assertions"
-import sys, yaml
+python3 - "$out/identity-realm-vps-agent-on.yaml" "$out/identity-realm-vps-agent-off.yaml" "$work/device-off.yaml" <<'PY' || fail "opt-in assertions"
+import copy, sys, yaml
 
-doc, off = (yaml.safe_load(open(p)) for p in sys.argv[1:3])
+doc, default_doc, device_off = (yaml.safe_load(open(p)) for p in sys.argv[1:4])
 users = doc["spec"]["realm"]["users"]
 vps = [u for u in users if u["username"] == "agent-vps"]
 assert len(vps) == 1, f"expected 1 agent-vps user, got {len(vps)}"
@@ -50,7 +59,7 @@ assert [c["type"] for c in u["credentials"]] == ["password"], f"must have passwo
 assert u["credentials"][0]["value"] == "${PASSWORD_AGENT_VPS}"
 assert u["credentials"][0]["temporary"] is False
 
-new_ph = {k: v for k, v in doc["spec"]["placeholders"].items() if k not in off["spec"]["placeholders"]}
+new_ph = {k: v for k, v in doc["spec"]["placeholders"].items() if k not in default_doc["spec"]["placeholders"]}
 assert list(new_ph.keys()) == ["PASSWORD_AGENT_VPS"], f"unexpected new placeholders: {sorted(new_ph)}"
 assert new_ph["PASSWORD_AGENT_VPS"] == {"secret": {"name": "realm-lab-secrets", "key": "PASSWORD_AGENT_VPS"}}
 assert "TOTP_AGENT_VPS" not in doc["spec"]["placeholders"]
@@ -62,15 +71,26 @@ assert mcp["standardFlowEnabled"] is True
 assert mcp["directAccessGrantsEnabled"] is False
 assert mcp["implicitFlowEnabled"] is False
 assert mcp["serviceAccountsEnabled"] is False
-assert mcp["redirectUris"] == ["http://127.0.0.1/*", "http://[::1]/*", "http://localhost/*"]
+assert mcp["redirectUris"] == [
+    "http://127.0.0.1/*",
+    "http://[::1]/*",
+    "http://localhost/*",
+    "https://antigravity.google/oauth-callback",
+]
+assert mcp["webOrigins"] == []
 assert mcp["attributes"]["pkce.code.challenge.method"] == "S256"
 assert mcp["attributes"]["oauth2.device.authorization.grant.enabled"] == "true"
 
-# Verify nothing else changed compared to default render
+# Verify enabling agent-vps changed nothing else compared to default render
 doc["spec"]["realm"]["users"] = [x for x in doc["spec"]["realm"]["users"] if x["username"] != "agent-vps"]
 del doc["spec"]["placeholders"]["PASSWORD_AGENT_VPS"]
-del mcp["attributes"]["oauth2.device.authorization.grant.enabled"]
-assert doc == off, "opt-in flags changed unexpected fields outside agent-vps and hub-mcp device grant"
+assert doc == default_doc, "opt-in agent-vps flag changed unexpected fields outside agent-vps"
+
+# Verify disabling device grant changes only that single attribute
+default_no_device = copy.deepcopy(default_doc)
+default_mcp = {c["clientId"]: c for c in default_no_device["spec"]["realm"]["clients"]}["hub-mcp"]
+del default_mcp["attributes"]["oauth2.device.authorization.grant.enabled"]
+assert default_no_device == device_off, "k8s_identity_hub_mcp_device_grant=false changed unexpected fields"
 PY
 
 # 3. Bad or colliding usernames (including normalized PASSWORD_* key collisions) refused at render time
