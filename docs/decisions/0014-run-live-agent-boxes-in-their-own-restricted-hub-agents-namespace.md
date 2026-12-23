@@ -16,7 +16,7 @@ accepted-evidence:
   approval-ref: "the owner's typed approval in the project chat of 2026-12-07 at 06:32 UTC, answering owner gate OWN-G1 (GO-ADRS)"
   approval-names: "names D-0014 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
   check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
-  merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
+  merged: "PR #1136 merged at 2026-12-07T07:12Z as 12aa0cd; the record has since been edited in place under D-0006, each change with its line in CORRECTIONS.md"
 revisit-when: a box needs a secret, a route in, or reach beyond DNS and loop-engine; boxes run on a cluster other than c1 (the Activation gate); a real box image is built; loop-engine needs a cluster-wide permission; or a box escapes its Job or namespace
 ---
 
@@ -28,9 +28,9 @@ On 2026-12-06 the owner approved central-hub-app's Decisions #5A and #6A as that
 
 With it, `serve --allow-live-boxes` applies an agent's box as a Kubernetes Job and a NetworkPolicy in namespace `hub-agents`, reads its pod and log, runs allowlisted commands in it through `pods/exec`, and deletes both when the box stops. It is the first time a pod on c1 can create and delete workloads. No record says where that boundary sits.
 
-Until this record's pull request, c1's values set no box image, so the app fell back to `registry.invalid/central-hub/agent-box:unpinned`, which no node can pull. The same pull request sets `liveBoxes.image` and makes the chart refuse live boxes without an image pinned by digest.
+On c1, `hosts/kubernetes/home/c1/apps/loop-engine/values.yaml` sets `liveBoxes.enabled: true`, pins `liveBoxes.image` by digest (the chart refuses live boxes without a digest-pinned image), enables per-box short-lived tokens (`liveBoxes.boxTokens: true`, app spec 0058), and sets `liveBoxes.tty: k8s` (`LOOP_ENGINE_BOX_TTY=k8s`, using the Role's `pods/exec` right while refusing `local` and denying `pods/portforward`).
 
-central-hub-app's spec 0050 (read at `1bb850b8`, the commit c1 now pins) changes what a box is. Its Job runs an argv command, `["sleep", "1800"]` by default, so a box stays up. loop-engine's namespace comes from `LOOP_ENGINE_NAMESPACE`, which the chart sets to its own release namespace. And an admin may build box templates (`loop.box_templates`) that set a box's image, command, bounds and egress.
+Under central-hub-app's spec 0050, each box Job runs an argv command, `["sleep", "1800"]` by default, so a box stays up. loop-engine's namespace comes from `LOOP_ENGINE_NAMESPACE`, which the chart sets to its own release namespace. And an admin may build box templates (`loop.box_templates`) that set a box's image, command, bounds and egress.
 
 ## Decision Drivers
 
@@ -48,7 +48,7 @@ central-hub-app's spec 0050 (read at `1bb850b8`, the commit c1 now pins) changes
 
 ## Decision Outcome
 
-Proposed option: **1**.
+Chosen option: **1**.
 
 ```mermaid
 flowchart LR
@@ -63,7 +63,7 @@ flowchart LR
 ### Rules
 
 1. **A namespace of the boxes alone.** `liveBoxes.namespace` (c1: `hub-agents`) is never loop-engine's own, `default` or a `kube-` namespace (the chart refuses each). It enforces, audits and warns at Pod Security `restricted`.
-2. **loop-engine's Role there, nothing cluster-wide.** `create`, `get`, `list`, `watch` and `delete` on Jobs and NetworkPolicies; `get`, `list` and `watch` on pods; `get` on `pods/log`; `create` on `pods/exec`. No ConfigMap, no pod `create`, no `pods/portforward`, no ClusterRole. No Secret either, except that with `liveBoxes.boxTokens: true` (app spec 0058; on in c1's values since spec 0020) the Role also has `create` and `delete` on Secrets, for each live box's own token Secret `<job>-token`, and no `get`, `list` or `watch` on them. AppProject c1 lets the loop-engine app write to the namespace only while the switch is on (`c1Project.extraNamespaces`); the chart test refuses one without the other.
+2. **loop-engine's Role there, nothing cluster-wide.** `create`, `get`, `list`, `watch` and `delete` on Jobs and NetworkPolicies; `get`, `list` and `watch` on pods; `get` on `pods/log`; `create` on `pods/exec` (also used by `liveBoxes.tty: k8s`; the app's `local` TTY mode is refused by the chart). No ConfigMap, no pod `create`, no `pods/portforward`, no ClusterRole. No Secret either, except that with `liveBoxes.boxTokens: true` (app spec 0058; on in c1's values since spec 0020) the Role also has `create` and `delete` on Secrets, for each live box's own token Secret `<job>-token`, and no `get`, `list` or `watch` on them. AppProject c1 lets the loop-engine app write to the namespace only while the switch is on (`c1Project.extraNamespaces`); the chart test refuses one without the other.
 3. **No secret store.** No ClusterSecretStore lists the box namespace, so no ExternalSecret there can read OpenBao (D-0051); `test_secret_store_conditions.sh` checks it.
 4. **Each box is hardened by the app.** Non-root uid 1000, read-only root filesystem, no privilege escalation, every capability dropped, `RuntimeDefault` seccomp, no ServiceAccount token, no host network, PID or IPC, `emptyDir` workspace only, a deadline (30 minutes, or a template's 60 to 7200 seconds) and a one-hour clean-up after it ends. The container runs an argv command, never a shell string: `["sleep", "1800"]`, or a template's, which the app refuses if it starts a shell or hands an interpreter `-c` or `-e`.
 5. **Each box has its own default-deny NetworkPolicy.** No ingress. Egress, by the box's template: `loop_engine_only` (the default, and every box without a template) allows cluster DNS and loop-engine's pods on 8090 in the namespace `LOOP_ENGINE_NAMESPACE` names. `deny_all` allows nothing, not even DNS. `https_allowlist` adds TCP 443 to any address outside the app's private, shared, loopback, link-local and this-network ranges.

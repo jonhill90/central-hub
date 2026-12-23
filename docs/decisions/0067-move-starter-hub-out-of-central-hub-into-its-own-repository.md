@@ -16,29 +16,19 @@ accepted-evidence:
   approval-ref: "the owner's typed approval in the project chat of 2026-12-07 at 06:32 UTC, answering owner gate OWN-G1 (GO-ADRS)"
   approval-names: "names D-0067 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
   check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
-  merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
-revisit-when: the new repository is not created within a month of acceptance; Starter-Hub stops wrapping `hosts/rebuild-k8s.sh`; the rebuild script moves out of central-hub; or a second repository needs to ship an image built from central-hub's `hosts/`
+  merged: "PR #1136 merged at 2026-12-07T07:12Z as 12aa0cd; the record has since been edited in place under D-0006, each change with its line in CORRECTIONS.md"
+revisit-when: Starter-Hub stops wrapping `hosts/rebuild-k8s.sh`; the rebuild script moves out of central-hub; or a second repository needs to ship an image built from central-hub's `hosts/`
 ---
 
 # Move Starter-Hub out of central-hub into its own repository, which builds its image from a pinned central-hub commit and keeps D-0020's rules
 
 ## Context and Problem Statement
 
-`hosts/starter-hub/` holds Starter-Hub, the owner's local day-0 page that checks, dry-runs and runs `hosts/rebuild-k8s.sh` (D-0020, proposed; spec [0014](../specs/0014-starter-hub-day0-bootstrap-container.md)). It is an application: a Python web server (`server.py`, standard library only), a single-page UI (`ui.html`) and a `Containerfile` with its `.dockerignore`. D-0011 keeps the code for every machine below Kubernetes in `hosts/`; Starter-Hub configures no machine. It is app code in an infrastructure repository.
+Starter-Hub is the owner's local day-0 page that checks, dry-runs and runs `hosts/rebuild-k8s.sh` (D-0020, accepted; spec [0014](../specs/0014-starter-hub-day0-bootstrap-container.md)). It is an application: a Python web server (`server.py`, standard library only), a single-page UI (`ui.html`) and a `Containerfile` with its `.dockerignore`. D-0011 keeps the code for every machine below Kubernetes in `hosts/`; Starter-Hub configures no machine. It is app code that belongs outside an infrastructure repository.
 
-On 2026-12-06 the owner decided that Starter-Hub belongs in a repository of its own, not in `central-hub/hosts/starter-hub/`. The owner also asked that the repository's exact name and its visibility be confirmed with them before it is created.
+On 2026-12-06 the owner decided that Starter-Hub belongs in a repository of its own, and on 2026-12-07 (`GO-STARTER-REPO`) approved the public repository `jonhill90/starter-hub`. Spec [0022](../specs/0022-remove-starter-hub-after-standalone-repo-ci-pass.md) (PR #1137, `7e7bec37`) completed the extraction from `hosts/starter-hub/` after the standalone repository's `unit`, `ui`, and `image` CI jobs passed; `central-hub` now keeps pointers (`hosts/README.md`, runbook [rebuild-k8s-layer-with-one-command.md](../runbooks/rebuild-k8s-layer-with-one-command.md), spec 0014, and D-0020) and continues testing `hosts/rebuild-k8s.sh --fit` and its stage list (rule 6).
 
-Every place central-hub holds or names Starter-Hub today (a `git grep -il starter-hub` on this branch):
-
-| Kind | Paths |
-|---|---|
-| App code | `hosts/starter-hub/Containerfile`, `hosts/starter-hub/Containerfile.dockerignore`, `hosts/starter-hub/server.py`, `hosts/starter-hub/ui.html` |
-| CI | `.github/hosts-check/starter-hub/pve_standin.py`, `.github/hosts-check/tests/test_starter_hub.py`, `.github/hosts-check/tests/test_starter_hub.sh`, `.github/hosts-check/tests/test_starter_hub_image.sh`, the `starter-hub` target and the `scripts` suite line in `.github/hosts-check/run.sh`, the `starter-hub` job in `.github/workflows/hosts.yml` |
-| Records and specs | D-0020 (proposed), spec 0014 (proposed), spec [0016](../specs/0016-vps-ci-rehearsals-and-starter-hub-checks.md) (its Starter-Hub part), the specs index |
-| Docs | `hosts/README.md` (its row), runbook [rebuild-k8s-layer-with-one-command.md](../runbooks/rebuild-k8s-layer-with-one-command.md) ("From the Starter-Hub page"), `.github/hosts-check/README.md` |
-| Names only | spec 0016's file name, cited by `hosts/vps-apps/compose.tailnet.draft.yaml`, `docs/reference/vps-proxy-caddy-vs-traefik-draft.md`, `docs/runbooks/set-up-the-vps-app-host.md` and the VPS tests in `.github/hosts-check/` |
-
-The `Containerfile` copies `hosts/` whole into the image (`COPY hosts/ /opt/central-hub/hosts/`) and installs `hosts/ansible/requirements.txt`, so the image is built from a central-hub checkout. A repository of its own has to get that tree another way.
+Because the standalone repository does not keep a copy of `central-hub/hosts/`, its `Containerfile` fetches `central-hub`'s `hosts/` at one pinned commit given as a build argument.
 
 ## Decision Drivers
 
@@ -57,7 +47,7 @@ The `Containerfile` copies `hosts/` whole into the image (`COPY hosts/ /opt/cent
 
 ## Decision Outcome
 
-Proposed option: **1**, with option 3 as a run-time override.
+Chosen option: **1**, with option 3 as a run-time override.
 
 ```mermaid
 flowchart LR
@@ -79,11 +69,11 @@ flowchart LR
 
 ### Rules
 
-1. **Starter-Hub's code lives in its own repository**, named and made public or private only after the owner confirms both. Creating it is the owner's step; nothing here creates it.
+1. **Starter-Hub's code lives in its own public repository, `jonhill90/starter-hub`**, confirmed by the owner on 2026-12-07 (`GO-STARTER-REPO`). Nothing here creates or mutates that repository.
 2. **D-0020's rules move with it unchanged:** it only wraps the script, never tears down, defaults to dev and dry run with prod apply off, binds loopback, keeps private files outside and redacts output.
 3. **One pinned central-hub commit per image**, a full 40-character commit as a build argument, recorded in an image label and shown on the page. Bumping it is a pull request in the Starter-Hub repository.
 4. **History is kept:** the first commit of the new repository comes from `git subtree split --prefix=hosts/starter-hub`, so `server.py`, `ui.html` and the `Containerfile` keep their history. The CI files under `.github/hosts-check/` move by plain copy with a pointer to this record.
-5. **central-hub keeps a pointer, not code:** after the new repository's CI passes, one central-hub pull request removes `hosts/starter-hub/`, its tests, the `starter-hub` job and target, and points `hosts/README.md`, the runbook and spec 0014 at the new repository. D-0020 is updated in place before it is accepted, or by a decision change if it is accepted first (D-0006).
+5. **central-hub keeps a pointer, not code:** `hosts/starter-hub/`, its four test files, and the `starter-hub` job and target are removed from `central-hub` (spec [0022](../specs/0022-remove-starter-hub-after-standalone-repo-ci-pass.md), PR #1137), and `hosts/README.md`, the rebuild runbook, spec 0014 and D-0020 point at `jonhill90/starter-hub`.
 6. **central-hub's own CI keeps proving the script**, not the page: `rebuild-k8s.sh --fit` and the stage list stay tested here, so a change to the script that would break Starter-Hub's parser fails a test in central-hub too.
 
 ### Consequences
@@ -95,23 +85,20 @@ flowchart LR
 
 ### Confirmation
 
-- The Starter-Hub repository's CI builds the image for linux/amd64 without pushing and runs the dry-run tests against the real `--fit` of the pinned commit, as `.github/hosts-check/tests/test_starter_hub_image.sh` does here today.
-- After the removal pull request, `git grep -il starter-hub -- hosts .github` in central-hub finds no code, only pointers.
+- The `jonhill90/starter-hub` repository's CI builds the image for linux/amd64 without pushing and runs the dry-run tests against the real `--fit` of the pinned commit.
+- `git grep -il starter-hub -- hosts .github` in central-hub finds no Starter-Hub app code, only pointers and the script tests of rule 6.
 - The reviewing agent checks the image label against the build argument.
 
 ### Exit path
 
-Moving it back is the reverse: `git subtree add --prefix=hosts/starter-hub` from the Starter-Hub repository and the CI files copied back. Dropping Starter-Hub leaves `hosts/rebuild-k8s.sh` as the one way to rebuild, as it is today.
+Moving it back is the reverse: `git subtree add --prefix=hosts/starter-hub` from `jonhill90/starter-hub` and the CI files copied back. Dropping Starter-Hub leaves `hosts/rebuild-k8s.sh` as the one way to rebuild.
 
-### Extraction checklist (parked until the owner names the repository)
+### Extraction status
 
-1. The owner confirms the repository's name (proposed: `starter-hub` under the same account) and whether it is public or private.
-2. In a scratch clone: `git subtree split --prefix=hosts/starter-hub -b starter-hub-split`; push that branch as the new repository's first `main`.
-3. Copy `.github/hosts-check/starter-hub/pve_standin.py`, `tests/test_starter_hub.py`, `tests/test_starter_hub.sh` and `tests/test_starter_hub_image.sh`, and the `starter-hub` job from `.github/workflows/hosts.yml`, adapted to the new layout.
-4. Change the `Containerfile` from `COPY hosts/` to a fetch of central-hub at the build argument's commit, with a check of the fetched commit.
-5. Add the new repository's README, a link to D-0020 and this record, and its own `SECURITY.md`.
-6. When its CI passes: in central-hub, remove `hosts/starter-hub/` and the four CI files, drop the `starter-hub` target and the `scripts` suite line from `.github/hosts-check/run.sh` and the job from `hosts.yml`, and repoint `hosts/README.md`, the runbook, spec 0014 and the specs index; spec 0016 keeps its file name.
-7. Record the move in `CORRECTIONS.md` with the new repository's name and first commit.
+Completed on 2026-12-07 under the owner's `GO-STARTER-REPO` approval and spec [0022](../specs/0022-remove-starter-hub-after-standalone-repo-ci-pass.md) (PR #1137, `7e7bec37`):
+
+1. `jonhill90/starter-hub` was created public from `git subtree split --prefix=hosts/starter-hub` (first commit `519fe99`), with its pinned-commit fetch `Containerfile`, CI suite (`unit`, `ui`, `image`), README, and `SECURITY.md`.
+2. After all three CI jobs passed on `jonhill90/starter-hub` (GitHub Actions run `47766259595`), PR #1137 removed `hosts/starter-hub/` and its four CI files from `central-hub`, repointed `hosts/README.md`, the rebuild runbook, spec 0014, and D-0020, and recorded the move in `CORRECTIONS.md`.
 
 ## Pros and Cons of the Options
 
@@ -137,6 +124,6 @@ Moving it back is the reverse: `git subtree add --prefix=hosts/starter-hub` from
 
 ## More Information
 
-- Sources: D-0011, D-0020, specs 0014 and 0016, `hosts/starter-hub/Containerfile`, `.github/hosts-check/run.sh`, `.github/workflows/hosts.yml`; the owner's decision of 2026-12-06 on Starter-Hub's repository; hub-mcp's pinned-commit fetch in `hosts/kubernetes/home/c1/apps/hub-mcp/templates/app.yaml` as the model for rule 3.
+- Sources: D-0011, D-0020, specs 0014, 0016 and [0022](../specs/0022-remove-starter-hub-after-standalone-repo-ci-pass.md), `jonhill90/starter-hub`, `hosts/README.md`, `.github/hosts-check/run.sh`, `.github/workflows/hosts.yml`; the owner's decisions of 2026-12-06 and 2026-12-07 (`GO-STARTER-REPO`) on Starter-Hub's repository; hub-mcp's pinned-commit fetch in `hosts/kubernetes/home/c1/apps/hub-mcp/templates/app.yaml` as the model for rule 3.
 - Spec: [0017](../specs/0017-docs-contradictions-adr-guards-and-repo-boundaries.md).
 - Diagram: above.

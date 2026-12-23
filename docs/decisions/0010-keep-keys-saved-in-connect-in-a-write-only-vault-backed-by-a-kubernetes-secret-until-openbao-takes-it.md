@@ -16,7 +16,7 @@ accepted-evidence:
   approval-ref: "the owner's typed approval in the project chat of 2026-12-07 at 06:32 UTC, answering owner gate OWN-G1 (GO-ADRS)"
   approval-names: "names D-0010 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
   check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
-  merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
+  merged: "PR #1136 merged at 2026-12-07T07:12Z as 12aa0cd; the record has since been edited in place under D-0006, each change with its line in CORRECTIONS.md"
 revisit-when: the owner's go sets the loop-engine chart's secretVault.backend to openbao on c1; the owner can sign in to OpenBao's web UI and wants to save keys there; c1's etcd encryption at rest changes; a key saved in /connect is found outside its Secret; or a second app needs the vault's keys
 ---
 
@@ -53,7 +53,7 @@ The OpenBao backend this record waits for is built. central-hub-app's loop-engin
 
 ## Decision Outcome
 
-Proposed option: **1**.
+Chosen option: **1**.
 
 ```mermaid
 flowchart LR
