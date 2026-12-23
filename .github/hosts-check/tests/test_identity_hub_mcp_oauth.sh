@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Deterministic regression test for the rendered `hub-mcp` Keycloak client JSON (tasks/clients.yml -> files/client-json.py):
-# 1. Default render (device grant enabled): client-json.py extracts `hub-mcp` with zero secret env vars and asserts
-#    Antigravity's exact HTTPS callback (`https://antigravity.google/oauth-callback`) plus all 3 loopback URIs,
-#    `webOrigins: []`, `publicClient: true`, `pkce.code.challenge.method: S256`, `hub-mcp audience` and `groups`
-#    mappers, and `oauth2.device.authorization.grant.enabled: "true"`.
-# 2. Explicit `k8s_identity_hub_mcp_device_grant: true` matches the default render byte for byte.
-# 3. Explicit `k8s_identity_hub_mcp_device_grant: false` omits `oauth2.device.authorization.grant.enabled` while
-#    preserving all redirect URIs, PKCE S256, publicClient, and mappers.
+# 1. Default render (device grant enabled) matches explicit `k8s_identity_hub_mcp_device_grant: true` byte for byte.
+# 2. Explicit `k8s_identity_hub_mcp_device_grant: false` renders `oauth2.device.authorization.grant.enabled: "false"`
+#    (explicit `"false"`, not omitted, so in-place `kcadm` updates via `ensure-client.sh` disable it on a live realm).
+# 3. `client-json.py` extracts `hub-mcp` with zero secret env vars and asserts Antigravity's exact HTTPS callback
+#    (`https://antigravity.google/oauth-callback`) plus all 3 loopback URIs, `webOrigins: []`, `publicClient: true`,
+#    `pkce.code.challenge.method: S256`, `hub-mcp audience`, `groups`, and `realm roles` mappers, and the device grant
+#    attribute for both enabled and disabled renders.
+# 4. Placeholder parity passes via `realm_to_json.py`.
 # Usage: test_identity_hub_mcp_oauth.sh [dir]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,8 +17,11 @@ trap 'rm -rf "$work"' EXIT
 out=${1:-$work}
 fail() { echo "FAIL: identity-hub-mcp-oauth: $*" >&2; exit 1; }
 render() { # <dest> <json>
-  (cd "$top/hosts/ansible" && ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i localhost, \
-    "$here/../manifests/render.yml" -e role=k8s_identity -e template=realm.yaml.j2 -e dest="$1" -e "$2" >/dev/null 2>"$work/err")
+  if ! (cd "$top/hosts/ansible" && ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i localhost, \
+    "$here/../manifests/render.yml" -e role=k8s_identity -e template=realm.yaml.j2 -e dest="$1" -e "$2" >/dev/null 2>"$work/err"); then
+    cat "$work/err" >&2
+    fail "ansible render failed for $1 ($2)"
+  fi
 }
 client_json=$top/hosts/ansible/roles/k8s_identity/files/client-json.py
 
@@ -86,7 +90,7 @@ for label, client in (("enabled", on_client), ("disabled", off_client)):
     assert roles["config"]["claim.name"] == "roles", roles
 
 assert on_client["attributes"].get("oauth2.device.authorization.grant.enabled") == "true", on_client["attributes"]
-assert "oauth2.device.authorization.grant.enabled" not in off_client["attributes"], off_client["attributes"]
+assert off_client["attributes"].get("oauth2.device.authorization.grant.enabled") == "false", off_client["attributes"]
 PY
 
 # 4. Placeholder parity with proxmox included (same shape as run.sh identity job)

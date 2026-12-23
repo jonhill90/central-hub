@@ -4,7 +4,8 @@
 # 1. Default (agent-vps false, device grant true): no agent-vps user, no PASSWORD_AGENT_VPS placeholder;
 #    oauth2.device.authorization.grant.enabled="true" on hub-mcp; byte-for-byte identical to setting
 #    k8s_identity_vps_agent_enabled=false and k8s_identity_hub_mcp_device_grant=true explicitly.
-#    Setting k8s_identity_hub_mcp_device_grant=false omits oauth2.device.authorization.grant.enabled only.
+#    Setting k8s_identity_hub_mcp_device_grant=false explicitly sets oauth2.device.authorization.grant.enabled="false"
+#    so in-place kcadm client updates disable it cleanly on a live realm.
 # 2. Both enabled: adds one user `agent-vps` in group `/lab-viewers` only (never lab-admins, no TOTP credential,
 #    password placeholder ${PASSWORD_AGENT_VPS} declared in realm-lab-secrets), keeps
 #    oauth2.device.authorization.grant.enabled="true" on client hub-mcp while preserving PKCE S256 and public
@@ -34,8 +35,11 @@ if ! grep -qE 'oauth2\.device\.authorization\.grant\.enabled: "true"' "$out/iden
   fail "default realm should enable hub-mcp device grant"
 fi
 render "$work/device-off.yaml" '{"k8s_identity_vps_agent_enabled":false,"k8s_identity_hub_mcp_device_grant":false}'
-if grep -qE 'agent-vps|PASSWORD_AGENT_VPS|oauth2\.device\.authorization\.grant\.enabled' "$work/device-off.yaml"; then
-  fail "explicit false should omit agent-vps and hub-mcp device grant"
+if grep -qE 'agent-vps|PASSWORD_AGENT_VPS' "$work/device-off.yaml"; then
+  fail "explicit false should omit agent-vps"
+fi
+if ! grep -qE 'oauth2\.device\.authorization\.grant\.enabled: "false"' "$work/device-off.yaml"; then
+  fail "explicit false should set hub-mcp device grant to false"
 fi
 
 # 2. Opt-in enabled
@@ -86,10 +90,10 @@ doc["spec"]["realm"]["users"] = [x for x in doc["spec"]["realm"]["users"] if x["
 del doc["spec"]["placeholders"]["PASSWORD_AGENT_VPS"]
 assert doc == default_doc, "opt-in agent-vps flag changed unexpected fields outside agent-vps"
 
-# Verify disabling device grant changes only that single attribute
+# Verify disabling device grant changes only that single attribute to "false"
 default_no_device = copy.deepcopy(default_doc)
 default_mcp = {c["clientId"]: c for c in default_no_device["spec"]["realm"]["clients"]}["hub-mcp"]
-del default_mcp["attributes"]["oauth2.device.authorization.grant.enabled"]
+default_mcp["attributes"]["oauth2.device.authorization.grant.enabled"] = "false"
 assert default_no_device == device_off, "k8s_identity_hub_mcp_device_grant=false changed unexpected fields"
 PY
 

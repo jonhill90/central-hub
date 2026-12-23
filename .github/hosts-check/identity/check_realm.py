@@ -93,18 +93,18 @@ def authorize_status(client_id, redirect_uri):
 def device_auth_ok(client_id):
     """RFC 8628 device authorization request via realm lab's OIDC discovery device_authorization_endpoint."""
     base = f"http://{container_ip()}:8080"
-    with urllib.request.urlopen(f"{base}/realms/lab/.well-known/openid-configuration", timeout=10) as r:
-        endpoint = json.load(r).get("device_authorization_endpoint", "")
-    if not endpoint:
-        return False
-    req = urllib.request.Request(
-        endpoint.replace(HOST, base, 1),
-        data=urllib.parse.urlencode({"client_id": client_id, "scope": "openid"}).encode())
     try:
+        with urllib.request.urlopen(f"{base}/realms/lab/.well-known/openid-configuration", timeout=10) as r:
+            endpoint = json.load(r).get("device_authorization_endpoint", "")
+        if not endpoint.startswith(HOST + "/"):
+            return False
+        req = urllib.request.Request(
+            endpoint.replace(HOST, base, 1),
+            data=urllib.parse.urlencode({"client_id": client_id, "scope": "openid"}).encode())
         with urllib.request.urlopen(req, timeout=10) as r:
             body = json.load(r)
             return r.status == 200 and bool(body.get("device_code")) and bool(body.get("user_code"))
-    except urllib.error.HTTPError:
+    except urllib.error.URLError:
         return False
 
 
@@ -304,7 +304,8 @@ def main(src):
                   "client hub-mcp allows Antigravity's exact HTTPS callback")
             check(authorize_status("hub-mcp", "https://antigravity.google/oauth-callback") == 200,
                   "client hub-mcp takes Antigravity redirect https://antigravity.google/oauth-callback")
-            for bad_ag in ("https://antigravity.google/other", "http://antigravity.google/oauth-callback",
+            for bad_ag in ("https://antigravity.google/other", "https://antigravity.google/oauth-callback/",
+                           "http://antigravity.google/oauth-callback",
                            "https://antigravity.google.evil.example.com/oauth-callback"):
                 check(authorize_status("hub-mcp", bad_ag) == 400,
                       f"client hub-mcp refuses redirect {bad_ag}")
