@@ -92,9 +92,8 @@ The owner said yes to the proposed names, with the PRD under `docs/`, on 2026-10
    - Sketches of code that does not exist yet are allowed.
    - The agent that writes the code does not edit the acceptance criteria in the same step.
 5. **Acceptance and freezing.**
-   - The owner accepts a spec as they accept a record: a message naming the PR number and head SHA.
-   - The merge records the acceptance.
-   - A spec carries a status field, and after merge its body is not edited.
+   - A spec moves to `accepted` when approved on its PR (or by owner direction) and to `done` when the change finishes and its acceptance criteria pass; the merge records that transition.
+   - A spec carries a status field, and after merge an `accepted` or `done` spec's body is not edited.
    - Agents treat a merged spec as history, not as current truth.
 6. **Pointing to code.**
    - Never copy existing code, requirement rows or decision records. Link to them instead.
@@ -132,7 +131,7 @@ The owner said yes to the proposed names, with the PRD under `docs/`, on 2026-10
     - `done`: the change is finished and its acceptance criteria pass;
     - `dropped`: stopped before it was done, with the reason noted in the spec;
     - `superseded`: a newer spec replaces it, named in `superseded-by`.
-12. **Who moves a spec.** Agents write `draft` or `proposed`, and follow the PR review and merge discipline when moving a spec to `accepted`, `done`, `dropped` or `superseded`.
+12. **Who moves a spec.** Agents write `draft` or `proposed`, and follow the PR review and merge discipline (or owner direction) when moving a spec to `accepted`, `done`, `dropped` or `superseded`.
 13. **Front-matter fields.** A spec's front matter follows `jonhill90/central-hub-app`: required `id` (`SPEC-NNNN`), `kind: spec`, `title`, `status`, `created` (`YYYY-MM-DD`) and `updated` (`YYYY-MM-DD`), plus optional `supersedes` and `superseded-by` (required when `status: superseded`). Legacy `system` and empty evidence placeholders are omitted; optional `accepted-evidence` and `done-evidence` remain valid so historical `done` specs (`0001`, `0002`, `0004`, `0007`, `0009`, `0010`) preserve their recorded approval facts untouched (D-0006 step 7).
 14. **Replaced drafts.** The three earlier Research drafts (platform PRD, documentation contract, first-slice spec) are replaced by `docs/PRD.md`, by this record, and by the first spec in `docs/specs/`.
 15. **Where it is written down.** `docs/specs/README.md` holds the steps, a template and the index. This record is the source if the two differ.

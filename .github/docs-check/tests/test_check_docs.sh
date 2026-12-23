@@ -124,6 +124,7 @@ spec_edit_case "spec: done without heavy evidence"  "0026-test.md" "status: prop
 spec_edit_case "spec: id mismatch"                  "0026-test.md" "id: SPEC-0026" "id: SPEC-0099" "does not match file name SPEC-0026"
 spec_edit_case "spec: wrong kind"                   "0026-test.md" "kind: spec" "kind: adr" "spec"
 spec_edit_case "spec: legacy system field rejected" "0026-test.md" "kind: spec" $'kind: spec\nsystem: 8' "Additional properties"
+spec_edit_case "spec: empty accepted-evidence rejected" "0026-test.md" "superseded-by:" $'superseded-by:\naccepted-evidence:' "accepted-evidence"
 spec_edit_case "spec: superseded needs successor"   "0026-test.md" "status: proposed" "status: superseded" "superseded-by"
 spec_edit_case "spec: updated earlier than created" "0026-test.md" "updated: 2026-12-23" "updated: 2026-12-01" "updated is earlier than created"
 spec_edit_case "spec: invalid calendar date"        "0026-test.md" "updated: 2026-12-23" "updated: 2026-02-30" "not a real YYYY-MM-DD date"
@@ -133,6 +134,8 @@ spec_edit_case "spec: new spec rejects What and why" "0026-test.md" $'## Context
 spec_edit_case "spec: legacy frozen spec passes"    "0001-legacy.md" $'## Context\n\nWhy this change exists.\n\n## Approach' '## What and why' ""
 spec_edit_case "spec: missing Acceptance criteria"  "0026-test.md" "## Acceptance criteria" "## Verification" 'needs a `## Acceptance criteria` section'
 spec_edit_case "spec: empty Acceptance criteria"    "0026-test.md" '- [ ] Check passes (`test_check_docs.sh`).' 'No checklist items here.' "empty acceptance criteria"
+spec_edit_case "spec: bare checkbox rejected"       "0026-test.md" '- [ ] Check passes (`test_check_docs.sh`).' '- [ ]' "empty acceptance criteria"
+spec_edit_case "spec: fenced list ignored"          "0026-test.md" '- [ ] Check passes (`test_check_docs.sh`).' $'```text\n- example only\n```' "empty acceptance criteria"
 
 gen_case() { # name, old text, new text, expected error: gen_index.py --check must fail with it
   d=$(mktemp -d); mkdir -p "$d/docs/decisions" "$d/docs/standards" "$d/docs/specs"

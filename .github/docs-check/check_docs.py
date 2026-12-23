@@ -23,7 +23,8 @@ HERE = Path(__file__).resolve().parent
 FRONT = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 FENCE = re.compile(r"^\s*(```|~~~)")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+\S")
+LIST_MARKER = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(.*)$")
+CHECKBOX_ONLY = re.compile(r"^\[[ xX]\](?:\s+(.*))?$")
 # Pre-alignment frozen specs (0001-0025) keep their legacy `## What and why` bodies (D-0007 rule 5).
 LEGACY_SPEC_MAX = 25
 
@@ -67,12 +68,26 @@ def section_body(lines, title):
     for line in lines:
         if FENCE.match(line):
             fenced = not fenced
+            continue
         if not fenced and line.startswith("## "):
             inside = line[3:].strip().rstrip("#").strip().lower() == title.lower()
             continue
-        if inside:
+        if inside and not fenced:
             body.append(line)
     return body
+
+
+def is_criterion_item(line):
+    m = LIST_MARKER.match(line)
+    if not m:
+        return False
+    rest = m.group(1).strip()
+    if not rest:
+        return False
+    cb = CHECKBOX_ONLY.match(rest)
+    if cb:
+        return bool((cb.group(1) or "").strip())
+    return True
 
 
 def parse_iso_date(value):
@@ -169,7 +184,7 @@ def main(root: Path) -> int:
             if "acceptance criteria" not in present:
                 errors.append(f"{rel}: needs a `## Acceptance criteria` section")
             else:
-                items = [ln for ln in section_body(body_lines, "Acceptance criteria") if LIST_ITEM.match(ln)]
+                items = [ln for ln in section_body(body_lines, "Acceptance criteria") if is_criterion_item(ln)]
                 if not items:
                     errors.append(
                         f"{rel}: empty acceptance criteria: list each acceptance criterion, "

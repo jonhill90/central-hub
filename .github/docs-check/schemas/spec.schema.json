@@ -16,14 +16,12 @@
     "superseded-by": { "type": ["null", "string"] },
     "accepted-evidence": {
       "oneOf": [
-        { "type": "null" },
         { "type": "string", "minLength": 1 },
         { "$ref": "common.schema.json#/$defs/approval" }
       ]
     },
     "done-evidence": {
       "oneOf": [
-        { "type": "null" },
         { "type": "string", "minLength": 1 },
         { "$ref": "common.schema.json#/$defs/approval" }
       ]
