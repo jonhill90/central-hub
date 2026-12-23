@@ -33,9 +33,9 @@
     - not ansible_check_mode
   tags: [remote_harnesses]
 
-- name: Verify loopback UID guard is active before configuring anonymous Rex behind Caddy
+- name: Verify loopback UID guard output chain is active before configuring anonymous Rex behind Caddy
   ansible.builtin.command:
-    argv: ["{{ agent_box_nft_bin }}", "list", "table", "inet", "caddy_loopback_guard"]
+    argv: ["{{ agent_box_nft_bin }}", "list", "chain", "inet", "caddy_loopback_guard", "output"]
   register: agent_box_remote_harnesses_guard_check
   changed_when: false
   when:
@@ -43,7 +43,7 @@
     - not ansible_check_mode
   tags: [remote_harnesses]
 
-- name: Assert active loopback UID guard structurally enforces Rex UID isolation and local self-443 block
+- name: Assert active loopback UID guard output chain enforces Rex UID isolation and local self-443 block
   ansible.builtin.assert:
     that:
       - >-
@@ -58,8 +58,8 @@
         ('oifname "lo" ip daddr ' ~ agent_box_caddy_bind_address ~
          ' tcp dport 443 reject with tcp reset') in (agent_box_remote_harnesses_guard_check.stdout | default(''))
     fail_msg: >-
-      Active inet caddy_loopback_guard table must contain output hook rules blocking non-caddy UIDs on
-      lo:{{ agent_box_remote_harnesses_rex_port }} and blocking local lo connections to
+      Active inet caddy_loopback_guard output chain must enforce non-caddy UID block on
+      lo:{{ agent_box_remote_harnesses_rex_port }} and local lo block to
       {{ agent_box_caddy_bind_address }}:443 before configuring anonymous Rex (run --tags caddy,remote_harnesses).
     quiet: true
   when:
