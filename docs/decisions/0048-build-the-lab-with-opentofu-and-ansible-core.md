@@ -51,7 +51,7 @@ Between 04:43:45 and 04:44:57 UTC on 2026-11-14 the owner ruled that no piece of
 
 ## Decision Outcome
 
-Proposed: **option 1**, what runs. Option 2 is ruled out because Terraform is under the Business Source License. Option 3 is a paid product.
+Chosen: **option 1**, what runs. Option 2 is ruled out because Terraform is under the Business Source License. Option 3 is a paid product.
 
 Diagram: not applicable. The order between the folders is written in `hosts/README.md` and STD-0004.
 
@@ -68,7 +68,7 @@ The owner's words of 04:44:57 UTC reach further than STD-0006's register row, so
 
 ### Rules
 
-1. **Licences.** OpenTofu, MPL-2.0. Providers: `bpg/proxmox`, `hashicorp/azurerm`, `hashicorp/azuread`, `hashicorp/local` and `hashicorp/time` are MPL-2.0, `tailscale/tailscale` is MIT, and `cloudflare/cloudflare` is Apache-2.0 (D-0045). ansible-core and the collections `oxlorg.opnsense`, `community.general` and `ansible.posix` are GPL-3.0.
+1. **Licences.** OpenTofu, MPL-2.0. Providers: `bpg/proxmox`, `hashicorp/azurerm`, `hashicorp/azuread`, `hashicorp/google`, `hashicorp/archive`, `hashicorp/local` and `hashicorp/time` are MPL-2.0, `tailscale/tailscale` is MIT, and `cloudflare/cloudflare` is Apache-2.0 (D-0045). ansible-core and the collections `oxlorg.opnsense`, `community.general` and `ansible.posix` are GPL-3.0.
 2. **Only the free cores.** The controller installs `ansible-core` from `requirements.txt` and the collections from `requirements.yml`, both pinned. It never installs Ansible Automation Platform, certified content or Terraform.
 3. **State and secrets** stay where D-0038 and the runbooks put them; this record changes neither.
 

@@ -16,7 +16,7 @@ accepted-evidence:
   approval-ref: "the owner's typed approval in the project chat of 2026-12-07 at 06:32 UTC, answering owner gate OWN-G1 (GO-ADRS)"
   approval-names: "names D-0069 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
   check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
-  merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
+  merged: "PR #1136 merged at 2026-12-07T07:12Z as 12aa0cd; the record has since been edited in place under D-0006, each change with its line in CORRECTIONS.md"
 revisit-when: a loop's script node is allowed to run a command in a live run; an operational loop writes outside the board, the runs, the runtime facts or the workbench's agent rows; a scheduled trigger runs live without a person starting it; the agents get identities of their own (the Activation gate); or a loop's spend passes what the owner set in the policy gate
 ---
 
@@ -24,7 +24,7 @@ revisit-when: a loop's script node is allowed to run a command in a live run; an
 
 ## Context and Problem Statement
 
-This record covers a decision that central-hub-app's specs 0040, 0044, 0047, 0048 and 0050 already built. Accepting it is the owner's call. Until then, live loop runs and the scheduler run on c1 with no decision record.
+This record governs the gated live loop execution, opt-in scheduler, and deterministic operational loops built by central-hub-app's specs 0040, 0044, 0047, 0048 and 0050 on c1.
 
 Before spec 0040, every run started from `/runs` was a dry run: stub executors, no model call. Spec 0040 added live runs through the workbench (agents, providers, keys, the policy gate and the usage ledger), behind a flag that is off by default. The flag is `serve --allow-live-workbench`. It also made each run keep the mode it started in, after an audit found that a live run could be resumed dry, with its judges passing work nobody reviewed.
 
@@ -55,7 +55,7 @@ loop-engine now holds 19 loop definitions: twelve delivery graphs and seven oper
 
 ## Decision Outcome
 
-Proposed option: **1**.
+Chosen option: **1**.
 
 ```mermaid
 flowchart LR

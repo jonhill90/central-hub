@@ -16,7 +16,7 @@ accepted-evidence:
   approval-ref: "the owner's typed approval in the project chat of 2026-12-07 at 06:32 UTC, answering owner gate OWN-G1 (GO-ADRS)"
   approval-names: "names D-0071 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
   check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
-  merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
+  merged: "PR #1136 merged at 2026-12-07T07:12Z as 12aa0cd; the record has since been edited in place under D-0006, each change with its line in CORRECTIONS.md"
 revisit-when: a connector write is wanted and an approval queue is built; a skill source is to be synced into the catalog; a connector needs a lab address on c1; the skills repository moves or changes licence; or a connector's key needs to reach anything but its own endpoint
 ---
 
@@ -24,7 +24,7 @@ revisit-when: a connector write is wanted and an approval queue is built; a skil
 
 ## Context and Problem Statement
 
-This record covers decisions that central-hub-app's specs 0042, 0044, 0046 and 0049 already built. Accepting it is the owner's call. Until then, the skills catalog, the connectors and the skill source registry run on c1 with no decision record.
+This record governs the pinned skills catalog, read-only connectors, and skill source registry built by central-hub-app's specs 0042, 0044, 0046 and 0049 on c1.
 
 These specs decide what an agent may use beyond a model:
 
@@ -52,7 +52,7 @@ D-0014 covers the agent boxes, and D-0010 covers the vault that holds a connecto
 
 ## Decision Outcome
 
-Proposed option: **1**.
+Chosen option: **1**.
 
 ```mermaid
 flowchart LR
@@ -75,14 +75,14 @@ flowchart LR
 5. **A key goes only to its connector's endpoint.** loop-engine reads the key at the call and sends it as a bearer token to that endpoint only. A public host's addresses must all be public, and the first is pinned. The answer is redacted of the key and of anything shaped like one.
 6. **Read actions only.** A connector's write is named in code and refused, with `403 read_only_connector` or `409 approval_required`. Writes wait for an approval queue and a record that accepts it.
 7. **Agents see their connectors, not their keys.** A prompt lists each bound connector's name, kind, access mode, status and actions, never its endpoint or key reference.
-8. **On c1, a connector reaches public HTTPS only.** loop-engine's NetworkPolicy allows public HTTPS and blocks lab addresses on purpose. A connector to a lab system answers unreachable until a record opens that path.
+8. **On c1, connectors reach public HTTPS, plus Paperclip through `vps-egress`.** loop-engine's NetworkPolicy allows public HTTPS and blocks general lab addresses on purpose; Paperclip (`paperclip.enabled: true` in `hosts/kubernetes/home/c1/apps/loop-engine/values.yaml`) reaches the VPS through the opt-in `vps-egress` proxy (`vpsEgressEnabled: true` in `hosts/kubernetes/home/c1/root/values.yaml`, D-0046 rule 16). A connector to any other lab system answers unreachable until a record opens that path.
 
 ### Consequences
 
 - Good: no skill and no connector call reaches an agent that a person did not review or allow.
 - Good: a stolen admin session can run a read, but not a write, through a connector.
 - Bad: the catalog lags behind the skills repository until someone runs the sync.
-- Bad: the connector kinds for Proxmox, OPNsense, Keycloak, OpenBao, Kubernetes, Paperclip and Tailscale exist in the app, but on c1 a connector at a lab address finds no way out (rule 8).
+- Bad: the connector kinds for Proxmox, OPNsense, Keycloak, OpenBao, Kubernetes and Tailscale exist in the app, but on c1 a connector at a lab address finds no way out (rule 8); only Paperclip has the dedicated `vps-egress` path to the VPS (D-0046 rule 16).
 - Bad: the three plugins in the catalog are unpinned, and the catalog says so.
 
 ### Confirmation

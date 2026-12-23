@@ -16,7 +16,7 @@ accepted-evidence:
   approval-ref: "the owner's typed approval in the project chat of 2026-12-07 at 06:32 UTC, answering owner gate OWN-G1 (GO-ADRS)"
   approval-names: "names D-0072 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
   check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
-  merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
+  merged: "PR #1136 merged at 2026-12-07T07:12Z as 12aa0cd; the record has since been edited in place under D-0006, each change with its line in CORRECTIONS.md"
 revisit-when: vpsEgressEnabled is turned off or vps-egress stops admitting loop-engine; the owner opens an account with an open-weight host; a local model server runs in the lab; or topology-route is asked to move agents between lanes
 ---
 
@@ -40,7 +40,7 @@ D-0046 places OmniRoute on the VPS (official provider APIs, API keys, opt-in loc
 
 - `vpsEgressEnabled` is `true` in `hosts/kubernetes/home/c1/root/values.yaml` (central-hub PR #1158).
 - vps-egress's `allowedClients` lists central-hub-app and loop-engine, and the model calls are loop-engine's.
-- loop-engine gets `LOOP_ENGINE_VPS_EGRESS_PROXY` and `LOOP_ENGINE_VPS_EGRESS_HOSTS` and one egress rule to the proxy's pods. Its other egress allows public HTTPS and blocks lab addresses on purpose.
+- loop-engine gets `LOOP_ENGINE_VPS_EGRESS_PROXY` and `LOOP_ENGINE_VPS_EGRESS_HOSTS` and one egress rule to the proxy's pods. Separately, `localLlmEnabled: true` in `hosts/kubernetes/home/c1/root/values.yaml` (paired with private `/32` `localLlmCidr`, PR #1184) enables `loop-engine`'s dedicated `/32`-pinned egress NetworkPolicy to the lab's local GPU server for embeddings (`:8080`) and System-1 (`:8082`). Its other egress allows public HTTPS and blocks all other lab addresses on purpose.
 - central-hub-app spec 0075 (central-hub-app PR #81) sends the allowlisted OmniRoute providers through that proxy.
 
 So the OmniRoute preset reaches OmniRoute from c1. A public open-weight host is reachable from loop-engine once its key is saved in the vault.
@@ -112,5 +112,5 @@ The lane and speed columns can be ignored: every reader treats them as `api` and
 
 ## More Information
 
-- Sources: `central-hub-app` `docs/specs/0047-operational-loops-scheduler-and-open-weight-lane.md`, `docs/specs/0048-saga-ontology-evolve-and-topology-routing-loops.md` and `services/web/src/lib/open-weight.ts`, read at commit `b60a265`; this repository's `hosts/kubernetes/home/c1/root/values.yaml` (`vpsEgressEnabled`), `hosts/kubernetes/home/c1/apps/vps-egress/values.yaml` (`allowedClients`), `hosts/kubernetes/home/c1/apps/loop-engine/values.yaml` (`vpsEgress`), central-hub PRs #1158 and #1159, central-hub-app PR #81 (spec 0075), D-0046 rules 8 and 16, D-0009, D-0010 and D-0069.
+- Sources: `central-hub-app` `docs/specs/0047-operational-loops-scheduler-and-open-weight-lane.md`, `docs/specs/0048-saga-ontology-evolve-and-topology-routing-loops.md` and `services/web/src/lib/open-weight.ts`, read at commit `b60a265`; this repository's `hosts/kubernetes/home/c1/root/values.yaml` (`vpsEgressEnabled`, `localLlmEnabled`), `hosts/kubernetes/home/c1/apps/vps-egress/values.yaml` (`allowedClients`), `hosts/kubernetes/home/c1/apps/loop-engine/values.yaml` (`vpsEgress`, `localLlm`), central-hub PRs #1158, #1159 and #1184, central-hub-app PR #81 (spec 0075), D-0046 rules 8 and 16, D-0009, D-0010 and D-0069.
 - Diagram: above.

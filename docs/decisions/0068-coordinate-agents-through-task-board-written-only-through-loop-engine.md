@@ -16,7 +16,7 @@ accepted-evidence:
   approval-ref: "the owner's typed approval in the project chat of 2026-12-07 at 06:32 UTC, answering owner gate OWN-G1 (GO-ADRS)"
   approval-names: "names D-0068 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
   check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
-  merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
+  merged: "PR #1136 merged at 2026-12-07T07:12Z as 12aa0cd; the record has since been edited in place under D-0006, each change with its line in CORRECTIONS.md"
 revisit-when: Paperclip starts holding work for a worker (D-0046 rule 14) and two queues hold the same work; the agents get identities of their own (the Activation gate); a task needs deleting; a second writer to schema loop is proposed; or the board moves to a tracker outside c1
 ---
 
@@ -24,7 +24,7 @@ revisit-when: Paperclip starts holding work for a worker (D-0046 rule 14) and tw
 
 ## Context and Problem Statement
 
-This record covers a decision that central-hub-app's specs 0039, 0040, 0043 and 0049 already built. Accepting it is the owner's call. Until then, the built board runs on c1 with no decision record.
+This record governs the coordination board built by central-hub-app's specs 0039, 0040, 0043 and 0049 on c1.
 
 Before spec 0039, the agents that build the lab had no shared queue. `/work` showed a read-only work graph built from files, so two agents could start the same task, and a handoff was a message that could be lost.
 
@@ -60,7 +60,7 @@ The tables live in schema `loop` of c1's `apps/facts-db`, beside loop-engine's r
 
 ## Decision Outcome
 
-Proposed option: **1**.
+Chosen option: **1**.
 
 ```mermaid
 flowchart LR
@@ -113,8 +113,8 @@ The store's interface is all that loop-engine calls: list, detail, create, updat
 
 ### 3. Paperclip as the board
 
-- Good: D-0046 already plans it as the place that holds work for workers.
-- Bad: it runs on the VPS, which c1 cannot reach while `vpsEgressEnabled` is false. No worker takes work from it yet.
+- Good: D-0046 places it on the VPS, and c1 reaches it through `vps-egress` (`vpsEgressEnabled: true` in `hosts/kubernetes/home/c1/root/values.yaml`).
+- Bad: it lives off-cluster on the VPS rather than in c1's `facts-db`, so `/work` and `hub-mcp` would depend on the tailnet egress hop for every task mutation; rule 9 keeps it separate from c1's board until a record reconciles the two queues.
 
 ### 4. Files
 
