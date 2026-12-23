@@ -35,6 +35,12 @@ opnsense_lab_vlan_gateways: >-
   {%- set out = [] -%}
   {%- for v in opnsense_lab_vlans -%}{%- set _ = out.append(v.base ~ '.1') -%}{%- endfor -%}
   {{ out }}
+opnsense_lab_proxmox_addresses: >-
+  {{ ([opnsense_lab_proxmox_web.address] if opnsense_lab_proxmox_web is defined else [])
+     + ([opnsense_lab_backup_target.host] if opnsense_lab_backup_target is defined else [])
+     + ((opnsense_lab_agent_box.targets | selectattr('name', 'equalto', 'Proxmox API')
+         | map(attribute='address') | list)
+        if opnsense_lab_agent_box is defined else []) }}
 
 # The four rules every lab VLAN gets, in this order.
 opnsense_lab_rule_kinds:

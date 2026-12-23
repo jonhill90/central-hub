@@ -9,23 +9,8 @@
 # tenant VM on that VLAN; it takes the sixth and last slot, sequence 9. The dev VLAN's own rules still block the rest of RFC 1918. Sequences come from
 # opnsense_lab_agent_box_sequences, in target order: 1 to 4, then 8 and 9, ahead of the dev VLAN's
 # rules (10 and up) and clear of the management rules (5 to 7, one per other lab VLAN).
-- name: Agent box targets fit their sequences and have known names
-  ansible.builtin.assert:
-    that:
-      - opnsense_lab_agent_box.targets | length <= opnsense_lab_agent_box_sequences | length
-      - opnsense_lab_agent_box_sequences | max < 10
-      - >-
-        opnsense_lab_agent_box_sequences[:opnsense_lab_agent_box.targets | length]
-        | intersect(range(5, 5 + (opnsense_lab_mgmt_pass_vlans | length)) | list)
-        | length == 0
-      - opnsense_lab_agent_box.targets | map(attribute='name') | unique | length == opnsense_lab_agent_box.targets | length
-      - opnsense_lab_agent_box.targets | map(attribute='name') | difference(opnsense_lab_agent_box_target_names) | length == 0
-    fail_msg: >-
-      opnsense_lab_agent_box takes at most {{ opnsense_lab_agent_box_sequences | length }} targets, each with its own
-      name from opnsense_lab_agent_box_target_names ({{ opnsense_lab_agent_box_target_names | join(', ') }}), at
-      sequences below 10 that no management rule uses.
-    quiet: true
-  when: opnsense_lab_agent_box is defined
+- name: Agent box inputs are checked
+  ansible.builtin.import_tasks: agent_box_checks.yml
 
 - name: Agent box to its lab APIs
   oxlorg.opnsense.rule:
