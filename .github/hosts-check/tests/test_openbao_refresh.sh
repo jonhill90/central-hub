@@ -17,6 +17,8 @@
 #      argument or in Ansible's output; a rerun writes nothing and passes;
 #   8. no CA file given refuses before any kubectl call; a CA that did not sign the store's certificate, or a refused
 #      login, fails with its REFRESH line and writes nothing.
+#   9. policies/admin.hcl grants ssh-user/* and ssh-host/* plus the sys/auth/policy wildcards required by every API
+#      call in secrets-store-ssh.sh (D-0064), without granting a root "*" wildcard.
 # Usage: .github/hosts-check/tests/test_openbao_refresh.sh   (needs ansible-core)
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -245,5 +247,73 @@ fresh_store; echo denied > "$w/mode"
 run "${box_args[@]}" -e "openbao_refresh_ca_file=$w/tls/ca.crt"
 if has "$w/out" "failed=1" && has "$w/out" "REFRESH: admin login from the box failed (400)" && has "$w/out" "on the role" && ! grep -q "^PUT\|^POST auth/approle/role" "$w/calls"; then ok "8. a refused login from the box fails with its REFRESH line and writes nothing"; else bad "8. refused box login not reported"; fi
 rm -f "$w/mode"
+
+# 9: admin.hcl grants the ssh-user/* and ssh-host/* capabilities (and existing mount/policy/auth wildcards) required
+# by secrets-store-ssh.sh (D-0064).
+if python3 -I - "$pol/admin.hcl" "$root/hosts/ansible/roles/agent_box/files/secrets-store-ssh.sh" <<'PY'
+import json, re, sys
+
+hcl_path, ssh_helper_path = sys.argv[1:3]
+rules = {}
+for lineno, raw in enumerate(open(hcl_path), 1):
+    line = raw.strip()
+    if not line or line.startswith("#"):
+        continue
+    m = re.fullmatch(r'path\s+"([^"]+)"\s*\{\s*capabilities\s*=\s*(\[[^\]]*\])\s*\}', line)
+    assert m, f"unparsed rule at {hcl_path}:{lineno}: {line}"
+    path, caps = m.group(1), set(json.loads(m.group(2)))
+    assert path != "*", "admin.hcl must not grant a global wildcard path"
+    rules[path] = rules.get(path, set()) | caps
+
+def caps_for(api_path):
+    # OpenBao longest-prefix match across exact and trailing-* rules.
+    if api_path in rules:
+        return rules[api_path]
+    matches = [(len(p[:-1]), c) for p, c in rules.items() if p.endswith("*") and api_path.startswith(p[:-1])]
+    return max(matches, key=lambda x: x[0])[1] if matches else set()
+
+want_ssh_caps = {"create", "read", "update", "delete", "list"}
+for mount_pat in ("ssh-user/*", "ssh-host/*"):
+    assert rules.get(mount_pat) == want_ssh_caps, f"{mount_pat}: got {rules.get(mount_pat)}, want {want_ssh_caps}"
+
+required_calls = {
+    "sys/mounts": {"read"},
+    "sys/mounts/ssh-user": {"create", "update"},
+    "sys/mounts/ssh-host": {"create", "update"},
+    "ssh-user/config/ca": {"create", "read", "update"},
+    "ssh-host/config/ca": {"create", "read", "update"},
+    "ssh-user/public_key": {"read"},
+    "ssh-host/public_key": {"read"},
+    "ssh-user/roles/admin": {"create", "read", "update"},
+    "ssh-host/roles/hosts": {"create", "read", "update"},
+    "ssh-host/sign/hosts": {"create", "update"},
+    "sys/policies/acl/ssh-sign": {"create", "read", "update"},
+    "auth/oidc/config": {"read"},
+    "auth/oidc/role/ssh-admin": {"create", "read", "update"},
+}
+for api_path, need in required_calls.items():
+    got = caps_for(api_path)
+    assert need.issubset(got), f"{api_path}: missing {sorted(need - got)} (got {sorted(got)})"
+
+helper_src = open(ssh_helper_path).read()
+for token in (
+    "for m in ssh-user ssh-host",
+    'put_json "sys/mounts/$m"',
+    'call GET "$1/config/ca"',
+    'put_json "$m/config/ca"',
+    "put_json ssh-user/roles/admin",
+    "put_json ssh-host/roles/hosts",
+    "put_json sys/policies/acl/ssh-sign",
+    "call GET auth/oidc/config",
+    "put_json auth/oidc/role/ssh-admin",
+    "call POST ssh-host/sign/hosts",
+):
+    assert token in helper_src, f"secrets-store-ssh.sh no longer matches expected call: {token}"
+PY
+then
+  ok "9. admin.hcl grants ssh-user/* and ssh-host/* plus all mount/policy/auth paths required by secrets-store-ssh.sh (D-0064)"
+else
+  bad "9. admin.hcl missing required D-0064 SSH CA capabilities"
+fi
 
 exit $fail
