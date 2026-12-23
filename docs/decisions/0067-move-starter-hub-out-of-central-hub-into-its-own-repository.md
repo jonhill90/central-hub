@@ -17,7 +17,7 @@ accepted-evidence:
   approval-names: "names D-0067 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
   check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
   merged: "PR #1136 merged at 2026-12-07T07:12Z as 12aa0cd; the record has since been edited in place under D-0006, each change with its line in CORRECTIONS.md"
-revisit-when: Starter-Hub stops wrapping `hosts/rebuild-k8s.sh`; the rebuild script moves out of central-hub; or a second repository needs to ship an image built from central-hub's `hosts/`
+revisit-when: the new repository is not created within a month of acceptance; Starter-Hub stops wrapping `hosts/rebuild-k8s.sh`; the rebuild script moves out of central-hub; or a second repository needs to ship an image built from central-hub's `hosts/`
 ---
 
 # Move Starter-Hub out of central-hub into its own repository, which builds its image from a pinned central-hub commit and keeps D-0020's rules
