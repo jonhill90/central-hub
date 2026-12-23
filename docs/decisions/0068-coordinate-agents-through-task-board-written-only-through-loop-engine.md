@@ -84,7 +84,7 @@ flowchart LR
 6. **Credentials are never stored.** Text shaped like a credential (a key's prefix, `Bearer` and a token, a private key block) is refused. A task names where a secret is kept, never the secret.
 7. **Dependencies form a DAG.** A task names at most 20 tasks it waits on. A change that would close a cycle is refused inside its own transaction.
 8. **The platform grants schema access.** The schema file grants table rights only where the roles exist. `USAGE` on schema `loop` and the migration on c1 are this repository's to apply.
-9. **Paperclip stays separate from c1's board.** Under D-0046 rule 14, Paperclip on the VPS holds work only for OpenClaw and Hermes Agent, while this board remains the coordination surface for `/work` and `hub-mcp` (c1's `loop-engine` reaches Paperclip through `vps-egress` with `paperclip.enabled: true`). Before one queue replaces or merges with the other, a record decides how they reconcile.
+9. **Paperclip's place is left open.** No worker takes work from Paperclip yet (D-0046 rule 14). Before one does, a record decides whether Paperclip feeds this board, replaces it, or stays apart.
 
 ### Consequences
 
