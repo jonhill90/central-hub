@@ -8,6 +8,8 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -74,10 +76,10 @@ class Repo:
     def allowlist(self, data):
         self.allow.write_text(json.dumps(data))
 
-    def run(self):
+    def run(self, json_report=None):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = guards.main(self.root, self.allow)
+            rc = guards.main(self.root, self.allow, json_report=json_report)
         return rc, out.getvalue()
 
 
@@ -226,6 +228,125 @@ class Guards(unittest.TestCase):
     def test_decision_record_itself_passes(self):
         self.repo.add(*record("0010", "keep-keys", "Keep keys", body="The owner approved Decision #3A."))
         self.assertPass()
+
+    # raw-ip-urls
+    def test_loopback_http_urls_in_hosts_pass(self):
+        self.repo.write("hosts/vps-apps/compose.yaml", "url: http://127.0.0.1:8082\nv6: http://[::1]:8080\n")
+        self.assertPass()
+
+    def test_non_loopback_http_ip_url_in_hosts_fails(self):
+        self.repo.write("hosts/vps-apps/compose.yaml", "url: http://198.51.100.10:8080/api\n")
+        self.assertFail("raw non-loopback HTTP endpoint http://198.51.100.10:8080")
+
+    def test_wildcard_ipv4_and_ipv6_http_url_in_hosts_fails(self):
+        self.repo.write("hosts/vps-apps/a.yml", "bind: http://0.0.0.0:3000\n")
+        self.assertFail("raw non-loopback HTTP endpoint http://0.0.0.0:3000")
+        self.repo.write("hosts/vps-apps/a.yml", "bind: http://[::]:3000\n")
+        self.assertFail("raw non-loopback HTTP endpoint http://[::]:3000")
+
+    def test_non_loopback_http_ip_in_host_tests_passes(self):
+        self.repo.write("hosts/tests/test_probe.py", 'URL = "http://198.51.100.10:8080"\n')
+        self.repo.write("hosts/ansible/roles/demo/tests/demo_test.sh", "curl http://203.0.113.5:9000\n")
+        self.assertPass()
+
+    def test_allowlisted_healthcheck_warns_and_passes(self):
+        self.repo.write("hosts/vps-apps/healthcheck.sh", "curl -fsS http://198.51.100.20:8080/health\n")
+        self.repo.allowlist({"raw-ip-urls": {"hosts/vps-apps/healthcheck.sh": "healthcheck probe"}})
+        out = self.assertPass()
+        self.assertIn("warning: hosts/vps-apps/healthcheck.sh:1:", out)
+
+    def test_stale_raw_ip_allowlist_entry_fails(self):
+        self.repo.allowlist({"raw-ip-urls": {"hosts/vps-apps/clean.sh": "no longer needed"}})
+        self.assertFail("raw-ip-urls lists hosts/vps-apps/clean.sh, which has no finding now")
+
+    # --json-report & staleness
+    def test_json_report_detects_stale_accepted_adr_and_active_standard_via_git(self):
+        self.repo.write("hosts/vps-apps/compose.yaml", "services: {}\n")
+        self.repo.write("hosts/vps-apps/fresh.yaml", "services: {}\n")
+        self.repo.add(*record(
+            "0046", "run-apps-in-compose", "Run apps in Compose", status="accepted",
+            body="See `hosts/vps-apps/compose.yaml` for the service stack.\n",
+        ))
+        self.repo.add(*record(
+            "0047", "keep-fresh-file", "Keep fresh file", status="accepted",
+            body="See `hosts/vps-apps/fresh.yaml`.\n",
+        ))
+        self.repo.add(*record(
+            "0048", "proposed-draft", "Proposed draft", status="proposed",
+            body="Draft mentions `hosts/vps-apps/compose.yaml`.\n",
+        ))
+        self.repo.write("docs/standards/0004-hosts-code.md", """---
+id: STD-0004
+title: Hosts code
+status: active
+date: 2026-12-01
+---
+
+# Hosts code
+
+Applies to `hosts/vps-apps/compose.yaml`.
+""")
+        env1 = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com",
+            "GIT_AUTHOR_DATE": "2026-12-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-12-01T00:00:00Z",
+        }
+        subprocess.run(["git", "-C", str(self.repo.root), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(self.repo.root), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(self.repo.root), "commit", "-q", "-m", "initial"], env=env1, check=True)
+
+        # Modify hosts/vps-apps/compose.yaml 5 days later while docs stay at Dec 01; also update D-0047 so it is fresher
+        self.repo.write("hosts/vps-apps/compose.yaml", "services:\n  app: {}\n")
+        self.repo.add(*record(
+            "0047", "keep-fresh-file", "Keep fresh file", status="accepted",
+            body="See `hosts/vps-apps/fresh.yaml` (updated).\n",
+        ))
+        env2 = {**env1, "GIT_AUTHOR_DATE": "2026-12-06T00:00:00Z", "GIT_COMMITTER_DATE": "2026-12-06T00:00:00Z"}
+        subprocess.run(["git", "-C", str(self.repo.root), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(self.repo.root), "commit", "-q", "-m", "update compose"], env=env2, check=True)
+
+        rc1, out1 = self.repo.run(json_report="-")
+        rc2, out2 = self.repo.run(json_report="-")
+        self.assertEqual(rc1, 0, out1)
+        self.assertEqual(rc2, 0, out2)
+        self.assertEqual(out1, out2)  # deterministic byte-identical output
+
+        report = json.loads(out1)
+        self.assertEqual(report["schema_version"], 1)
+        self.assertEqual(report["summary"]["errors"], 0)
+        self.assertEqual(report["summary"]["stale_docs_total"], 2)
+        self.assertEqual(report["summary"]["stale_docs_with_file_refs"], 2)
+        stale_by_path = {d["path"]: d for d in report["stale_docs"]}
+        self.assertIn("docs/decisions/0046-run-apps-in-compose.md", stale_by_path)
+        self.assertIn("docs/standards/0004-hosts-code.md", stale_by_path)
+        self.assertNotIn("docs/decisions/0047-keep-fresh-file.md", stale_by_path)
+        self.assertNotIn("docs/decisions/0048-proposed-draft.md", stale_by_path)
+        d46 = stale_by_path["docs/decisions/0046-run-apps-in-compose.md"]
+        self.assertEqual(d46["kind"], "decision")
+        self.assertTrue(d46["has_file_ref_drift"])
+        self.assertEqual(d46["newer_refs"][0]["path"], "hosts/vps-apps/compose.yaml")
+        self.assertEqual(d46["newer_refs"][0]["lag_days"], 5)
+
+    def test_json_report_writes_file_with_mtime_fallback(self):
+        self.repo.write("hosts/vps-apps/app.yaml", "name: app\n")
+        self.repo.add(*record(
+            "0050", "use-app-yaml", "Use app yaml", status="accepted",
+            body="Configured in `hosts/vps-apps/app.yaml`.\n",
+        ))
+        doc_path = self.repo.root / "docs/decisions/0050-use-app-yaml.md"
+        host_path = self.repo.root / "hosts/vps-apps/app.yaml"
+        os.utime(doc_path, (1700000000, 1700000000))
+        os.utime(host_path, (1700259200, 1700259200))  # +3 days
+
+        report_file = self.repo.root / "out/report.json"
+        rc, out = self.repo.run(json_report=report_file)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("adr guards:", out)
+        data = json.loads(report_file.read_text())
+        self.assertEqual(data["summary"]["stale_docs_total"], 1)
+        self.assertEqual(data["stale_docs"][0]["timestamp_source"], "mtime")
+        self.assertEqual(data["stale_docs"][0]["newer_refs"][0]["lag_days"], 3)
 
 
 if __name__ == "__main__":
