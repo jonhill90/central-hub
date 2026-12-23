@@ -113,8 +113,8 @@ The store's interface is all that loop-engine calls: list, detail, create, updat
 
 ### 3. Paperclip as the board
 
-- Good: D-0046 already runs it on the VPS to hold work for VPS agents, and c1 reaches it through `vps-egress` (`vpsEgressEnabled: true` in `hosts/kubernetes/home/c1/root/values.yaml`).
-- Bad: it lives off-cluster on the VPS rather than in c1's `facts-db`, so `/work` and `hub-mcp` would depend on the tailnet egress hop for every task mutation; D-0046 rule 14 keeps Paperclip scoped to OpenClaw and Hermes Agent on the VPS.
+- Good: D-0046 places it on the VPS, and c1 reaches it through `vps-egress` (`vpsEgressEnabled: true` in `hosts/kubernetes/home/c1/root/values.yaml`).
+- Bad: it lives off-cluster on the VPS rather than in c1's `facts-db`, so `/work` and `hub-mcp` would depend on the tailnet egress hop for every task mutation; rule 9 keeps it separate from c1's board until a record reconciles the two queues.
 
 ### 4. Files
 
