@@ -1,0 +1,200 @@
+{{- /*
+LLDAP directory on c1 in namespace identity (D-0039).
+Namespace `identity` is owned by role k8s_identity (pod-security.kubernetes.io/enforce: baseline for Keycloak),
+so this chart never renders a Namespace object; its own pod enforces Pod Security restricted fields directly.
+Until confirmed is a real true, only the ServiceAccount renders so Argo CD stays Healthy before dev rehearsal.
+*/ -}}
+{{- include "lldap.checks" . }}
+{{- $v := .Values }}
+{{- $ns := .Release.Namespace }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+automountServiceAccountToken: false
+{{- if $v.confirmed }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $v.name }}-data
+  namespace: {{ $ns }}
+  annotations:
+    # Never delete the directory database on Application prune or delete (D-0039 rule 6).
+    argocd.argoproj.io/sync-options: Delete=false
+    helm.sh/resource-policy: keep
+spec:
+  storageClassName: {{ $v.storage.className }}
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ $v.storage.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: {{ $v.name }}
+spec:
+  replicas: 1
+  # ReadWriteOnce SQLite volume on one node: Recreate avoids multi-attach hangs during upgrades.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $v.name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $v.name }}
+    spec:
+      serviceAccountName: {{ $v.name }}
+      automountServiceAccountToken: false
+      # Prevent Kubernetes Service env var injection (LLDAP_PORT=tcp://...) from colliding with LLDAP_* config.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $v.uid }}
+        runAsGroup: {{ $v.uid }}
+        fsGroup: {{ $v.uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: lldap
+          image: {{ $v.image }}
+          env:
+            - name: TZ
+              value: {{ $v.timezone | quote }}
+            - name: LLDAP_LDAP_HOST
+              value: "0.0.0.0"
+            - name: LLDAP_LDAP_PORT
+              value: {{ $v.ports.ldap | quote }}
+            - name: LLDAP_HTTP_HOST
+              value: "0.0.0.0"
+            - name: LLDAP_HTTP_PORT
+              value: {{ $v.ports.http | quote }}
+            - name: LLDAP_HEALTHCHECK_OPTIONS__HTTP_HOST
+              value: "127.0.0.1"
+            - name: LLDAP_HEALTHCHECK_OPTIONS__LDAP_HOST
+              value: "127.0.0.1"
+            - name: LLDAP_DATABASE_URL
+              value: "sqlite:///data/users.db?mode=rwc"
+            - name: LLDAP_LDAP_BASE_DN
+              value: {{ $v.ldap.baseDn | quote }}
+            - name: LLDAP_LDAP_USER_DN
+              value: {{ $v.ldap.userDn | quote }}
+            - name: LLDAP_LDAP_USER_EMAIL
+              value: {{ $v.ldap.userEmail | quote }}
+            - name: LLDAP_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $v.secrets.secretName }}
+                  key: LLDAP_JWT_SECRET
+            - name: LLDAP_KEY_SEED
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $v.secrets.secretName }}
+                  key: LLDAP_KEY_SEED
+            - name: LLDAP_LDAP_USER_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $v.secrets.secretName }}
+                  key: LLDAP_LDAP_USER_PASS
+            {{- if $v.ldaps.enabled }}
+            - name: LLDAP_LDAPS_OPTIONS__ENABLED
+              value: "true"
+            - name: LLDAP_LDAPS_OPTIONS__PORT
+              value: {{ $v.ports.ldaps | quote }}
+            - name: LLDAP_LDAPS_OPTIONS__CERT_FILE
+              value: /var/run/lldap/tls/tls.crt
+            - name: LLDAP_LDAPS_OPTIONS__KEY_FILE
+              value: /var/run/lldap/tls/tls.key
+            {{- end }}
+          ports:
+            - name: ldap
+              containerPort: {{ $v.ports.ldap }}
+            {{- if $v.ldaps.enabled }}
+            - name: ldaps
+              containerPort: {{ $v.ports.ldaps }}
+            {{- end }}
+            - name: http
+              containerPort: {{ $v.ports.http }}
+          startupProbe:
+            exec:
+              command: [/app/lldap, healthcheck, --config-file, /data/lldap_config.toml]
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            exec:
+              command: [/app/lldap, healthcheck, --config-file, /data/lldap_config.toml]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: [/app/lldap, healthcheck, --config-file, /data/lldap_config.toml]
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: {{ $v.resources.requests.cpu }}
+              memory: {{ $v.resources.requests.memory }}
+            limits:
+              memory: {{ $v.resources.limits.memory }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            {{- if $v.ldaps.enabled }}
+            - name: tls
+              mountPath: /var/run/lldap/tls
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $v.name }}-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+        {{- if $v.ldaps.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ $v.ldaps.secretName }}
+            defaultMode: 0440
+        {{- end }}
+---
+# Internal ClusterIP Service only: no Gateway HTTPRoute, no LoadBalancer, no NodePort.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: {{ $v.name }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ $v.name }}
+  ports:
+    - name: ldap
+      port: {{ $v.ports.ldap }}
+      targetPort: ldap
+    {{- if $v.ldaps.enabled }}
+    - name: ldaps
+      port: {{ $v.ports.ldaps }}
+      targetPort: ldaps
+    {{- end }}
+    - name: http
+      port: {{ $v.ports.http }}
+      targetPort: http
+{{- end }}

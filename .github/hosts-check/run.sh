@@ -529,6 +529,9 @@ EOF
   bash "$here/tests/test_hermes_agent_k8s.sh" "$work/rendered"
   # Vaultwarden (apps/vaultwarden): the digest pin, non-root, signups off, the two network policies and the routes.
   bash "$here/tests/test_vaultwarden_chart.sh" "$work/rendered"
+  # LLDAP (apps/lldap, D-0039): double-gated off by default, enabled root Application in identity, digest-pinned rootless
+  # image, restricted pod security, local-path PVC, OpenBao ExternalSecret, ClusterIP-only Service and narrow NetworkPolicy.
+  bash "$here/tests/test_lldap_chart.sh" "$work/rendered"
   # One Keycloak realm name (ssoRealm): no realm lab written out under hosts/ beyond the allowlist, and every sign-in URL
   # rendered for realm lab and for realm home names only that realm (its renders are not all Kubernetes objects: a temp folder).
   python3 -I "$here/check-sso-realm.py" .

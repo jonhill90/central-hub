@@ -1,0 +1,54 @@
+{{- /*
+Default-deny + narrow NetworkPolicy for LLDAP pods only (never podSelector: {}, because namespace
+identity also runs Keycloak and its PostgreSQL database).
+- Ingress: Keycloak (sso-0) in identity on LDAP 3890 (and LDAPS 6360 when ldaps.enabled is true),
+  plus optional explicit /32 IPv4 CIDRs for OPNsense on LDAPS 6360 only (D-0039 rule 3).
+  HTTP web UI 17170 has no ingress rule (internal/port-forward only; zero public ingress).
+- Egress: kube-dns on 53 (UDP/TCP) only.
+*/ -}}
+{{- $v := .Values }}
+{{- if $v.confirmed }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $v.name }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $v.networkPolicy.keycloakNamespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $v.networkPolicy.keycloakSelector | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: {{ $v.ports.ldap }}}
+        {{- if $v.ldaps.enabled }}
+        - {protocol: TCP, port: {{ $v.ports.ldaps }}}
+        {{- end }}
+    {{- if and $v.ldaps.enabled $v.networkPolicy.opnsenseCidrs }}
+    - from:
+        {{- range $cidr := $v.networkPolicy.opnsenseCidrs }}
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: {{ $v.ports.ldaps }}}
+    {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+{{- end }}
