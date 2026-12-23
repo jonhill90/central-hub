@@ -22,6 +22,7 @@
   tags: [remote_harnesses]
 
 - name: Create systemd user drop-in and T3 Code config directories as the session user
+  become: true
   become_user: "{{ agent_box_user }}"
   ansible.builtin.file:
     path: "{{ item }}"
@@ -37,6 +38,7 @@
   tags: [remote_harnesses]
 
 - name: Write T3 Code service environment as the session user
+  become: true
   become_user: "{{ agent_box_user }}"
   ansible.builtin.copy:
     dest: "{{ item }}"
@@ -54,6 +56,7 @@
   tags: [remote_harnesses]
 
 - name: Write Rex tailnet listener drop-in as the session user
+  become: true
   become_user: "{{ agent_box_user }}"
   ansible.builtin.copy:
     dest: "{{ item }}"
@@ -61,7 +64,9 @@
     content: |
       [Service]
       ExecStart=
-      ExecStart=/usr/local/bin/rex server run --log-format text --extra-listen tailnet://{{ agent_box_remote_harnesses_tailscale_ip }}:{{ agent_box_remote_harnesses_rex_port }} --tailnet-allow-identified
+      ExecStart=/usr/local/bin/rex server run --log-format text \
+        --extra-listen tailnet://{{ agent_box_remote_harnesses_tailscale_ip }}:{{ agent_box_remote_harnesses_rex_port }} \
+        --tailnet-allow-identified
   loop: ["{{ agent_box_remote_harnesses_home }}/.config/systemd/user/rex.service.d/tailnet.conf"]
   loop_control:
     label: "{{ item }}"
@@ -69,6 +74,7 @@
   tags: [remote_harnesses]
 
 - name: Write Orca per-terminal memory limit drop-in as the session user
+  become: true
   become_user: "{{ agent_box_user }}"
   ansible.builtin.copy:
     dest: "{{ item }}"
@@ -83,6 +89,7 @@
   tags: [remote_harnesses]
 
 - name: Write Herdr persistent user service as the session user
+  become: true
   become_user: "{{ agent_box_user }}"
   ansible.builtin.copy:
     dest: "{{ item }}"
