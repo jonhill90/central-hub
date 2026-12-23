@@ -26,7 +26,7 @@ EXPECTED_AUTO_SYNC_APPS = {
     "vps-egress", "loki", "alloy", "kube-prometheus-stack", "external-secrets",
     "secret-store", "agent-read", "login-probe", "share-pod", "notebook-runner",
     "hermes-agent", "cert-manager", "gateway", "monitoring-extras", "alerts",
-    "openbao-store", "openbao", "openbao-measure", "sandbox",
+    "openbao-store", "openbao", "openbao-measure", "sandbox", "lldap",
 }
 # Only these apps delete objects that leave git; hermes-agent stays false (a drill).
 EXPECTED_PRUNE_APPS = {

@@ -110,7 +110,7 @@ EXPECTED_AUTO_SYNC_APPS = {
     "vps-egress", "loki", "alloy", "kube-prometheus-stack", "external-secrets",
     "secret-store", "agent-read", "login-probe", "share-pod", "notebook-runner",
     "hermes-agent", "cert-manager", "gateway", "monitoring-extras", "alerts",
-    "openbao-store", "openbao", "openbao-measure", "sandbox",
+    "openbao-store", "openbao", "openbao-measure", "sandbox", "lldap",
 }
 EXPECTED_PRUNE_APPS = {
     "central-hub-app", "hub-mcp", "facts-db", "loop-engine", "vps-egress", "gateway",

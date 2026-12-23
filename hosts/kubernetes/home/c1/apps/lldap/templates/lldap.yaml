@@ -126,11 +126,13 @@ spec:
             exec:
               command: [/app/lldap, healthcheck, --config-file, /data/lldap_config.toml]
             periodSeconds: 5
+            timeoutSeconds: 5
             failureThreshold: 24
           readinessProbe:
             exec:
               command: [/app/lldap, healthcheck, --config-file, /data/lldap_config.toml]
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             exec:
               command: [/app/lldap, healthcheck, --config-file, /data/lldap_config.toml]

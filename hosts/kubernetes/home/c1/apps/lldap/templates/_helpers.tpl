@@ -22,7 +22,8 @@ unsupported secret stores, missing LDAPS Secret, or OPNsense CIDRs outside /32 /
 {{- fail "image must be pinned by an explicit @sha256 digest" }}
 {{- end }}
 {{- range $key, $port := dict "ports.ldap" $v.ports.ldap "ports.ldaps" $v.ports.ldaps "ports.http" $v.ports.http }}
-{{- if not (and (kindIs "float64" $port) (eq (float64 (int $port)) $port) (gt (int $port) 1023) (lt (int $port) 65536)) }}
+{{- $isInt := or (kindIs "int64" $port) (and (kindIs "float64" $port) (eq (float64 (int $port)) $port)) }}
+{{- if not (and $isInt (gt (int $port) 1023) (lt (int $port) 65536)) }}
 {{- fail (printf "%s must be an unprivileged integer port from 1024 to 65535" $key) }}
 {{- end }}
 {{- end }}

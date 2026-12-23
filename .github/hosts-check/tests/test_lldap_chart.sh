@@ -227,24 +227,32 @@ assert lnp["ingress"][1] == {
 }, lnp["ingress"][1]
 PY
 
-# 7: fail-closed validation cases
-for bad in \
-  "--set-string confirmed=true" \
-  "--set-string ldaps.enabled=true" \
-  "--set confirmed=true --set secrets.store=c1" \
-  "--set confirmed=true --set secrets.store=other" \
-  "--set confirmed=true --set secrets.store=openbao --set secrets.key=dev/lldap" \
-  "--set confirmed=true --set image=docker.io/lldap/lldap:v0.6.4-alpine-rootless" \
-  "--set confirmed=true --set ports.ldap=389" \
-  "--set confirmed=true --set ports.ldap=17170" \
-  "--set confirmed=true --set storage.className=" \
-  "--set confirmed=true --set ldaps.enabled=true" \
-  "--set confirmed=true --set networkPolicy.opnsenseCidrs={192.0.2.1/32}" \
-  "--set confirmed=true --set ldaps.enabled=true --set ldaps.secretName=lldap-tls --set networkPolicy.opnsenseCidrs={192.0.2.0/24}" \
-  "--set confirmed=true --set ldaps.enabled=true --set ldaps.secretName=lldap-tls --set networkPolicy.opnsenseCidrs={0.0.0.0/32}"; do
+# 7: valid CLI integer port override (--set parses int64) and fail-closed validation cases
+helm template lldap "$chart" --namespace identity --set confirmed=true --set ports.ldap=3891 > /dev/null
+
+for case in \
+  "--set-string confirmed=true|confirmed must be a real boolean" \
+  "--set-string ldaps.enabled=true|ldaps.enabled must be a real boolean" \
+  "--set confirmed=true --set secrets.store=c1|secrets.store must be empty or openbao" \
+  "--set confirmed=true --set secrets.store=other|secrets.store must be empty or openbao" \
+  "--set confirmed=true --set secrets.store=openbao --set secrets.key=dev/lldap|secrets.key must be under c1/" \
+  "--set confirmed=true --set image=docker.io/lldap/lldap:v0.6.4-alpine-rootless|image must be pinned by an explicit @sha256 digest" \
+  "--set confirmed=true --set ports.ldap=389|ports.ldap must be an unprivileged integer port from 1024 to 65535" \
+  "--set confirmed=true --set ports.ldap=17170|ports.ldap, ports.ldaps and ports.http must be distinct" \
+  "--set confirmed=true --set-string ports.ldap=3890|ports.ldap must be an unprivileged integer port from 1024 to 65535" \
+  "--set confirmed=true --set storage.className=|storage.className must be set" \
+  "--set confirmed=true --set ldaps.enabled=true|ldaps.enabled true needs ldaps.secretName" \
+  "--set confirmed=true --set networkPolicy.opnsenseCidrs={192.0.2.1/32}|networkPolicy.opnsenseCidrs requires ldaps.enabled true" \
+  "--set confirmed=true --set ldaps.enabled=true --set ldaps.secretName=lldap-tls --set networkPolicy.opnsenseCidrs={192.0.2.0/24}|must be a non-zero IPv4 /32 CIDR" \
+  "--set confirmed=true --set ldaps.enabled=true --set ldaps.secretName=lldap-tls --set networkPolicy.opnsenseCidrs={0.0.0.0/32}|must be a non-zero IPv4 /32 CIDR"; do
+  bad=${case%%|*}
+  want=${case#*|}
   # shellcheck disable=SC2086 # $bad is intentionally split into helm flags
-  if helm template lldap "$chart" --namespace identity $bad > /dev/null 2>&1; then
+  if err=$(helm template lldap "$chart" --namespace identity $bad 2>&1 > /dev/null); then
     fail "should not render with: $bad"
+  fi
+  if [[ $err != *"$want"* ]]; then
+    fail "$bad refused for unexpected reason: $err"
   fi
 done
 
