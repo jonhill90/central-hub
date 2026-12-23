@@ -386,8 +386,11 @@ spec:
       # pick: a public client (no secret on a laptop) with PKCE S256, as argocd-cli. For an http redirect to localhost,
       # 127.0.0.1 or [::1] that matches no pattern, Keycloak tries it again on port 80 (RFC 8252 section 7.3;
       # RedirectUtils LOOPBACK_INTERFACES), so each pattern below takes that host on any port. Claude Code, the MCP SDK
-      # and mcp-remote send http://localhost:<port>/callback, so localhost is allowed beside the two loopback IPs; no
-      # other name is. A "localhost:*" port in a pattern with a path is not a wildcard there, so none is used.
+      # and mcp-remote send http://localhost:<port>/callback, so localhost is allowed beside the two loopback IPs;
+      # Antigravity sends the exact HTTPS callback https://antigravity.google/oauth-callback (no wildcard, webOrigins
+      # stays [] because authorization code + PKCE redirect is top-level navigation and native clients exchange the code
+      # directly without browser CORS). No other host is allowed. A "localhost:*" port in a pattern with a path is not a
+      # wildcard there, so none is used.
       # The audience mapper puts the client id in the access token's `aud`, which the server's audience check reads.
       - clientId: {{ k8s_identity_hub_mcp_name }}
         name: Hub MCP server
@@ -397,13 +400,11 @@ spec:
         directAccessGrantsEnabled: false
         implicitFlowEnabled: false
         serviceAccountsEnabled: false
-        redirectUris: ["http://127.0.0.1/*", "http://[::1]/*", "http://localhost/*"]
+        redirectUris: ["http://127.0.0.1/*", "http://[::1]/*", "http://localhost/*", "https://antigravity.google/oauth-callback"]
         webOrigins: []
         attributes:
           pkce.code.challenge.method: S256
-{% if k8s_identity_hub_mcp_device_grant | bool %}
-          oauth2.device.authorization.grant.enabled: "true"
-{% endif %}
+          oauth2.device.authorization.grant.enabled: "{{ 'true' if (k8s_identity_hub_mcp_device_grant | bool) else 'false' }}"
         protocolMappers:
           - name: hub-mcp audience
             protocol: openid-connect
