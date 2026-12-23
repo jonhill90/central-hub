@@ -50,6 +50,17 @@ variable "vps_split_dns_names" {
   }
 }
 
+variable "agent_box_split_dns_names" {
+  description = "Agent-box control-plane short aliases <name>.<zone> (STD-0007) that tailnet devices ask OPNsense Unbound for, added to split_dns_names so a private home.tfvars that sets split_dns_names does not hide them (matching vps_split_dns_names). Staged rollout order: configure OPNsense Unbound overrides (opnsense_lab_agent_box_tailnet_address or opnsense_lab_host_overrides) before applying Tailscale Split DNS. Zero public service A/AAAA/CNAME records."
+  type        = list(string)
+  default     = ["t3code", "rex", "orca"]
+
+  validation {
+    condition     = alltrue([for n in var.agent_box_split_dns_names : can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$", n))])
+    error_message = "agent_box_split_dns_names: each name must consist of RFC 1123 lowercase DNS labels separated by single dots (no leading/trailing dots or hyphens, no empty labels)."
+  }
+}
+
 variable "connector_hostname" {
   description = "Tailnet hostname of the connector (CT 900), the same value as home/remote-access's connector_hostname. Private."
   type        = string

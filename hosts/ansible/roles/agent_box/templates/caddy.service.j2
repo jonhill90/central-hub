@@ -1,0 +1,30 @@
+# Managed by Ansible (role agent_box, STD-0007).
+# Runs Caddy as an unprivileged user with LoadCredential delivering the Cloudflare DNS-01 token
+# from root/keys-owned storage into a per-service private tmpfs.
+[Unit]
+Description=Caddy tailnet-only reverse proxy for agent box control planes
+After=network-online.target tailscaled.service caddy-loopback-guard.service
+Wants=network-online.target tailscaled.service caddy-loopback-guard.service
+
+[Service]
+Type=notify
+User={{ agent_box_caddy_user }}
+Group={{ agent_box_caddy_user }}
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ agent_box_caddy_state_dir }}
+Environment=XDG_DATA_HOME={{ agent_box_caddy_state_dir }}
+Environment=XDG_CONFIG_HOME={{ agent_box_caddy_state_dir }}
+LoadCredential=cloudflare_dns_token:{{ agent_box_caddy_cloudflare_token_file }}
+ExecStart=/bin/sh -c 'export CF_DNS_API_TOKEN=$(tr -d "\r\n" < "$CREDENTIALS_DIRECTORY/cloudflare_dns_token") && exec {{ agent_box_caddy_binary }} run --config {{ agent_box_caddy_config_dir }}/Caddyfile --adapter caddyfile'
+TimeoutStopSec=5s
+LimitNOFILE=1048576
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

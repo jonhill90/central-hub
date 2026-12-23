@@ -555,3 +555,23 @@ run "allows_mgmt_vlan_unbound_in_vps_lab_dns_targets_while_denying_ssh_and_https
     error_message = "The mgmt .1 Unbound resolver may be granted udp:53 and tcp:53 in vps_lab_dns_targets while SSH and HTTPS stay denied."
   }
 }
+
+run "agent_box_https_and_control_plane_ports_are_denied_to_agent_and_vps" {
+  command = plan
+
+  assert {
+    condition = can(regex(
+      "\"src\":\\s*\"tag:agent\",\\s*\"accept\":\\s*\\[\"tag:agent-box:22\"\\],\\s*\"deny\":\\s*\\[\"tag:agent-box:443\",\\s*\"tag:agent-box:3773\",\\s*\"tag:agent-box:4773\",\\s*\"tag:agent-box:6768\"\\]",
+      tailscale_acl.policy.acl
+    ))
+    error_message = "The policy tests must independently assert that tag:agent is accepted only on tag:agent-box:22 and denied 443, 3773, 4773, and 6768 (STD-0007)."
+  }
+
+  assert {
+    condition = can(regex(
+      "\"src\":\\s*\"tag:vps\",\\s*\"deny\":\\s*\\[[^\\]]*\"tag:agent-box:22\",\\s*\"tag:agent-box:443\",\\s*\"tag:agent-box:3773\",\\s*\"tag:agent-box:4773\",\\s*\"tag:agent-box:6768\"",
+      tailscale_acl.policy.acl
+    ))
+    error_message = "The policy tests must independently assert that tag:vps is denied tag:agent-box on 22, 443, 3773, 4773, and 6768 (STD-0007)."
+  }
+}

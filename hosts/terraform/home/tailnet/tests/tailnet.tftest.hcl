@@ -48,8 +48,8 @@ run "split_dns_goes_to_the_mgmt_gateway" {
   command = plan
 
   assert {
-    condition     = toset(keys(tailscale_dns_split_nameservers.lab)) == toset(["c1.prod", "opnsense", "pve", "grafana", "argocd", "sso", "jellyfin", "ntfy", "hub", "mcp", "homeassistant", "mealie", "headlamp", "openbao", "vault", "omniroute", "openclaw", "hermes", "paperclip", "matrix", "manifest"])
-    error_message = "One split DNS entry per name in split_dns_names, app_split_dns_names and vps_split_dns_names."
+    condition     = toset(keys(tailscale_dns_split_nameservers.lab)) == toset(["c1.prod", "opnsense", "pve", "grafana", "argocd", "sso", "jellyfin", "ntfy", "hub", "mcp", "homeassistant", "mealie", "headlamp", "openbao", "vault", "omniroute", "openclaw", "hermes", "paperclip", "matrix", "manifest", "t3code", "rex", "orca"])
+    error_message = "One split DNS entry per name in split_dns_names, app_split_dns_names, vps_split_dns_names and agent_box_split_dns_names."
   }
 
   assert {
@@ -86,8 +86,8 @@ run "app_names_survive_a_private_split_dns_list" {
   }
 
   assert {
-    condition     = toset(keys(tailscale_dns_split_nameservers.lab)) == toset(["c1.prod", "grafana", "hub", "mcp", "homeassistant", "mealie", "headlamp", "openbao", "vault", "omniroute", "openclaw", "hermes", "paperclip", "matrix", "manifest"])
-    error_message = "A private split_dns_names list must not drop the app aliases in app_split_dns_names or vps_split_dns_names."
+    condition     = toset(keys(tailscale_dns_split_nameservers.lab)) == toset(["c1.prod", "grafana", "hub", "mcp", "homeassistant", "mealie", "headlamp", "openbao", "vault", "omniroute", "openclaw", "hermes", "paperclip", "matrix", "manifest", "t3code", "rex", "orca"])
+    error_message = "A private split_dns_names list must not drop the app aliases in app_split_dns_names, vps_split_dns_names or agent_box_split_dns_names."
   }
 }
 
@@ -109,4 +109,34 @@ run "rejects_a_vps_name_with_a_trailing_dot" {
   }
 
   expect_failures = [var.vps_split_dns_names]
+}
+
+run "rejects_an_agent_box_name_with_a_trailing_dot" {
+  command = plan
+
+  variables {
+    agent_box_split_dns_names = ["t3code."]
+  }
+
+  expect_failures = [var.agent_box_split_dns_names]
+}
+
+run "rejects_an_agent_box_name_with_consecutive_dots" {
+  command = plan
+
+  variables {
+    agent_box_split_dns_names = ["t3..code"]
+  }
+
+  expect_failures = [var.agent_box_split_dns_names]
+}
+
+run "rejects_an_agent_box_name_with_leading_hyphen" {
+  command = plan
+
+  variables {
+    agent_box_split_dns_names = ["-rex"]
+  }
+
+  expect_failures = [var.agent_box_split_dns_names]
 }

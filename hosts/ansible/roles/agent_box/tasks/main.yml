@@ -1650,6 +1650,14 @@
     (agent_box_github_app_token_cli_enabled | bool)
   tags: [wrappers, offsite_dr, github_app_token]
 
+- name: Configure opt-in tailnet-only Caddy HTTPS reverse proxy and loopback guard (STD-0007)
+  ansible.builtin.include_tasks:
+    file: caddy.yml
+    apply:
+      tags: [caddy]
+  when: agent_box_caddy_enabled | bool
+  tags: [caddy]
+
 - name: Configure opt-in remote coding-agent control-plane units for the session user
   ansible.builtin.include_tasks:
     file: remote_harnesses.yml

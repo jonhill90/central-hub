@@ -424,3 +424,83 @@ argument_specs:
         type: bool
         default: false
         description: "Install the strict-FOSS GitHub App installation token CLI under agent_box_libexec_dir."
+      agent_box_remote_harnesses_enabled:
+        type: bool
+        default: false
+        description: "Configure opt-in systemd user unit drop-ins for remote coding-agent harnesses under agent_box_user."
+      agent_box_remote_harnesses_tailscale_ip:
+        type: str
+        default: ""
+        description: "Private tailnet IPv4 address used when harnesses bind directly without Caddy."
+      agent_box_remote_harnesses_rex_port:
+        type: int
+        default: 4773
+        description: "TCP port for the Rex server listener."
+      agent_box_remote_harnesses_t3_port:
+        type: int
+        default: 3773
+        description: "TCP port for the T3 Code server listener."
+      agent_box_remote_harnesses_orca_port:
+        type: int
+        default: 6768
+        description: "TCP port for the Orca server listener."
+      agent_box_remote_harnesses_orca_pairing_address:
+        type: str
+        default: ""
+        description: "Private HTTPS origin or hostname advertised by orca-ide serve when fronted by Caddy."
+      agent_box_remote_harnesses_orca_terminal_memory_max:
+        type: str
+        default: "1536M"
+        description: "Per-terminal cgroup MemoryMax cap for Orca."
+      agent_box_remote_harnesses_workdir:
+        type: path
+        default: /srv/work
+        description: "Working directory for the Herdr persistent user service."
+      agent_box_caddy_enabled:
+        type: bool
+        default: false
+        description: "Enable tailnet-only Caddy HTTPS reverse proxy and loopback UID guard on the agent box (STD-0007)."
+      agent_box_caddy_user:
+        type: str
+        default: caddy
+        description: "Dedicated unprivileged system user for Caddy."
+      agent_box_caddy_bind_address:
+        type: str
+        default: ""
+        description: "Private tailnet IPv4 address Caddy binds on TCP 443."
+      agent_box_caddy_zone:
+        type: str
+        default: ""
+        description: "Private DNS zone for Caddy's wildcard certificate and service hostnames."
+      agent_box_caddy_cloudflare_token_file:
+        type: path
+        default: /etc/agent-keys/cloudflare-dns.token
+        description: "Root/keys-owned 0600 file containing the Cloudflare DNS-01 token passed via systemd LoadCredential."
+      agent_box_caddy_acme_ca:
+        type: str
+        default: https://acme-v02.api.letsencrypt.org/directory
+        description: "ACME directory URL used by Caddy for wildcard TLS issuance."
+      agent_box_caddy_binary:
+        type: path
+        default: /usr/local/bin/caddy
+        description: "Path to the Caddy binary compiled with caddy-dns/cloudflare."
+      agent_box_caddy_state_dir:
+        type: path
+        default: /var/lib/caddy
+        description: "State directory for Caddy certificates and ACME account data."
+      agent_box_caddy_config_dir:
+        type: path
+        default: /etc/caddy
+        description: "Directory holding Caddy's Caddyfile."
+      agent_box_caddy_t3_host:
+        type: str
+        default: t3code
+        description: "Short hostname label under agent_box_caddy_zone for T3 Code."
+      agent_box_caddy_rex_host:
+        type: str
+        default: rex
+        description: "Short hostname label under agent_box_caddy_zone for Rex."
+      agent_box_caddy_orca_host:
+        type: str
+        default: orca
+        description: "Short hostname label under agent_box_caddy_zone for Orca."

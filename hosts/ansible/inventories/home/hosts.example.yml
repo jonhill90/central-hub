@@ -141,6 +141,12 @@ all:
             # - { hostname: hermes, address: "<VPS tailnet IPv4>", description: "VPS app, Hermes Agent" }
             # - { hostname: paperclip, address: "<VPS tailnet IPv4>", description: "VPS app, Paperclip control plane" }
             # - { hostname: matrix, address: "<VPS tailnet IPv4>", description: "VPS app, Tuwunel Matrix homeserver" }
+            # Private agent-box control-plane aliases (STD-0007): point at the agent box's tailnet IPv4
+            # in private hosts.yml (or set opnsense_lab_agent_box_tailnet_address); paired with
+            # home/tailnet's agent_box_split_dns_names, with zero public Cloudflare A/AAAA/CNAME records.
+            # - { hostname: t3code, address: "<agent box tailnet IPv4>", description: "Agent box, T3 Code HTTPS" }
+            # - { hostname: rex, address: "<agent box tailnet IPv4>", description: "Agent box, Rex Server HTTPS" }
+            # - { hostname: orca, address: "<agent box tailnet IPv4>", description: "Agent box, Orca Server HTTPS" }
           opnsense_lab_vlan_settings:
             prod: { ifname: opt1, dhcp: true, bootstrap: false }
             qa: { ifname: opt2, dhcp: false, bootstrap: false }
