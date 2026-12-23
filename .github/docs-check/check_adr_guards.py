@@ -60,7 +60,7 @@ NUM = r"(\d+|" + "|".join(WORDS) + r")"
 TOOLS = re.compile(r"(?i)\b(?:hub-mcp|MCP)\b[^.\n]{0,80}?(?<![\w-])" + NUM + r"\s+(?:MCP\s+)?tools\b")
 GRAPHS = re.compile(r"(?i)(?<![\w-])" + NUM + r"\s+(?:starter\s+|bundled\s+)?(?:loop\s+(?:graphs|graph\s+files|definitions)|starter\s+graphs)\b")
 OWNER_DECISION = re.compile(r"\bDecision #\w+")
-RAW_IP_URL = re.compile(r"http://(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-fA-F:]+\]):(\d+)")
+RAW_IP_URL = re.compile(r"(?i)http://(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:.]+\]):(\d+)")
 HOST_REF = re.compile(r"(?<![\w/.-])(hosts/[A-Za-z0-9_./-]+)")
 
 
@@ -160,7 +160,7 @@ def scan_raw_ip_urls(root, findings):
                     ip = ipaddress.ip_address(host)
                 except ValueError:
                     continue
-                if ip.is_loopback:
+                if ip.is_loopback or (isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None and ip.ipv4_mapped.is_loopback):
                     continue
                 findings.append((
                     "raw-ip-urls",
@@ -198,29 +198,48 @@ def _git_info(root):
 
 
 def _path_timestamp(root, rel, use_git, cache):
-    """Return (unix_ts, date_iso, short_sha_or_none, source)."""
+    """Return (cmp_ts, unix_ts_int, date_iso, short_sha_or_none, source) or None on error."""
     if rel in cache:
         return cache[rel]
     if use_git:
-        p = subprocess.run(
-            ["git", "-C", str(root), "log", "-1", "--format=%ct %cs %h", "--", rel],
-            capture_output=True, text=True, check=False,
-        )
-        out = p.stdout.strip()
-        if p.returncode == 0 and out:
+        try:
+            p = subprocess.run(
+                ["git", "-C", str(root), "log", "-1", "--format=%ct %cs %h", "--", rel],
+                capture_output=True, text=True, check=False,
+            )
+        except OSError:
+            p = None
+        out = p.stdout.strip() if p is not None else ""
+        if p is not None and p.returncode == 0 and out:
             parts = out.split()
             if len(parts) >= 3:
-                res = (int(parts[0]), parts[1], parts[2], "git")
-                cache[rel] = res
-                return res
+                try:
+                    ts_int = int(parts[0])
+                except ValueError:
+                    ts_int = None
+                if ts_int is not None:
+                    res = (float(ts_int), ts_int, parts[1], parts[2], "git")
+                    cache[rel] = res
+                    return res
     target = root / rel
-    if target.is_dir():
-        mtimes = [f.stat().st_mtime for f in target.rglob("*") if f.is_file() and not f.is_symlink()]
-        ts = int(max(mtimes)) if mtimes else int(target.stat().st_mtime)
-    else:
-        ts = int(target.stat().st_mtime)
-    date_iso = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
-    res = (ts, date_iso, None, "mtime")
+    try:
+        if target.is_dir():
+            mtimes = []
+            for f in target.rglob("*"):
+                if f.is_file() and not f.is_symlink():
+                    try:
+                        mtimes.append(f.stat().st_mtime)
+                    except OSError:
+                        continue
+            cmp_ts = max(mtimes) if mtimes else target.stat().st_mtime
+        else:
+            cmp_ts = target.stat().st_mtime
+    except OSError:
+        cache[rel] = None
+        return None
+    ts_int = int(cmp_ts)
+    date_iso = datetime.fromtimestamp(ts_int, tz=timezone.utc).strftime("%Y-%m-%d")
+    res = (cmp_ts, ts_int, date_iso, None, "mtime")
     cache[rel] = res
     return res
 
@@ -228,6 +247,7 @@ def _path_timestamp(root, rel, use_git, cache):
 def stale_docs_report(root):
     """Report accepted decisions and active standards whose referenced hosts/ paths changed more recently."""
     root_resolved = root.resolve()
+    hosts_resolved = (root / "hosts").resolve()
     use_git, head_commit, is_shallow = _git_info(root)
     ts_cache = {}
     docs = (
@@ -257,18 +277,25 @@ def stale_docs_report(root):
                 continue
             target = root / cand
             try:
-                if target.exists() and target.resolve().is_relative_to(root_resolved):
-                    refs.add(cand)
+                resolved = target.resolve()
+                if target.exists() and resolved != hosts_resolved and resolved.is_relative_to(hosts_resolved):
+                    refs.add(resolved.relative_to(root_resolved).as_posix())
             except OSError:
                 continue
         if not refs:
             continue
 
-        doc_ts, doc_date, doc_sha, doc_src = _path_timestamp(root, rel, use_git, ts_cache)
+        doc_info = _path_timestamp(root, rel, use_git, ts_cache)
+        if doc_info is None:
+            continue
+        doc_cmp_ts, doc_ts, doc_date, doc_sha, doc_src = doc_info
         newer_refs = []
         for ref in sorted(refs):
-            ref_ts, ref_date, ref_sha, ref_src = _path_timestamp(root, ref, use_git, ts_cache)
-            if ref_ts > doc_ts:
+            ref_info = _path_timestamp(root, ref, use_git, ts_cache)
+            if ref_info is None:
+                continue
+            ref_cmp_ts, ref_ts, ref_date, ref_sha, ref_src = ref_info
+            if ref_cmp_ts > doc_cmp_ts:
                 newer_refs.append({
                     "commit": ref_sha,
                     "date": ref_date,

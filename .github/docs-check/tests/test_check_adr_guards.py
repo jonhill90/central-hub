@@ -238,6 +238,27 @@ class Guards(unittest.TestCase):
         self.repo.write("hosts/vps-apps/compose.yaml", "url: http://198.51.100.10:8080/api\n")
         self.assertFail("raw non-loopback HTTP endpoint http://198.51.100.10:8080")
 
+    def test_uppercase_scheme_and_ipv4_mapped_ipv6_in_hosts_fail(self):
+        self.repo.write("hosts/vps-apps/upper.yaml", "url: HTTP://198.51.100.10:8080/api\n")
+        self.assertFail("raw non-loopback HTTP endpoint HTTP://198.51.100.10:8080")
+        self.repo.write("hosts/vps-apps/upper.yaml", "url: http://[::ffff:198.51.100.10]:8080/api\n")
+        self.assertFail("raw non-loopback HTTP endpoint http://[::ffff:198.51.100.10]:8080")
+        self.repo.write("hosts/vps-apps/upper.yaml", "url: http://[::ffff:127.0.0.1]:8080/api\n")
+        self.assertPass()
+
+    def test_traversal_ref_outside_hosts_ignored_by_staleness(self):
+        self.repo.write("README.md", "# Root readme\n")
+        self.repo.write("hosts/vps-apps/keep.yaml", "ok: true\n")
+        self.repo.add(*record(
+            "0051", "ignore-traversal", "Ignore traversal", status="accepted",
+            body="Mentions `hosts/../README.md` which leaves hosts/.\n",
+        ))
+        os.utime(self.repo.root / "docs/decisions/0051-ignore-traversal.md", (1700000000, 1700000000))
+        os.utime(self.repo.root / "README.md", (1700500000, 1700500000))
+        rc, out = self.repo.run(json_report="-")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(json.loads(out)["summary"]["stale_docs_total"], 0)
+
     def test_wildcard_ipv4_and_ipv6_http_url_in_hosts_fails(self):
         self.repo.write("hosts/vps-apps/a.yml", "bind: http://0.0.0.0:3000\n")
         self.assertFail("raw non-loopback HTTP endpoint http://0.0.0.0:3000")
