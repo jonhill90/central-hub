@@ -6,8 +6,17 @@
 - name: Verify Caddy bind address is a tailnet IPv4 (100.64.0.0/10) and DNS zone is set
   ansible.builtin.assert:
     that:
-      - agent_box_caddy_bind_address is match('^100\.(6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$')
-      - agent_box_caddy_zone is match('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$')
+      - >-
+        agent_box_caddy_bind_address is match(
+          '^100\.(6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\.'
+          ~ '(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.'
+          ~ '(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$'
+        )
+      - >-
+        agent_box_caddy_zone is match(
+          '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+          ~ '(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
+        )
     fail_msg: >-
       agent_box_caddy_enabled requires agent_box_caddy_bind_address inside 100.64.0.0/10 (not wildcard/loopback)
       and a valid DNS zone in agent_box_caddy_zone.
@@ -128,15 +137,10 @@
   register: agent_box_caddy_units
   tags: [caddy]
 
-- name: Reload systemd after Caddy unit changes
-  ansible.builtin.systemd_service:
-    daemon_reload: true
-  when: agent_box_caddy_units is changed
-  tags: [caddy]
-
 - name: Enable and start loopback UID guard service
   ansible.builtin.systemd_service:
     name: caddy-loopback-guard.service
+    daemon_reload: true
     enabled: true
     state: "{{ 'reloaded' if (agent_box_caddy_nft_rules is changed and not ansible_check_mode) else 'started' }}"
   when: not (ansible_check_mode and agent_box_caddy_units is changed)

@@ -149,8 +149,16 @@
       Environment=ORCA_TERMINAL_MEMORY_SWAP_MAX=0
       {% if agent_box_caddy_enabled | bool %}
       ExecStart=
-      {% set orca_pair_addr = agent_box_remote_harnesses_orca_pairing_address if (agent_box_remote_harnesses_orca_pairing_address | length > 0) else (('https://' ~ agent_box_caddy_orca_host ~ '.' ~ agent_box_caddy_zone) if (agent_box_caddy_zone | length > 0) else '') %}
-      ExecStart=/opt/orca-server/bin/orca-ide serve --supervise --no-pairing --bind 127.0.0.1 --port {{ agent_box_remote_harnesses_orca_port }}{% if orca_pair_addr | length > 0 %} --pairing-address {{ orca_pair_addr }}{% endif %} --refuse-public
+      {% set orca_pair_addr = agent_box_remote_harnesses_orca_pairing_address
+        if (agent_box_remote_harnesses_orca_pairing_address | length > 0)
+        else (('https://' ~ agent_box_caddy_orca_host ~ '.' ~ agent_box_caddy_zone)
+              if (agent_box_caddy_zone | length > 0) else '') %}
+      ExecStart=/opt/orca-server/bin/orca-ide serve --supervise --no-pairing \
+        --bind 127.0.0.1 --port {{ agent_box_remote_harnesses_orca_port }} \
+      {% if orca_pair_addr | length > 0 %}
+        --pairing-address {{ orca_pair_addr }} \
+      {% endif %}
+        --refuse-public
       {% endif %}
   loop: ["{{ agent_box_remote_harnesses_home }}/.config/systemd/user/orca-serve.service.d/limits.conf"]
   loop_control:
@@ -202,7 +210,10 @@
   when:
     - not ansible_check_mode
     - agent_box_remote_harnesses_user_bus.stat.exists | default(false)
-    - (agent_box_remote_harnesses_rex_dropin is changed) or (agent_box_remote_harnesses_orca_dropin is changed) or (agent_box_remote_harnesses_herdr_unit is changed)
+    - >-
+      (agent_box_remote_harnesses_rex_dropin is changed) or
+      (agent_box_remote_harnesses_orca_dropin is changed) or
+      (agent_box_remote_harnesses_herdr_unit is changed)
   tags: [remote_harnesses]
 
 - name: Restart only already-active remote harness user services whose config changed
