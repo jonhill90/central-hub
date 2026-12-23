@@ -73,7 +73,7 @@ flowchart LR
 2. **D-0020's rules move with it unchanged:** it only wraps the script, never tears down, defaults to dev and dry run with prod apply off, binds loopback, keeps private files outside and redacts output.
 3. **One pinned central-hub commit per image**, a full 40-character commit as a build argument, recorded in an image label and shown on the page. Bumping it is a pull request in the Starter-Hub repository.
 4. **History is kept:** the first commit of the new repository comes from `git subtree split --prefix=hosts/starter-hub`, so `server.py`, `ui.html` and the `Containerfile` keep their history. The CI files under `.github/hosts-check/` move by plain copy with a pointer to this record.
-5. **central-hub keeps a pointer, not code:** `hosts/starter-hub/`, its four test files, and the `starter-hub` job and target are removed from `central-hub` (spec [0022](../specs/0022-remove-starter-hub-after-standalone-repo-ci-pass.md), PR #1137), and `hosts/README.md`, the rebuild runbook, spec 0014 and D-0020 point at `jonhill90/starter-hub`.
+5. **central-hub keeps a pointer, not code:** `hosts/starter-hub/`, `.github/hosts-check/starter-hub/`, its four test files, and the `starter-hub` job and target are removed from `central-hub` (spec [0022](../specs/0022-remove-starter-hub-after-standalone-repo-ci-pass.md), PR #1137), and `hosts/README.md`, the rebuild runbook, spec 0014 and D-0020 point at `jonhill90/starter-hub`.
 6. **central-hub's own CI keeps proving the script**, not the page: `rebuild-k8s.sh --fit` and the stage list stay tested here, so a change to the script that would break Starter-Hub's parser fails a test in central-hub too.
 
 ### Consequences
@@ -98,7 +98,7 @@ Moving it back is the reverse: `git subtree add --prefix=hosts/starter-hub` from
 Completed on 2026-12-07 under the owner's `GO-STARTER-REPO` approval and spec [0022](../specs/0022-remove-starter-hub-after-standalone-repo-ci-pass.md) (PR #1137, `7e7bec37`):
 
 1. `jonhill90/starter-hub` was created public from `git subtree split --prefix=hosts/starter-hub` (first commit `519fe99`), with its pinned-commit fetch `Containerfile`, CI suite (`unit`, `ui`, `image`), README, and `SECURITY.md`.
-2. After all three CI jobs passed on `jonhill90/starter-hub` (GitHub Actions run `47766259595`), PR #1137 removed `hosts/starter-hub/` and its four CI files from `central-hub`, repointed `hosts/README.md`, the rebuild runbook, spec 0014, and D-0020, and recorded the move in `CORRECTIONS.md`.
+2. After all three CI jobs passed on `jonhill90/starter-hub` (GitHub Actions run `47766259595`), PR #1137 removed `hosts/starter-hub/` and its five CI files (`.github/hosts-check/starter-hub/pve_standin.py` and the four Starter-Hub test files) from `central-hub`, repointed `hosts/README.md`, the rebuild runbook, spec 0014, and D-0020, and recorded the move in `CORRECTIONS.md`.
 
 ## Pros and Cons of the Options
 
