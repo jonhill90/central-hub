@@ -48,7 +48,7 @@ Not proven when this was written: that the agents' Proxmox token sees nodes (its
 
 Beyond the notebook and Proxmox feed, `hosts/kubernetes/home/c1/apps/central-hub-app/values.yaml` wires three platform integrations on c1 (all kept in step with `hub-mcp` and `loop-engine` at the same pinned `jonhill90/central-hub-app` commit, currently `dbbc3303`):
 
-- **`factsDb` (`enabled: true`, `confirmed: true`):** read-only PostgreSQL 16 connection (`facts_reader` over TLS `sslmode=verify-full` against `lab-ca`) to `facts-db` for the bi-temporal fact graph and read-only schema `loop` views.
+- **`factsDb` (`enabled: true`, `confirmed: true`):** read-only PostgreSQL 16 connection (`facts_reader` over TLS `sslmode=verify-full` against `lab-ca`) to `facts-db` for the bi-temporal fact graph and read-only schema `loop` tables.
 - **`loopControl` (`enabled: true`, `confirmed: true`):** calls `loop-engine` on port `8090` with the `c1/loop-engine` `api-token` for admin-only (`lab-admins`) loop control routes under `/runs` and the `/signals` Execution Graph DAG (`depends_on` and `done_gate` persistence via `/workbench/signals`). (`/systems?view=capabilities` reads the app's build-bundled capability registry JSON directly.)
 - **`vpsEgress` (`enabled: false` in the chart; switched on by the root when `vpsEgressEnabled` and `vpsEgressHost` are set):** one-way egress through `vps-egress` (`:1056`) to Paperclip (`3100`), OmniRoute (`20128`), and OpenClaw (`18789`) on the VPS tailnet name for `/connect` and live VPS fleet views.
 
