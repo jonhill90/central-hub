@@ -16,7 +16,7 @@ accepted-evidence:
   approval-ref: "the owner's typed approval in the project chat of 2026-12-07 at 06:32 UTC, answering owner gate OWN-G1 (GO-ADRS)"
   approval-names: "names D-0032 among the proposed records it accepts (D-0008, D-0009, D-0010, D-0014, D-0020, D-0032 and D-0067 to D-0083, part C36 included) and the owner-review drafts it applies; the message names no PR or head, so the commit is main's head when it was typed"
   check: "read by the implementing agent against the owner-review drafts page at 947dd1e; this change sets status and accepted-evidence, applies the decision changes and corrections the same approval names (CORRECTIONS.md, spec 0021) and regenerates the index row (D-0001)"
-  merged: "pending: the PR for spec 0021; its number and merge commit are added after it merges (D-0006 step 6)"
+  merged: "PR #1136 merged at 2026-12-07T07:12Z as 12aa0cd; the record has since been edited in place under D-0006, each change with its line in CORRECTIONS.md"
 revisit-when: the cutover runs or is dropped; Caddy's licence or paid edition changes; Paperclip gets a pull adapter or stops being used; OpenBao is wanted on the VPS; or the VPS is replaced
 ---
 
@@ -24,7 +24,7 @@ revisit-when: the cutover runs or is dropped; Caddy's licence or paid edition ch
 
 ## Context and Problem Statement
 
-> **Status note (aligned in place under D-0006):** The cutover decided below completed live on 2026-12-09 (`vps_app_host_runtime: docker`, spec 0023); the VPS now runs all eleven services in Docker Compose behind Caddy on the tailnet (D-0046), with rootless Podman kept as the rollback runtime (`vps-backup switch podman`). The historical 2026-12-06 pre-cutover observation is preserved below for provenance.
+> **Status note (aligned in place under D-0006):** The cutover decided below completed live on 2026-12-09 (`vps_app_host_runtime: docker`, spec 0023); the VPS now runs all eleven services (`valkey`, `omniroute`, `openclaw`, `hermes`, `hermes-qdrant`, `paperclip-db`, `paperclip`, `manifest-db`, `manifest-gateway`, `matrix`, and `caddy`) in Docker Compose (`hosts/vps-apps/compose.yaml`) behind Caddy on the tailnet (D-0046), with rootless Podman kept as the rollback runtime (`vps-backup switch podman`). Under spec 0023, `hosts/vps-apps/compose.yaml` publishes Paperclip's port 3100 directly on the tailnet address alongside OmniRoute (20128) and OpenClaw (18789), `hosts/ansible/roles/vps_app_host/` manages the live Docker Compose stack, on-host secrets, Hermes read-only binds under `/opt/hermes-ro/`, and `vps-apply`/`vps-backup`, and c1's `vpsEgressEnabled` is `true` in `hosts/kubernetes/home/c1/root/values.yaml` (live since 2026-12-08, D-0046 rule 16). The historical 2026-12-06 pre-cutover observation is preserved below for provenance.
 
 D-0046 (accepted) chose option 5 for the VPS: Docker Engine and Docker Compose behind a tailnet-only Caddy, with rootless Podman (option 1) until the cutover ran. Spec [0011](../specs/0011-vps-docker-compose-caddy.md) describes the cutover and its code (the `docker` runtime of role `vps_app_host`, `vps-backup`, the `DOCKER-USER` guard and Caddy) is merged and live.
 
@@ -64,7 +64,7 @@ flowchart LR
     C["Caddy, tailnet address :443<br/>(D-0046)"]
     O["omniroute<br/>tailnet address and 127.0.0.1 :20128"]
     W["openclaw<br/>tailnet address and 127.0.0.1 :18789"]
-    P["paperclip, 127.0.0.1:3100<br/>tailnet address with the draft override"]
+    P["paperclip<br/>tailnet address and 127.0.0.1 :3100"]
     V["valkey container<br/>internal network valkey"]
     D["paperclip-db<br/>internal network paperclip-db"]
     H["hermes, no port"]
@@ -78,12 +78,12 @@ flowchart LR
     P -->|"llm-paperclip"| O
   end
   TD["owner's tailnet devices"] -->|"443"| C
-  X["c1 vps-egress<br/>D-0046 rule 16, off"] -->|"20128"| O
+  X["c1 vps-egress<br/>D-0046 rule 16, live"] -->|"20128"| O
   X -->|"18789"| W
-  X -.->|"3100, once the override is live"| P
+  X -->|"3100"| P
 ```
 
-*In words:* now (D-0032's read-only check of 2026-12-06), each app runs in rootless Podman under its own Linux user: OmniRoute, OpenClaw, Hermes Agent (no port) and Paperclip with its PostgreSQL, every port on the host's 127.0.0.1 only, Paperclip on 127.0.0.1:3100. Valkey runs as a host service, not a container, and there is no proxy at all, so the owner opens Paperclip only by an SSH tunnel over the tailnet, and c1 has no way in. After the cutover (spec 0011, `hosts/vps-apps/compose.yaml`), the same apps run as one Docker Compose project, Valkey becomes a container, and each pair that talks shares one internal network of its own. Caddy listens on the VPS's tailnet address only, on 443, as built (`hosts/vps-apps/caddy/`, D-0046). OmniRoute's 20128 and OpenClaw's 18789 are published on the tailnet address beside 127.0.0.1. Paperclip's 3100 stays on 127.0.0.1 until the draft override `hosts/vps-apps/compose.tailnet.draft.yaml` also publishes it on the tailnet address. c1's vps-egress proxy (D-0046 rule 16, off: `vpsEgressEnabled: false`) is the only lab device the tailnet policy lets reach those ports, one way.
+*In words:* on 2026-12-06 (the pre-cutover read-only check), each app ran in rootless Podman under its own Linux user: OmniRoute, OpenClaw, Hermes Agent (no port) and Paperclip with its PostgreSQL, every port on the host's 127.0.0.1 only, Paperclip on 127.0.0.1:3100. Valkey ran as a host service, not a container, and there was no proxy at all, so the owner opened Paperclip only by an SSH tunnel over the tailnet, and c1 had no way in. After the cutover (spec 0011, spec 0023, `hosts/vps-apps/compose.yaml`), the apps run as one eleven-service Docker Compose project (adding Manifest, `hermes-qdrant`, and Tuwunel Matrix under D-0046), Valkey runs as a container, and each pair that talks shares one internal network of its own. Caddy listens on the VPS's tailnet address only, on 443, as built (`hosts/vps-apps/caddy/`, D-0046). OmniRoute's 20128, OpenClaw's 18789, and Paperclip's 3100 are published directly on the tailnet address beside 127.0.0.1 in `hosts/vps-apps/compose.yaml`. c1's vps-egress proxy (D-0046 rule 16, live since 2026-12-08 with `vpsEgressEnabled: true` in `hosts/kubernetes/home/c1/root/values.yaml`) is the only lab device the tailnet policy lets reach those ports, one way.
 
 ## Decision Drivers
 
@@ -138,7 +138,7 @@ flowchart LR
 - Good: the owner can open Paperclip from any tailnet device.
 - Bad: Docker Engine is a root daemon, where rootless Podman had none (D-0046 accepted this for option 5).
 - Bad: Paperclip's image is about 17.4 GB under Docker against about 6 GB under Podman, and both stay until the rollback is no longer needed (spec 0011, Footprint).
-- Bad: one more name on the proxy for an app that no worker uses yet.
+- Neutral: Paperclip adds one more tailnet route on Caddy and orchestrates remote VPS workers (Hermes Agent and OpenClaw) under D-0046 rules 14 and 15.
 
 ### Confirmation
 
