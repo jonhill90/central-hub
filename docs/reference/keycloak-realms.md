@@ -14,8 +14,8 @@ It follows the machines. Dev and prod are separate clusters, and the dev rebuild
 
 ## One realm per environment, with a client per app
 
-- Every app of an environment is a client of its realm: `grafana`, `argocd` and `argocd-cli`, `jellyfin`, `proxmox`, `opnsense` and `openbao` (`hosts/ansible/roles/k8s_identity/templates/realm.yaml.j2`). One realm is what makes one sign-in work across them.
-- The groups are in the realm: `lab-admins` and `lab-viewers`, with a one-time-code seed for every admin (`hosts/ansible/roles/k8s_identity/defaults/main.yml`; D-0037 rule 6). The users and groups come from lldap (D-0039).
+- Every app of an environment is a client of its realm (`hosts/ansible/roles/k8s_identity/templates/realm.yaml.j2`): `grafana`, `argocd`, `argocd-cli`, `jellyfin`, `proxmox`, `opnsense`, `openbao`, `central-hub-app`, `hill90-app`, `mealie`, `headlamp`, `vaultwarden`, `homeassistant`, and `hub-mcp` (a public PKCE S256 client with optional `offline_access`, D-0073). One realm is what makes one sign-in work across them.
+- The groups are in the realm: `lab-admins` and `lab-viewers`, with a one-time-code seed for every admin (`hosts/ansible/roles/k8s_identity/defaults/main.yml`; D-0037 rule 6). Moving the user store to lldap is proposed (D-0039).
 - Both environments use the same realm name and the same code, so what dev proves is what prod gets. They differ in users and secrets.
 
 ## Why no staging realm and no management realm

@@ -91,7 +91,6 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 | [Reach the shared node through the share pod](reach-the-shared-node-through-the-share-pod.md) | manual | draft |
 | [Replace the identity provider behind the Central Hub app and hub-mcp](replace-the-identity-provider.md) | manual | draft |
 | [Set up the Google Cloud GCAF foundation with OpenTofu](set-up-gcp-gcaf-foundation.md) | manual | draft |
-
 | [Hand off VPS agent PR bundles to GitHub](hand-off-vps-agent-pr-bundles.md) | automated | tested |
 
 ## Template

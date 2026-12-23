@@ -29,6 +29,11 @@ Each short name is its own DNS entry, in Unbound and in the tailnet's split DNS,
 
 An app whose short name needs no private value gets its Unbound override from the role's own list, `opnsense_lab_short_app_names` (`roles/opnsense_lab/defaults/main.yml`, today `hub`, `mcp` (app `hub-mcp`, the hub's MCP server), `homeassistant`, `mealie`, `headlamp`, `openbao` and `vault`), pointing at `k8s_gateway_address`; it needs no line in the private inventory. The firewall pipeline on the agent box runs it from `main` (`opnsense-prod.sh check`, then a reviewer's pass and `apply-recorded`), and the box's own check of the name is `dig` or `getent hosts <app>.<zone>`. The tailnet split-DNS entry is the same change: the same names, `hub` and `mcp` among them, are in `app_split_dns_names` (`hosts/terraform/home/tailnet/variables.tf`), added to whatever `split_dns_names` a private `home.tfvars` sets, and applied on the agent box by `tailnet-stack.sh plan`, then the reviewer's pass and the standing go, then `apply-recorded` ([run-the-tailnet-stack-as-a-pipeline-job.md](run-the-tailnet-stack-as-a-pipeline-job.md)).
 
+Two sibling private Split DNS lists follow the same pattern under [STD-0007](../standards/0007-reverse-proxy-and-private-https.md) (proposed), with zero public Cloudflare A/AAAA/CNAME records:
+
+- **VPS apps (`vps_split_dns_names`):** `omniroute`, `openclaw`, `hermes`, `paperclip`, `matrix`, and `manifest` in `hosts/terraform/home/tailnet/variables.tf`, backed by OPNsense Unbound overrides pointing at the VPS's tailnet IPv4 address (fronted by tailnet-only Caddy on TCP `443`, D-0046).
+- **Agent-box remote control planes (`opnsense_lab_agent_box_short_names` / `agent_box_split_dns_names`):** `t3code`, `rex`, and `orca`, backed by OPNsense Unbound overrides when `opnsense_lab_agent_box_tailnet_address` is set in private inventory (apply Unbound overrides before applying `home/tailnet`'s Split DNS entries).
+
 Every part has its own switch, all on by default: `k8s_gateway_short_names`, `k8s_certs_short_names`, `k8s_app_route_short_names`, `k8s_identity_short_names`, `k8s_gitops_ui_short_names`, `k8s_observability_short_names`, and `shortNames` in the `gateway`, `jellyfin` and `alerts` charts.
 
 ## What needs the owner's hands
@@ -152,5 +157,5 @@ Fill in `last-tested` with the date, who ran it and on what, and set `status: te
 
 ## Related
 
-- STD-0001, "Service names", rules 5 to 7.
+- STD-0001, "Service names", rules 5 to 7; [STD-0007](../standards/0007-reverse-proxy-and-private-https.md) (proposed): reverse proxy and private HTTPS.
 - set-up-lab-network-and-firewall.md, set-up-the-desktop.md, set-up-lab-dns.md, set-up-lab-sign-in.md, issue-c1-app-certificate.md, move-gateway-to-argo-cd.md.

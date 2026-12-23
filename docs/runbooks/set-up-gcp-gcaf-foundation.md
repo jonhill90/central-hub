@@ -133,7 +133,11 @@ Stop if you do not have an active Google Cloud billing account ID (`XXXXXX-XXXXX
 
 ## Afterwards
 
-- **Important:** `google_billing_budget` only publishes notifications to `output.budget_topic_id` (`budget-alerts`) and does **not** cap or stop spend by itself. Deploy and subscribe a separate billing-detach handler before launching continuous compute workloads ([Cap (disable) billing to stop usage](https://cloud.google.com/billing/docs/how-to/notify#cap_disable_billing_to_stop_usage)).
+- **Important:** `google_billing_budget` only publishes notifications to `output.budget_topic_id` (`budget-alerts`) and does **not** cap or stop spend by itself. Layer the sibling run folders on top of `gcp/foundation` outputs:
+  - [`hosts/terraform/gcp/billing-guard/`](../../hosts/terraform/gcp/billing-guard/README.md): Cloud Functions v2 `billing-kill-switch` subscriber (`dry_run = true` by default; billing detachment untested) and the BigQuery `billing_export` dataset (requires the one-time Console Billing Export link).
+  - [`hosts/terraform/gcp/gke-autopilot/`](../../hosts/terraform/gcp/gke-autopilot/README.md): private-node GKE Autopilot portability target (`hermes-autopilot` deployed via keyless GitHub WIF at zero steady-state replicas) and GCS backup bucket.
+  - [`hosts/terraform/gcp/agent-platform/`](../../hosts/terraform/gcp/agent-platform/README.md): non-inference Google-native foundation (`$0` idle cost; Cloud Logging sinks into BigQuery `agent_audit_logs`, D-0076).
+  - [`hosts/terraform/gcp/workload-placement/`](../../hosts/terraform/gcp/workload-placement/README.md): strict-FOSS workload placement and GCAF assimilation adapter.
 - Grant `output.agent_service_account_email` (`agent-gcp`) only project-level or bucket-level roles needed for a specific workload, never organisation-wide admin roles.
 - Sign your human super-admin session out of `gcloud` (`gcloud auth revoke`) once Workload Identity Federation credentials replace interactive bootstrap access.
 
@@ -142,5 +146,6 @@ Stop if you do not have an active Google Cloud billing account ID (`XXXXXX-XXXXX
 - [D-0046](../decisions/0046-run-omniroute-openclaw-hermes-agent-and-paperclip-on-the-vps-in-docker-compose-behind-a-tailnet-only-caddy.md): portable VPS Docker Compose and tailnet-only Caddy contract
 - [D-0048](../decisions/0048-build-the-lab-with-opentofu-and-ansible-core.md): OpenTofu and Ansible Core for machine code
 - [D-0049](../decisions/0049-run-almalinux-on-lab-vms-and-debian-where-it-comes-with-the-platform.md): AlmaLinux 10 on VMs
+- [D-0076](../decisions/0076-stand-up-gke-autopilot-billing-guard-and-gcp-agent-platform-audit-foundation.md): GKE Autopilot, billing guard, and non-inference GCP `agent-platform` Cloud Audit Logs BigQuery sink
 - [STD-0004](../standards/0004-hosts-code.md): code layout and no-private-values rules under `hosts/`
 - [STD-0006](../standards/0006-free-and-open-source-components.md): FOSS component register and hosted exit paths
