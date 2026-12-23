@@ -104,5 +104,5 @@ opnsense_lab_proxmox_web_first_vlan_rule: >-
 opnsense_lab_local_llm_first_vlan_rule: >-
   {{ 10 + (opnsense_lab_vlans | selectattr('tag', 'equalto', opnsense_lab_local_llm.vlan) | first).pos * 40
   if opnsense_lab_local_llm is defined else 0 }}
-# A canonical IPv4 address with no prefix or leading-zero octets (ansible.utils is not installed).
-opnsense_lab_ipv4_pattern: '^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$'
+# A canonical IPv4 address with no prefix, leading-zero octets, or trailing newline (ansible.utils is not installed).
+opnsense_lab_ipv4_pattern: '^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}\Z'
