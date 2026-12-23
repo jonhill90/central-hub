@@ -4,7 +4,7 @@
 # the next apply builds it; an unchanged file keeps its tag and builds nothing. test_vps_compose.sh checks the match.
 FROM docker.io/nousresearch/hermes-agent@sha256:b735b4abb1ea87e88c343ea7dbcfab854cff09adee0dd1650eb3a39410eb2bae
 RUN apt-get update -qq \
-    && apt-get install -y -qq --no-install-recommends bubblewrap python3-venv \
+    && apt-get install -y -qq --no-install-recommends bubblewrap python3-venv python3-yaml \
     && rm -rf /var/lib/apt/lists/*
 # The official Claude Code CLI, for the claude-subscription-directsdk plugin. Root owns it and it does not update itself,
 # so the pin holds. Proprietary: docs/standards/foss-exceptions.yaml.

@@ -599,3 +599,12 @@ agent_box_offsite_restore_drill_subset: "5%"
 agent_box_offsite_restore_drill_on_calendar: "*-*-01 06:00:00 UTC"
 
 agent_box_github_app_token_cli_enabled: false
+
+# Opt-in systemd user unit config for remote coding-agent control planes (Rex, T3 Code, Orca, Herdr)
+# under agent_box_user (never root/admin). Defaults to false; private tailnet IP stays in private inventory.
+agent_box_remote_harnesses_enabled: false
+agent_box_remote_harnesses_tailscale_ip: ""
+agent_box_remote_harnesses_rex_port: 4773
+agent_box_remote_harnesses_t3_port: 3773
+agent_box_remote_harnesses_orca_terminal_memory_max: "1536M"
+agent_box_remote_harnesses_workdir: /srv/work

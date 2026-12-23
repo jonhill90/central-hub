@@ -364,3 +364,7 @@ A session user cannot open `/var/log/box-apply.log` (root-only), so it reads it 
    expect: up to 50 JSON lines; a line with `"result": "applied-limits"` or `"applied"` and the install's time. `box-proof: /var/log/box-apply.log does not exist yet` means box-apply has never run.
 
 If a result is not what the install should have produced, the install is not proven; read the box-apply line's `detail` before trying again.
+
+## Remote coding-agent control planes (opt-in)
+
+Set `agent_box_remote_harnesses_enabled: true` (and `agent_box_remote_harnesses_tailscale_ip` in private inventory) to persist user-level systemd drop-ins for Rex (`rex.service.d/tailnet.conf`), T3 Code (`~/.t3/service.env`), Orca (`orca-serve.service.d/limits.conf`), and Herdr (`herdr.service`) strictly under the unprivileged session user (`agent_box_user`, with `loginctl enable-linger`). Every daemon runs without root or key-user privileges and stays reachable over the tailnet only from `autogroup:admin`. Exit path: set `agent_box_remote_harnesses_enabled: false`, stop the session user's services, and remove the drop-ins under `~/.config/systemd/user/`.
