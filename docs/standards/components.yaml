@@ -307,6 +307,17 @@ components:
     verdict: pass
     sources: [image:quay.io/keycloak/keycloak, url:raw.githubusercontent.com/keycloak/]
     checked: 2026-11-14
+  - name: LLDAP
+    kind: software
+    used-for: light LDAP directory on c1 in namespace identity for lab users and groups, read by Keycloak and OPNsense (D-0039)
+    licence: GPL-3.0
+    licence-source: https://raw.githubusercontent.com/lldap/lldap/v0.6.4/LICENSE
+    paid-edition: none found; volunteer-developed free software whose README names no paid edition or commercial tier
+    paid-edition-source: https://raw.githubusercontent.com/lldap/lldap/v0.6.4/README.md
+    verdict: pass
+    exit-path: Keycloak's LDAP user federation and OPNsense's LDAP+TOTP server speak plain LDAP, so OpenLDAP or Kanidm's read-only LDAP replaces LLDAP by loading the same users and groups from code, or Keycloak returns to realm-import users (D-0039)
+    sources: [image:docker.io/lldap/lldap]
+    checked: 2026-12-23
   - name: OpenBao
     kind: software
     used-for: the lab's secrets store, inside c1 from OpenBao's own Helm chart and image (D-0058); its chart, openbao-helm, is MPL-2.0 too (https://raw.githubusercontent.com/openbao/openbao-helm/main/LICENSE). The store VM's role, which installed the release package, is removed, so the package's server binary is used only by CI's test of the SOPS copies against a real store (test_secrets_store_kv_openbao.sh), checked by its SHA-256

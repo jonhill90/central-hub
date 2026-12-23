@@ -1,0 +1,68 @@
+# LLDAP on c1 in namespace identity (D-0039, GPL-3.0). Every value here is public (D-0013).
+# Double-gated off until dev rehearsal passes (D-0039 rule 6):
+#   1. hosts/kubernetes/home/c1/root/values.yaml keeps lldapEnabled: false (no Application, no AppProject change).
+#   2. confirmed below stays false, so even when the Application is enabled only its ServiceAccount renders until
+#      c1/lldap is seeded and dev rehearsal proves backup/restore and Keycloak/OPNsense sign-in.
+name: lldap
+
+# Real boolean gate (true or false, never a quoted string). false renders only the ServiceAccount so Argo CD stays
+# Healthy before c1/lldap is seeded.
+confirmed: false
+
+# LLDAP v0.6.4, released 2026-12-05T01:27:58Z (18 days old on 2026-12-23, meeting STD-0003 >=14 days, and a security
+# release). Rootless Alpine variant (USER lldap, uid/gid 1000), pinned by multi-arch OCI index digest (amd64, arm64, arm/v7).
+image: docker.io/lldap/lldap:v0.6.4-alpine-rootless@sha256:98f9d3d5f73e8390fdb4a01bb571e3aa8a0b317724e7641f4bbb5f4219e37e58
+uid: 1000
+
+# Internal-only ports on the ClusterIP Service (no Gateway route, no LoadBalancer, no NodePort).
+ports:
+  ldap: 3890
+  ldaps: 6360
+  http: 17170
+
+# Directory settings (public placeholder defaults; no real lab domain in this public repository per D-0013).
+ldap:
+  baseDn: "dc=lab,dc=internal"
+  userDn: "admin"
+  # Reserved .invalid address so no real email sits in public git (as apps/mealie).
+  userEmail: "admin@lldap.invalid"
+timezone: UTC
+
+# Local-path PersistentVolumeClaim at /data so role k8s_backup backs up /var/lib/c1-data/local-path with restic
+# (D-0039 rule 6). Kept across syncs/deletes (Delete=false and helm.sh/resource-policy: keep).
+storage:
+  className: local-path
+  size: 512Mi
+
+resources:
+  requests: {cpu: 25m, memory: 64Mi}
+  limits: {memory: 256Mi}
+
+# Secrets for LLDAP_JWT_SECRET, LLDAP_KEY_SEED and LLDAP_LDAP_USER_PASS.
+# The root Application sets secrets.store=openbao via openbaoParameters only when appSecretsStore is openbao;
+# when store is openbao an ExternalSecret syncs c1/lldap from ClusterSecretStore openbao (policy eso-c1 reads
+# kv/data/c1/* and store openbao already allows namespace identity). Empty store renders no ExternalSecret so a
+# throwaway or restore-check namespace can supply secretName directly; any other store name is refused.
+secrets:
+  store: ""
+  key: c1/lldap
+  secretName: lldap-secrets
+
+# Optional LDAPS on port 6360 (D-0039 rule 3, for OPNsense and TLS-encrypted binds). Off until a TLS certificate
+# Secret (tls.crt and tls.key) exists in namespace identity and secretName names it.
+ldaps:
+  enabled: false
+  secretName: ""
+
+# Narrow NetworkPolicy selecting only lldap pods (never podSelector: {}, because namespace identity also runs Keycloak
+# and its PostgreSQL database). Ingress allows Keycloak on LDAP 3890 (and LDAPS 6360 when ldaps.enabled is true)
+# plus optional explicit /32 IPv4 CIDRs for OPNsense on LDAPS 6360 only. HTTP 17170 has no pod/CIDR ingress rule
+# (internal/port-forward only). Egress allows kube-dns on 53 only.
+networkPolicy:
+  keycloakNamespace: identity
+  keycloakSelector:
+    app: keycloak
+    app.kubernetes.io/instance: sso
+    app.kubernetes.io/managed-by: keycloak-operator
+  # Optional list of /32 IPv4 CIDRs (private; never filled in git) allowed to reach LDAPS 6360 when ldaps.enabled is true.
+  opnsenseCidrs: []

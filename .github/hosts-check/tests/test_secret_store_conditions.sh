@@ -90,9 +90,10 @@ roots = {
     "all-on": on + private + ["--set", "openbaoInCluster=true", "--set", "appSecretsStore=openbao"],
     "all-on-c1": on + private + ["--set", "openbaoInCluster=true"],
 }
-# Parts a chart renders only after a switch of its own, which no root value sets yet: none now (vps-egress's
-# authKey.confirmed is true in its live values, so the cases with vpsEgressHost render its ExternalSecret).
-extra = {}
+# Parts a chart renders only after a switch of its own, which no root value sets yet: apps/lldap keeps confirmed false
+# until dev rehearsal passes (D-0039 rule 6), so pass confirmed=true here to verify its OpenBao ExternalSecret against
+# store openbao's namespace allowlist.
+extra = {"lldap": [["--set", "confirmed=true"]]}
 
 bad, count, rendered = [], 0, set()
 for case, sets in roots.items():

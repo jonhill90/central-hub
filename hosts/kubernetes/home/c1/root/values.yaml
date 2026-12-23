@@ -121,6 +121,10 @@ factsDbEnabled: true
 # 2026-12-03): the Application, whose own chart renders only its namespace and ServiceAccount until its confirmed is true too.
 # false: no Application, no namespace in the project.
 loopEngineEnabled: true
+# LLDAP directory for lab users and groups (D-0039, GPL-3.0), in namespace identity next to Keycloak.
+# Double-gated off until dev rehearsal passes (D-0039 rule 6): false makes no Application and changes
+# nothing in AppProject c1; apps/lldap/values.yaml also keeps confirmed: false.
+lldapEnabled: false
 
 # The VPS's tailnet name (a DNS name, never an IP) the proxy's clients aim at. Private; set by Ansible
 # (k8s_gitops_source_vps_egress_host). Passed to vps-egress as vpsTailnetHost and to loop-engine and central-hub-app as
@@ -704,3 +708,14 @@ apps:
     wave: 1
     autoSync: true
     prune: true
+  # LLDAP directory for lab users and groups (D-0039, GPL-3.0), in namespace identity next to Keycloak.
+  # Double-gated off until dev rehearsal passes (D-0039 rule 6): made only with lldapEnabled true,
+  # and its own chart renders only its ServiceAccount until confirmed is true.
+  lldap:
+    namespace: identity
+    local: true
+    enabledBy: lldapEnabled
+    openbaoParameters:
+      secrets.store: openbao
+    autoSync: true
+    prune: false
