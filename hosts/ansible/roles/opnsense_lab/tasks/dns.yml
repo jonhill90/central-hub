@@ -81,3 +81,17 @@
   loop: "{{ opnsense_lab_short_app_names_retired }}"
   loop_control:
     label: "{{ item }}.<zone>"
+
+- name: Unbound host overrides for agent box remote control planes
+  oxlorg.opnsense.unbound_host:
+    hostname: "{{ item }}"
+    domain: "{{ opnsense_dns_zone }}"
+    record_type: A
+    value: "{{ opnsense_lab_agent_box_tailnet_address }}"
+    description: "Agent box control plane, {{ item }} (STD-0007)"
+    match_fields: [hostname, domain]
+    reload: true
+  loop: "{{ opnsense_lab_agent_box_short_names }}"
+  loop_control:
+    label: "{{ item }}.<zone>"
+  when: opnsense_lab_agent_box_tailnet_address | default('') | length > 0

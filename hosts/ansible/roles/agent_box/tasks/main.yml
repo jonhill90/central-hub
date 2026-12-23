@@ -1658,6 +1658,14 @@
   when: agent_box_remote_harnesses_enabled | bool
   tags: [remote_harnesses]
 
+- name: Configure opt-in tailnet-only Caddy HTTPS reverse proxy (STD-0007)
+  ansible.builtin.include_tasks:
+    file: caddy.yml
+    apply:
+      tags: [caddy]
+  when: agent_box_caddy_enabled | bool
+  tags: [caddy]
+
 # --- box-apply's baseline, last, so only a run that got this far writes it -----------------------------
 
 - name: box-apply's baseline (only when agent_box_self_apply is true)

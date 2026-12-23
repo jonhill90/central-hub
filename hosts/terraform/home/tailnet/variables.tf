@@ -50,6 +50,17 @@ variable "vps_split_dns_names" {
   }
 }
 
+variable "agent_box_split_dns_names" {
+  description = "Agent-box control-plane short aliases <name>.<zone> (STD-0007) that tailnet devices ask OPNsense Unbound for, added to split_dns_names so a private home.tfvars that sets split_dns_names does not hide them. Each points at the agent box tailnet IPv4 in OPNsense Unbound host overrides, never public Cloudflare DNS."
+  type        = list(string)
+  default     = ["t3code", "rex", "orca"]
+
+  validation {
+    condition     = alltrue([for n in var.agent_box_split_dns_names : can(regex("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$", n))])
+    error_message = "agent_box_split_dns_names: each name lowercase letters, digits, dots and hyphens, relative to the zone (no leading or trailing dot)."
+  }
+}
+
 variable "connector_hostname" {
   description = "Tailnet hostname of the connector (CT 900), the same value as home/remote-access's connector_hostname. Private."
   type        = string

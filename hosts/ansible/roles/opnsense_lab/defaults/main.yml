@@ -56,6 +56,14 @@ opnsense_lab_short_app_names:
 # its old override in place, so the list is empty; add central-hub-app here to remove it.
 opnsense_lab_short_app_names_retired: []
 
+# Opt-in agent-box remote control-plane short aliases (<name>.<zone>, STD-0007), pointing at the
+# agent box's tailnet IPv4 address when set in private inventory. Empty address creates no records.
+opnsense_lab_agent_box_tailnet_address: ""
+opnsense_lab_agent_box_short_names:
+  - t3code
+  - rex
+  - orca
+
 # The DNS server the proof (tag dns_proof) asks. Empty means the mgmt gateway, Unbound itself; on a
 # tailnet device, 100.100.100.100 proves split DNS end to end.
 opnsense_lab_dns_proof_server: ""

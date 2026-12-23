@@ -196,6 +196,15 @@ argument_specs:
         elements: str
         default: []
         description: Retired app short aliases; each has its Unbound host override removed.
+      opnsense_lab_agent_box_tailnet_address:
+        type: str
+        default: ""
+        description: Private tailnet IPv4 address of the agent box for remote control-plane Unbound overrides (STD-0007).
+      opnsense_lab_agent_box_short_names:
+        type: list
+        elements: str
+        default: [t3code, rex, orca]
+        description: Agent-box control-plane short aliases (<name>.<zone>) pointing at opnsense_lab_agent_box_tailnet_address.
       opnsense_lab_host_overrides:
         type: list
         elements: dict

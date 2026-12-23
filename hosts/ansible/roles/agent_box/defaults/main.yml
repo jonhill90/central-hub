@@ -606,5 +606,22 @@ agent_box_remote_harnesses_enabled: false
 agent_box_remote_harnesses_tailscale_ip: ""
 agent_box_remote_harnesses_rex_port: 4773
 agent_box_remote_harnesses_t3_port: 3773
+agent_box_remote_harnesses_orca_port: 6768
+agent_box_remote_harnesses_orca_pairing_address: ""
 agent_box_remote_harnesses_orca_terminal_memory_max: "1536M"
 agent_box_remote_harnesses_workdir: /srv/work
+
+# Opt-in tailnet-only Caddy HTTPS reverse proxy on the agent box (STD-0007).
+# Defaults to false; real tailnet IPv4 and DNS zone stay in private inventory.
+agent_box_caddy_enabled: false
+agent_box_caddy_user: caddy
+agent_box_caddy_bind_address: ""
+agent_box_caddy_zone: ""
+agent_box_caddy_cloudflare_token_file: /etc/agent-keys/cloudflare-dns.token
+agent_box_caddy_acme_ca: https://acme-v02.api.letsencrypt.org/directory
+agent_box_caddy_binary: /usr/local/bin/caddy
+agent_box_caddy_state_dir: /var/lib/caddy
+agent_box_caddy_config_dir: /etc/caddy
+agent_box_caddy_t3_host: t3code
+agent_box_caddy_rex_host: rex
+agent_box_caddy_orca_host: orca

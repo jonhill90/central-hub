@@ -44,7 +44,9 @@
     dest: "{{ item }}"
     mode: "0600"
     content: |
-      {% if agent_box_remote_harnesses_tailscale_ip | length > 0 %}
+      {% if agent_box_caddy_enabled | bool %}
+      T3CODE_HOST=127.0.0.1
+      {% elif agent_box_remote_harnesses_tailscale_ip | length > 0 %}
       T3CODE_HOST={{ agent_box_remote_harnesses_tailscale_ip }}
       {% else %}
       T3CODE_HOST=127.0.0.1
@@ -55,7 +57,7 @@
     label: "{{ item }}"
   tags: [remote_harnesses]
 
-- name: Write Rex tailnet listener drop-in as the session user
+- name: Write Rex listener drop-in as the session user
   become: true
   become_user: "{{ agent_box_user }}"
   ansible.builtin.copy:
@@ -64,16 +66,22 @@
     content: |
       [Service]
       ExecStart=
+      {% if agent_box_caddy_enabled | bool %}
+      ExecStart=/usr/local/bin/rex server run --log-format text \
+        --extra-listen http://127.0.0.1:{{ agent_box_remote_harnesses_rex_port }} \
+        --allow-anonymous
+      {% else %}
       ExecStart=/usr/local/bin/rex server run --log-format text \
         --extra-listen tailnet://{{ agent_box_remote_harnesses_tailscale_ip }}:{{ agent_box_remote_harnesses_rex_port }} \
         --tailnet-allow-identified
+      {% endif %}
   loop: ["{{ agent_box_remote_harnesses_home }}/.config/systemd/user/rex.service.d/tailnet.conf"]
   loop_control:
     label: "{{ item }}"
-  when: agent_box_remote_harnesses_tailscale_ip | length > 0
+  when: (agent_box_caddy_enabled | bool) or (agent_box_remote_harnesses_tailscale_ip | length > 0)
   tags: [remote_harnesses]
 
-- name: Write Orca per-terminal memory limit drop-in as the session user
+- name: Write Orca per-terminal memory limit and loopback bind drop-in as the session user
   become: true
   become_user: "{{ agent_box_user }}"
   ansible.builtin.copy:
@@ -83,6 +91,10 @@
       [Service]
       Environment=ORCA_TERMINAL_MEMORY_MAX={{ agent_box_remote_harnesses_orca_terminal_memory_max }}
       Environment=ORCA_TERMINAL_MEMORY_SWAP_MAX=0
+      {% if agent_box_caddy_enabled | bool and agent_box_remote_harnesses_orca_pairing_address | length > 0 %}
+      ExecStart=
+      ExecStart=/opt/orca-server/bin/orca-ide serve --supervise --no-pairing --bind 127.0.0.1 --port {{ agent_box_remote_harnesses_orca_port }} --pairing-address {{ agent_box_remote_harnesses_orca_pairing_address }} --refuse-public
+      {% endif %}
   loop: ["{{ agent_box_remote_harnesses_home }}/.config/systemd/user/orca-serve.service.d/limits.conf"]
   loop_control:
     label: "{{ item }}"

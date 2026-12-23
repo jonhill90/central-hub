@@ -1,0 +1,103 @@
+---
+# Opt-in tailnet-only Caddy reverse proxy on the agent box (STD-0007).
+# Terminates wildcard TLS via Cloudflare DNS-01 (LoadCredential) on TCP 443 bound to the host's
+# tailnet IPv4 address and proxies to loopback-only remote control planes.
+
+- name: Verify Caddy bind address and DNS zone are set when Caddy is enabled
+  ansible.builtin.assert:
+    that:
+      - agent_box_caddy_bind_address | length > 0
+      - agent_box_caddy_zone | length > 0
+    fail_msg: agent_box_caddy_enabled requires agent_box_caddy_bind_address and agent_box_caddy_zone in private inventory.
+    quiet: true
+  tags: [caddy]
+
+- name: Create dedicated system user for Caddy
+  ansible.builtin.user:
+    name: "{{ agent_box_caddy_user }}"
+    system: true
+    shell: /sbin/nologin
+    password: "!"
+    create_home: false
+    home: "{{ agent_box_caddy_state_dir }}"
+  tags: [caddy]
+
+- name: Create Caddy config and state directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ agent_box_caddy_config_dir }}", owner: root, group: root, mode: "0755" }
+    - { path: "{{ agent_box_caddy_state_dir }}", owner: "{{ agent_box_caddy_user }}", group: "{{ agent_box_caddy_user }}", mode: "0750" }
+    - { path: /etc/nftables, owner: root, group: root, mode: "0755" }
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [caddy]
+
+- name: Render Caddy reverse-proxy configuration
+  ansible.builtin.template:
+    src: caddy-Caddyfile.j2
+    dest: "{{ agent_box_caddy_config_dir }}/Caddyfile"
+    owner: root
+    group: root
+    mode: "0644"
+  register: agent_box_caddy_config
+  tags: [caddy]
+
+- name: Render loopback UID guard nftables ruleset for Caddy upstreams
+  ansible.builtin.template:
+    src: caddy-loopback-guard.nft.j2
+    dest: /etc/nftables/caddy-loopback-guard.nft
+    owner: root
+    group: root
+    mode: "0600"
+  register: agent_box_caddy_nft_rules
+  tags: [caddy]
+
+- name: Render Caddy and loopback-guard systemd units
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { src: caddy-loopback-guard.service.j2, dest: /etc/systemd/system/caddy-loopback-guard.service }
+    - { src: caddy.service.j2, dest: /etc/systemd/system/caddy.service }
+  loop_control:
+    label: "{{ item.dest }}"
+  register: agent_box_caddy_units
+  tags: [caddy]
+
+- name: Reload systemd after Caddy unit changes
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: agent_box_caddy_units is changed
+  tags: [caddy]
+
+- name: Enable and start loopback UID guard service
+  ansible.builtin.systemd_service:
+    name: caddy-loopback-guard.service
+    enabled: true
+    state: "{{ 'reloaded' if (agent_box_caddy_nft_rules is changed and not ansible_check_mode) else 'started' }}"
+  when: not (ansible_check_mode and agent_box_caddy_units is changed)
+  tags: [caddy]
+
+- name: Check whether Caddy binary is installed
+  ansible.builtin.stat:
+    path: "{{ agent_box_caddy_binary }}"
+  register: agent_box_caddy_bin_stat
+  tags: [caddy]
+
+- name: Enable and start Caddy reverse proxy when binary is present
+  ansible.builtin.systemd_service:
+    name: caddy.service
+    enabled: true
+    state: "{{ 'restarted' if (agent_box_caddy_config is changed and not ansible_check_mode) else 'started' }}"
+  when:
+    - agent_box_caddy_bin_stat.stat.exists | default(false)
+    - not (ansible_check_mode and agent_box_caddy_units is changed)
+  tags: [caddy]
