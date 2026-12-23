@@ -1,10 +1,10 @@
 ---
+id: SPEC-0020
+kind: spec
 title: Turn on loop-engine's box tokens, box terminal and Paperclip adapter on c1, raise its run limit to 8, and roll c1's apps to 0b0a7b98
 status: proposed
-date: 2026-12-07
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-12-07
+updated: 2026-12-07
 supersedes: []
 superseded-by:
 ---

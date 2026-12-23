@@ -7,6 +7,7 @@ Usage: check_docs.py [repo root]   (default: current directory)
 Exit 1 when any error is found. Warnings never fail.
 Needs: ruamel.yaml (YAML 1.2, fails on duplicate keys) and jsonschema, pinned in requirements.txt.
 """
+import datetime as dt
 import json
 import re
 import sys
@@ -20,6 +21,12 @@ from ruamel.yaml.error import YAMLError
 
 HERE = Path(__file__).resolve().parent
 FRONT = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+FENCE_OPEN = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$")
+DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+LIST_MARKER = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(.*)$")
+CHECKBOX_ONLY = re.compile(r"^\[[ xX]\](?:\s+(.*))?$")
+# Pre-alignment frozen specs (0001-0025) keep their legacy `## What and why` bodies (D-0007 rule 5).
+LEGACY_SPEC_MAX = 25
 
 # Which schema each file gets. Files outside these patterns are not checked here.
 KINDS = [
@@ -44,6 +51,65 @@ def yaml_12():
     y.Constructor = StringDates
     y.allow_duplicate_keys = False
     return y
+
+
+def _iter_unfenced(lines):
+    fence_char = None
+    fence_len = 0
+    for line in lines:
+        if fence_char is None:
+            m = FENCE_OPEN.match(line)
+            if m:
+                marker, info = m.group(1), m.group(2)
+                if marker[0] == "~" or "`" not in info:
+                    fence_char, fence_len = marker[0], len(marker)
+                    continue
+            yield line
+        else:
+            m = FENCE_OPEN.match(line)
+            if m and m.group(1)[0] == fence_char and len(m.group(1)) >= fence_len and not m.group(2).strip(" \t"):
+                fence_char, fence_len = None, 0
+
+
+def headings(lines):
+    found = []
+    for line in _iter_unfenced(lines):
+        if line.startswith("## "):
+            found.append(line[3:].strip().rstrip("#").strip())
+    return found
+
+
+def section_body(lines, title):
+    body, inside = [], False
+    for line in _iter_unfenced(lines):
+        if line.startswith("## "):
+            inside = line[3:].strip().rstrip("#").strip().lower() == title.lower()
+            continue
+        if inside:
+            body.append(line)
+    return body
+
+
+def is_criterion_item(line):
+    m = LIST_MARKER.match(line)
+    if not m:
+        return False
+    rest = m.group(1).strip()
+    if not rest:
+        return False
+    cb = CHECKBOX_ONLY.match(rest)
+    if cb:
+        return bool((cb.group(1) or "").strip())
+    return True
+
+
+def parse_iso_date(value):
+    if not isinstance(value, str) or not DATE.match(value):
+        return None
+    try:
+        return dt.date.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 def load_validators():
@@ -95,11 +161,48 @@ def main(root: Path) -> int:
     decisions = {fm.get("id"): (rel, fm, body) for rel, (k, n, fm, body) in docs.items() if k == "decision"}
 
     for rel, (kind, number, fm, body) in docs.items():
-        # ID matches the file name number (D-0001; standards README).
+        # ID matches the file name number (D-0001; standards README; D-0007 rule 3).
         if kind == "decision" and fm.get("id") != f"D-{number}":
             errors.append(f"{rel}: id {fm.get('id')} does not match file name D-{number}")
         if kind == "standard" and fm.get("id") != f"STD-{number}":
             errors.append(f"{rel}: id {fm.get('id')} does not match file name STD-{number}")
+        if kind == "spec":
+            if fm.get("id") != f"SPEC-{number}":
+                errors.append(f"{rel}: id {fm.get('id')} does not match file name SPEC-{number}")
+            dates = {}
+            for field in ("created", "updated"):
+                raw = fm.get(field)
+                if raw is not None:
+                    dates[field] = parse_iso_date(raw)
+                    if dates[field] is None:
+                        errors.append(f"{rel}: {field} {raw!r} is not a real YYYY-MM-DD date")
+            if dates.get("created") and dates.get("updated") and dates["updated"] < dates["created"]:
+                errors.append(f"{rel}: updated is earlier than created")
+
+            body_lines = body.splitlines()
+            present = {h.lower() for h in headings(body_lines)}
+            spec_num = int(number)
+            if spec_num > LEGACY_SPEC_MAX:
+                for section in ("Context", "Approach"):
+                    if section.lower() not in present:
+                        errors.append(f"{rel}: needs a `## {section}` section")
+            else:
+                has_modern = "context" in present and "approach" in present
+                has_legacy = "what and why" in present
+                if not (has_modern or has_legacy):
+                    errors.append(
+                        f"{rel}: needs `## Context` and `## Approach` sections "
+                        "(or legacy `## What and why` for historical specs 0001-0025)"
+                    )
+            if "acceptance criteria" not in present:
+                errors.append(f"{rel}: needs a `## Acceptance criteria` section")
+            else:
+                items = [ln for ln in section_body(body_lines, "Acceptance criteria") if is_criterion_item(ln)]
+                if not items:
+                    errors.append(
+                        f"{rel}: empty acceptance criteria: list each acceptance criterion, "
+                        "naming the test that proves it"
+                    )
 
         if kind == "decision":
             did = fm.get("id")

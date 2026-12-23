@@ -1,10 +1,10 @@
 ---
+id: SPEC-0014
+kind: spec
 title: Give the owner one local Starter-Hub container that checks, dry-runs and runs the existing Kubernetes-layer rebuild
 status: proposed
-date: 2026-12-06
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-12-06
+updated: 2026-12-07
 supersedes: []
 superseded-by:
 ---

@@ -1,10 +1,10 @@
 ---
+id: SPEC-0025
+kind: spec
 title: Move portable Hermes across VPS, c1, and GKE with scoped c1 cutover and nightly restore drill
 status: proposed
-date: 2026-12-22
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-12-22
+updated: 2026-12-22
 supersedes: []
 superseded-by:
 ---

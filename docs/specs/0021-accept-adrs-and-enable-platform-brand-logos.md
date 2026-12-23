@@ -1,10 +1,10 @@
 ---
+id: SPEC-0021
+kind: spec
 title: Accept the proposed decision records and apply the owner-review drafts, and keep CC0 and MIT brand marks in the seven platform drawings
 status: proposed
-date: 2026-12-07
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-12-07
+updated: 2026-12-07
 supersedes: []
 superseded-by:
 ---

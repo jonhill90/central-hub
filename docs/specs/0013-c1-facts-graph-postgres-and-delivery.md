@@ -1,10 +1,10 @@
 ---
+id: SPEC-0013
+kind: spec
 title: Read the fact graph from a read-only PostgreSQL 16 database in hub-mcp, and deliver the graph to hub-mcp and central-hub-app on c1
 status: proposed
-date: 2026-12-01
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-12-01
+updated: 2026-12-20
 supersedes: []
 superseded-by:
 ---

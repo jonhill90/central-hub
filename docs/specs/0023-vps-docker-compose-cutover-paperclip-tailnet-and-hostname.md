@@ -1,10 +1,10 @@
 ---
+id: SPEC-0023
+kind: spec
 title: Cut the VPS over to Docker Compose behind its tailnet-only Caddy, publish Paperclip on the tailnet address, and let the host take an STD-0001 hostname
 status: proposed
-date: 2026-12-07
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-12-07
+updated: 2026-12-07
 supersedes: []
 superseded-by:
 ---

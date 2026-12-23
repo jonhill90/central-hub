@@ -1,10 +1,10 @@
 ---
+id: SPEC-0015
+kind: spec
 title: Build c1's sign-in from one Keycloak realm name, add opt-in brokered sign-in, and let loop-engine's vault and the store's web sign-in run on OpenBao, all off on c1
 status: proposed
-date: 2026-12-06
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-12-06
+updated: 2026-12-06
 supersedes: []
 superseded-by:
 ---

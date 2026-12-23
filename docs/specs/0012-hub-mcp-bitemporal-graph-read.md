@@ -1,10 +1,10 @@
 ---
+id: SPEC-0012
+kind: spec
 title: Let hub-mcp read the bi-temporal fact graph through two read-only tools, graph_query and graph_stats
 status: proposed
-date: 2026-12-01
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-12-01
+updated: 2026-12-07
 supersedes: []
 superseded-by:
 ---

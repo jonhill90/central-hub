@@ -1,10 +1,10 @@
 ---
+id: SPEC-0024
+kind: spec
 title: Seed loop-engine's starter workbench on c1 at each pod start, with the app's idempotent, keyless seed-starter
 status: proposed
-date: 2026-12-07
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-12-07
+updated: 2026-12-07
 supersedes: []
 superseded-by:
 ---

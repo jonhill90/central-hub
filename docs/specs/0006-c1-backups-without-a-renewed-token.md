@@ -1,10 +1,10 @@
 ---
+id: SPEC-0006
+kind: spec
 title: Let c1's backups sign in to Azure with c1's own service-account tokens, so nothing has to renew a token
 status: proposed
-date: 2026-11-09
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-11-09
+updated: 2026-12-04
 supersedes: []
 superseded-by:
 ---
