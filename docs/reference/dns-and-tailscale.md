@@ -36,7 +36,9 @@ flowchart LR
 
 ## The lab's own DNS
 
-OPNsense, the lab's router and firewall, answers the lab's internal names (D-0040). The VLANs it routes between are STD-0002's Home VLANs table: 10 prod, 20 QA and stage, 30 dev, 50 management. Setup is in [Set up lab DNS](../runbooks/set-up-lab-dns.md) and [Give lab apps short names](../runbooks/set-up-short-app-names.md).
+OPNsense, the lab's router and firewall, answers the lab's internal names (D-0040). The VLANs it routes between are STD-0002's Home VLANs table: 10 prod, 20 QA and stage, 30 dev, 50 management (plus the opt-in tenant lab VLAN 60, kept off the tailnet). Setup is in [Set up lab DNS](../runbooks/set-up-lab-dns.md) and [Give lab apps short names](../runbooks/set-up-short-app-names.md).
+
+Under [STD-0007](../standards/0007-reverse-proxy-and-private-https.md) (proposed), every HTTP, HTTPS, and WebSocket service reached by a human or remote client sits behind an approved reverse proxy on TCP `443` under a private Split DNS name (`<service>.<zone>`) with ACME DNS-01 wildcard TLS (`*.<zone>`) and zero public A/AAAA/CNAME records. In addition to c1's Cilium Gateway and the VPS's tailnet-only Caddy, `hosts/terraform/home/tailnet/` includes the agent-box remote control-plane Split DNS names (`t3code`, `rex`, `orca`) by default in `agent_box_split_dns_names` (backed by opt-in OPNsense Unbound overrides when `opnsense_lab_agent_box_tailnet_address` is set in private inventory), and `opnsense_lab_local_llm` adds an opt-in `/32` `tcp:443` pass rule from the agent box to the local GPU inference host's Caddy HTTPS endpoint.
 
 ## Tailscale, the stopgap way in
 
@@ -70,11 +72,11 @@ flowchart LR
 - From c1 toward the VPS (D-0046 rule 16): a dedicated egress proxy pod on c1, `apps/vps-egress`, with its own tailnet identity and tag, no lab secret and no Kubernetes credential, reaches only the VPS apps' own granted ports (`tcp:3100`, `tcp:20128`, `tcp:18789`), and `tag:vps` is denied every port back on `tag:c1-vps-egress`.
 - From the VPS toward the lab (D-0046 rule 3, off by default): `vps_lab_llm_targets` opens only `tcp:443` on `/32` local inference targets (Caddy HTTPS fronting loopback-only `llama-server` and `system1-server`, keeping plaintext `80`, `8080` and `8082` denied); `vps_lab_gateway_targets` opens only `tcp:443` on `/32` c1 Gateway targets for OIDC-protected `hub-mcp` and Central Hub APIs; and `vps_lab_dns_targets` optionally opens only `udp:53` and `tcp:53` on the `/32` private Unbound resolver so Tailscale Split DNS queries traverse the subnet router (`tag:connector`). Plan preconditions and policy `tests` keep SSH (`22`), Proxmox (`8006`, `443`), OPNsense WebGUI (VLAN `.1` `443`, `8443`), OpenBao (`8200`) and the Kubernetes API (`6443`) denied.
 - On the VPS, the granted apps listen on the tailnet address for those ports only, never on the public address.
-- `tag:agent` and `tag:agent-box` reach `tag:vps` on SSH only, as `deploy`.
+- `tag:agent` and `tag:agent-box` reach `tag:vps` on SSH only, as `deploy`. On `tag:agent-box`, `autogroup:admin` reaches Tailscale SSH as `claude` (automated sessions) and `admin` (break-glass and controller runs), while policy tests keep `tag:agent` and `tag:vps` denied agent-box Caddy `443` and raw control-plane ports (`3773`, `4773`, `6768`) per STD-0007.
 
 How the apps on the VPS are laid out is on [Secrets and the VPS](secrets-and-vps.md).
 
 ## Sources
 
-- In this repository: D-0028, D-0040, D-0043, D-0045 and D-0046 in [decisions/](../decisions/README.md), [STD-0002](../standards/0002-ip-address-plan.md), [STD-0006](../standards/0006-free-and-open-source-components.md), and the runbooks linked above.
+- In this repository: D-0028, D-0040, D-0043, D-0045 and D-0046 in [decisions/](../decisions/README.md), [STD-0002](../standards/0002-ip-address-plan.md), [STD-0006](../standards/0006-free-and-open-source-components.md), [STD-0007](../standards/0007-reverse-proxy-and-private-https.md), and the runbooks linked above.
 - Upstream: [cert-manager: DNS01](https://cert-manager.io/docs/configuration/acme/dns01/), [Let's Encrypt: About](https://letsencrypt.org/about/), [Headscale](https://github.com/juanfont/headscale).

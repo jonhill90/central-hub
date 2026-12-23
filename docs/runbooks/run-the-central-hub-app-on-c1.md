@@ -44,6 +44,14 @@ Check it from the box: `sudo -n -u keys /usr/local/libexec/agent-box/ci-runner.s
 
 Not proven when this was written: that the agents' Proxmox token sees nodes (its permissions are on the dev and ci pools, so `/cluster/resources` may list only the guests it can see), and the first live run of the timer.
 
+## Runtime integrations on c1
+
+Beyond the notebook and Proxmox feed, `hosts/kubernetes/home/c1/apps/central-hub-app/values.yaml` wires three platform integrations on c1 (all kept in step with `hub-mcp` and `loop-engine` at the same pinned `jonhill90/central-hub-app` commit, currently `dbbc3303`):
+
+- **`factsDb` (`enabled: true`, `confirmed: true`):** read-only PostgreSQL 16 connection (`facts_reader` over TLS `sslmode=verify-full` against `lab-ca`) to `facts-db` for the bi-temporal fact graph and read-only schema `loop` tables.
+- **`loopControl` (`enabled: true`, `confirmed: true`):** calls `loop-engine` on port `8090` with the `c1/loop-engine` `api-token` for admin-only (`lab-admins`) loop control routes under `/runs` and `/signals` (`/workbench/signals`; `/systems?view=capabilities` reads the app's build-bundled capability registry JSON directly).
+- **`vpsEgress` (`enabled: false` in the chart; switched on by the root when `vpsEgressEnabled` and `vpsEgressHost` are set):** one-way egress through `vps-egress` (`:1056`) to Paperclip (`3100`), OmniRoute (`20128`), and OpenClaw (`18789`) on the VPS tailnet name for `/connect` and live VPS fleet views.
+
 ## If it fails
 
 - Init container `OOMKilled`: raise `resources.build.limits.memory` in values; the prod worker has about 7.9 GiB shared, so check node memory first (`c1-read top nodes`).

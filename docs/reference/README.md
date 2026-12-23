@@ -19,7 +19,7 @@ Read from the top down. Each layer is more specific than the one above it, so a 
 | Layer | What it answers | Where it lives |
 |---|---|---|
 | 1. Definitions | What a word means here | [glossary.md](../glossary.md) |
-| 2. Standards | The rule in force now: names, the IP address plan, versions, tests | [standards/](../standards/README.md) |
+| 2. Standards | The rules in force (names, the IP address plan, versions, tests, FOSS components) and proposed standards (such as STD-0007 private HTTPS reverse proxies) | [standards/](../standards/README.md) |
 | 3. Relationships | How the parts fit and depend on each other | [architecture.md](../architecture.md) and this folder |
 | 4. Constraints | What must and must not be done, and why | [AGENTS.md](../../AGENTS.md) and [decisions/](../decisions/README.md) |
 | 5. Best practices | How to do one job well, step by step | [runbooks/](../runbooks/README.md), and the agent notebook's handbook for working knowledge |
@@ -34,7 +34,7 @@ There is no `docs/plans/` folder: a plan for one change is a spec in [specs/](..
 | [c1 storage and backups](c1-storage-and-backups.md) | The storage words (disk, StorageClass, volume, claim), why c1 uses local-path and not Ceph, and where the copies are |
 | [Keycloak realms](keycloak-realms.md) | One Keycloak per environment, one realm with a client per app, and why there is no staging or management realm |
 | [Argo CD and Ansible](argo-cd-and-ansible.md) | Which part of a c1 build each tool does, in what order, and how an app moves from Ansible to Argo CD |
-| [DNS and Tailscale](dns-and-tailscale.md) | The public zone at Cloudflare with DNS-01 certificates, the lab's own DNS, Tailscale as the stopgap way in, and the zero-trust narrow-port VPS boundary |
+| [DNS and Tailscale](dns-and-tailscale.md) | The public zone at Cloudflare with DNS-01 certificates, private Split DNS and reverse-proxy HTTPS (STD-0007), Tailscale as the stopgap way in, and the zero-trust narrow-port VPS boundary |
 | [Secrets and the VPS](secrets-and-vps.md) | OpenBao inside c1 with a SOPS copy of every secret, and how the live Docker Compose VPS stack (OmniRoute, Manifest, OpenClaw, Hermes, Paperclip, Tuwunel Matrix, Caddy) and operational bridges/guards (`OPS-02`, `OPS-03`, `OPS-04`, `OPS-06`) are laid out |
 | [Live switches and costs on c1](live-switches-and-costs.md) | Every live switch of loop-engine and what feeds it (including `paperclip.companyId` and opt-in `localLlm` embeddings/System-1), its value on `main`, what it needs first and who flips it, the switches' dependency graph, and what on c1 can cost money |
 | [VPS proxy: Caddy and Traefik, a draft](vps-proxy-caddy-vs-traefik-draft.md) | Draft awaiting the owner's decision: this repository's Caddy layout against the Traefik pattern of the owner's other VPS stack, the STD-0006 check and the exit path either way |

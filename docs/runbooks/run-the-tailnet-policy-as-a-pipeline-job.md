@@ -20,6 +20,11 @@ superseded-by:
 
 Until now the policy file ran as a raw OpenTofu apply on the owner's Mac. This job does the same through the pipeline, so D-0046's tailnet steps S1 and S4 need no Mac. It has the same shape as [the tailnet stack's job](run-the-tailnet-stack-as-a-pipeline-job.md); only the differences are written here.
 
+Current policy controls managed through `hosts/terraform/home/tailnet-policy/policy.hujson.tftpl` include:
+
+- **Zero-trust narrow-port VPS-to-lab grants (off by default):** opt-in `/32`-pinned lists `vps_lab_llm_targets` (`tcp:443`), `vps_lab_gateway_targets` (`tcp:443`), and `vps_lab_dns_targets` (`udp:53`, `tcp:53`), with preconditions and `tests` denying Proxmox, OPNsense WebGUI, OpenBao, Kubernetes API, and SSH from `tag:vps` (D-0046 rule 3).
+- **Agent-box SSH and STD-0007 port boundaries:** `autogroup:admin` reaches `tag:agent-box` via Tailscale SSH as `claude` and `admin`, while policy `tests` keep `tag:agent` and `tag:vps` denied agent-box Caddy `443` and raw remote control-plane ports (`3773`, `4773`, `6768`) per [STD-0007](../standards/0007-reverse-proxy-and-private-https.md).
+
 ## What differs from the tailnet stack's job
 
 | | Tailnet stack | Tailnet policy |
