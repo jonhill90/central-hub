@@ -120,6 +120,8 @@ VAL=x refuse "an unlisted path" set proxmox_host.not_listed
 VAL=x refuse "a secret key" set opnsense_fw.opnsense_api_key
 VAL=x refuse "a key with 'token' in its name" set opnsense_fw.some_api_token
 VAL=300 refuse "a bad address for a listed address path" set all.k8s_gateway_address cmsg_0123456789abc
+VAL=100.64.0.10 refuse "agent box tailnet address with no message ID" set opnsense_fw.opnsense_lab_agent_box_tailnet_address
+VAL=not-an-ip refuse "a bad agent box tailnet address" set opnsense_fw.opnsense_lab_agent_box_tailnet_address cmsg_0123456789abc
 VAL=true refuse "a classed path with no message ID" set proxmox_host.proxmox_firewall_enable
 VAL=maybe refuse "a bad bool" set k8s_nodes.k8s_certs_issue
 VAL=sops refuse "a choice outside its values" set all.k8s_gitops_source_app_secrets_store
@@ -181,6 +183,18 @@ keyhex=$(python3 -c 'import sys;print(open(sys.argv[1],"rb").read().hex())' "$t/
 leakkey=$( { inv get k8s_nodes.k8s_certs_issue; inv log; inv names; inv diff; } 2>&1 | grep -c "$keyhex" || true )
 [ "$leakkey" = 0 ] && ok "no action prints the key" || bad "the key was printed"
 rm -f "$t/keys/inventory/tag.key"; inv get k8s_nodes.k8s_certs_issue >/dev/null && [ -s "$t/keys/inventory/tag.key" ] && ok "a missing key is made on first use" || bad "a missing key was not made"
+
+out=$(printf '"100.64.0.10"' | inv set opnsense_fw.opnsense_lab_agent_box_tailnet_address cmsg_0123456789abc 2>&1) \
+  && ok "set of opnsense_fw.opnsense_lab_agent_box_tailnet_address with message ID is accepted" \
+  || bad "opnsense_lab_agent_box_tailnet_address set failed: $out"
+inv view opnsense | grep -q 'opnsense_lab_agent_box_tailnet_address: 100.64.0.10' \
+  && ok "view opnsense includes opnsense_lab_agent_box_tailnet_address" \
+  || bad "view opnsense missing opnsense_lab_agent_box_tailnet_address"
+inv get opnsense_fw.opnsense_lab_agent_box_tailnet_address | grep -Eq '^address [0-9a-f]{12}$' \
+  && ! inv get opnsense_fw.opnsense_lab_agent_box_tailnet_address | grep -q '100.64.0.10' \
+  && ! inv log | grep -q '100.64.0.10' \
+  && ok "get and log for opnsense_lab_agent_box_tailnet_address print tag only and never leak the IP" \
+  || bad "opnsense_lab_agent_box_tailnet_address leaked or bad tag"
 
 # 4. view
 v=$(inv view proxmox)

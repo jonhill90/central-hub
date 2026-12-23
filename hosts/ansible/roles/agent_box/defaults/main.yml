@@ -1,10 +1,18 @@
 ---
-# Not private. The agent box (VM 258, docs/runbooks/set-up-the-agent-box.md): user `claude` runs
-# the sessions, user `keys` owns the lab keys, and the sessions use a key only through a root-owned
-# wrapper that sudo lets `claude` run as `keys` with fixed arguments. Agent picks, Library
+# Not private. The agent box (VM 258, docs/runbooks/set-up-the-agent-box.md): `agent_box_user`
+# (default `claude`, or a neutral account such as `agent` in private inventory) runs the sessions,
+# `agent_box_keys_user` (`keys`) owns the lab keys, and sessions use a key only through a root-owned
+# wrapper that sudo lets `agent_box_user` run as `keys` with fixed arguments. Optional
+# `agent_box_human_user` creates a separate least-privilege human login account. Agent picks, Library
 # plans/agent-workstation/PLAN.md sections 3 and 4.
 
 agent_box_user: claude
+# Optional least-privilege human login user on the agent box, separate from agent_box_user.
+# Empty (the default) creates no human account; real usernames stay in private inventory.
+agent_box_human_user: ""
+# Optional supplementary Linux groups for agent_box_human_user (empty by default: least privilege).
+# Never allows root, wheel, sudo, agent_box_devaddr_group, or key-isolation groups.
+agent_box_human_groups: []
 agent_box_keys_user: keys
 # The handoff of dev's worker address (files/dev-worker-address.sh): a group that the keys user writes as and the two jobs
 # (agent_box_host_user, agent_box_guard_user) read through, and the one folder that holds the one file. It widens what the jobs
@@ -400,7 +408,8 @@ agent_box_proxmox_host_opnsense_sso: {}
 agent_box_proxmox_host_restic_reader: []
 # Any other top-level settings, merged over the rest (for example autoUpdatesChannel).
 agent_box_managed_settings_extra: {}
-# DeepWiki (hosted, no key, public repositories only) as an MCP server in the claude user's Claude config. The owner's go: 2026-11-29 07:29 UTC.
+# DeepWiki (hosted, no key, public repositories only) as an MCP server in the session user's
+# (agent_box_user) Claude config. The owner's go: 2026-11-29 07:29 UTC.
 agent_box_deepwiki_mcp: true
 agent_box_deepwiki_mcp_url: https://mcp.deepwiki.com/mcp
 # When the weekly `ci-runner weekly` run starts (systemd OnCalendar): it reinstalls the merged pin on

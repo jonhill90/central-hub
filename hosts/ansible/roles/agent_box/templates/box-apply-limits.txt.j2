@@ -60,6 +60,9 @@ box {{ agent_box_libexec_dir }}/editable-values.yml
 dir {{ agent_box_libexec_dir }}/hermes-c1-ops-manifests
 box {{ agent_box_libexec_dir }}/hermes-c1-ops-manifests/*.yaml
 user {{ agent_box_user }}
+{% if agent_box_human_user | length > 0 %}
+user {{ agent_box_human_user }}
+{% endif %}
 user {{ agent_box_keys_user }}
 user {{ agent_box_host_user }}
 user {{ agent_box_guard_user }}

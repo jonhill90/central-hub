@@ -105,6 +105,69 @@
     append: false
   tags: [users]
 
+- name: Validate optional human user name and least-privilege groups
+  ansible.builtin.assert:
+    that:
+      - agent_box_human_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+      - >-
+        agent_box_human_user not in [
+          'root',
+          'admin',
+          agent_box_user,
+          agent_box_keys_user,
+          agent_box_host_user,
+          agent_box_guard_user,
+          agent_box_inventory_user,
+          agent_box_runner_user,
+          agent_box_caddy_user,
+        ]
+      - >-
+        agent_box_human_groups | select('match', '^[a-z_][a-z0-9_-]{0,31}$') | list | length
+        == agent_box_human_groups | length
+      - >-
+        agent_box_human_groups | intersect([
+          'root',
+          'admin',
+          'wheel',
+          'sudo',
+          'adm',
+          'disk',
+          'systemd-journal',
+          'docker',
+          'podman',
+          'kvm',
+          agent_box_user,
+          agent_box_devaddr_group,
+          agent_box_keys_user,
+          agent_box_host_user,
+          agent_box_guard_user,
+          agent_box_inventory_user,
+          agent_box_runner_user,
+          agent_box_caddy_user,
+        ]) | length == 0
+    fail_msg: >-
+      agent_box_human_user must be a valid Linux username distinct from root, admin, and all
+      agent_box session/service users, and agent_box_human_groups must contain only valid
+      non-privileged group names (never root, admin, wheel, sudo, adm, disk, systemd-journal,
+      docker, podman, kvm, agent_box_user, agent_box_devaddr_group, or service/key-isolation groups).
+    quiet: true
+  when: agent_box_human_user | length > 0
+  tags: [users]
+
+- name: Human user, least-privilege login account separate from agent sessions (only when agent_box_human_user is set)
+  ansible.builtin.user:
+    name: "{{ item }}"
+    shell: /bin/bash
+    create_home: true
+    groups: "{{ agent_box_human_groups }}"
+    append: false
+  # One item, so that a check run names the user in the result (box-apply reads it from the loop label).
+  loop: ["{{ agent_box_human_user }}"]
+  loop_control:
+    label: "{{ item }}"
+  when: agent_box_human_user | length > 0
+  tags: [users]
+
 - name: Runner user for the redeploy workflow, no extra groups and no login key (only when agent_box_runner_user is set)
   ansible.builtin.user:
     name: "{{ agent_box_runner_user }}"
@@ -1336,10 +1399,10 @@
           'autoMode': agent_box_auto_mode} | combine(agent_box_managed_settings_extra, recursive=true) }}
   tags: [settings]
 
-# DeepWiki answers questions about public GitHub repositories. It goes in the claude user's own Claude
+# DeepWiki answers questions about public GitHub repositories. It goes in the session user's own Claude
 # config, not in a managed MCP file, because that file takes exclusive control and would block every
 # other server a session adds.
-- name: DeepWiki MCP server in the claude user's config
+- name: DeepWiki MCP server in the session user's config
   ansible.builtin.shell: |
     set -euo pipefail
     # become does not read a login profile: find the home folder and the claude binary here.
@@ -1371,6 +1434,15 @@
       register: agent_box_key_read
       changed_when: false
       failed_when: agent_box_key_read.rc == 0
+      tags: [verify]
+
+    - name: Proof, the human user can't open the key folder
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ agent_box_human_user }}", --, test, -x, "{{ agent_box_keys_dir }}"]
+      register: agent_box_human_key_read
+      changed_when: false
+      failed_when: agent_box_human_key_read.rc == 0
+      when: agent_box_human_user | length > 0
       tags: [verify]
 
     - name: Proof, sudo lets the session user run the wrappers and nothing else

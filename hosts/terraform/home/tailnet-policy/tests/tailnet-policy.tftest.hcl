@@ -63,6 +63,11 @@ run "agent_box_gets_ssh_from_agents_and_only_the_vps_out" {
     condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": [\"tag:agent-box\"], \"dst\": [\"tag:vps\"], \"ip\": [\"tcp:22\"]}")
     error_message = "tag:agent-box's one grant must be the VPS on tcp:22."
   }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": \"tag:agent\", \"dst\": [\"tag:agent-box\"], \"accept\": [\"claude\"], \"deny\": [\"root\", \"admin\", \"keys\", \"hostops\", \"guardops\", \"invops\", \"caddy\"]}")
+    error_message = "sshTests must accept tag:agent as claude and deny root, admin, and service/key-isolation accounts on tag:agent-box by default."
+  }
 }
 
 run "vps_logins_are_narrowed_and_github_actions_is_gone" {
@@ -579,4 +584,115 @@ run "agent_box_https_and_control_plane_ports_are_denied_to_agent_and_vps" {
     ))
     error_message = "The policy tests must independently assert that tag:vps is denied tag:agent-box on 22, 443, 3773, 4773, and 6768 (STD-0007)."
   }
+}
+
+# Parameterized jumpbox SSH users (human + neutral agent split). Generic placeholders only.
+
+run "agent_box_custom_ssh_users_separate_human_and_agent_accounts" {
+  command = plan
+
+  variables {
+    agent_box_agent_ssh_users = ["agent"]
+    agent_box_admin_ssh_users = ["owner", "agent", "admin"]
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"action\": \"accept\", \"src\": [\"tag:agent\"], \"dst\": [\"tag:agent-box\"], \"users\": [\"agent\"]}")
+    error_message = "tag:agent must sign in to tag:agent-box as the configured neutral agent user only."
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"action\": \"accept\", \"src\": [\"autogroup:admin\"], \"dst\": [\"tag:agent-box\"], \"users\": [\"owner\", \"agent\", \"admin\"]}")
+    error_message = "autogroup:admin must sign in to tag:agent-box as the configured human, agent, and admin users."
+  }
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "{\"src\": \"tag:agent\", \"dst\": [\"tag:agent-box\"], \"accept\": [\"agent\"], \"deny\": [\"root\", \"admin\", \"keys\", \"hostops\", \"guardops\", \"invops\", \"caddy\", \"owner\"]}")
+    error_message = "sshTests must accept tag:agent as agent and deny root, admin, service/key-isolation accounts, and the human user on tag:agent-box."
+  }
+
+  assert {
+    condition     = !strcontains(tailscale_acl.policy.acl, "\"claude\"")
+    error_message = "Custom agent_box SSH user lists must not leave the default claude username in the rendered policy."
+  }
+}
+
+run "rejects_root_in_agent_box_agent_ssh_users" {
+  command = plan
+
+  variables {
+    agent_box_agent_ssh_users = ["root"]
+  }
+
+  expect_failures = [var.agent_box_agent_ssh_users]
+}
+
+run "rejects_admin_in_agent_box_agent_ssh_users" {
+  command = plan
+
+  variables {
+    agent_box_agent_ssh_users = ["admin"]
+  }
+
+  expect_failures = [var.agent_box_agent_ssh_users]
+}
+
+run "rejects_empty_agent_box_agent_ssh_users" {
+  command = plan
+
+  variables {
+    agent_box_agent_ssh_users = []
+  }
+
+  expect_failures = [var.agent_box_agent_ssh_users]
+}
+
+run "rejects_root_in_agent_box_admin_ssh_users" {
+  command = plan
+
+  variables {
+    agent_box_admin_ssh_users = ["owner", "root"]
+  }
+
+  expect_failures = [var.agent_box_admin_ssh_users]
+}
+
+run "rejects_empty_agent_box_admin_ssh_users" {
+  command = plan
+
+  variables {
+    agent_box_admin_ssh_users = []
+  }
+
+  expect_failures = [var.agent_box_admin_ssh_users]
+}
+
+run "rejects_key_isolation_user_in_agent_box_admin_ssh_users" {
+  command = plan
+
+  variables {
+    agent_box_admin_ssh_users = ["owner", "keys"]
+  }
+
+  expect_failures = [var.agent_box_admin_ssh_users]
+}
+
+run "rejects_caddy_in_agent_box_admin_ssh_users" {
+  command = plan
+
+  variables {
+    agent_box_admin_ssh_users = ["owner", "caddy"]
+  }
+
+  expect_failures = [var.agent_box_admin_ssh_users]
+}
+
+run "rejects_autogroup_in_agent_box_admin_ssh_users" {
+  command = plan
+
+  variables {
+    agent_box_admin_ssh_users = ["autogroup:nonroot"]
+  }
+
+  expect_failures = [var.agent_box_admin_ssh_users]
 }

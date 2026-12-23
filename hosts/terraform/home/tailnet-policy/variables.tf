@@ -168,3 +168,65 @@ variable "vps_lab_dns_targets" {
     error_message = "vps_lab_dns_targets entries must be distinct."
   }
 }
+
+variable "agent_box_agent_ssh_users" {
+  description = <<-EOT
+    Linux users that agent cloud sessions (tag:agent) may sign in as on the agent box
+    (tag:agent-box) over Tailscale SSH. Default keeps backward compatibility (["claude"]); private
+    home.tfvars may set a neutral session account such as ["agent"]. root, admin, and key-isolation
+    accounts are refused.
+  EOT
+  type        = list(string)
+  default     = ["claude"]
+
+  validation {
+    condition     = length(var.agent_box_agent_ssh_users) > 0
+    error_message = "agent_box_agent_ssh_users must contain at least one Linux username."
+  }
+
+  validation {
+    condition     = length(distinct(var.agent_box_agent_ssh_users)) == length(var.agent_box_agent_ssh_users)
+    error_message = "agent_box_agent_ssh_users entries must be distinct."
+  }
+
+  validation {
+    condition     = alltrue([for u in var.agent_box_agent_ssh_users : can(regex("^[a-z_][a-z0-9_-]{0,31}$", u))])
+    error_message = "Each agent_box_agent_ssh_users entry must be a plain POSIX Linux username (no autogroups, wildcards or spaces)."
+  }
+
+  validation {
+    condition     = alltrue([for u in var.agent_box_agent_ssh_users : !contains(["root", "admin", "keys", "hostops", "guardops", "invops", "caddy"], u)])
+    error_message = "agent_box_agent_ssh_users must never include root, admin, or service/key-isolation accounts (keys, hostops, guardops, invops, caddy)."
+  }
+}
+
+variable "agent_box_admin_ssh_users" {
+  description = <<-EOT
+    Linux users that owner devices (autogroup:admin) may sign in as on the agent box
+    (tag:agent-box) over Tailscale SSH. Default keeps backward compatibility (["claude", "admin"]);
+    private home.tfvars may include a separate human account and neutral agent account such as
+    ["owner", "agent", "admin"]. root and key-isolation accounts are refused.
+  EOT
+  type        = list(string)
+  default     = ["claude", "admin"]
+
+  validation {
+    condition     = length(var.agent_box_admin_ssh_users) > 0
+    error_message = "agent_box_admin_ssh_users must contain at least one Linux username."
+  }
+
+  validation {
+    condition     = length(distinct(var.agent_box_admin_ssh_users)) == length(var.agent_box_admin_ssh_users)
+    error_message = "agent_box_admin_ssh_users entries must be distinct."
+  }
+
+  validation {
+    condition     = alltrue([for u in var.agent_box_admin_ssh_users : can(regex("^[a-z_][a-z0-9_-]{0,31}$", u))])
+    error_message = "Each agent_box_admin_ssh_users entry must be a plain POSIX Linux username (no autogroups, wildcards or spaces)."
+  }
+
+  validation {
+    condition     = alltrue([for u in var.agent_box_admin_ssh_users : !contains(["root", "keys", "hostops", "guardops", "invops", "caddy"], u)])
+    error_message = "agent_box_admin_ssh_users must never include root or service/key-isolation accounts (keys, hostops, guardops, invops, caddy)."
+  }
+}

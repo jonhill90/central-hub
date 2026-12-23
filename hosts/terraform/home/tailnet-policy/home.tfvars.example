@@ -28,3 +28,9 @@ proxmox_host_address = "192.0.2.10" # home/tailnet's connector_extra_routes addr
 # vps_lab_llm_targets     = ["198.51.100.20/32"] # TCP 443 (Caddy HTTPS -> loopback llama-server and system1-server) only
 # vps_lab_gateway_targets = ["198.51.100.25/32"] # TCP 443 (c1 Gateway: OIDC-gated hub-mcp and Central Hub) only
 # vps_lab_dns_targets     = ["198.51.100.53/32"] # UDP/TCP 53 (OPNsense Unbound on mgmt .1 for Tailscale Split DNS) only
+
+# Optional. Tailscale SSH user lists for the agent box (tag:agent-box). Defaults preserve backward
+# compatibility (["claude"] for tag:agent, ["claude", "admin"] for autogroup:admin). root and
+# service/key-isolation accounts (keys, hostops, guardops, invops, caddy) are always refused.
+# agent_box_agent_ssh_users = ["agent"]
+# agent_box_admin_ssh_users = ["owner", "agent", "admin"]

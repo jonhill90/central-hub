@@ -11,7 +11,20 @@ argument_specs:
         description: >-
           The box's OS hostname by STD-0001, for example daldtdemo01 (made up). Proxmox shows the
           VM under this name too, so the VM's name in OpenTofu must match it.
-      agent_box_user: {type: str, default: claude, description: The user that runs Claude Code sessions.}
+      agent_box_user: {type: str, default: claude, description: The user that runs agent sessions (for example claude or agent).}
+      agent_box_human_user:
+        type: str
+        default: ""
+        description: >-
+          Optional least-privilege human Linux user on the agent box, separate from agent_box_user.
+          Gets no wrapper sudo access and no handoff/key-isolation groups. Empty does nothing.
+      agent_box_human_groups:
+        type: list
+        elements: str
+        default: []
+        description: >-
+          Optional supplementary Linux groups for agent_box_human_user (default: empty, least privilege).
+          Must never include root, wheel, sudo, agent_box_devaddr_group, or key-isolation groups.
       agent_box_keys_user: {type: str, default: keys, description: The user that owns the lab keys.}
       agent_box_devaddr_group:
         type: str
@@ -87,7 +100,7 @@ argument_specs:
       agent_box_deepwiki_mcp:
         type: bool
         default: true
-        description: "Adds DeepWiki as an MCP server in the claude user's Claude config (public repositories only, no key)."
+        description: "Adds DeepWiki as an MCP server in the session user's (agent_box_user) Claude config (public repositories only, no key)."
       agent_box_deepwiki_mcp_url: {type: str, default: "https://mcp.deepwiki.com/mcp", description: "DeepWiki's MCP address."}
       agent_box_opnsense_backup:
         type: dict
