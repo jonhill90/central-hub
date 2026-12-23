@@ -440,12 +440,15 @@ def main(root, allowlist=ALLOWLIST, json_report=None):
                 error_records.append({"check": check, "message": msg, "path": rel})
 
     reported = 0
-    for path in sorted(list(root.glob("hosts/**/*")) + list(root.glob(".github/**/*"))):
-        if path.is_file() and not path.is_symlink() and path.resolve() not in OWN:
-            try:
-                reported += sum(1 for m in DID.finditer(path.read_text()) if f"D-{m.group(1)}" in retired)
-            except (UnicodeDecodeError, OSError):
-                continue
+    code_paths = [p for _, p in iter_host_files(root)] + [
+        p for p in sorted(root.glob(".github/**/*"))
+        if p.is_file() and not p.is_symlink() and p.resolve() not in OWN
+    ]
+    for path in code_paths:
+        try:
+            reported += sum(1 for m in DID.finditer(path.read_text()) if f"D-{m.group(1)}" in retired)
+        except (UnicodeDecodeError, OSError):
+            continue
 
     if json_report is not None:
         staleness = stale_docs_report(root)
