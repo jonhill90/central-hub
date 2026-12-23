@@ -97,6 +97,8 @@ refuse "a source with a prefix is refused" check.yml "$m" "$(sub 'd["opnsense_la
 refuse "a source other than the configured agent box is refused" check.yml "$m" "$(sub 'd["opnsense_lab_local_llm"]["source"]="192.0.2.99"')"
 refuse "a VLAN other than the configured agent box VLAN is refused" check.yml "$m" "$(sub 'd["opnsense_lab_local_llm"]["vlan"]=10')"
 refuse "an address that is not an IPv4 address is refused" check.yml "$m" "$(sub 'd["opnsense_lab_local_llm"]["address"]="llm.example.com"')"
+refuse "an address with leading-zero octets is refused" check.yml "$m" "$(sub 'd["opnsense_lab_local_llm"]["address"]="192.0.2.050"')"
+refuse "a source with leading-zero octets is refused" check.yml "$m" "$(sub 'd["opnsense_lab_local_llm"]["source"]="192.0.2.010"')"
 refuse "an address range is refused" check.yml "$m" "$(sub 'd["opnsense_lab_local_llm"]["address"]="192.0.2.0/24"')"
 refuse "an address equal to source is refused" check.yml "$m" "$(sub 'd["opnsense_lab_local_llm"]["address"]="192.0.2.10"')"
 refuse "a lab VLAN .1 firewall gateway address is refused" check.yml "$m" "$(sub "d['opnsense_lab_local_llm']['address']='$gw'")"
