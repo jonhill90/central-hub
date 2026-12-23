@@ -26,6 +26,26 @@
   when: k8s_identity_vps_agent_enabled | bool
   tags: [always]
 
+- name: Opt-in jumpbox agent username is valid and unique
+  ansible.builtin.assert:
+    that:
+      - k8s_identity_jumpbox_agent_username is match('^[a-z0-9][a-z0-9._-]{0,62}$')
+      - k8s_identity_jumpbox_agent_username != k8s_identity_owner_username
+      - k8s_identity_jumpbox_agent_username != k8s_identity_vps_agent_username
+      - k8s_identity_jumpbox_agent_username not in (k8s_identity_extra_users | map(attribute='username') | list)
+      - >-
+        (k8s_identity_jumpbox_agent_username | upper | regex_replace('[^A-Z0-9]', '_'))
+        not in (([k8s_identity_owner_username, k8s_identity_vps_agent_username]
+                 + (k8s_identity_extra_users | map(attribute='username') | list))
+                | map('upper') | map('regex_replace', '[^A-Z0-9]', '_') | list)
+    fail_msg: >-
+      k8s_identity_jumpbox_agent_username must match ^[a-z0-9][a-z0-9._-]{0,62}$ and must not duplicate
+      (or normalize to the same PASSWORD_* key as) k8s_identity_owner_username, k8s_identity_vps_agent_username,
+      or any entry in k8s_identity_extra_users.
+    quiet: true
+  when: k8s_identity_jumpbox_agent_enabled | bool
+  tags: [always]
+
 - name: Operator (pinned upstream files)
   ansible.builtin.import_tasks: operator.yml
   tags: [operator]

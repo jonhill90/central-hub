@@ -40,10 +40,11 @@ env -i PATH="$PATH" python3 -I "$client_json" "$out/identity-realm-hub-mcp-oauth
 env -i PATH="$PATH" python3 -I "$client_json" "$out/identity-realm-hub-mcp-oauth.yaml" hub-mcp > "$work/hub-mcp-on.json"
 env -i PATH="$PATH" python3 -I "$client_json" "$out/identity-realm-hub-mcp-device-off.yaml" hub-mcp > "$work/hub-mcp-off.json"
 
-python3 -I - "$work/hub-mcp-on.json" "$work/hub-mcp-off.json" <<'PY' || fail "hub-mcp OAuth client assertions"
-import json, sys
+python3 -I - "$work/hub-mcp-on.json" "$work/hub-mcp-off.json" "$out/identity-realm-hub-mcp-oauth.yaml" <<'PY' || fail "hub-mcp OAuth client assertions"
+import json, sys, yaml
 
 on_client, off_client = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:3])
+realm_doc = yaml.safe_load(open(sys.argv[3], encoding="utf-8"))
 
 want_redirects = [
     "http://127.0.0.1/*",
@@ -56,6 +57,7 @@ for label, client in (("enabled", on_client), ("disabled", off_client)):
     assert client["clientId"] == "hub-mcp", (label, client.get("clientId"))
     assert client["protocol"] == "openid-connect", (label, client.get("protocol"))
     assert client["publicClient"] is True, (label, client.get("publicClient"))
+    assert client["fullScopeAllowed"] is False, (label, client.get("fullScopeAllowed"))
     assert client["standardFlowEnabled"] is True, (label, client.get("standardFlowEnabled"))
     assert client["directAccessGrantsEnabled"] is False, (label, client.get("directAccessGrantsEnabled"))
     assert client["implicitFlowEnabled"] is False, (label, client.get("implicitFlowEnabled"))
@@ -88,6 +90,11 @@ for label, client in (("enabled", on_client), ("disabled", off_client)):
     roles = mappers["realm roles"]
     assert roles["protocolMapper"] == "oidc-usermodel-realm-role-mapper", roles
     assert roles["config"]["claim.name"] == "roles", roles
+
+scope_mappings = realm_doc["spec"]["realm"].get("scopeMappings", [])
+hub_mcp_scopes = [m for m in scope_mappings if m.get("client") == "hub-mcp"]
+assert len(hub_mcp_scopes) == 1, scope_mappings
+assert hub_mcp_scopes[0].get("roles") == ["admin", "viewer", "offline_access"], hub_mcp_scopes[0]
 
 assert on_client["attributes"].get("oauth2.device.authorization.grant.enabled") == "true", on_client["attributes"]
 assert off_client["attributes"].get("oauth2.device.authorization.grant.enabled") == "false", off_client["attributes"]

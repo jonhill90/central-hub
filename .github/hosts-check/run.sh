@@ -169,6 +169,7 @@ check_ansible() {
   suite bash "$here/tests/test_jellyfin_login_button.sh"
   suite bash "$here/tests/test_client_json_check.sh"
   suite bash "$here/tests/test_ensure_client_reason.sh"
+  suite bash "$here/tests/test_ensure_client_scope_mappings.sh"
   suite bash "$here/tests/test_ensure_user_email.sh"
   suite bash "$here/tests/test_identity_admin_recover.sh"
   suite bash "$here/tests/test_sudoers_session_args.sh"
@@ -851,7 +852,7 @@ check_identity() {
   (cd hosts/ansible && ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i localhost, \
     "$here/manifests/render.yml" -e role=k8s_identity -e template=realm.yaml.j2 \
     -e dest="$work/identity/realm.yaml" \
-    -e '{"k8s_identity_owner_email":"owner@example.com","k8s_identity_extra_users":[{"username":"viewer.one","groups":["lab-viewers"]}],"k8s_identity_proxmox_hosts":["pve.example.com"],"k8s_identity_openbao_hosts":["bao.example.com"],"k8s_identity_opnsense_hosts":["fw.example.com"]}' \
+    -e '{"k8s_identity_owner_email":"owner@example.com","k8s_identity_extra_users":[{"username":"viewer.one","groups":["lab-viewers"]}],"k8s_identity_vps_agent_enabled":true,"k8s_identity_jumpbox_agent_enabled":true,"k8s_identity_proxmox_hosts":["pve.example.com"],"k8s_identity_openbao_hosts":["bao.example.com"],"k8s_identity_opnsense_hosts":["fw.example.com"]}' \
     -e k8s_identity_theme_dir="$here/identity/theme/lab" >/dev/null)
   bash "$here/tests/test_user_json.sh"
   bash "$here/identity/test_realm.sh" "$work/identity/realm.yaml" "$here/identity/theme/lab"
