@@ -21,7 +21,7 @@ from ruamel.yaml.error import YAMLError
 
 HERE = Path(__file__).resolve().parent
 FRONT = re.compile(r"\A---\n(.*?)\n---\n", re.S)
-FENCE = re.compile(r"^\s*(```|~~~)")
+FENCE_OPEN = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 LIST_MARKER = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(.*)$")
 CHECKBOX_ONLY = re.compile(r"^\[[ xX]\](?:\s+(.*))?$")
@@ -53,26 +53,39 @@ def yaml_12():
     return y
 
 
-def headings(lines):
-    found, fenced = [], False
+def _iter_unfenced(lines):
+    fence_char = None
+    fence_len = 0
     for line in lines:
-        if FENCE.match(line):
-            fenced = not fenced
-        elif not fenced and line.startswith("## "):
+        if fence_char is None:
+            m = FENCE_OPEN.match(line)
+            if m:
+                marker, info = m.group(1), m.group(2)
+                if marker[0] == "~" or "`" not in info:
+                    fence_char, fence_len = marker[0], len(marker)
+                    continue
+            yield line
+        else:
+            m = FENCE_OPEN.match(line)
+            if m and m.group(1)[0] == fence_char and len(m.group(1)) >= fence_len and not m.group(2).strip():
+                fence_char, fence_len = None, 0
+
+
+def headings(lines):
+    found = []
+    for line in _iter_unfenced(lines):
+        if line.startswith("## "):
             found.append(line[3:].strip().rstrip("#").strip())
     return found
 
 
 def section_body(lines, title):
-    body, inside, fenced = [], False, False
-    for line in lines:
-        if FENCE.match(line):
-            fenced = not fenced
-            continue
-        if not fenced and line.startswith("## "):
+    body, inside = [], False
+    for line in _iter_unfenced(lines):
+        if line.startswith("## "):
             inside = line[3:].strip().rstrip("#").strip().lower() == title.lower()
             continue
-        if inside and not fenced:
+        if inside:
             body.append(line)
     return body
 

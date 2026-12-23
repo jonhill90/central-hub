@@ -136,6 +136,7 @@ spec_edit_case "spec: missing Acceptance criteria"  "0026-test.md" "## Acceptanc
 spec_edit_case "spec: empty Acceptance criteria"    "0026-test.md" '- [ ] Check passes (`test_check_docs.sh`).' 'No checklist items here.' "empty acceptance criteria"
 spec_edit_case "spec: bare checkbox rejected"       "0026-test.md" '- [ ] Check passes (`test_check_docs.sh`).' '- [ ]' "empty acceptance criteria"
 spec_edit_case "spec: fenced list ignored"          "0026-test.md" '- [ ] Check passes (`test_check_docs.sh`).' $'```text\n- example only\n```' "empty acceptance criteria"
+spec_edit_case "spec: nested shorter fence ignored" "0026-test.md" '- [ ] Check passes (`test_check_docs.sh`).' $'~~~~text\n~~~\n- example only\n~~~~' "empty acceptance criteria"
 
 gen_case() { # name, old text, new text, expected error: gen_index.py --check must fail with it
   d=$(mktemp -d); mkdir -p "$d/docs/decisions" "$d/docs/standards" "$d/docs/specs"
