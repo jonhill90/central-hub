@@ -1,8 +1,12 @@
 ---
+id: SPEC-0010
+kind: spec
 title: Keep the lab's private inventory on the agent box, with one fixed wrapper to read and edit it
 status: done
-date: 2026-11-21
-system: 8
+created: 2026-11-21
+updated: 2026-12-07
+supersedes: []
+superseded-by:
 accepted-evidence:
   approved-by: owner
   approved-at: 2026-11-21T01:31:49Z
@@ -19,8 +23,6 @@ done-evidence:
   approval-names: "option O6 = A, which keeps this spec and sets each finished spec to done"
   check: "the owner chose option O6 = A on 2026-11-30 (conversation://69fc0603-373b-4067-a717-b3fedf1da53d); the work this spec describes is on main at ee275754b1e7d5cddc6de5857efb7e35504f6bde. approved-at and approved-commit are that main commit's time and SHA, because the choice was not recorded with its own clock time."
   merged: "PR 2.5, which sets status done; its number and merge commit are added after it merges (D-0006 step 6)"
-supersedes: []
-superseded-by:
 ---
 
 # Keep the lab's private inventory on the agent box, with one fixed wrapper to read and edit it

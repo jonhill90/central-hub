@@ -1,10 +1,10 @@
 ---
+id: SPEC-0008
+kind: spec
 title: Rebuild the lab's host, network and firewall layer on a test copy in dev before prod
 status: proposed
-date: 2026-11-18
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-11-18
+updated: 2026-12-06
 supersedes: []
 superseded-by:
 ---

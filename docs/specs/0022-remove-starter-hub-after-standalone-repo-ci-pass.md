@@ -1,10 +1,10 @@
 ---
+id: SPEC-0022
+kind: spec
 title: Remove Starter-Hub's code and CI from central-hub now that its own repository's CI passes, and keep the rebuild script's stage list and --fit tested here
 status: proposed
-date: 2026-12-07
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-12-07
+updated: 2026-12-07
 supersedes: []
 superseded-by:
 ---

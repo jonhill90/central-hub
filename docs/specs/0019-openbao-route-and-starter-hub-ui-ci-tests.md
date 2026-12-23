@@ -1,10 +1,10 @@
 ---
+id: SPEC-0019
+kind: spec
 title: Test the OpenBao UI and its OIDC sign-in route in a real OpenBao, and Starter-Hub's Connections card in a real browser, in CI
 status: proposed
-date: 2026-12-07
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-12-07
+updated: 2026-12-07
 supersedes: []
 superseded-by:
 ---

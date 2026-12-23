@@ -1,10 +1,10 @@
 ---
+id: SPEC-0011
+kind: spec
 title: Move the VPS apps from rootless Podman to Docker Engine and Docker Compose behind a tailnet-only Caddy, with a verified backup first
 status: proposed
-date: 2026-12-01
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-12-01
+updated: 2026-12-20
 supersedes: []
 superseded-by:
 ---

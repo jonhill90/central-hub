@@ -1,10 +1,10 @@
 ---
+id: SPEC-0017
+kind: spec
 title: Clear the docs' contradictions, guard decision-record citations in CI, keep every decision in this register, and draft Starter-Hub's move to its own repository, with every owner step left as a draft
 status: proposed
-date: 2026-12-06
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-12-06
+updated: 2026-12-07
 supersedes: []
 superseded-by:
 ---

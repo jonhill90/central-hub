@@ -1,8 +1,12 @@
 ---
+id: SPEC-0007
+kind: spec
 title: Rebuild c1 on its permanent choices and restore its apps from backup
 status: done
-date: 2026-11-11
-system: 8
+created: 2026-11-11
+updated: 2026-12-04
+supersedes: []
+superseded-by:
 accepted-evidence:
   approved-by: owner
   approved-at: 2026-11-11T05:03:47Z
@@ -19,8 +23,6 @@ done-evidence:
   approval-names: "option O6 = A, which keeps this spec and sets each finished spec to done"
   check: "the owner chose option O6 = A on 2026-11-30 (conversation://69fc0603-373b-4067-a717-b3fedf1da53d); the work this spec describes is on main at ee275754b1e7d5cddc6de5857efb7e35504f6bde. approved-at and approved-commit are that main commit's time and SHA, because the choice was not recorded with its own clock time."
   merged: "PR 2.5, which sets status done; its number and merge commit are added after it merges (D-0006 step 6)"
-supersedes: []
-superseded-by:
 ---
 
 # Rebuild c1 on its permanent choices and restore its apps from backup

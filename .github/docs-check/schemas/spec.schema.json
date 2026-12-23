@@ -1,22 +1,41 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "spec.schema.json",
-  "$comment": "docs/specs/NNNN-slug.md (docs/specs/README.md template, D-0007 rule 3).",
+  "$comment": "docs/specs/NNNN-slug.md (docs/specs/README.md template, D-0007 rules 3 and 11-13).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["title", "status", "date", "system", "supersedes", "superseded-by"],
+  "required": ["id", "kind", "title", "status", "created", "updated"],
   "properties": {
+    "id": { "type": "string", "pattern": "^SPEC-\\d{4}$" },
+    "kind": { "const": "spec" },
     "title": { "type": "string", "minLength": 1 },
-    "status": { "enum": ["proposed", "accepted", "done", "dropped", "superseded"] },
-    "date": { "$ref": "common.schema.json#/$defs/date" },
-    "system": { "type": ["integer", "string"] },
-    "accepted-evidence": { "oneOf": [ { "type": "null" }, { "$ref": "common.schema.json#/$defs/approval" } ] },
-    "done-evidence": { "oneOf": [ { "type": "null" }, { "$ref": "common.schema.json#/$defs/approval" } ] },
+    "status": { "enum": ["draft", "proposed", "accepted", "done", "dropped", "superseded"] },
+    "created": { "$ref": "common.schema.json#/$defs/date" },
+    "updated": { "$ref": "common.schema.json#/$defs/date" },
     "supersedes": { "type": "array", "items": { "type": "string" } },
-    "superseded-by": { "type": ["null", "string"] }
+    "superseded-by": { "type": ["null", "string"] },
+    "accepted-evidence": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "string", "minLength": 1 },
+        { "$ref": "common.schema.json#/$defs/approval" }
+      ]
+    },
+    "done-evidence": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "string", "minLength": 1 },
+        { "$ref": "common.schema.json#/$defs/approval" }
+      ]
+    }
   },
   "allOf": [
-    { "if": { "properties": { "status": { "enum": ["accepted", "done"] } } }, "then": { "required": ["accepted-evidence"], "properties": { "accepted-evidence": { "$ref": "common.schema.json#/$defs/approval" } } } },
-    { "if": { "properties": { "status": { "const": "done" } } }, "then": { "properties": { "done-evidence": { "$ref": "common.schema.json#/$defs/approval" } } } }
+    {
+      "if": { "properties": { "status": { "const": "superseded" } } },
+      "then": {
+        "required": ["superseded-by"],
+        "properties": { "superseded-by": { "type": "string", "minLength": 1 } }
+      }
+    }
   ]
 }

@@ -1,10 +1,10 @@
 ---
+id: SPEC-0003
+kind: spec
 title: Pass the Activation gate, so a cluster may read central-hub
 status: proposed
-date: 2026-10-28
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-10-28
+updated: 2026-12-20
 supersedes: []
 superseded-by:
 ---

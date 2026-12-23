@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Generate the index tables in docs/decisions/README.md and docs/standards/README.md.
+"""Generate the index tables in docs/decisions/README.md, docs/standards/README.md and docs/specs/README.md.
 
 D-0001 "Index": the decisions index is generated from each record's front matter and never edited
-by hand. The standards register table is generated the same way. Only the table that starts with
-"| ID |" is rewritten; the prose above it stays as written.
+by hand. The standards register table and the specs index (D-0007 rule 3) are generated the same way.
+Only the table that starts with "| ID |" is rewritten; the prose above it stays as written.
 
 Usage: gen_index.py [--check] [repo root]   (default: current directory)
 With --check, nothing is written, and the exit code is 1 if a README differs from what would be written.
@@ -17,11 +17,12 @@ from pathlib import Path
 
 FRONT = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 
-# folder, file pattern, table header, row builder
+# folder, file pattern, required fields, table header, row builder
 TABLES = [
     (
         "docs/decisions",
         re.compile(r"^\d{4}-[a-z0-9-]+\.md$"),
+        {"id", "title", "status", "date"},
         "| ID | Title | Status | Waits on | Date |",
         lambda fm, name: [fm["id"], f"[{fm['title']}]({name})", fm["status"],
                           ", ".join(fm.get("waits-on") or []) or "—", fm["date"]],
@@ -29,9 +30,17 @@ TABLES = [
     (
         "docs/standards",
         re.compile(r"^\d{4}-[a-z0-9-]+\.md$"),
+        {"id", "title", "status"},
         "| ID | Title | Status | Scope | Owner system |",
         lambda fm, name: [fm["id"], f"[{fm['title']}]({name})", fm["status"],
                           fm.get("scope", ""), fm.get("owner-system", "")],
+    ),
+    (
+        "docs/specs",
+        re.compile(r"^\d{4}-[a-z][a-z0-9-]*\.md$"),
+        {"id", "title", "status", "updated"},
+        "| ID | Title | Status | Updated |",
+        lambda fm, name: [fm["id"], f"[{fm['title']}]({name})", fm["status"], fm["updated"]],
     ),
 ]
 
@@ -45,11 +54,10 @@ def value(raw):
     return raw
 
 
-USED = {"id", "title", "status", "waits-on", "date", "scope", "owner-system"}
-REQUIRED = {"id", "title", "status"}
+USED = {"id", "title", "status", "waits-on", "date", "updated", "scope", "owner-system"}
 
 
-def front_matter(path):
+def front_matter(path, required):
     m = FRONT.match(path.read_text())
     if not m:
         raise SystemExit(f"error: {path}: no front matter")
@@ -68,17 +76,17 @@ def front_matter(path):
             if "|" in rest:
                 raise SystemExit(f"error: {path}: {key} has a '|', which would break the index table")
         fields[key] = value(rest)
-    missing = sorted(k for k in REQUIRED if not fields.get(k))
+    missing = sorted(k for k in required if not fields.get(k))
     if missing:
         raise SystemExit(f"error: {path}: missing {', '.join(missing)}")
     return fields
 
 
-def table(folder, pattern, header, row):
+def table(folder, pattern, required, header, row):
     lines = [header, "|" + "---|" * header.count(" | ") + "---|"]
     for path in sorted(folder.iterdir()):
         if pattern.match(path.name):
-            lines.append("| " + " | ".join(row(front_matter(path), path.name)) + " |")
+            lines.append("| " + " | ".join(row(front_matter(path, required), path.name)) + " |")
     return lines
 
 
@@ -98,9 +106,9 @@ def main(argv):
     args = [a for a in argv if a != "--check"]
     root = Path(args[0] if args else ".")
     stale = []
-    for folder, pattern, header, row in TABLES:
+    for folder, pattern, required, header, row in TABLES:
         readme = root / folder / "README.md"
-        new = render(readme, table(root / folder, pattern, header, row))
+        new = render(readme, table(root / folder, pattern, required, header, row))
         if readme.read_text() != new:
             stale.append(readme.relative_to(root).as_posix())
             if not check:

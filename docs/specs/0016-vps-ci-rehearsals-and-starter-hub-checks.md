@@ -1,10 +1,10 @@
 ---
+id: SPEC-0016
+kind: spec
 title: Rehearse the VPS cutover and the Starter-Hub image in CI, and draft Paperclip on the tailnet and a Caddy and Traefik comparison, with nothing live
 status: proposed
-date: 2026-12-06
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-12-06
+updated: 2026-12-17
 supersedes: []
 superseded-by:
 ---

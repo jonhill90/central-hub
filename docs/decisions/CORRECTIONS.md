@@ -6,6 +6,12 @@ It has four parts: decision changes, which the owner accepts by name; ID changes
 
 ## Decision changes
 
+### Accepted with the PR that aligns central-hub specs with central-hub-app
+
+The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). On 2026-12-23 the owner directed that `central-hub`'s `docs/specs/` follow the same lightweight `SPEC-NNNN` spec standard as `central-hub-app`.
+
+- 2026-12-23 · D-0007 rules 3, 4, 8, 11, 12, 13 and Confirmation; `docs/specs/README.md`, `docs/specs/0001-*.md` to `0025-*.md`, `.github/docs-check/schemas/spec.schema.json`, `.github/docs-check/check_docs.py`, `.github/docs-check/gen_index.py`, `.github/docs-check/run.sh`, `.github/docs-check/README.md` and `.github/docs-check/tests/` · adopts `central-hub-app`'s `SPEC-NNNN` front matter (`id`, `kind: spec`, `title`, `status` adding `draft`, `created`, `updated`, `supersedes`, `superseded-by`, dropping `system` and empty evidence keys while preserving historical `accepted-evidence` and `done-evidence` on `done` specs), requires `## Context`, `## Approach` and a non-empty `## Acceptance criteria` list on new specs (`0026+`) while keeping frozen `0001`–`0025` bodies intact (D-0007 rule 5), and generates `docs/specs/README.md`'s index table via `gen_index.py` · the owner's direction of 2026-12-23
+
 ### Accepted with the PR that eliminates internal ADR, runbook, and spec contradictions across D-0046, D-0032, D-0009, and D-0072
 
 The PR's number, its approval facts and its merge commit are added after it merges (D-0006 step 6). Aligns accepted records and VPS specs/runbooks in place so no stale Podman-only, blanket lab-blind, forced double dev-VM rehearsal, unbuilt OpenBao UI provider-key block, Claude-era card-tap wording, public-A-record instruction, or Paperclip no-egress/no-worker claim contradicts the active rules and live Docker Compose stack.

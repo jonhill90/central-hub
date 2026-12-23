@@ -1,10 +1,10 @@
 ---
+id: SPEC-0018
+kind: spec
 title: Close the post-deploy audit's central-hub items, with figures at 13 px or more and live counts, the remaining doc fixes, a real OpenBao in CI, and c1's apps rolled to 374f43ca on an idempotent loop schema
 status: proposed
-date: 2026-12-06
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-12-06
+updated: 2026-12-16
 supersedes: []
 superseded-by:
 ---

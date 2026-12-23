@@ -1,10 +1,10 @@
 ---
+id: SPEC-0005
+kind: spec
 title: Give the home lab its own certificate authority that survives rebuilds
 status: proposed
-date: 2026-11-08
-system: 8
-accepted-evidence:
-done-evidence:
+created: 2026-11-08
+updated: 2026-12-04
 supersedes: []
 superseded-by:
 ---
