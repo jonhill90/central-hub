@@ -47,6 +47,9 @@ all:
           ansible_host: ""   # its address on VNet dev
           ansible_user: ""   # its admin user (the clone's cloud-init user), which has sudo
           agent_box_hostname: ""   # its STD-0001 name, the same as the VM's name in home/jumpbox
+          # agent_box_user: agent   # optional neutral agent session user (role default: claude)
+          # agent_box_human_user: owner   # optional separate least-privilege human login user (role default: "")
+          # agent_box_human_groups: []   # optional non-privileged supplementary groups for agent_box_human_user
           agent_box_allow: []   # permissions.allow copied from the Mac's settings; private
           agent_box_auto_mode: {}   # autoMode block copied from the Mac's settings; private
           agent_box_ca_files: []   # controller paths of PEM CAs to trust, the public lab root only, by full path, never a key file; private
@@ -75,6 +78,7 @@ all:
           opnsense_home_lan_cidr: ""   # the home router's LAN range
           opnsense_dns_zone: ""   # DNS zone for the opnsense.<zone> override
           opnsense_cert_names: []   # playbooks/opnsense-cert.yml (D-0028): e.g. ["opnsense.<zone>"]; private
+          # opnsense_lab_agent_box_tailnet_address: ""   # agent box tailnet IPv4 for t3code/rex/orca Unbound overrides (STD-0007)
           # The c1 nodes to the Proxmox host's ssh, for restic's sftp target (pick 262); a firewall change on the owner's go:
           # opnsense_lab_backup_target: { vlan: 10, host: "<proxmox_host_mgmt_address>",
           #   sources: [{ name: prod node 200, address: "" }, { name: prod node 201, address: "" }] }

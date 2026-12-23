@@ -29,5 +29,6 @@ entries:
   - { path: opnsense_fw.opnsense_home_lan_cidr, part: opnsense, type: cidr, class: firewall }
   - { path: opnsense_fw.opnsense_dns_zone, part: opnsense, type: name, class: plain }
   - { path: opnsense_fw.opnsense_cert_names, part: opnsense, type: names, class: plain }
+  - { path: opnsense_fw.opnsense_lab_agent_box_tailnet_address, part: opnsense, type: address, class: firewall }
   - { path: k8s_nodes.k8s_certs_acme_email, part: k8s_nodes, type: email, class: plain }
   - { path: k8s_nodes.k8s_certs_issue, part: k8s_nodes, type: bool, class: plain }

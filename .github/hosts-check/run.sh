@@ -172,6 +172,7 @@ check_ansible() {
   suite bash "$here/tests/test_ensure_user_email.sh"
   suite bash "$here/tests/test_identity_admin_recover.sh"
   suite bash "$here/tests/test_sudoers_session_args.sh"
+  suite bash "$here/tests/test_agent_box_human_user.sh"
   suite bash "$here/tests/test_vps_apply.sh"
   suite bash "$here/tests/test_vps_sops_secrets.sh"
   suite bash "$here/tests/test_vps_hermes_sandbox.sh"

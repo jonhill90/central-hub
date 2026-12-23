@@ -114,9 +114,9 @@
 	"ssh": [
 		// D-0046 rule 4, S1: agent sessions sign in to the VPS as deploy only, whose sudo allows vps-apply only.
 		{"action": "accept", "src": ["tag:agent"], "dst": ["tag:vps"], "users": ["deploy"]},
-		{"action": "accept", "src": ["tag:agent"], "dst": ["tag:agent-box"], "users": ["claude"]},
-		// Owner devices reach the agent box as wrapper-jailed claude for automated sessions and keep admin for break-glass and controller runs.
-		{"action": "accept", "src": ["autogroup:admin"], "dst": ["tag:agent-box"], "users": ["claude", "admin"]},
+		{"action": "accept", "src": ["tag:agent"], "dst": ["tag:agent-box"], "users": [%{ for i, u in agent_box_agent_ssh_users ~}%{ if i > 0 }, %{ endif }${jsonencode(u)}%{ endfor ~}]},
+		// Owner devices reach the agent box as the configured human/session/admin users (default: claude and admin).
+		{"action": "accept", "src": ["autogroup:admin"], "dst": ["tag:agent-box"], "users": [%{ for i, u in agent_box_admin_ssh_users ~}%{ if i > 0 }, %{ endif }${jsonencode(u)}%{ endfor ~}]},
 		// S4: root was for the first host apply (S3) only; the box now signs in as deploy alone.
 		{"action": "accept", "src": ["tag:agent-box"], "dst": ["tag:vps"], "users": ["deploy"]},
 		{"action": "accept", "src": ["autogroup:admin"], "dst": ["tag:vps"], "users": ["root", "deploy", "autogroup:nonroot"]},
@@ -265,6 +265,7 @@
 	// sessions or the agent box unnoticed (D-0046 rule 4, S4).
 	"sshTests": [
 		{"src": "tag:agent", "dst": ["tag:vps"], "accept": ["deploy"], "deny": ["root", "paperclip", "omniroute", "openclaw", "hermes"]},
+		{"src": "tag:agent", "dst": ["tag:agent-box"], "accept": [%{ for i, u in agent_box_agent_ssh_users ~}%{ if i > 0 }, %{ endif }${jsonencode(u)}%{ endfor ~}], "deny": [%{ for i, u in agent_box_agent_ssh_deny ~}%{ if i > 0 }, %{ endif }${jsonencode(u)}%{ endfor ~}]},
 		{"src": "tag:agent-box", "dst": ["tag:vps"], "accept": ["deploy"], "deny": ["root", "paperclip", "omniroute", "openclaw", "hermes"]},
 %{ if vps_egress ~}
 		{"src": "tag:c1-vps-egress", "dst": ["tag:vps"], "deny": ["root", "deploy", "paperclip", "omniroute", "openclaw", "hermes"]},
