@@ -21,6 +21,10 @@
 #    authorization address with client openbao, the routed callback, code flow and scope openid. Refused (no address
 #    given): the callback on the other routed name, plain http, another host or path; also an unknown role, and a
 #    callback with a state the store never gave.
+# 7. The admin policy (policies/admin.hcl) against this real store: a token with policy admin mounts ssh-user and
+#    ssh-host, generates both CA keys (config/ca), reads public_key and config/ca, writes ssh-user/roles/admin,
+#    ssh-host/roles/hosts, policy ssh-sign, and auth/oidc/role/ssh-admin, and signs a host key at ssh-host/sign/hosts
+#    (D-0064).
 # Needs: docker (CI), or OPENBAO_BIN=/path/to/bao for a local run without docker; curl, openssl, python3, helm.
 # APP_SRC=/path/to/central-hub-app reads secret_vault.py from that checkout (git show <commit>:...) instead of GitHub.
 set -euo pipefail
@@ -334,4 +338,34 @@ refused_url "another path" "https://openbao.$zone/ui/vault/auth/oidc/oidc/callba
 expect 400 "auth_url for an unknown role" - POST /v1/auth/oidc/oidc/auth_url "{\"role\": \"nobody\", \"redirect_uri\": $(json "$redirect")}"
 expect 400 "a callback with a state the store never gave" - GET "/v1/auth/oidc/oidc/callback?state=ci-made-up&code=ci-made-up"
 
-echo "openbao container: PASS ($image, app $commit, UI and OIDC route chain, $((SECONDS - start))s)"
+# 7. Policy admin (policies/admin.hcl) covers every SSH CA API call secrets-store-ssh.sh makes (D-0064).
+expect '204|200' "write policy admin from policies/admin.hcl" "$root" PUT /v1/sys/policies/acl/admin \
+  "{\"policy\": $(json "$(cat "$c1/apps/openbao-store/policies/admin.hcl")")}"
+expect 200 "mint token with policy admin" "$root" POST /v1/auth/token/create '{"policies": ["admin"]}'
+admin_tok=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["auth"]["client_token"])' "$work/body")
+expect 200 "admin reads sys/mounts" "$admin_tok" GET /v1/sys/mounts
+for m in ssh-user ssh-host; do
+  expect '204|200' "admin mounts $m" "$admin_tok" POST "/v1/sys/mounts/$m" '{"type":"ssh"}'
+  expect '204|200' "admin generates $m CA key" "$admin_tok" POST "/v1/$m/config/ca" '{"generate_signing_key":true,"key_type":"ssh-ed25519"}'
+  expect 200 "admin reads $m/config/ca" "$admin_tok" GET "/v1/$m/config/ca"
+  expect 200 "admin reads $m/public_key" "$admin_tok" GET "/v1/$m/public_key"
+done
+expect '204|200' "admin writes ssh-user/roles/admin" "$admin_tok" POST /v1/ssh-user/roles/admin \
+  '{"key_type":"ca","allow_user_certificates":true,"allowed_users":"lab-admin","default_user":"lab-admin","allow_user_key_ids":false,"key_id_format":"{{token_display_name}}","allowed_extensions":"permit-pty","default_extensions":{"permit-pty":""},"allowed_critical_options":"","ttl":"1h","max_ttl":"1h","algorithm_signer":"default"}'
+expect '204|200' "admin writes ssh-host/roles/hosts" "$admin_tok" POST /v1/ssh-host/roles/hosts \
+  "{\"key_type\":\"ca\",\"allow_host_certificates\":true,\"allow_user_certificates\":false,\"allowed_domains\":\"$zone\",\"allow_subdomains\":true,\"allow_bare_domains\":true,\"ttl\":\"720h\",\"max_ttl\":\"720h\",\"algorithm_signer\":\"default\"}"
+expect 200 "admin reads back ssh-user/roles/admin" "$admin_tok" GET /v1/ssh-user/roles/admin
+expect 200 "admin reads back ssh-host/roles/hosts" "$admin_tok" GET /v1/ssh-host/roles/hosts
+expect '204|200' "admin writes policy ssh-sign" "$admin_tok" POST /v1/sys/policies/acl/ssh-sign \
+  "{\"policy\": $(json 'path "ssh-user/sign/admin" { capabilities = ["create", "update"] }')}"
+expect 200 "admin reads auth/oidc/config" "$admin_tok" GET /v1/auth/oidc/config
+expect '204|200' "admin writes auth/oidc/role/ssh-admin" "$admin_tok" POST /v1/auth/oidc/role/ssh-admin \
+  '{"role_type":"oidc","user_claim":"preferred_username","groups_claim":"groups","bound_claims":{"groups":["lab-admins"]},"oidc_scopes":["openid"],"allowed_redirect_uris":["http://localhost:8250/oidc/callback"],"policies":["ssh-sign"],"token_ttl":"15m","token_max_ttl":"15m"}'
+ssh-keygen -q -t ed25519 -N '' -f "$work/host_ed25519"
+expect 200 "admin signs host key at ssh-host/sign/hosts" "$admin_tok" POST /v1/ssh-host/sign/hosts \
+  "{\"public_key\": $(json "$(cat "$work/host_ed25519.pub")"), \"cert_type\": \"host\", \"valid_principals\": \"box1.$zone\", \"ttl\": \"720h\"}"
+python3 -I -c 'import json, sys; assert json.load(open(sys.argv[1]))["data"]["signed_key"].startswith("ssh-ed25519-cert-v01@openssh.com ")' "$work/body" \
+  || fail "ssh-host/sign/hosts did not return an ssh-ed25519 certificate"
+expect '204|200' "admin revokes its own token" "$admin_tok" POST /v1/auth/token/revoke-self
+
+echo "openbao container: PASS ($image, app $commit, UI and OIDC route chain, admin SSH CA policy, $((SECONDS - start))s)"
