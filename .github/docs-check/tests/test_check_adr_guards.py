@@ -280,6 +280,11 @@ class Guards(unittest.TestCase):
         self.repo.allowlist({"raw-ip-urls": {"hosts/vps-apps/clean.sh": "no longer needed"}})
         self.assertFail("raw-ip-urls lists hosts/vps-apps/clean.sh, which has no finding now")
 
+    def test_vendored_dirs_under_hosts_skipped(self):
+        self.repo.write("hosts/ansible/collections/vendor.py", "url = 'http://198.51.100.10:8080'\n")
+        self.repo.write("hosts/ansible/.venv/lib/demo.py", "url = 'http://198.51.100.11:8080'\n")
+        self.assertPass()
+
     # --json-report & staleness
     def test_json_report_detects_stale_accepted_adr_and_active_standard_via_git(self):
         self.repo.write("hosts/vps-apps/compose.yaml", "services: {}\n")

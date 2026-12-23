@@ -139,13 +139,40 @@ def is_host_test_file(rel, path):
     )
 
 
-def scan_raw_ip_urls(root, findings):
-    """Flag non-loopback http://<ip>:<port> URLs under hosts/ outside test files."""
-    checked = 0
+IGNORED_HOST_DIRS = {".venv", ".terraform", "node_modules", "__pycache__", "collections"}
+
+
+def iter_host_files(root):
+    """Yield regular non-symlink files under hosts/, respecting .gitignore when inside a git repo."""
+    use_git, _, _ = _git_info(root)
+    if use_git:
+        try:
+            p = subprocess.run(
+                ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "hosts"],
+                capture_output=True, check=False,
+            )
+            if p.returncode == 0:
+                rels = sorted(r.decode("utf-8", "surrogateescape") for r in p.stdout.split(b"\0") if r)
+                for rel in rels:
+                    path = root / rel
+                    if path.is_file() and not path.is_symlink() and path.resolve() not in OWN:
+                        yield rel, path
+                return
+        except OSError:
+            pass
     for path in sorted(root.glob("hosts/**/*")):
         if not path.is_file() or path.is_symlink() or path.resolve() in OWN:
             continue
         rel = path.relative_to(root).as_posix()
+        if any(part in IGNORED_HOST_DIRS for part in path.relative_to(root).parts):
+            continue
+        yield rel, path
+
+
+def scan_raw_ip_urls(root, findings):
+    """Flag non-loopback http://<ip>:<port> URLs under hosts/ outside test files."""
+    checked = 0
+    for rel, path in iter_host_files(root):
         if is_host_test_file(rel, path):
             continue
         try:
