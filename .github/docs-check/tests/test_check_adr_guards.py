@@ -283,11 +283,19 @@ class Guards(unittest.TestCase):
     def test_vendored_dirs_under_hosts_skipped(self):
         self.repo.write("hosts/ansible/collections/vendor.py", "url = 'http://198.51.100.10:8080' # D-0042\n")
         self.repo.write("hosts/ansible/.venv/lib/demo.py", "url = 'http://198.51.100.11:8080' # D-0058\n")
+        # Non-git fallback path
         rc, out = self.repo.run(json_report="-")
         self.assertEqual(rc, 0, out)
         summary = json.loads(out)["summary"]
         self.assertEqual(summary["errors"], 0)
         self.assertEqual(summary["retired_id_citations_in_code"], 0)
+        # Git-backed path (even without .gitignore entries)
+        subprocess.run(["git", "-C", str(self.repo.root), "init", "-q"], check=True)
+        rc2, out2 = self.repo.run(json_report="-")
+        self.assertEqual(rc2, 0, out2)
+        summary2 = json.loads(out2)["summary"]
+        self.assertEqual(summary2["errors"], 0)
+        self.assertEqual(summary2["retired_id_citations_in_code"], 0)
 
     # --json-report & staleness
     def test_json_report_detects_stale_accepted_adr_and_active_standard_via_git(self):

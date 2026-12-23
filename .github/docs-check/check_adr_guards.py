@@ -155,6 +155,8 @@ def iter_host_files(root):
                 rels = sorted(r.decode("utf-8", "surrogateescape") for r in p.stdout.split(b"\0") if r)
                 for rel in rels:
                     path = root / rel
+                    if any(part in IGNORED_HOST_DIRS for part in Path(rel).parts):
+                        continue
                     if path.is_file() and not path.is_symlink() and path.resolve() not in OWN:
                         yield rel, path
                 return
