@@ -1,0 +1,115 @@
+---
+# Opt-in remote coding-agent control-plane configuration (Rex, T3 Code, Orca, Herdr)
+# under the isolated session user (agent_box_user). Only loginctl enable-linger runs
+# privileged; all writes under the session user's home run as agent_box_user to
+# prevent symlink-following writes as root.
+
+- name: Look up the session user's home directory for remote harnesses
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ agent_box_user }}"
+  tags: [remote_harnesses]
+
+- name: Record the session user's home directory for remote harnesses
+  ansible.builtin.set_fact:
+    agent_box_remote_harnesses_home: "{{ ansible_facts.getent_passwd[agent_box_user][4] }}"
+  tags: [remote_harnesses]
+
+- name: Enable systemd user lingering for the session user
+  ansible.builtin.command:
+    argv: [loginctl, enable-linger, "{{ agent_box_user }}"]
+    creates: "/var/lib/systemd/linger/{{ agent_box_user }}"
+  tags: [remote_harnesses]
+
+- name: Create systemd user drop-in and T3 Code config directories as the session user
+  become: true
+  become_user: "{{ agent_box_user }}"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - "{{ agent_box_remote_harnesses_home }}/.config/systemd/user"
+    - "{{ agent_box_remote_harnesses_home }}/.config/systemd/user/rex.service.d"
+    - "{{ agent_box_remote_harnesses_home }}/.config/systemd/user/orca-serve.service.d"
+    - "{{ agent_box_remote_harnesses_home }}/.t3"
+  loop_control:
+    label: "{{ item }}"
+  tags: [remote_harnesses]
+
+- name: Write T3 Code service environment as the session user
+  become: true
+  become_user: "{{ agent_box_user }}"
+  ansible.builtin.copy:
+    dest: "{{ item }}"
+    mode: "0600"
+    content: |
+      {% if agent_box_remote_harnesses_tailscale_ip | length > 0 %}
+      T3CODE_HOST={{ agent_box_remote_harnesses_tailscale_ip }}
+      {% else %}
+      T3CODE_HOST=127.0.0.1
+      {% endif %}
+      T3CODE_PORT={{ agent_box_remote_harnesses_t3_port }}
+  loop: ["{{ agent_box_remote_harnesses_home }}/.t3/service.env"]
+  loop_control:
+    label: "{{ item }}"
+  tags: [remote_harnesses]
+
+- name: Write Rex tailnet listener drop-in as the session user
+  become: true
+  become_user: "{{ agent_box_user }}"
+  ansible.builtin.copy:
+    dest: "{{ item }}"
+    mode: "0644"
+    content: |
+      [Service]
+      ExecStart=
+      ExecStart=/usr/local/bin/rex server run --log-format text \
+        --extra-listen tailnet://{{ agent_box_remote_harnesses_tailscale_ip }}:{{ agent_box_remote_harnesses_rex_port }} \
+        --tailnet-allow-identified
+  loop: ["{{ agent_box_remote_harnesses_home }}/.config/systemd/user/rex.service.d/tailnet.conf"]
+  loop_control:
+    label: "{{ item }}"
+  when: agent_box_remote_harnesses_tailscale_ip | length > 0
+  tags: [remote_harnesses]
+
+- name: Write Orca per-terminal memory limit drop-in as the session user
+  become: true
+  become_user: "{{ agent_box_user }}"
+  ansible.builtin.copy:
+    dest: "{{ item }}"
+    mode: "0644"
+    content: |
+      [Service]
+      Environment=ORCA_TERMINAL_MEMORY_MAX={{ agent_box_remote_harnesses_orca_terminal_memory_max }}
+      Environment=ORCA_TERMINAL_MEMORY_SWAP_MAX=0
+  loop: ["{{ agent_box_remote_harnesses_home }}/.config/systemd/user/orca-serve.service.d/limits.conf"]
+  loop_control:
+    label: "{{ item }}"
+  tags: [remote_harnesses]
+
+- name: Write Herdr persistent user service as the session user
+  become: true
+  become_user: "{{ agent_box_user }}"
+  ansible.builtin.copy:
+    dest: "{{ item }}"
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Herdr persistent terminal server
+      After=network-online.target
+
+      [Service]
+      Type=simple
+      WorkingDirectory={{ agent_box_remote_harnesses_workdir }}
+      Environment=PATH={{ agent_box_remote_harnesses_home }}/.local/bin:/usr/local/bin:/usr/bin:/bin
+      ExecStart=/usr/local/bin/herdr server
+      Restart=on-failure
+      RestartSec=3
+
+      [Install]
+      WantedBy=default.target
+  loop: ["{{ agent_box_remote_harnesses_home }}/.config/systemd/user/herdr.service"]
+  loop_control:
+    label: "{{ item }}"
+  tags: [remote_harnesses]
