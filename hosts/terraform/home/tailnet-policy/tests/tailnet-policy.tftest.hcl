@@ -555,3 +555,12 @@ run "allows_mgmt_vlan_unbound_in_vps_lab_dns_targets_while_denying_ssh_and_https
     error_message = "The mgmt .1 Unbound resolver may be granted udp:53 and tcp:53 in vps_lab_dns_targets while SSH and HTTPS stay denied."
   }
 }
+
+run "agent_box_https_and_control_plane_ports_are_denied_to_agent_and_vps" {
+  command = plan
+
+  assert {
+    condition     = strcontains(tailscale_acl.policy.acl, "\"tag:agent-box:443\", \"tag:agent-box:3773\", \"tag:agent-box:4773\", \"tag:agent-box:6768\"")
+    error_message = "The policy tests must assert that tag:agent and tag:vps are denied Caddy HTTPS (443) and raw control-plane ports on tag:agent-box (STD-0007)."
+  }
+}

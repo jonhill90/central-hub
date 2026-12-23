@@ -57,7 +57,9 @@ opnsense_lab_short_app_names:
 opnsense_lab_short_app_names_retired: []
 
 # Opt-in agent-box remote control-plane short aliases (<name>.<zone>, STD-0007), pointing at the
-# agent box's tailnet IPv4 address when set in private inventory. Empty address creates no records.
+# agent box's tailnet IPv4 address when set in private inventory. Staged rollout order: set
+# opnsense_lab_agent_box_tailnet_address (or add entries to opnsense_lab_host_overrides) and apply
+# Unbound overrides before applying home/tailnet's agent_box_split_dns_names. Empty address creates no records.
 opnsense_lab_agent_box_tailnet_address: ""
 opnsense_lab_agent_box_short_names:
   - t3code

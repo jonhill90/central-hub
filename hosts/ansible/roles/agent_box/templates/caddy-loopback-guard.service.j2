@@ -1,10 +1,11 @@
 # Managed by Ansible (role agent_box, STD-0007).
-# Loads the nftables loopback UID guard before Caddy or remote harnesses accept local connections.
+# Loads the fail-closed nftables loopback UID guard before user sessions or Caddy can start.
+# Intentionally omits ExecStop so stopping or reloading this unit never drops the firewall guard.
 [Unit]
 Description=Packet filter restricting anonymous loopback control-plane upstreams to Caddy
 DefaultDependencies=no
 After=local-fs.target
-Before=network-pre.target caddy.service
+Before=network-pre.target systemd-user-sessions.service user@.service caddy.service
 Wants=network-pre.target
 
 [Service]
@@ -12,7 +13,6 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart={{ agent_box_nft_bin }} -f /etc/nftables/caddy-loopback-guard.nft
 ExecReload={{ agent_box_nft_bin }} -f /etc/nftables/caddy-loopback-guard.nft
-ExecStop=-{{ agent_box_nft_bin }} delete table inet caddy_loopback_guard
 
 [Install]
 WantedBy=multi-user.target

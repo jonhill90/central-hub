@@ -1,18 +1,43 @@
 ---
 # Opt-in remote coding-agent control-plane configuration (Rex, T3 Code, Orca, Herdr)
-# under the isolated session user (agent_box_user). Only loginctl enable-linger runs
-# privileged; all writes under the session user's home run as agent_box_user to
-# prevent symlink-following writes as root.
+# under the isolated session user (agent_box_user). Only loginctl enable-linger and
+# read-only guard verification run privileged; all writes under the session user's
+# home run as agent_box_user to prevent symlink-following writes as root.
 
-- name: Look up the session user's home directory for remote harnesses
+- name: Look up the session user's home directory and UID for remote harnesses
   ansible.builtin.getent:
     database: passwd
     key: "{{ agent_box_user }}"
   tags: [remote_harnesses]
 
-- name: Record the session user's home directory for remote harnesses
+- name: Record the session user's home directory and UID for remote harnesses
   ansible.builtin.set_fact:
+    agent_box_remote_harnesses_uid: "{{ ansible_facts.getent_passwd[agent_box_user][1] }}"
     agent_box_remote_harnesses_home: "{{ ansible_facts.getent_passwd[agent_box_user][4] }}"
+  tags: [remote_harnesses]
+
+- name: Verify loopback UID guard is active before configuring anonymous Rex behind Caddy
+  ansible.builtin.command:
+    argv: ["{{ agent_box_nft_bin }}", "list", "table", "inet", "caddy_loopback_guard"]
+  register: agent_box_remote_harnesses_guard_check
+  changed_when: false
+  when:
+    - agent_box_caddy_enabled | bool
+    - not ansible_check_mode
+  tags: [remote_harnesses]
+
+- name: Assert loopback UID guard covers the Rex port before writing anonymous Rex drop-in
+  ansible.builtin.assert:
+    that:
+      - ("tcp dport " ~ (agent_box_remote_harnesses_rex_port | string)) in (agent_box_remote_harnesses_guard_check.stdout | default(''))
+      - "'reject with tcp reset' in (agent_box_remote_harnesses_guard_check.stdout | default(''))"
+    fail_msg: >-
+      caddy_loopback_guard nftables table must be active for port {{ agent_box_remote_harnesses_rex_port }}
+      before configuring anonymous loopback Rex (run with --tags caddy,remote_harnesses).
+    quiet: true
+  when:
+    - agent_box_caddy_enabled | bool
+    - not ansible_check_mode
   tags: [remote_harnesses]
 
 - name: Enable systemd user lingering for the session user
@@ -55,6 +80,7 @@
   loop: ["{{ agent_box_remote_harnesses_home }}/.t3/service.env"]
   loop_control:
     label: "{{ item }}"
+  register: agent_box_remote_harnesses_t3_env
   tags: [remote_harnesses]
 
 - name: Write Rex listener drop-in as the session user
@@ -79,6 +105,7 @@
   loop_control:
     label: "{{ item }}"
   when: (agent_box_caddy_enabled | bool) or (agent_box_remote_harnesses_tailscale_ip | length > 0)
+  register: agent_box_remote_harnesses_rex_dropin
   tags: [remote_harnesses]
 
 - name: Write Orca per-terminal memory limit and loopback bind drop-in as the session user
@@ -91,13 +118,15 @@
       [Service]
       Environment=ORCA_TERMINAL_MEMORY_MAX={{ agent_box_remote_harnesses_orca_terminal_memory_max }}
       Environment=ORCA_TERMINAL_MEMORY_SWAP_MAX=0
-      {% if agent_box_caddy_enabled | bool and agent_box_remote_harnesses_orca_pairing_address | length > 0 %}
+      {% if agent_box_caddy_enabled | bool %}
       ExecStart=
-      ExecStart=/opt/orca-server/bin/orca-ide serve --supervise --no-pairing --bind 127.0.0.1 --port {{ agent_box_remote_harnesses_orca_port }} --pairing-address {{ agent_box_remote_harnesses_orca_pairing_address }} --refuse-public
+      {% set orca_pair_addr = agent_box_remote_harnesses_orca_pairing_address if (agent_box_remote_harnesses_orca_pairing_address | length > 0) else (('https://' ~ agent_box_caddy_orca_host ~ '.' ~ agent_box_caddy_zone) if (agent_box_caddy_zone | length > 0) else '') %}
+      ExecStart=/opt/orca-server/bin/orca-ide serve --supervise --no-pairing --bind 127.0.0.1 --port {{ agent_box_remote_harnesses_orca_port }}{% if orca_pair_addr | length > 0 %} --pairing-address {{ orca_pair_addr }}{% endif %} --refuse-public
       {% endif %}
   loop: ["{{ agent_box_remote_harnesses_home }}/.config/systemd/user/orca-serve.service.d/limits.conf"]
   loop_control:
     label: "{{ item }}"
+  register: agent_box_remote_harnesses_orca_dropin
   tags: [remote_harnesses]
 
 - name: Write Herdr persistent user service as the session user
@@ -124,4 +153,47 @@
   loop: ["{{ agent_box_remote_harnesses_home }}/.config/systemd/user/herdr.service"]
   loop_control:
     label: "{{ item }}"
+  register: agent_box_remote_harnesses_herdr_unit
+  tags: [remote_harnesses]
+
+- name: Check whether the session user's systemd user manager bus exists
+  ansible.builtin.stat:
+    path: "/run/user/{{ agent_box_remote_harnesses_uid }}/bus"
+  register: agent_box_remote_harnesses_user_bus
+  tags: [remote_harnesses]
+
+- name: Reload session user systemd manager after harness unit changes
+  become: true
+  become_user: "{{ agent_box_user }}"
+  ansible.builtin.systemd_service:
+    scope: user
+    daemon_reload: true
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ agent_box_remote_harnesses_uid }}"
+  when:
+    - not ansible_check_mode
+    - agent_box_remote_harnesses_user_bus.stat.exists | default(false)
+    - (agent_box_remote_harnesses_rex_dropin is changed) or (agent_box_remote_harnesses_orca_dropin is changed) or (agent_box_remote_harnesses_herdr_unit is changed)
+  tags: [remote_harnesses]
+
+- name: Restart changed remote harness user services when active
+  become: true
+  become_user: "{{ agent_box_user }}"
+  ansible.builtin.systemd_service:
+    scope: user
+    name: "{{ item.unit }}"
+    state: restarted
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ agent_box_remote_harnesses_uid }}"
+  loop:
+    - { unit: t3code.service, changed: "{{ agent_box_remote_harnesses_t3_env is changed }}" }
+    - { unit: rex.service, changed: "{{ agent_box_remote_harnesses_rex_dropin is changed }}" }
+    - { unit: orca-serve.service, changed: "{{ agent_box_remote_harnesses_orca_dropin is changed }}" }
+    - { unit: herdr.service, changed: "{{ agent_box_remote_harnesses_herdr_unit is changed }}" }
+  loop_control:
+    label: "{{ item.unit }}"
+  when:
+    - not ansible_check_mode
+    - agent_box_remote_harnesses_user_bus.stat.exists | default(false)
+    - item.changed | bool
   tags: [remote_harnesses]

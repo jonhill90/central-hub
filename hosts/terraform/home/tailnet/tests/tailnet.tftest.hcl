@@ -120,3 +120,23 @@ run "rejects_an_agent_box_name_with_a_trailing_dot" {
 
   expect_failures = [var.agent_box_split_dns_names]
 }
+
+run "rejects_an_agent_box_name_with_consecutive_dots" {
+  command = plan
+
+  variables {
+    agent_box_split_dns_names = ["t3..code"]
+  }
+
+  expect_failures = [var.agent_box_split_dns_names]
+}
+
+run "rejects_an_agent_box_name_with_leading_hyphen" {
+  command = plan
+
+  variables {
+    agent_box_split_dns_names = ["-rex"]
+  }
+
+  expect_failures = [var.agent_box_split_dns_names]
+}
