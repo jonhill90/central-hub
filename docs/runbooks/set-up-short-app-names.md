@@ -32,7 +32,7 @@ An app whose short name needs no private value gets its Unbound override from th
 Two sibling private Split DNS lists follow the same pattern under [STD-0007](../standards/0007-reverse-proxy-and-private-https.md) (proposed), with zero public Cloudflare A/AAAA/CNAME records:
 
 - **VPS apps (`vps_split_dns_names`):** `omniroute`, `openclaw`, `hermes`, `paperclip`, `matrix`, and `manifest` in `hosts/terraform/home/tailnet/variables.tf`, backed by OPNsense Unbound overrides pointing at the VPS's tailnet IPv4 address (fronted by tailnet-only Caddy on TCP `443`, D-0046).
-- **Agent-box remote control planes (`opnsense_lab_agent_box_short_names` / `agent_box_split_dns_names`):** `t3code`, `rex`, and `orca`, backed by OPNsense Unbound overrides when `opnsense_lab_agent_box_tailnet_address` is set in private inventory (apply Unbound overrides before applying `home/tailnet`'s Split DNS entries).
+- **Agent-box remote control planes (`opnsense_lab_agent_box_short_names` / `agent_box_split_dns_names`):** `t3code`, `rex`, and `orca` are included by default in `hosts/terraform/home/tailnet/variables.tf` (`agent_box_split_dns_names`), backed by opt-in OPNsense Unbound overrides when `opnsense_lab_agent_box_tailnet_address` is set in private inventory (apply Unbound overrides before applying `home/tailnet`'s Split DNS entries).
 
 Every part has its own switch, all on by default: `k8s_gateway_short_names`, `k8s_certs_short_names`, `k8s_app_route_short_names`, `k8s_identity_short_names`, `k8s_gitops_ui_short_names`, `k8s_observability_short_names`, and `shortNames` in the `gateway`, `jellyfin` and `alerts` charts.
 
