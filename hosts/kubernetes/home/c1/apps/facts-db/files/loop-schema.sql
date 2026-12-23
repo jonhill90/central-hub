@@ -1,6 +1,6 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 1fbb0fb7, specs
+-- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 93f06f2b, specs
 -- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043, 0044, 0045, 0046, 0047, 0049, 0050, 0056, 0057,
--- 0059, 0078, 0080 and 0082): its statements as they are there, without its BEGIN and COMMIT, then the
+-- 0059, 0078, 0080 and 0082, plus Research & Signal Radar): its statements as they are there, without its BEGIN and COMMIT, then the
 -- grants below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so
 -- it applies whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement
 -- creates only what is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK
@@ -72,9 +72,11 @@
 -- loop.synergy_sequences hold multi-agent workspace leases, lease audit events, handoff packets, minted ids and monotonic
 -- counters (mirroring PG_SYNERGY_DDL in src/loop_engine/pg_checkpoint.py). facts_loader reads, inserts, updates and deletes
 -- them (and uses workspace_lease_events_event_id_seq); facts_reader reads all five.
--- Every statement from 1fbb0fb7's file is additive on an f4f62d08 database (the file c1 ran before this roll): six columns
--- via ADD COLUMN IF NOT EXISTS, two indexes with IF NOT EXISTS, five tables with IF NOT EXISTS, and one CHECK constraint
--- dropped if it exists and added again with one more value.
+-- Research & Signal Radar: loop.signal_sources and loop.signals hold public feed sources and ingested signal items
+-- (including Execution Graph DAG depends_on_json and done_gate, mirroring PG_SIGNALS_DDL in
+-- src/loop_engine/pg_checkpoint.py). facts_loader reads, inserts, updates and deletes both; facts_reader reads both.
+-- Every statement from 93f06f2b's file is additive on a 1fbb0fb7 or f4f62d08 database: two tables with IF NOT EXISTS,
+-- two columns via ADD COLUMN IF NOT EXISTS (for any pre-DAG loop.signals table), and three indexes with IF NOT EXISTS.
 -- tests/test_facts_db_charts.sh applies b60a2655's, 374f43ca's and f4f62d08's files, adds rows, then this file twice on
 -- PostgreSQL 16 and checks every row is still there.
 -- No table needs an extension: embeddings are JSON text. A cost is NULL when it was not reported.
@@ -958,6 +960,49 @@ CREATE TABLE IF NOT EXISTS loop.synergy_sequences (
   value BIGINT NOT NULL
 );
 
+-- Research & Signal Radar (src/loop_engine/signals.py, mirrored from PG_SIGNALS_DDL in
+-- src/loop_engine/pg_checkpoint.py). Holds public feed sources and ingested signal items (including Execution Graph
+-- DAG links in depends_on_json and done_gate verification criteria). Configuration and feed state changed in place, so
+-- no append-only trigger guards them.
+CREATE TABLE IF NOT EXISTS loop.signal_sources (
+  source_id       TEXT PRIMARY KEY CHECK (source_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  name            TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  kind            TEXT NOT NULL CHECK (kind IN ('rss', 'atom', 'arxiv', 'hf_papers', 'github_releases')),
+  url             TEXT NOT NULL CHECK (length(url) BETWEEN 1 AND 1024),
+  category        TEXT NOT NULL CHECK (category ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  enabled         BOOLEAN NOT NULL DEFAULT TRUE,
+  etag            TEXT,
+  last_fetched_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS loop.signals (
+  signal_id       TEXT PRIMARY KEY CHECK (signal_id ~ '^[a-z0-9][a-z0-9._-]{1,63}$'),
+  source_id       TEXT NOT NULL CHECK (source_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  canonical_url   TEXT NOT NULL CHECK (length(canonical_url) BETWEEN 1 AND 1024),
+  title           TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 512),
+  url             TEXT NOT NULL CHECK (length(url) BETWEEN 1 AND 1024),
+  published_at    TEXT CHECK (published_at IS NULL OR length(published_at) <= 64),
+  summary         TEXT NOT NULL DEFAULT '' CHECK (length(summary) <= 4000),
+  authors_json    TEXT NOT NULL DEFAULT '[]',
+  category        TEXT NOT NULL CHECK (category ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),
+  topics_json     TEXT NOT NULL DEFAULT '[]',
+  entities_json   TEXT NOT NULL DEFAULT '[]',
+  relevance_score DOUBLE PRECISION CHECK (relevance_score IS NULL OR (relevance_score >= 0.0 AND relevance_score <= 1.0)),
+  status          TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'saved', 'dismissed', 'promoted')),
+  depends_on_json TEXT NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(depends_on_json::jsonb) = 'array'),
+  done_gate       TEXT NOT NULL DEFAULT '' CHECK (length(done_gate) <= 240),
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (source_id, canonical_url)
+);
+ALTER TABLE loop.signals
+  ADD COLUMN IF NOT EXISTS depends_on_json TEXT NOT NULL DEFAULT '[]'
+    CHECK (jsonb_typeof(depends_on_json::jsonb) = 'array'),
+  ADD COLUMN IF NOT EXISTS done_gate TEXT NOT NULL DEFAULT ''
+    CHECK (length(done_gate) <= 240);
+CREATE INDEX IF NOT EXISTS signals_status_created_idx ON loop.signals (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS signals_category_created_idx ON loop.signals (category, created_at DESC);
+CREATE INDEX IF NOT EXISTS signals_source_created_idx ON loop.signals (source_id, created_at DESC);
+
 CREATE OR REPLACE FUNCTION loop.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'loop.% is append-only', TG_TABLE_NAME;
@@ -1145,9 +1190,12 @@ CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
 -- triggers (spec 0047, DELETE so an admin removes one), the skill sources (spec 0049, DELETE likewise) and the box
 -- templates (spec 0050, DELETE likewise), the studio dashboards (spec 0080, DELETE so a person removes one) and the five
 -- synergy tables (spec 0082: workspace_leases, workspace_lease_events, handoff_packets, minted_ids, synergy_sequences;
--- facts_reader reads all five, facts_loader reads, inserts, updates and deletes them and uses workspace_lease_events_event_id_seq).
+-- facts_reader reads all five, facts_loader reads, inserts, updates and deletes them and uses workspace_lease_events_event_id_seq)
+-- and the two signal radar tables (signal_sources, signals; facts_reader reads both, facts_loader reads, inserts, updates
+-- and deletes both).
 -- No role here gets TRUNCATE, DELETE on anything but the five workbench tables, the three ontology tables, the scheduled
--- triggers, the skill sources, the box templates, the studio dashboards and the five synergy tables, or UPDATE on anything
+-- triggers, the skill sources, the box templates, the studio dashboards, the five synergy tables and the two signal radar
+-- tables, or UPDATE on anything
 -- but those, runs, the steer inbox, tasks, chat threads, the harness queue's workers and jobs, box executions, effects,
 -- runs' messages, ontology versions and connector approvals; the triggers above narrow each UPDATE further.
 DO $$
@@ -1200,6 +1248,7 @@ GRANT SELECT, INSERT, UPDATE ON loop.connector_approvals TO facts_loader;
 GRANT SELECT, INSERT, UPDATE, DELETE ON loop.studio_dashboards TO facts_loader;
 GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets,
   loop.minted_ids, loop.synergy_sequences TO facts_loader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON loop.signal_sources, loop.signals TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.ontology_history_seq_seq TO facts_loader;
