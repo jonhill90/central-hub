@@ -67,7 +67,7 @@ def _iter_unfenced(lines):
             yield line
         else:
             m = FENCE_OPEN.match(line)
-            if m and m.group(1)[0] == fence_char and len(m.group(1)) >= fence_len and not m.group(2).strip():
+            if m and m.group(1)[0] == fence_char and len(m.group(1)) >= fence_len and not m.group(2).strip(" \t"):
                 fence_char, fence_len = None, 0
 
 
