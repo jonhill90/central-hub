@@ -44,7 +44,7 @@ All five remote control planes can coexist on the dedicated Linux agent box unde
    - **License:** Apache-2.0 (`herdrdev/herdr`).
    - **Clients:** `herdr` CLI + `Herdr.app` (`herdr machine add <host>`).
    - **Hooks for session user:** `herdr integration install <antigravity-cli|claude|codex>`.
-   - **User-boundary note:** `herdr --remote <agent-box-host>` connects over Tailscale SSH as the admin user (matching `policy.hujson.tftpl` for `autogroup:admin -> tag:agent-box`), whereas attaching inside a session-user shell (e.g. via Rex) connects directly to the session user's `herdr.service` (`~/.config/herdr/herdr.sock`).
+   - **User-boundary note:** `policy.hujson.tftpl` allows `autogroup:admin -> tag:agent-box` Tailscale SSH as both the wrapper-jailed session user (`claude`, default for automated sessions and direct access to the session user's `herdr.service` at `~/.config/herdr/herdr.sock`) and `admin` (break-glass and controller runs).
    - **Quick CLI:** Requires `HERDR_ENV=1` for pane control inside a pane. `herdr status server`, `herdr machine status`, `herdr workspace list`, `herdr agent list`, `herdr --skill`.
 
 5. **Native `agy` (`agy remote-control` & `agy server`)** — *First-party Antigravity mobile/web + SSH*
