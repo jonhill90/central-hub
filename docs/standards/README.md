@@ -46,6 +46,8 @@ The body holds the rule itself, worded with BCP 14 key words (RFC 2119, RFC 8174
 | STD-0005 | [Tests for specs and hosts code](0005-tests.md) | active | how each acceptance criterion in a spec under `docs/specs/` names the test that proves it, and which lints and tests run on every PR that changes code under `hosts/` | 8 Platform |
 | STD-0006 | [Use only free and open-source components, with no open core](0006-free-and-open-source-components.md) | active | every outside component the lab runs or its code pulls in (software, container images, charts, packages, providers, collections, GitHub Actions and downloads under `hosts/` and `.github/`), and every hosted service the lab depends on | 8 Platform |
 | STD-0007 | [Reverse proxy and private HTTPS](0007-reverse-proxy-and-private-https.md) | proposed | every HTTP, HTTPS, and WebSocket service on every platform host (Kubernetes clusters, VPS hosts, inference hosts, and the agent box) | 8 Platform |
+| STD-0008 | [How to write standards](0008-how-to-write-standards.md) | proposed | every normative standard in docs/standards/ across platform, application, tooling, and library repositories | 8 Platform |
+| STD-0009 | [Repository organization and progressive disclosure](0009-repository-organization-and-progressive-disclosure.md) | proposed | every owned code, platform, application, dotfiles, skills, library, and knowledge repository across the owner's portfolio | 8 Platform |
 
 ## Files that go with a standard
 

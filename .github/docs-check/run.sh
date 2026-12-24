@@ -79,6 +79,9 @@ guards() {
   # Retired-ID citations, stale counts, file names that disagree with titles, and owner decisions with no record (spec 0017).
   python3 -I "$here/check_adr_guards.py" .
   python3 -I "$here/tests/test_check_adr_guards.py"
+  # Repository organization, progressive disclosure, and standards-authoring compliance (STD-0008, STD-0009).
+  python3 -I "$here/check_repo_standard.py" .
+  python3 -I "$here/tests/test_check_repo_standard.py"
 }
 
 figures() {
