@@ -40,6 +40,13 @@ tofu plan -var vlans_file=../../../ansible/inventories/home/group_vars/all/vlans
 
 Private values (node name, MACs, the connector's mgmt address) come from the secret store as `TF_VAR_<name>`, and the provider reads `PROXMOX_VE_ENDPOINT` and `PROXMOX_VE_API_TOKEN`. The four Proxmox run folders, `home/network`, `home/firewall`, `home/remote-access` and `home/k8s`, have been planned and applied against the home lab from the operator's Mac, with local state. `home/certificates` has not been planned or applied yet.
 
+## State encryption
+
+OpenTofu 1.7+ supports native client-side state encryption (`pbkdf2` + `aes_gcm`, STD-0006). Existing run folders remain compatible with plaintext local state until explicitly migrated using an untracked, git-ignored `encryption.override.tf` (or `TF_ENCRYPTION`), so operators are never locked out by a sudden config change.
+
+- **Runbook:** [docs/runbooks/encrypt-opentofu-state.md](../../docs/runbooks/encrypt-opentofu-state.md) (migration, fail-closed verification, key rotation, and pre-migration backup handling).
+- **CI test:** `.github/hosts-check/tests/test_opentofu_state_encryption.sh` (runs offline via built-in `terraform_data` inside `.github/hosts-check/run.sh terraform`).
+
 ## Adopt a running lab after state is lost
 
 If a state file is lost while the lab still runs, a plain `apply` would try to make every object again, and Proxmox would refuse the IDs it already has. Adopt the objects into a new state with `tofu import` instead, in each folder, after `tofu init` with the usual backend path. The IDs are the ones the removed `imports.tf` files used (in git history before 2026-11-08):
@@ -106,7 +113,7 @@ Nothing runs the apply on a schedule yet. If no one applies within the 14 days, 
 ### Where the token value is
 
 - In the token file (0600), which the `issue` run reads.
-- **In this folder's state file, in plain text.** The provider keeps the value in state, because Cloudflare shows a token's value only when it is made. State encryption (OpenTofu's `encryption` block) is not set up yet; that is deferred, as for the other folders. Until then, keep the state file 0600 under `~/.local/state/central-hub/` and never copy it anywhere.
+- **In this folder's state file, in plain text (unless state encryption is opted in).** The provider keeps the value in state, because Cloudflare shows a token's value only when it is made. To encrypt local state with OpenTofu's native `pbkdf2` + `aes_gcm` block (tested in CI), follow [docs/runbooks/encrypt-opentofu-state.md](../../docs/runbooks/encrypt-opentofu-state.md). Until migrated, keep the state file `0600` under `~/.local/state/central-hub/` and never copy it anywhere.
 - In the cluster, as Secret `cloudflare-api-token` in namespace `cert-manager`, encrypted at rest (runbook step 8a).
 
 ### Later, not in this folder

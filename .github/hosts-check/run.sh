@@ -55,6 +55,8 @@ check_terraform() {
   # STD-0004 rules a script can see, with its own test cases.
   python3 "$here/check_hosts.py" "$root"
   bash "$here/tests/test_check_hosts.sh"
+  # Native OpenTofu state encryption roundtrip (offline, built-in terraform_data).
+  bash "$here/tests/test_opentofu_state_encryption.sh"
   tofu fmt -check -recursive -diff hosts/terraform
   local folder copy init_args=(-backend=false -input=false -no-color)
   [ -n "${TOFU_PLUGIN_DIR:-}" ] && init_args+=(-plugin-dir="$TOFU_PLUGIN_DIR")
