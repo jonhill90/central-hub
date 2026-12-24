@@ -2,9 +2,10 @@
 """Deterministic living-docs freshness check (standard library only).
 
 Scans living Markdown documentation (docs/**/*.md, README.md, AGENTS.md) for:
-  - invalid `last-verified` or `reviewed` ISO date formats (YYYY-MM-DD) -> error
-  - `last-verified` or `reviewed` dates older than --max-age-days (default: 60) -> warning
-  - explicit `stale: true` front-matter markers -> warning
+  - invalid `last-verified`, `reviewed`, or `updated` ISO date formats (YYYY-MM-DD or ISO-8601 datetime) -> error
+  - `last-verified`, `reviewed`, or `updated` dates older than --max-age-days (default: 60) -> warning
+  - future `last-verified`, `reviewed`, or `updated` dates -> warning
+  - explicit `stale: true` front-matter markers or unclosed front matter -> warning
 
 Usage:
   python3 -I check_doc_freshness.py [root]
@@ -25,8 +26,9 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
 
-FRONT_MATTER_RE = re.compile(r"\A---\n(.*?)\n---(?:\n|\Z)", re.S)
-ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+FRONT_MATTER_RE = re.compile(r"\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.S)
+FRONT_MATTER_OPEN_RE = re.compile(r"\A---[ \t]*\n")
+ISO_DATE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$")
 DATE_FIELDS = ("last-verified", "reviewed", "updated")
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__"}
 
@@ -79,9 +81,18 @@ def check_freshness(
         text = path.read_text(encoding="utf-8", errors="replace")
         if text.startswith("\ufeff"):
             text = text[1:]
-        text = text.replace("\r\n", "\n")
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
         fm_m = FRONT_MATTER_RE.match(text)
         if not fm_m:
+            if FRONT_MATTER_OPEN_RE.match(text):
+                findings.append(
+                    FreshnessFinding(
+                        severity="warning",
+                        rule="unclosed-front-matter",
+                        path=rel,
+                        message="document begins with '---' front matter but has no closing '---' delimiter",
+                    )
+                )
             continue
         fm_text = fm_m.group(1)
 
@@ -100,7 +111,8 @@ def check_freshness(
             raw = _front_matter_field(fm_text, field)
             if raw is None or raw == "":
                 continue
-            if not ISO_DATE_RE.match(raw):
+            m_date = ISO_DATE_RE.match(raw)
+            if not m_date:
                 findings.append(
                     FreshnessFinding(
                         severity="error",
@@ -111,7 +123,7 @@ def check_freshness(
                 )
                 continue
             try:
-                parsed = date.fromisoformat(raw)
+                parsed = date.fromisoformat(m_date.group(1))
             except ValueError:
                 findings.append(
                     FreshnessFinding(
@@ -152,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
         "--max-age-days",
         type=int,
         default=60,
-        help="warning threshold in days for last-verified/reviewed dates (default: 60)",
+        help="warning threshold in days for last-verified/reviewed/updated dates (default: 60)",
     )
     parser.add_argument(
         "--today",

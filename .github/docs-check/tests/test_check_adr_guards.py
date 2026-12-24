@@ -238,6 +238,7 @@ class Guards(unittest.TestCase):
         self.repo.write(
             "hosts/vps-apps/db.env",
             "DATABASE_URL=postgresql://db.example.test:5432/app\n"
+            "AUTH_DB_URL=postgresql://user:pass@db.example.test:5432/db\n"
             "LOCAL_DB=postgresql://127.0.0.1:5432/app\n"
             "REDIS_URL=rediss://cache.example.test:6379/0\n"
             "SSH_TARGET=ssh://node.example.test:22\n",
@@ -245,18 +246,20 @@ class Guards(unittest.TestCase):
         self.assertPass()
 
     def test_raw_ip_native_tcp_dsn_in_hosts_fails(self):
-        self.repo.write("hosts/vps-apps/db.env", "DATABASE_URL=postgresql://198.51.100.10:5432/db\n")
-        self.assertFail("raw non-loopback HTTP endpoint postgresql://198.51.100.10:5432")
+        self.repo.write("hosts/vps-apps/db.env", "DATABASE_URL=postgresql://user:pass@198.51.100.10:5432/db\n")
+        self.assertFail("raw non-loopback endpoint postgresql://user:pass@198.51.100.10:5432")
+        self.repo.write("hosts/vps-apps/db.env", "DATABASE_URL=postgres://198.51.100.10/db\n")
+        self.assertFail("raw non-loopback endpoint postgres://198.51.100.10")
 
     def test_non_loopback_http_ip_url_in_hosts_fails(self):
         self.repo.write("hosts/vps-apps/compose.yaml", "url: http://198.51.100.10:8080/api\n")
-        self.assertFail("raw non-loopback HTTP endpoint http://198.51.100.10:8080")
+        self.assertFail("raw non-loopback endpoint http://198.51.100.10:8080")
 
     def test_uppercase_scheme_and_ipv4_mapped_ipv6_in_hosts_fail(self):
         self.repo.write("hosts/vps-apps/upper.yaml", "url: HTTP://198.51.100.10:8080/api\n")
-        self.assertFail("raw non-loopback HTTP endpoint HTTP://198.51.100.10:8080")
+        self.assertFail("raw non-loopback endpoint HTTP://198.51.100.10:8080")
         self.repo.write("hosts/vps-apps/upper.yaml", "url: http://[::ffff:198.51.100.10]:8080/api\n")
-        self.assertFail("raw non-loopback HTTP endpoint http://[::ffff:198.51.100.10]:8080")
+        self.assertFail("raw non-loopback endpoint http://[::ffff:198.51.100.10]:8080")
         self.repo.write("hosts/vps-apps/upper.yaml", "url: http://[::ffff:127.0.0.1]:8080/api\n")
         self.assertPass()
 
@@ -275,9 +278,9 @@ class Guards(unittest.TestCase):
 
     def test_wildcard_ipv4_and_ipv6_http_url_in_hosts_fails(self):
         self.repo.write("hosts/vps-apps/a.yml", "bind: http://0.0.0.0:3000\n")
-        self.assertFail("raw non-loopback HTTP endpoint http://0.0.0.0:3000")
+        self.assertFail("raw non-loopback endpoint http://0.0.0.0:3000")
         self.repo.write("hosts/vps-apps/a.yml", "bind: http://[::]:3000\n")
-        self.assertFail("raw non-loopback HTTP endpoint http://[::]:3000")
+        self.assertFail("raw non-loopback endpoint http://[::]:3000")
 
     def test_non_loopback_http_ip_in_host_tests_passes(self):
         self.repo.write("hosts/tests/test_probe.py", 'URL = "http://198.51.100.10:8080"\n')

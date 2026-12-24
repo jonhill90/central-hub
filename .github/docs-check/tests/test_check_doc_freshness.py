@@ -71,6 +71,44 @@ class DocFreshnessTests(unittest.TestCase):
         self.assertEqual(freshness.main([str(self.root), "--today", "2026-12-24", "--strict"]), 1)
         self.assertEqual(freshness.main([str(self.root), "--today", "not-a-date"]), 2)
         self.assertEqual(freshness.main([str(self.root), "--max-age-days", "-1"]), 2)
+        self.assertEqual(freshness.main([str(self.root / "missing-dir")]), 2)
+
+    def test_impossible_calendar_date_errors(self):
+        self.write("docs/runbooks/badcal.md", "---\ntitle: Bad\nupdated: 2026-02-30\n---\n# B\n")
+        _, findings = freshness.check_freshness(self.root, max_age_days=60, today=date(2026, 12, 24))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].severity, "error")
+        self.assertEqual(findings[0].rule, "invalid-freshness-date")
+
+    def test_iso_datetime_parsed_cleanly(self):
+        self.write("docs/runbooks/dt.md", "---\ntitle: DT\nupdated: 2026-12-01T10:00Z\n---\n# DT\n")
+        _, findings = freshness.check_freshness(self.root, max_age_days=60, today=date(2026, 12, 24))
+        self.assertEqual(findings, [])
+
+    def test_exact_boundary_empty_field_and_unclosed_front_matter(self):
+        self.write("docs/runbooks/exact.md", "---\ntitle: Exact\nupdated: 2026-10-25\n---\n# E\n")
+        self.write("docs/runbooks/empty.md", "---\ntitle: Empty\nupdated:\n---\n# E\n")
+        self.write("docs/runbooks/unclosed.md", "---\ntitle: Unclosed\nupdated: 2026-09-01\n# U\n")
+        self.write("README.md", "--- \ntitle: Root\nupdated: 2026-09-01\n--- \n# Root\n")
+        self.write("AGENTS.md", "---\ntitle: Agents\nupdated: 2026-12-20\n---\n# Agents\n")
+        scanned, findings = freshness.check_freshness(self.root, max_age_days=60, today=date(2026, 12, 24))
+        self.assertEqual(scanned, 5)
+        rules = {(f.path, f.rule) for f in findings}
+        self.assertEqual(rules, {
+            ("docs/runbooks/unclosed.md", "unclosed-front-matter"),
+            ("README.md", "stale-doc-date"),
+        })
+
+    def test_json_output_mode(self):
+        import contextlib, io, json
+        self.write("docs/runbooks/fresh.md", "---\ntitle: F\nupdated: 2026-12-20\n---\n# F\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = freshness.main([str(self.root), "--today", "2026-12-24", "--json"])
+        self.assertEqual(rc, 0)
+        data = json.loads(buf.getvalue())
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["docs_scanned"], 1)
 
 
 if __name__ == "__main__":

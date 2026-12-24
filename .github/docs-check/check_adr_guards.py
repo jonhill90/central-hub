@@ -17,9 +17,9 @@ Five checks:
                 word is not the title's first word, or fewer than 85% of the slug's words are in the title.
   decision-refs a file that cites an owner "Decision #N" but names no decision record (D-NNNN with a file)
                 and has no "No ADR:" line. Decision records themselves pass.
-  raw-ip-urls   a raw non-loopback http://<ip>:<port> URL under hosts/ outside test files and allowlisted
-                healthchecks. Loopback addresses (127.0.0.0/8, [::1]) and non-HTTP TCP DSNs/URIs using
-                private DNS names and native ports (e.g., postgresql://...:5432, rediss://...:6379) pass.
+  raw-ip-urls   a raw non-loopback http://<ip>:<port> URL or native TCP DSN (postgresql, postgres, redis,
+                rediss, ssh, mysql, mongodb, amqp) with a raw IP under hosts/ outside test files and
+                allowlisted healthchecks. Loopback addresses (127.0.0.0/8, [::1]) and DNS hostnames pass.
 
 Optional --json-report PATH (or "-" for stdout) writes a deterministic JSON report of guard findings plus
 accepted decision records (docs/decisions/*.md) and active standards (docs/standards/*.md) whose referenced
@@ -61,7 +61,10 @@ NUM = r"(\d+|" + "|".join(WORDS) + r")"
 TOOLS = re.compile(r"(?i)\b(?:hub-mcp|MCP)\b[^.\n]{0,80}?(?<![\w-])" + NUM + r"\s+(?:MCP\s+)?tools\b")
 GRAPHS = re.compile(r"(?i)(?<![\w-])" + NUM + r"\s+(?:starter\s+|bundled\s+)?(?:loop\s+(?:graphs|graph\s+files|definitions)|starter\s+graphs)\b")
 OWNER_DECISION = re.compile(r"\bDecision #\w+")
-RAW_IP_URL = re.compile(r"(?i)(?:http|postgresql|postgres|redis|rediss)://(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:.]+\]):(\d+)")
+RAW_IP_URL = re.compile(
+    r"(?i)(?:http://(?:[^/@\s]+@)?(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:.]+\]):(\d+)"
+    r"|(?:postgresql|postgres|redis|rediss|ssh|mysql|mongodb|amqp)://(?:[^/@\s]+@)?(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:.]+\])(?::(\d+))?)"
+)
 HOST_REF = re.compile(r"(?<![\w/.-])(hosts/[A-Za-z0-9_./-]+)")
 
 
@@ -185,7 +188,7 @@ def scan_raw_ip_urls(root, findings):
         checked += 1
         for n, line in enumerate(text.splitlines(), 1):
             for m in RAW_IP_URL.finditer(line):
-                host = m.group(1).strip("[]")
+                host = (m.group(1) or m.group(3)).strip("[]")
                 try:
                     ip = ipaddress.ip_address(host)
                 except ValueError:
@@ -195,8 +198,8 @@ def scan_raw_ip_urls(root, findings):
                 findings.append((
                     "raw-ip-urls",
                     rel,
-                    f"{rel}:{n}: raw non-loopback HTTP endpoint {m.group(0)}; "
-                    "bind loopback behind TLS proxy or allowlist a healthcheck",
+                    f"{rel}:{n}: raw non-loopback endpoint {m.group(0)}; "
+                    "use private DNS or bind loopback behind TLS proxy, or allowlist a healthcheck",
                 ))
     return checked
 
