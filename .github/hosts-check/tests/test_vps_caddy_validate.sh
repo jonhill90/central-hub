@@ -46,7 +46,8 @@ if [ -z "${CADDY_BIN:-}" ]; then
   else bad "the Caddy image does not build: $(tail -20 "$t/build.log")"; exit 1; fi
   v=$(docker run --rm "$image" caddy version)
   [[ $v == v2.11.9* ]] && ok "the binary is Caddy 2.11.9" || bad "caddy version: $v"
-  docker run --rm "$image" caddy list-modules | grep -qx dns.providers.cloudflare \
+  mods=$(docker run --rm "$image" caddy list-modules)
+  printf '%s\n' "$mods" | grep -qx dns.providers.cloudflare \
     && ok "the binary has the Cloudflare DNS-01 module" || bad "the Cloudflare module is missing"
   # A binary with a file capability cannot be executed under no-new-privileges with every capability dropped.
   if docker run --rm --user 2001:2001 --cap-drop ALL --security-opt no-new-privileges:true "$image" caddy version >/dev/null 2>&1; then

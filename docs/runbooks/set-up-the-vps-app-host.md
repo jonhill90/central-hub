@@ -208,6 +208,28 @@ Three additional `vps_app_host` switches (`tasks/ops_guards.yml`) stay `false` b
 - **Supply-chain quarantine intake gate (`vps_app_host_quarantine_gate_enabled`):** installs `/usr/local/bin/skill-supply-chain-quarantine.py` and the fail-closed intake wrapper `/usr/local/bin/vps-skill-intake.py`. Operators and agents run `vps-skill-intake.py <candidate-dir> --target-dir <skills-dir>` (or `--check-only`) before placing an external skill or plugin into a runtime folder; installation proceeds only on `ALLOW_SANDBOX` with exit `0` and stages the receipt before replacing an existing folder (`--force` restores the backup on swap failure, and preserves the backup directory if restoration itself fails). The wrapper enforces quarantine when invoked and does not intercept direct filesystem writes.
 - **OpenClaw workspace `MEMORY.md` (`vps_app_host_openclaw_memory_enabled`):** renders `templates/openclaw-memory.md.j2` to `/home/openclaw/data/workspace/MEMORY.md` (`0600`, owned by `openclaw`). Per STD-0004 rules 1 and 2, the domain, notebook repository, and IP inputs (`vps_app_host_openclaw_memory_domain`, `vps_app_host_openclaw_memory_notebook_repo`, `vps_app_host_openclaw_memory_lab_gateway_ip`, `vps_app_host_openclaw_memory_vps_ip`, `vps_app_host_openclaw_memory_llm_host`, `vps_app_host_openclaw_memory_llm_ip`) have no defaults and reject example domains or RFC 5737 placeholders when enabled.
 
+## Opt-in shared memory facade (`hub-mcp` to `hermes-memory-facade`)
+
+`hermes-memory-facade` runs under the opt-in Compose profile `memory-facade` and exposes a read-only Mem0/Qdrant search API behind Caddy HTTPS (`memory.<zone>`, port `443`, `memory-facade-edge:8650`). `c1` nodes have no Tailscale client, so `hub-mcp` reaches it through `apps/vps-egress` (`D-0046` rule 16), one way only.
+
+1. **Provision secret files on the VPS:** create the directory `${HERMES_HOME}/.config/vps-apps/memory-facade` (or set `HERMES_MEMORY_FACADE_SECRETS_DIR`) owned by `hermes:hermes` with mode `0700`, and place three `0600` files inside it:
+   - `bearer-token`: dedicated random bearer token shared only with `hub-mcp`;
+   - `qdrant-api-key`: matching Qdrant API key for `hermes-qdrant`;
+   - `embed-api-key`: API key for embedding calls via `omniroute-llm:20128/v1`.
+2. **Start the facade profile:** from the Compose directory on the VPS, run:
+
+   ```sh
+   docker compose --profile memory-facade up -d hermes-memory-facade
+   ```
+
+3. **Populate OpenBao and Split DNS:** write the matching `bearer-token` value to OpenBao key `c1/hub-mcp`, property `memory-facade-token`, and confirm private Split DNS resolves `memory.<zone>` to `<vps-tailnet-ip>`.
+4. **Apply tailnet and chart switches:**
+   - Apply `hosts/terraform/home/tailnet-policy` with `vps_egress_enabled = true` so `tag:c1-vps-egress` may reach `tag:vps` on `tcp:443` (alongside `3100`, `20128`, `18789`) while `tag:vps` stays denied `tag:c1-vps-egress:443`.
+   - Confirm `hosts/kubernetes/home/c1/apps/vps-egress/values.yaml` lists `{namespace: hub-mcp, name: hub-mcp}` in `allowedClients`.
+   - In `hub-mcp`, set `memory.enabled: true`, `memory.confirmed: true`, `memory.upstreamURL: https://memory.<zone>`, and keep `memory.proxy.proxyURL` at `http://vps-egress.vps-egress.svc.cluster.local:1056`.
+5. **Verify:** confirm `hermes-memory-facade` reports healthy (`/healthz` returns `200` inside the container) and that `hub-mcp` serves `memory_stats` and `memory_search` through the proxy with no bearer-token errors.
+6. **Rollback:** flip `memory.enabled` and `memory.confirmed` back to `false` in `hub-mcp`, then run `docker compose --profile memory-facade stop hermes-memory-facade` on the VPS.
+
 ## Proofs
 
 - `vps-apply status` checks Valkey itself (step 5): no password is refused, the password gets `PONG`.

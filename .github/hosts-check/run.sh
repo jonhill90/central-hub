@@ -361,15 +361,16 @@ PY
     ! grep -A1 'name: TS_OUTBOUND_HTTP_PROXY_LISTEN' "$von" | grep -q 'value: ":1056"' ||
     ! grep -A1 'name: KUBERNETES_SERVICE_HOST' "$von" | grep -q 'value: ""' ||
     ! grep -A1 'name: TS_KUBE_SECRET' "$von" | grep -q 'value: ""' ||
-    [ "$(grep -c 'kubernetes.io/metadata.name: ' "$von")" != 3 ] || ! grep -q 'kubernetes.io/metadata.name: kube-system$' "$von" ||
+    [ "$(grep -c 'kubernetes.io/metadata.name: ' "$von")" != 4 ] || ! grep -q 'kubernetes.io/metadata.name: kube-system$' "$von" ||
     ! grep -A3 'kubernetes.io/metadata.name: central-hub-app$' "$von" | grep -q 'app.kubernetes.io/name: central-hub-app$' ||
     ! grep -A3 'kubernetes.io/metadata.name: loop-engine$' "$von" | grep -q 'app.kubernetes.io/name: loop-engine$' ||
+    ! grep -A3 'kubernetes.io/metadata.name: hub-mcp$' "$von" | grep -q 'app.kubernetes.io/name: hub-mcp$' ||
     ! grep -q 'central-hub/vps-paperclip: "[^"]*:3100"' "$von" ||
     ! grep -q 'central-hub/vps-omniroute: "[^"]*:20128"' "$von" ||
     ! grep -q 'central-hub/vps-openclaw: "[^"]*:18789"' "$von" ||
     ! grep -q 'except: \[10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10\]' "$von" ||
     [ "$(grep -o 'tailscale/tailscale:[^ ]*' "$von")" != "$(grep -o 'tailscale/tailscale:[^ ]*' hosts/kubernetes/home/c1/apps/share-pod/values.yaml)" ]; then
-    echo "vps-egress: with a host and authKey.confirmed true, expected the c1/vps-egress-authkey key, the Deployment on tag:c1-vps-egress with its proxy on 1056, the Service, the three VPS port annotations (3100, 20128, 18789), the policy letting in central-hub-app's and loop-engine's own pods only (the two clients whose egress allows 1056) and not the lab's ranges, and share-pod's image" >&2; return 1
+    echo "vps-egress: with a host and authKey.confirmed true, expected the c1/vps-egress-authkey key, the Deployment on tag:c1-vps-egress with its proxy on 1056, the Service, the three VPS port annotations (3100, 20128, 18789), the policy letting in central-hub-app's, loop-engine's and hub-mcp's own pods only and not the lab's ranges, and share-pod's image" >&2; return 1
   fi
   if helm template vps-egress "$ve" --namespace vps-egress --set vpsTailnetHost=vps.example.ts.net \
     --set-string authKey.confirmed=true > /dev/null 2>&1; then

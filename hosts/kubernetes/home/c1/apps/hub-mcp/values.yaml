@@ -119,14 +119,18 @@ loopControl:
   property: api-token
 
 # Opt-in read-only cross-harness memory bridge (services/mcp/src/hub_mcp/memory_bridge.py in central-hub-app):
-# proxies memory_search and memory_stats over narrow-port tailnet TCP 443 (D-0046 rule 3) to hermes-memory-facade
-# behind Caddy. Off by default (enabled: false, confirmed: false) so existing c1 renders stay unchanged until the
-# operator populates the bearer token in OpenBao and passes upstreamURL + vpsTailnetIp.
+# proxies memory_search and memory_stats through c1's userspace vps-egress proxy (D-0046 rule 16) to
+# hermes-memory-facade behind Caddy HTTPS (tcp:443). Off by default (enabled: false, confirmed: false) so existing c1
+# renders stay unchanged until the operator populates the bearer token in OpenBao and passes upstreamURL.
 memory:
   enabled: false
   confirmed: false
   upstreamURL: ""
-  vpsTailnetIp: ""
+  proxy:
+    name: vps-egress
+    namespace: vps-egress
+    port: 1056
+    proxyURL: "http://vps-egress.vps-egress.svc.cluster.local:1056"
   collections: "shared_cross_harness,hermes_default,hermes_researcher,hermes_curator,hermes_architect,hermes_ops"
   secretStore: openbao
   key: c1/hub-mcp

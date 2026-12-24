@@ -1,8 +1,8 @@
-# The VPS egress proxy (D-0046 rule 16): tailscaled in userspace mode with its HTTP proxy, so central-hub-app and loop-engine
-# reach Paperclip, OmniRoute and OpenClaw on the VPS over the tailnet. The tailnet policy (hosts/terraform/home/tailnet-policy,
-# vps_egress_enabled) lets tag:c1-vps-egress reach tag:vps on those three ports only and names the tag as no one's
-# destination, so the VPS can't reach back. The pod holds no lab secret and no Kubernetes credential; its one secret is its
-# own tailnet key, good for nothing else. Swapping it for another forwarder changes only this chart.
+# The VPS egress proxy (D-0046 rule 16): tailscaled in userspace mode with its HTTP proxy, so central-hub-app, loop-engine
+# and hub-mcp (memory bridge) reach Paperclip, OmniRoute, OpenClaw and Caddy HTTPS on the VPS over the tailnet. The tailnet
+# policy (hosts/terraform/home/tailnet-policy, vps_egress_enabled) lets tag:c1-vps-egress reach tag:vps on those four ports only
+# and names the tag as no one's destination, so the VPS can't reach back. The pod holds no lab secret and no Kubernetes credential;
+# its one secret is its own tailnet key, good for nothing else. Swapping it for another forwarder changes only this chart.
 name: vps-egress
 # The VPS's tailnet name. Private (CLAUDE.md rule 4): the root Application sets it (vpsEgressHost). Empty: only the namespace
 # and the ServiceAccount render.
@@ -29,11 +29,12 @@ authKey:
   confirmed: true
 # Who may open the proxy port: only these apps' own pods (namespace -> app.kubernetes.io/name), each matching that app's own
 # egress policy to this port: central-hub-app and loop-engine (each with its own vpsEgress.enabled, which the root switches on
-# with this app and vpsEgressHost).
+# with this app and vpsEgressHost), plus hub-mcp for its opt-in read-only memory bridge (memory.enabled).
 # Another app is added here in the same PR that adds its matching egress rule and its HTTP proxy wiring.
 allowedClients:
   - {namespace: central-hub-app, name: central-hub-app}
   - {namespace: loop-engine, name: loop-engine}
+  - {namespace: hub-mcp, name: hub-mcp}
 resources:
   requests: {cpu: 10m, memory: 48Mi}
   limits: {memory: 192Mi}

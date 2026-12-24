@@ -291,6 +291,7 @@ spec:
             # Opt-in read-only cross-harness memory bridge (memory_bridge.py): token read from file each call.
             - {name: HUB_MCP_MEMORY_ENABLED, value: "1"}
             - {name: HUB_MCP_MEMORY_UPSTREAM_URL, value: {{ $v.memory.upstreamURL | quote }}}
+            - {name: HUB_MCP_MEMORY_PROXY_URL, value: {{ $v.memory.proxy.proxyURL | quote }}}
             - {name: HUB_MCP_MEMORY_COLLECTIONS, value: {{ $v.memory.collections | quote }}}
             - {name: HUB_MCP_MEMORY_TOKEN_FILE, value: /run/secrets/memory-facade/token}
             - {name: HUB_MCP_MEMORY_TIMEOUT_SECONDS, value: {{ int $v.memory.timeoutSeconds | quote }}}
@@ -459,12 +460,16 @@ spec:
         - {protocol: TCP, port: {{ $v.loopControl.port }}}
 {{- end }}
 {{- if $memory }}
-    # Narrow-port zero-trust egress (D-0046 rule 3): /32 TCP 443 only to the memory facade behind Caddy.
+    # The VPS egress proxy (apps/vps-egress, D-0046 rule 16): its own pods on its port only; the proxy reaches Caddy HTTPS (443).
     - to:
-        - ipBlock:
-            cidr: {{ printf "%s/32" $v.memory.vpsTailnetIp | quote }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $v.memory.proxy.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $v.memory.proxy.name }}
       ports:
-        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: {{ int $v.memory.proxy.port }}}
 {{- end }}
 ---
 # Cilium's Gateway API traffic reaches a pod as the reserved "ingress" identity, which a Kubernetes NetworkPolicy namespace rule
