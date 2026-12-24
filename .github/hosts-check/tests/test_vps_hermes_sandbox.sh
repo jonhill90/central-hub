@@ -517,6 +517,8 @@ cdata.mkdir()
 (cdata / "profiles/forged-bot/SOUL.md").write_text("Forged bot persona.\n")
 (cdata / "profiles/forged-bot/skills/custom-forged-skill").mkdir(parents=True)
 (cdata / "profiles/forged-bot/skills/custom-forged-skill/SKILL.md").write_text("Custom forged skill.\n")
+(cdata / "profiles/forged-bot/skills/central-hub-contract").mkdir(parents=True)
+(cdata / "profiles/forged-bot/skills/central-hub-contract/SKILL.md").write_text("stale forged central-hub-contract\n")
 forged_cfg_before = (cdata / "profiles/forged-bot/config.yaml").read_text()
 (cdata / "plugins/bubblewrap").mkdir(parents=True)
 (cdata / "plugins/bubblewrap/plugin.yaml").write_text("name: bubblewrap\n")
@@ -569,6 +571,9 @@ check(live["auxiliary"]["profile_describer"] == {"provider": "xai-oauth"} and
       live)
 r_forged_idem, _ = native()
 check((cdata / "profiles/forged-bot/skills/central-hub-contract/SKILL.md").is_file() and
+      (cdata / "profiles/forged-bot/skills/central-hub-contract/SKILL.md").read_bytes() == (hermes_dir / "skills/central-hub-contract/SKILL.md").read_bytes() and
+      (cdata / "profiles/forged-bot/skills/hermes-self-engineering/SKILL.md").is_file() and
+      (cdata / "profiles/forged-bot/skills/hermes-self-engineering/SKILL.md").read_bytes() == (hermes_dir / "skills/hermes-self-engineering/SKILL.md").read_bytes() and
       (cdata / "profiles/forged-bot/skills/honest-verification-gate/SKILL.md").is_file() and
       (cdata / "profiles/forged-bot/.no-bundled-skills").is_file() and
       not (cdata / "profiles/forged-bot/skills/ops-sre-diagnostics").exists() and
@@ -577,7 +582,7 @@ check((cdata / "profiles/forged-bot/skills/central-hub-contract/SKILL.md").is_fi
       (cdata / "profiles/forged-bot/SOUL.md").read_text() == "Forged bot persona.\n" and
       (cdata / "profiles/forged-bot/config.yaml").read_text() == forged_cfg_before and
       r_forged_idem.returncode == 0 and "0 change(s)" in r_forged_idem.stdout and "forged-bot" not in r_forged_idem.stdout,
-      "forged-bot receives fleet-wide skills and .no-bundled-skills idempotently without restricted skills or mutating custom skill, SOUL.md, or config.yaml",
+      "forged-bot overwrites stale central-hub-contract, syncs hermes-self-engineering and fleet-wide skills + .no-bundled-skills idempotently without restricted skills or mutating custom skill, SOUL.md, or config.yaml",
       (sorted(p.name for p in (cdata / "profiles/forged-bot/skills").iterdir()), r_forged_idem.stdout))
 st_after = json.loads(state.read_text())
 overlay_name = "zz-google-ultra-allowance-fallback"
