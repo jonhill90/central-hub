@@ -248,6 +248,25 @@ if [[ $u1rc -eq 0 && $u1 == *"playbooks/k8s-identity.yml -e k8s_identity_values_
       $u2rc -eq 0 && $u2 == *"--tags secrets,users -e $uj" && $u2 != *--check* && $u2 != *keycloak* && $u2 != *all* && $u2o == *"clearance $clr"* ]]; then
   ok "9. users: identity playbook, tags secrets,users, one fixed user, no realm replace, apply is its own verb"
 else bad "9. [$u1] [$u2]"; fi
+# 9c: enabled opt-in agent users in the prod inventory are appended to k8s_identity_ensure_users without touching sudoers
+inventory "all:" "  children:" "    k8s_nodes:" "      vars:" "        k8s_identity_vps_agent_enabled: true" "      children:" "        k8s_control_plane:" "          hosts:" "            cp-a: {ansible_host: 192.0.2.10}"
+run check users; u3=$calls; u3rc=$rc
+inventory "all:" "  children:" "    k8s_nodes:" "      vars:" "        k8s_identity_jumpbox_agent_enabled: true" "      children:" "        k8s_control_plane:" "          hosts:" "            cp-a: {ansible_host: 192.0.2.10}"
+run check users; u4=$calls; u4rc=$rc
+inventory "all:" "  children:" "    k8s_nodes:" "      vars:" "        k8s_identity_vps_agent_enabled: true" "        k8s_identity_jumpbox_agent_enabled: true" "        k8s_identity_jumpbox_agent_username: bot-jumpbox" "      children:" "        k8s_control_plane:" "          hosts:" "            cp-a: {ansible_host: 192.0.2.10}"
+run apply users "$clr"; u5=$calls; u5rc=$rc
+inventory "all:" "  children:" "    k8s_nodes:" "      vars:" "        k8s_identity_vps_agent_enabled: true" "        k8s_identity_vps_agent_username: BadUser" "      children:" "        k8s_control_plane:" "          hosts:" "            cp-a: {ansible_host: 192.0.2.10}"
+run check users; u6=$calls; u6rc=$rc; u6o=$out
+inventory "all:" "  children:" "    k8s_nodes:" "      vars:" "        k8s_identity_vps_agent_enabled: true" "        k8s_identity_vps_agent_username: bot-one" "        k8s_identity_jumpbox_agent_enabled: true" "        k8s_identity_jumpbox_agent_username: bot_one" "      children:" "        k8s_control_plane:" "          hosts:" "            cp-a: {ansible_host: 192.0.2.10}"
+run check users; u7=$calls; u7rc=$rc; u7o=$out
+inventory "${prod_inv[@]}"
+if [[ $u3rc -eq 0 && $u3 == *'--tags secrets,users -e {"k8s_identity_ensure_users":["signin-test","agent-vps"]}'* &&
+      $u4rc -eq 0 && $u4 == *'--tags secrets,users -e {"k8s_identity_ensure_users":["signin-test","agent-jumpbox"]}'* &&
+      $u5rc -eq 0 && $u5 == *'--tags secrets,users -e {"k8s_identity_ensure_users":["signin-test","agent-vps","bot-jumpbox"]}'* &&
+      $u6rc -ne 0 && -z $u6 && $u6o == *"not a valid agent username"* &&
+      $u7rc -ne 0 && -z $u7 && $u7o == *"PASSWORD_* key"* ]]; then
+  ok "9c. users: dynamically includes enabled agent-vps and agent-jumpbox users from inventory and refuses invalid or colliding names"
+else bad "9c. $u3rc [$u3] | $u4rc [$u4] | $u5rc [$u5] | $u6rc [$u6o] | $u7rc [$u7o]"; fi
 echo "X=1" > "$t/keys/prod/identity.env"
 inventory "all:" "  children:" "    proxmox:" "      vars: {proxmox_cert_names: [pve.vars.example.test]}" "      hosts:" "        pve-a: {ansible_host: 192.0.2.1, proxmox_cert_names: [pve.host.example.test, pve.vars.example.test], ansible_ssh_common_args: -o ProxyJump=root@192.0.2.1}" \
           "    k8s_nodes:" "      vars:" "        k8s_identity_proxmox_hosts: \"{{ hostvars['proxmox_host'].proxmox_cert_names }}\"" "      children:" "        k8s_control_plane:" "          hosts:" "            cp-a: {ansible_host: 192.0.2.10}"

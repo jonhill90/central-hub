@@ -149,6 +149,36 @@
   loop: "{{ k8s_identity_ensure_clients }}"
   loop_control: {loop_var: __client}
 
+# Explicit realm-role scope mappings for clients with fullScopeAllowed: false (such as hub-mcp). The realm import
+# applies spec.realm.scopeMappings on a fresh realm; on a live realm this does the same in place from the rendered
+# template, leaving already-mapped roles untouched.
+- name: clients | Each scoped client holds its template realm-role scope mappings
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - -n
+      - "{{ k8s_identity_namespace }}"
+      - exec
+      - "{{ k8s_identity_name }}-0"
+      - --
+      - bash
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'ensure-client-scope-mappings.sh') }}"
+      - ensure-client-scope-mappings
+      - "{{ k8s_identity_realm }}"
+      - "{{ __client }}"
+      - >-
+        {{ k8s_identity_clients_realm.spec.realm.scopeMappings | default([])
+        | selectattr('client', 'equalto', __client) | map(attribute='roles') | flatten | unique | join(',') }}
+  register: k8s_identity_client_scope_mappings
+  changed_when: "'0 added' not in k8s_identity_client_scope_mappings.stdout"
+  failed_when: k8s_identity_client_scope_mappings.rc != 0
+  when:
+    - not ansible_check_mode
+    - (k8s_identity_clients_realm.spec.realm.scopeMappings | default([]) | selectattr('client', 'equalto', __client) | list | length) > 0
+  loop: "{{ k8s_identity_ensure_clients }}"
+  loop_control: {loop_var: __client}
+
 # A client that asks for scope offline_access (hub-mcp: Claude Code does) needs that client scope, and its users need realm
 # role offline_access. The realm import gives the role to the groups whose realmRoles name it; on a live realm this does the
 # same in place, from the same rendered template, and gives the client the scope. Already there is left alone.

@@ -107,6 +107,18 @@ spec:
 {{ undef(hint='k8s_identity_vps_agent_username must not duplicate or share a PASSWORD_* key with k8s_identity_owner_username or k8s_identity_extra_users') }}
 {%- endif -%}
 {% endif %}
+{% if k8s_identity_jumpbox_agent_enabled | bool %}
+{%- set __jb_u = k8s_identity_jumpbox_agent_username | default('') | string -%}
+{%- if __jb_u is not match('^[a-z0-9][a-z0-9._-]{0,62}$') -%}
+{{ undef(hint='k8s_identity_jumpbox_agent_username must match ^[a-z0-9][a-z0-9._-]{0,62}$') }}
+{%- endif -%}
+{%- set __jb_other = [k8s_identity_owner_username, k8s_identity_vps_agent_username | default('') | string] + (k8s_identity_extra_users | map(attribute='username') | list) -%}
+{%- set __jb_norm = __jb_u | upper | regex_replace('[^A-Z0-9]', '_') -%}
+{%- set __jb_other_norms = __jb_other | map('upper') | map('regex_replace', '[^A-Z0-9]', '_') | list -%}
+{%- if __jb_u in __jb_other or __jb_norm in __jb_other_norms -%}
+{{ undef(hint='k8s_identity_jumpbox_agent_username must not duplicate or share a PASSWORD_* key with k8s_identity_owner_username, k8s_identity_vps_agent_username, or k8s_identity_extra_users') }}
+{%- endif -%}
+{% endif %}
     users:
 {% for user in k8s_identity_users %}
       # Keycloak's user profile asks for an email, first and last name before a first sign-in
@@ -396,6 +408,7 @@ spec:
         name: Hub MCP server
         protocol: openid-connect
         publicClient: true
+        fullScopeAllowed: false
         standardFlowEnabled: true
         directAccessGrantsEnabled: false
         implicitFlowEnabled: false
@@ -480,3 +493,9 @@ spec:
         webOrigins: {{ k8s_identity_openbao_hosts | map('regex_replace', '^(.*)$', 'https://\\1') | list | to_json }}
 {{ mappers }}
 {% endif %}
+    # Explicit realm-role scope mappings for clients with fullScopeAllowed: false (Keycloak 26.8 deprecates
+    # implicit fullScopeAllowed on clients). Only the minimal realm roles hub-mcp needs are mapped; tasks/clients.yml
+    # applies the same mappings in place on a live realm through files/ensure-client-scope-mappings.sh.
+    scopeMappings:
+      - client: {{ k8s_identity_hub_mcp_name }}
+        roles: [admin, viewer, offline_access]

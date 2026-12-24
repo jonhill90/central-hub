@@ -47,10 +47,12 @@ export ANSIBLE_COLLECTIONS_PATH=$libexec/collections ANSIBLE_HOME=$work/ansible-
 # creates a client that is missing and updates one that is there; users, groups and the other clients are not touched, and the realm is
 # never replaced). Unlike `identity` it does not run the operator, database or keycloak tags, so a pending Keycloak or operator version
 # change on prod is not rolled out by it.
-# users: adds the sign-in test user, `signin-test`, to the live realm (tags secrets and users, which never replace the realm: the
-# role's keycloak tag does that and this name does not run it). The user must be in the private inventory's k8s_identity_extra_users,
-# or the run stops at user-json.py; a user already there is left as it is. The secrets tag also adds a random password and seed to the
-# box's own identity.env for a key it lacks, and writes the realm's Secret in c1.
+# users: adds the sign-in test user, `signin-test`, plus any opt-in least-privilege agent users enabled in the prod inventory
+# (`k8s_identity_vps_agent_enabled`, `k8s_identity_jumpbox_agent_enabled`), to the live realm (tags secrets and users, which
+# never replace the realm: the role's keycloak tag does that and this name does not run it). `signin-test` must be in the
+# private inventory's k8s_identity_extra_users, or the run stops at user-json.py; a user already there is left as it is. The
+# secrets tag also adds a random password and seed to the box's own identity.env for a key it lacks, and writes the realm's
+# Secret in c1.
 # identity-values: adds a random value for each key the realm needs that the box's own identity.env lacks (the role's first task,
 # tags always: secrets.yml, `openssl rand -hex 32` for a client secret, only the key's name printed), and nothing else: no cluster
 # call, no realm, no secret object. It exists so a new client's secret (OPNSENSE_CLIENT_SECRET) is made on the box, then written to the
@@ -102,7 +104,7 @@ declare -A fixed_vars=([identity]="k8s_identity_realm_replace=false k8s_identity
 # k8s_identity_ensure_clients (empty by default), so the wrapper names them: proxmox, the client the realm gained after prod's
 # realm was made. It is added in place, with no realm replace. Name another client here, in its own pull request, to add it.
 declare -A fixed_tags=([identity]="all,clients" [gateway]="gateway" [gitops]="source,ui,sso" [observability]="metrics_server,metrics,logs,route,proof" [users]="secrets,users" [clients]="secrets,clients" [identity-values]="always" [certs]="issue")
-declare -A fixed_json=([identity]='{"k8s_identity_ensure_clients":["proxmox"]}' [users]='{"k8s_identity_ensure_users":["signin-test"]}' [clients]='{"k8s_identity_ensure_clients":["proxmox","openbao","opnsense","central-hub-app","homeassistant","mealie","headlamp","hill90-app","hub-mcp","vaultwarden"]}')
+declare -A fixed_json=([identity]='{"k8s_identity_ensure_clients":["proxmox"]}' [clients]='{"k8s_identity_ensure_clients":["proxmox","openbao","opnsense","central-hub-app","homeassistant","mealie","headlamp","hill90-app","hub-mcp","vaultwarden"]}')
 
 usage() { echo "usage: c1-ansible list|check <name>|apply <name> <clearance id>|log" >&2; exit 2; }
 action=${1:-} name='' clearance=''
@@ -347,6 +349,40 @@ for h in nodes:
 print("c1-ansible: %d prod nodes, plain ssh with the box's key" % len(nodes))
 PY
 )" "$nodekey" "$envdir/known_hosts" "$name" || exit 1
+
+if [[ $name == users ]]; then
+  users_json=$(ansible-inventory -i "$inventory/" --list | python3 -I -c "$(cat <<'PY'
+import json, re, sys
+def die(m):
+    print("c1-ansible: " + m, file=sys.stderr); sys.exit(1)
+inv = json.load(sys.stdin)
+hv = inv.get("_meta", {}).get("hostvars", {})
+cp = inv.get("k8s_control_plane", {}).get("hosts", [])
+nodes = set(inv.get("k8s_nodes", {}).get("hosts", []))
+for child in inv.get("k8s_nodes", {}).get("children", []):
+    nodes.update(inv.get(child, {}).get("hosts", []))
+target = cp[0] if cp else sorted(nodes)[0]
+v = hv.get(target, {})
+users = ["signin-test"]
+agent_norms = {"SIGNIN_TEST": "signin-test"}
+for flag, key, default in (
+    ("k8s_identity_vps_agent_enabled", "k8s_identity_vps_agent_username", "agent-vps"),
+    ("k8s_identity_jumpbox_agent_enabled", "k8s_identity_jumpbox_agent_username", "agent-jumpbox"),
+):
+    if v.get(flag) is True:
+        u = v.get(key, default)
+        if not isinstance(u, str) or not re.match(r"^[a-z0-9][a-z0-9._-]{0,62}$", u):
+            die("%s is not a valid agent username; refusing" % key)
+        norm = re.sub(r"[^A-Z0-9]", "_", u.upper())
+        if u in users or norm in agent_norms:
+            die("%s duplicates or shares a PASSWORD_* key with another ensured user; refusing" % key)
+        agent_norms[norm] = u
+        users.append(u)
+print(json.dumps({"k8s_identity_ensure_users": users}, separators=(",", ":")))
+PY
+)") || exit 1
+  extra+=(-e "$users_json")
+fi
 
 if [[ $name == backup-check ]]; then
   rm -rf -- "$seed_dir"; install -d -m 700 "$seed_dir"

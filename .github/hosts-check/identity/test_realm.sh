@@ -111,9 +111,36 @@ others_after=$(kc get clients -r lab --fields clientId --format csv --noquotes |
 if echo '{"clientId":"other"}' | ensure "$client" /dev/stdin 2>/dev/null; then
   echo "FAIL: ensure-client.sh took JSON for another client" >&2; exit 1
 fi
-# The offline_access path the role takes on a live realm (tasks/clients.yml): take the role from both groups and the
-# client scope from hub-mcp, as a realm imported before them has it, then files/ensure-offline-access.sh puts both
-# back, and a second run changes nothing. The check after it signs in to hub-mcp as Claude Code does, with offline_access.
+# The offline_access and explicit scope-mappings paths the role takes on a live realm (tasks/clients.yml):
+# 1. Recreate hub-mcp via client-json.py + ensure-client.sh (as on a live realm where hub-mcp had fullScopeAllowed: true
+#    or was missing), proving ensure-client.sh sets fullScopeAllowed: false and ensure-client-scope-mappings.sh adds
+#    [admin, viewer, offline_access] idempotently.
+# 2. Take offline_access role from both groups and the client scope from hub-mcp, then files/ensure-offline-access.sh
+#    puts both back, and a second run changes nothing. The check after it signs in to hub-mcp as Claude Code does.
+ensure_scope_mappings() {
+  docker exec -i "$name" bash -c "$(cat "$roledir/ensure-client-scope-mappings.sh")" ensure-client-scope-mappings lab hub-mcp admin,viewer,offline_access
+}
+env -i PATH="$PATH" python3 -I "$roledir/client-json.py" "$realm_yaml" hub-mcp > "$work/hub-mcp.json"
+mcp=$(kc get clients -r lab -q clientId=hub-mcp --fields id --format csv --noquotes)
+kc delete "clients/$mcp" -r lab
+out=$(ensure hub-mcp "$work/hub-mcp.json")
+[ "$out" = created ] || { echo "FAIL: ensure-client.sh printed '$out' for missing hub-mcp, not 'created'" >&2; exit 1; }
+# Also prove the in-place update path from fullScopeAllowed=true -> fullScopeAllowed=false:
+mcp=$(kc get clients -r lab -q clientId=hub-mcp --fields id --format csv --noquotes)
+kc update "clients/$mcp" -r lab -s fullScopeAllowed=true
+out=$(ensure hub-mcp "$work/hub-mcp.json")
+[ "$out" = updated ] || { echo "FAIL: ensure-client.sh printed '$out' updating hub-mcp, not 'updated'" >&2; exit 1; }
+fsa=$(kc get "clients/$mcp" -r lab --fields fullScopeAllowed --format csv --noquotes)
+[ "$fsa" = false ] || { echo "FAIL: ensure-client.sh did not set fullScopeAllowed=false on hub-mcp (got '$fsa')" >&2; exit 1; }
+KC_LOG_START_LINE=$(docker logs "$name" 2>&1 | wc -l | tr -d ' ')
+export KC_LOG_START_LINE
+out=$(ensure_scope_mappings)
+[ "$out" = "scope mappings ok: 3 added, 0 present" ] \
+  || { echo "FAIL: ensure-client-scope-mappings.sh printed '$out' with scope mappings empty" >&2; exit 1; }
+out=$(ensure_scope_mappings)
+[ "$out" = "scope mappings ok: 0 added, 3 present" ] \
+  || { echo "FAIL: ensure-client-scope-mappings.sh printed '$out' on a second run, not a no-change line" >&2; exit 1; }
+
 ensure_offline() {
   docker exec -i "$name" bash -c "$(cat "$roledir/ensure-offline-access.sh")" ensure-offline-access lab hub-mcp lab-admins,lab-viewers
 }
@@ -129,7 +156,7 @@ out=$(ensure_offline)
 [ "$out" = "offline ok: 0 group(s) given the role, client scope present" ] \
   || { echo "FAIL: ensure-offline-access.sh printed '$out' on a second run, not a no-change line" >&2; exit 1; }
 python3 -I "$here/check_realm.py" "$work/lab.json"
-echo "identity: a client deleted, added and updated through ensure-client.sh; users and other clients untouched; offline_access taken away and put back through ensure-offline-access.sh; realm checked again"
+echo "identity: a client deleted, added and updated through ensure-client.sh; users and other clients untouched; hub-mcp fullScopeAllowed=false + scope mappings applied through ensure-client-scope-mappings.sh; offline_access taken away and put back through ensure-offline-access.sh; realm checked again"
 
 # The add-a-user path the role takes to put a user in the live realm without the replace (role
 # tasks/users.yml): files/user-json.py fills the user's password and seed from the environment and

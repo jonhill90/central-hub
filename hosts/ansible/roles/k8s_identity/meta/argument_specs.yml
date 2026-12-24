@@ -44,6 +44,16 @@ argument_specs:
         type: str
         default: agent-vps
         description: "Username for the opt-in least-privilege VPS agent user when k8s_identity_vps_agent_enabled is true."
+      k8s_identity_jumpbox_agent_enabled:
+        type: bool
+        default: false
+        description: >-
+          Opt-in dedicated least-privilege jumpbox agent user in group lab-viewers only (read-only hub-mcp, never
+          lab-admins, no TOTP seed). Default false keeps existing realms unchanged.
+      k8s_identity_jumpbox_agent_username:
+        type: str
+        default: agent-jumpbox
+        description: "Username for the opt-in least-privilege jumpbox agent user when k8s_identity_jumpbox_agent_enabled is true."
       k8s_identity_values_file:
         type: str
         description: "KEY=value file on the controller, outside the repo, with every password and client secret. Default: ~/.config/central-hub/identity.env."

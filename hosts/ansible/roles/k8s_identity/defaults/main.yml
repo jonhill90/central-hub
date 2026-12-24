@@ -63,6 +63,13 @@ k8s_identity_extra_users: []
 k8s_identity_vps_agent_enabled: false
 k8s_identity_vps_agent_username: agent-vps
 
+# Dedicated least-privilege jumpbox agent user for read-only hub-mcp calls: off by default so existing realms
+# and secrets stay unchanged until opted in. When enabled, adds one user in group `lab-viewers` only (never
+# `lab-admins`, no TOTP seed; its password key is PASSWORD_<USERNAME> in the values file / OpenBao c1/identity).
+# Can be created in place on a live realm via `--tags secrets,users` with k8s_identity_ensure_users.
+k8s_identity_jumpbox_agent_enabled: false
+k8s_identity_jumpbox_agent_username: agent-jumpbox
+
 # A second factor for admins (D-0037): every member of this group gets a TOTP seed, a line TOTP_<USER NAME>
 # in the values file (base32, made like the passwords), imported as the user's OTP credential, so the
 # seed survives each delete and import of the realm. Keycloak then asks admins for the code at every
