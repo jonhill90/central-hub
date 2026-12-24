@@ -176,3 +176,67 @@ spec:
     - secretKey: api-token
       remoteRef: {key: {{ $l.key }}, property: {{ $l.property }}}
 {{- end -}}
+
+{{- /*
+The opt-in read-only memory bridge guards (memory_bridge.py, D-0046 rule 3): both switches real booleans,
+confirmed only with enabled, and when enabled: bare https:// upstreamURL, valid IPv4 vpsTailnetIp for the
+narrow-port /32 tcp:443 NetworkPolicy rule, strict collection allowlist excluding mem0migrations, plain names
+for secretStore/key/property, and a whole timeoutSeconds in 1..10.
+*/ -}}
+{{- define "hubmcp.memoryChecks" -}}
+{{- $m := .v.memory }}
+{{- if not (and (kindIs "bool" $m.enabled) (kindIs "bool" $m.confirmed)) }}
+{{- fail "memory.enabled and memory.confirmed must be real booleans (true or false), not quoted strings" }}
+{{- end }}
+{{- if and $m.confirmed (not $m.enabled) }}
+{{- fail "memory.confirmed true needs memory.enabled true" }}
+{{- end }}
+{{- if $m.enabled }}
+{{- if not (regexMatch "^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?$" (toString $m.upstreamURL)) }}
+{{- fail "memory.enabled true needs memory.upstreamURL, a bare https://<host>[:port] origin with no path, query or trailing slash" }}
+{{- end }}
+{{- if not (regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$" (toString $m.vpsTailnetIp)) }}
+{{- fail "memory.enabled true needs memory.vpsTailnetIp, a single IPv4 address for the /32 tcp:443 egress rule" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9_-]{0,63}(,[a-z0-9][a-z0-9_-]{0,63})*$" (toString $m.collections)) }}
+{{- fail "memory.enabled true needs memory.collections, a comma-separated list of valid collection names" }}
+{{- end }}
+{{- if has "mem0migrations" (splitList "," (toString $m.collections)) }}
+{{- fail "memory.collections must not include mem0migrations" }}
+{{- end }}
+{{- range $key := list "secretStore" "key" "property" }}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_./-]*$" (toString (index $m $key))) }}
+{{- fail (printf "memory.enabled true needs memory.%s, a plain name (letters, digits, _ . / -)" $key) }}
+{{- end }}
+{{- end }}
+{{- if not (and (kindIs "float64" $m.timeoutSeconds) (eq (float64 (int $m.timeoutSeconds)) $m.timeoutSeconds) (gt (int $m.timeoutSeconds) 0) (le (int $m.timeoutSeconds) 10)) }}
+{{- fail "memory.enabled true needs memory.timeoutSeconds, a whole number from 1 to 10" }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{- /*
+The memory facade's dedicated bearer token, property memory.property of memory.key only, as Secret
+<name>-memory-facade-token (read from /run/secrets/memory-facade/token by memory_bridge.py).
+*/ -}}
+{{- define "hubmcp.memoryObjects" -}}
+{{- $v := .v }}
+{{- $m := $v.memory }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.name }}-memory-facade-token
+  namespace: {{ .ns }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $m.secretStore }}
+  target:
+    name: {{ $v.name }}-memory-facade-token
+    creationPolicy: Owner
+  data:
+    - secretKey: token
+      remoteRef: {key: {{ $m.key }}, property: {{ $m.property }}}
+{{- end -}}

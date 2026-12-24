@@ -77,6 +77,14 @@
 		# Manifest's alias on edge-manifest: its container name could resolve to its egress address.
 		reverse_proxy manifest-edge:2099
 	}
+	@memory {
+		host memory.{$VPS_DOMAIN}
+		remote_ip 100.64.0.0/10
+	}
+	handle @memory {
+		# Memory facade's alias on edge-memory-facade: read-only Mem0/Qdrant facade for hub-mcp.
+		reverse_proxy memory-facade-edge:8650
+	}
 	handle {
 		respond 404
 	}

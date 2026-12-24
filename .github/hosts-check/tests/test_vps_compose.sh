@@ -27,7 +27,7 @@ def check(cond, msg, detail=""):
     ok(msg) if cond else bad(f"{msg}: {detail}")
 
 names = {"valkey", "omniroute", "openclaw", "hermes", "paperclip-db", "paperclip", "manifest-db", "manifest-gateway",
-         "matrix", "caddy", "hermes-qdrant"}
+         "matrix", "caddy", "hermes-qdrant", "hermes-memory-facade"}
 hermes = s["hermes"]
 check({k: v for k, v in hermes["environment"].items() if k.startswith("API_SERVER_")} ==
       {"API_SERVER_ENABLED": "true", "API_SERVER_HOST": "0.0.0.0", "API_SERVER_PORT": "8642"} and
@@ -48,7 +48,7 @@ want_ro_vols = {
 check(want_ro_vols <= set(hermes.get("volumes") or []),
       "Hermes mounts all seven read-only host directories outside /opt/data under /opt/hermes-ro/:ro",
       hermes.get("volumes"))
-check(doc.get("name") == "vps-apps" and set(s) == names, "project vps-apps has exactly the eleven services", sorted(s))
+check(doc.get("name") == "vps-apps" and set(s) == names, "project vps-apps has exactly the twelve services", sorted(s))
 
 pulled = {n: v["image"] for n, v in s.items() if "build" not in v}
 check(set(pulled) == names - {"caddy", "hermes"} and all(re.search(r"@sha256:[0-9a-f]{64}$", i) for i in pulled.values()),
@@ -101,7 +101,8 @@ users = {n: v.get("user") for n, v in s.items() if n != "hermes"}
 want_users = {n: f"${{{k}_UID:?}}:${{{k}_GID:?}}" for n, k in
               {"valkey": "VALKEY", "omniroute": "OMNIROUTE", "openclaw": "OPENCLAW", "paperclip-db": "PAPERCLIP",
                "paperclip": "PAPERCLIP", "manifest-db": "MANIFEST", "manifest-gateway": "MANIFEST",
-               "matrix": "MATRIX", "caddy": "CADDY", "hermes-qdrant": "HERMES"}.items()}
+               "matrix": "MATRIX", "caddy": "CADDY", "hermes-qdrant": "HERMES",
+               "hermes-memory-facade": "HERMES"}.items()}
 check(users == want_users and "user" not in s["hermes"] and
       s["hermes"]["environment"].get("HERMES_UID") == "${HERMES_UID:?}" and
       s["hermes"]["environment"].get("HERMES_GID") == "${HERMES_GID:?}" and
@@ -154,7 +155,10 @@ pairs = {"valkey": {"valkey", "omniroute"}, "paperclip-db": {"paperclip-db", "pa
          "edge-paperclip": {"caddy", "paperclip"}, "edge-matrix": {"caddy", "matrix"},
          "paperclip-hermes": {"paperclip", "hermes"}, "paperclip-openclaw": {"paperclip", "openclaw"},
          "matrix-hermes": {"matrix", "hermes"}, "matrix-openclaw": {"matrix", "openclaw"},
-         "hermes-qdrant": {"hermes-qdrant", "hermes"}}
+         "hermes-qdrant": {"hermes-qdrant", "hermes"},
+         "edge-memory-facade": {"caddy", "hermes-memory-facade"},
+         "memory-facade-qdrant": {"hermes-memory-facade", "hermes-qdrant"},
+         "llm-memory-facade": {"omniroute", "hermes-memory-facade"}}
 internal = {n for n, v in nets.items() if (v or {}).get("internal") is True}
 check(internal == set(pairs) and all(members.get(n) == p for n, p in pairs.items()),
       "each internal network has exactly the two members the layout names",
@@ -178,7 +182,8 @@ check(both == {("caddy", "hermes"), ("caddy", "manifest-gateway"), ("caddy", "om
                ("hermes", "paperclip"), ("manifest-gateway", "openclaw"), ("manifest-gateway", "paperclip"),
                ("omniroute", "openclaw"), ("omniroute", "paperclip"), ("openclaw", "paperclip")} and
       aliases == {"omniroute": {"edge-omniroute": ["omniroute-edge"], "llm-openclaw": ["omniroute-llm"],
-                                "llm-hermes": ["omniroute-llm"], "llm-paperclip": ["omniroute-llm"]},
+                                "llm-hermes": ["omniroute-llm"], "llm-paperclip": ["omniroute-llm"],
+                                "llm-memory-facade": ["omniroute-llm"]},
                   "manifest-gateway": {"edge-manifest": ["manifest-edge"], "manifest-openclaw": ["manifest-llm"],
                                        "manifest-hermes": ["manifest-llm"], "manifest-paperclip": ["manifest-llm"]},
                   "openclaw": {"edge-openclaw": ["openclaw-edge"], "paperclip-openclaw": ["openclaw-worker"]},
@@ -188,7 +193,8 @@ check(both == {("caddy", "hermes"), ("caddy", "manifest-gateway"), ("caddy", "om
                   "matrix": {"edge-matrix": ["matrix-edge"], "matrix-hermes": ["matrix-server"],
                              "matrix-openclaw": ["matrix-server"]},
                   "paperclip-db": {"paperclip-db": ["paperclip-db-internal"]},
-                  "manifest-db": {"manifest-db": ["manifest-db-internal"]}},
+                  "manifest-db": {"manifest-db": ["manifest-db-internal"]},
+                  "hermes-memory-facade": {"edge-memory-facade": ["memory-facade-edge"]}},
       "every pair that also shares a bridge talks by an alias on its internal network only, keeping paperclip-db-internal and manifest-db-internal",
       (sorted(both), aliases))
 pc = set(s["paperclip"]["networks"])
@@ -200,12 +206,18 @@ check(set(s["openclaw"]["networks"]) == {"egress", "llm-openclaw", "manifest-ope
                                        "paperclip-hermes", "matrix-hermes", "hermes-qdrant"},
       "OpenClaw and Hermes join egress, OmniRoute, Manifest, Caddy edge, Paperclip worker, and Matrix internal networks, and Hermes its Qdrant")
 q = s["hermes-qdrant"]
-check("ports" not in q and q.get("env_file") == [{"path": "${HERMES_QDRANT_SECRETS_FILE:-${HERMES_HOME:?}/.config/vps-apps/qdrant.env}", "required": False}] and q["networks"] == ["hermes-qdrant"] and
+check("ports" not in q and q.get("env_file") == [{"path": "${HERMES_QDRANT_SECRETS_FILE:-${HERMES_HOME:?}/.config/vps-apps/qdrant.env}", "required": False}] and set(q["networks"]) == {"hermes-qdrant", "memory-facade-qdrant"} and
       q["volumes"] == ["${HERMES_HOME:?}/qdrant:/qdrant/storage"] and
       q["environment"]["QDRANT__STORAGE__SNAPSHOTS_PATH"].startswith("/qdrant/storage/") and
       q["environment"]["QDRANT_INIT_FILE_PATH"].startswith("/qdrant/storage/") and
       q["environment"]["QDRANT__TELEMETRY_DISABLED"] == "true" and "/readyz" in q["healthcheck"]["test"][-1],
-      "hermes-qdrant publishes no port, joins its internal network only, reads its optional qdrant.env, writes only its one folder and is checked on /readyz", q)
+      "hermes-qdrant publishes no port, joins its internal networks only, reads its optional qdrant.env, writes only its one folder and is checked on /readyz", q)
+mf = s["hermes-memory-facade"]
+check("ports" not in mf and mf.get("profiles") == ["memory-facade"] and mf.get("read_only") is True and
+      set(mf["networks"]) == {"edge-memory-facade", "memory-facade-qdrant", "llm-memory-facade"} and
+      "egress" not in mf["networks"] and "loop" not in mf["networks"] and
+      "mem0migrations" not in mf["environment"].get("MEMORY_FACADE_COLLECTIONS", ""),
+      "hermes-memory-facade is opt-in, read-only, has no egress/loop/ports, and excludes mem0migrations", mf)
 check(all(k not in (v.get("environment") or {}) for v in s.values()
           for k in ("QDRANT__SERVICE__API_KEY", "QDRANT__SERVICE__READ_ONLY_API_KEY")),
       "no service's environment mapping holds QDRANT__SERVICE__API_KEY or QDRANT__SERVICE__READ_ONLY_API_KEY; the key comes only from hermes-qdrant's env_file")
