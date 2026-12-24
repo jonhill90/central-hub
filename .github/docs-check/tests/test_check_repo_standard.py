@@ -185,6 +185,28 @@ class TestCheckRepoStandard(unittest.TestCase):
             self.assertIn("nested-kind-dir", rules)
             self.assertIn("bad-doc-name", rules)
 
+    def test_stray_root_spec_md_rejected_case_insensitive(self):
+        for name in ("SPEC.md", "spec.md", "Spec.md"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = _make_clean_repo(Path(tmp))
+                (root / "docs").mkdir()
+                (root / "docs" / name).write_text("# Spec\n", encoding="utf-8")
+                _, findings = crs.check_repo(root)
+                hits = [f for f in findings if f.rule == "stray-root-spec"]
+                self.assertEqual(len(hits), 1, name)
+                self.assertIn("STD-0009", hits[0].message)
+                self.assertIn("docs/specs/NNNN-slug.md", hits[0].message)
+
+    def test_specs_folder_and_architecture_md_not_flagged_as_stray_spec(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _make_clean_repo(Path(tmp))
+            (root / "docs" / "specs").mkdir(parents=True)
+            (root / "docs" / "specs" / "0001-sample.md").write_text("# Sample\n", encoding="utf-8")
+            (root / "docs" / "specs" / "spec.md").write_text("# Nested\n", encoding="utf-8")
+            (root / "docs" / "architecture.md").write_text("# Architecture\n", encoding="utf-8")
+            _, findings = crs.check_repo(root)
+            self.assertNotIn("stray-root-spec", {f.rule for f in findings})
+
     def test_links_fences_footnotes_parens_escape_and_private_notebook(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp)

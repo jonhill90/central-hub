@@ -423,6 +423,18 @@ def check_docs_layout(root: Path, skip_docs_rules: bool) -> list[Finding]:
                 )
             )
 
+    # Reject a stray top-level docs/spec.md (any case); specs live in docs/specs/NNNN-slug.md.
+    for entry in sorted(docs_dir.iterdir()):
+        if (entry.is_file() or entry.is_symlink()) and entry.name.lower() == "spec.md":
+            findings.append(
+                Finding(
+                    "error",
+                    "stray-root-spec",
+                    rel_posix(root, entry),
+                    f"docs/{entry.name} is disallowed by STD-0009; put specs in docs/specs/NNNN-slug.md (or use docs/architecture.md for architecture overviews)",
+                )
+            )
+
     # Check kind folders for flatness and naming.
     for folder, pattern in KIND_PATTERNS.items():
         kdir = docs_dir / folder
