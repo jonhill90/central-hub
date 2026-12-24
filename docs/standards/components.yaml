@@ -1020,8 +1020,7 @@ components:
     paid-edition: none; official open-source Azure CLI with no paid edition
     paid-edition-source: https://github.com/Azure/azure-cli
     verdict: pass
-    sources: []
-    not-detected: installed by ansible.builtin.pip in hosts/ansible/roles/agent_box/tasks/main.yml (isolated az-venv, not a requirements.txt file)
+    sources: [url:packages.microsoft.com/rhel]
     checked: 2026-12-24
   - name: Google Cloud CLI (gcloud)
     kind: software

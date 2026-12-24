@@ -229,12 +229,16 @@ agent_box_kubectl_version: 1.37.1
 agent_box_kubectl_sha256: 65691ff77eb6fa44c908b77a1082c9f092c3b9733b5cefabec0d1104890e21a8
 
 # Pinned FOSS operator CLIs (gh, az, gcloud) for Mac-free operation on the agent box.
-# gh v2.108.0 (2026-12-16) is a STD-0003 rule 2 security release fixing GHSA-jxhj-jfw3-9f2v and
-# GHSA-pm92-hqc9-6v6p, and defaults `gh auth login` to expiring credentials.
+# gh v2.108.0 (2026-12-16) is a STD-0003 rule 2 security release fixing:
+#   - GHSA-jxhj-jfw3-9f2v (https://github.com/cli/cli/security/advisories/GHSA-jxhj-jfw3-9f2v)
+#   - GHSA-pm92-hqc9-6v6p (https://github.com/cli/cli/security/advisories/GHSA-pm92-hqc9-6v6p)
+# Release notes: https://github.com/cli/cli/releases/tag/v2.108.0
+# Also defaults `gh auth login` to expiring credentials.
 agent_box_gh_version: 2.108.0
 agent_box_gh_sha256: 09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
-# Azure CLI 2.94.1 (2026-12-07), in its own virtual environment so the system Python stays untouched.
+# Azure CLI 2.94.1 (2026-12-07), standalone EL10 RPM checked against its SHA-256 (no unhashed pip tree).
 agent_box_az_version: 2.94.1
+agent_box_az_sha256: d35dfc2d7f0f35cb5911678ecaeb2b57e3b9f318d37ea9f5a829b3f695b53351
 # Google Cloud CLI 595.0.0 (2026-12-08), Apache-2.0, checked against its SHA-256.
 agent_box_gcloud_version: 595.0.0
 agent_box_gcloud_sha256: 74261a128caf8741c2b6aefff463cc452d2d39c0ece612b8d105a50526853134
