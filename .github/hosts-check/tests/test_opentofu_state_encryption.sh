@@ -2,6 +2,7 @@
 # Test OpenTofu native state encryption (pbkdf2 + aes_gcm) offline using built-in terraform_data.
 # Verifies: plaintext baseline -> encrypted migration (0 plaintext canary) -> fail-closed -> key rotation.
 set -euo pipefail
+unset TF_ENCRYPTION TF_CLI_ARGS TF_CLI_ARGS_init TF_CLI_ARGS_plan TF_CLI_ARGS_apply TF_DATA_DIR TF_VAR_state_key TF_VAR_state_key_old TF_VAR_state_key_new
 
 TOFU_BIN="${TOFU_BIN:-tofu}"
 if ! command -v "$TOFU_BIN" >/dev/null 2>&1; then
@@ -54,7 +55,7 @@ fi
 echo "PASS: plaintext baseline bytes=$plain_bytes canary_hits=$plain_hits"
 
 echo "=== 2. Migrate plaintext state to AES-GCM (with fallback) ==="
-cat >"$tmpdir/encryption.tf" <<'EOF'
+cat >"$tmpdir/encryption.override.tf" <<'EOF'
 variable "state_key" {
   type      = string
   sensitive = true
@@ -97,7 +98,7 @@ echo "PASS: encrypted migration bytes=$enc_bytes canary_hits=$enc_hits"
 rm -f "$tmpdir/terraform.tfstate.backup"
 
 echo "=== 3. Remove fallback and verify fail-closed behavior ==="
-cat >"$tmpdir/encryption.tf" <<'EOF'
+cat >"$tmpdir/encryption.override.tf" <<'EOF'
 variable "state_key" {
   type      = string
   sensitive = true
@@ -130,8 +131,8 @@ set +e
 )
 bad_rc=$?
 set -e
-if [ "$bad_rc" -eq 0 ]; then
-  echo "FAIL: plan with wrong passphrase unexpectedly succeeded" >&2
+if [ "$bad_rc" -ne 1 ]; then
+  echo "FAIL: plan with wrong passphrase expected exit 1, got $bad_rc" >&2
   exit 1
 fi
 echo "PASS: plan with wrong passphrase failed closed (exit=$bad_rc)"
@@ -143,14 +144,14 @@ set +e
 )
 missing_rc=$?
 set -e
-if [ "$missing_rc" -eq 0 ]; then
-  echo "FAIL: plan with missing passphrase unexpectedly succeeded" >&2
+if [ "$missing_rc" -ne 1 ]; then
+  echo "FAIL: plan with missing passphrase expected exit 1, got $missing_rc" >&2
   exit 1
 fi
 echo "PASS: plan with missing passphrase failed closed (exit=$missing_rc)"
 
 echo "=== 4. Rotate encryption key (main -> v2) ==="
-cat >"$tmpdir/encryption.tf" <<'EOF'
+cat >"$tmpdir/encryption.override.tf" <<'EOF'
 variable "state_key_old" {
   type      = string
   sensitive = true
@@ -190,7 +191,7 @@ EOF
     "$TOFU_BIN" apply -refresh-only -auto-approve -input=false -no-color >/dev/null
 )
 
-cat >"$tmpdir/encryption.tf" <<'EOF'
+cat >"$tmpdir/encryption.override.tf" <<'EOF'
 variable "state_key" {
   type      = string
   sensitive = true
@@ -224,8 +225,8 @@ set +e
 )
 old_rc=$?
 set -e
-if [ "$old_rc" -eq 0 ]; then
-  echo "FAIL: post-rotation plan with old passphrase unexpectedly succeeded" >&2
+if [ "$old_rc" -ne 1 ]; then
+  echo "FAIL: post-rotation plan with old passphrase expected exit 1, got $old_rc" >&2
   exit 1
 fi
 echo "PASS: post-rotation plan with old passphrase failed closed (exit=$old_rc)"

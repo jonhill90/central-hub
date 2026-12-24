@@ -33,7 +33,7 @@ flowchart LR
 
 ## What needs the owner's hands
 
-Nothing for the automated CI proof. For real run folder state files under `~/.local/state/central-hub/`, store the passphrase outside the repository (mode `0600`) or in OpenBao before migrating.
+Nothing for the automated CI proof. Real run folder state files under `~/.local/state/central-hub/` remain unencrypted until migrated: store the passphrase outside the repository (mode `0600`) or in OpenBao before migrating each folder.
 
 ## Before you start
 
@@ -44,16 +44,19 @@ Nothing for the automated CI proof. For real run folder state files under `~/.lo
 
 ## Steps
 
-1. Store the state passphrase outside the repository with mode `0600`:
+1. Create the state passphrase outside the repository with mode `0600` only if it does not already exist (never overwrite an existing key file used by another migrated folder; use a dedicated filename per folder if you prefer separate keys):
 
    ```sh
    umask 077
    mkdir -p ~/.config/central-hub
-   openssl rand -base64 32 > ~/.config/central-hub/tofu-state-key-v1.txt
+   key_file=~/.config/central-hub/tofu-state-key-v1.txt
+   if [ ! -e "$key_file" ]; then
+     openssl rand -base64 32 > "$key_file"
+   fi
    ```
 
-   why: the passphrase must never be committed to git or stored beside the state file without access control.
-   expect: the file exists with mode `0600`.
+   why: the passphrase must never be committed to git or stored beside the state file without access control, and overwriting an existing key file makes previously encrypted state files unreadable.
+   expect: the file exists with mode `0600` and pre-existing keys are preserved.
 
 2. Enable opt-in encryption with an explicit `unencrypted` fallback in the target run folder by creating an untracked `encryption.override.tf` (or passing the same HCL through `TF_ENCRYPTION`):
 
@@ -85,14 +88,14 @@ Nothing for the automated CI proof. For real run folder state files under `~/.lo
    why: OpenTofu requires an explicit static `method` reference inside `fallback {}` to read an existing plaintext state file and rewrite it as AES-GCM ciphertext. Using `encryption.override.tf` avoids breaking other operators who have not yet migrated.
    expect: `git status` does not show `encryption.override.tf` (it is git-ignored).
 
-3. Re-encrypt the state file in place and verify zero plaintext remnants:
+3. Re-encrypt the state file in place (passing the run folder's normal `-var-file=...` and any other required input arguments) and verify zero plaintext remnants:
 
    ```sh
    TF_VAR_state_key="$(cat ~/.config/central-hub/tofu-state-key-v1.txt)" \
-     tofu apply -refresh-only -auto-approve -input=false
+     tofu apply -refresh-only -auto-approve -input=false -var-file=<folder-tfvars>
    ```
 
-   why: `-refresh-only` writes the state file using the active `aes_gcm` method without modifying managed infrastructure.
+   why: `-refresh-only` writes the state file using the active `aes_gcm` method without modifying managed infrastructure, while keeping the folder's required variables supplied so `-input=false` succeeds.
    expect: the state file contains `"encrypted_data"` and zero plaintext resource values. Note that the pre-migration `*.tfstate.backup` file written during this step is still plaintext; remove it securely (or archive it encrypted off-box) once you verify the new state reads cleanly.
 
 4. Remove the `fallback` block and the `method "unencrypted" "migrate" {}` line from `encryption.override.tf`, leaving only `method = method.aes_gcm.main`:
@@ -119,9 +122,9 @@ Nothing for the automated CI proof. For real run folder state files under `~/.lo
    ```
 
    why: leaving the unencrypted fallback enabled weakens fail-closed protection.
-   expect: `TF_VAR_state_key="$(cat ...)" tofu plan -detailed-exitcode` exits `0` with no changes, while running without `TF_VAR_state_key` or with a wrong passphrase fails with a non-zero exit code.
+   expect: `TF_VAR_state_key="$(cat ...)" tofu plan -detailed-exitcode -var-file=<folder-tfvars>` exits `0` with no changes, while running without `TF_VAR_state_key` or with a wrong passphrase fails with exit `1`.
 
-5. Rotate the passphrase when needed without renaming the active `key_provider` label:
+5. Rotate the passphrase by keeping the active `key_provider` label in `fallback` while introducing a new label (`v2`):
 
    ```hcl
    variable "state_key_old" {
@@ -158,9 +161,9 @@ Nothing for the automated CI proof. For real run folder state files under `~/.lo
    }
    ```
 
-   Run `TF_VAR_state_key_old=... TF_VAR_state_key_new=... tofu apply -refresh-only -auto-approve -input=false`, then remove `main` and keep only `v2`.
+   Run `TF_VAR_state_key_old=... TF_VAR_state_key_new=... tofu apply -refresh-only -auto-approve -input=false -var-file=<folder-tfvars>`, then remove `main` and keep only `v2`.
    why: OpenTofu stores the `key_provider` block label inside encrypted state metadata. Renaming the old provider in place causes decryption to fail with `no decryption key available`.
-   expect: `tofu plan -detailed-exitcode` exits `0` with the new passphrase and fails with a non-zero exit code with the old passphrase.
+   expect: `tofu plan -detailed-exitcode -var-file=<folder-tfvars>` exits `0` with the new passphrase and fails with exit `1` with the old passphrase.
 
 ## Automated verification
 
