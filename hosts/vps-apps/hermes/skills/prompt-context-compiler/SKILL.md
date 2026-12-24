@@ -27,7 +27,7 @@ Include every part before delegating a bounded slice:
 
 1. **Objective and why.** One or two sentences naming the concrete engineering outcome and observable completion signal.
 2. **Isolated workspace and scoped pointers.** Exact worktree path and branch (one vertical slice and one writer per worktree, zero overlapping files) plus one-hop target paths and pre-verified facts.
-3. **Hard invariants.** Code-enforced guardrails: strict FOSS license policy (`STD-0006`: OSI-approved license, no open-core holdbacks, documented exit path), zero secret printing, untrusted external input handling, public-repo hygiene (no private hostnames, private IPs, or personal paths — use RFC 5737 test IPs and `example.com` / `example.test`), and plain engineering naming.
+3. **Hard invariants.** Code-enforced guardrails: strict FOSS license policy (`STD-0006`: OSI-approved or FSF-free license, no open-core holdbacks, documented exit path for hosted services), zero secret printing, untrusted external input handling, public-repo hygiene (no private hostnames, private IPs, or personal paths — use RFC 5737 test IPs and `example.com` / `example.test`), and plain engineering naming.
 4. **Explicit non-goals and test integrity.** Subsystems not to touch. Builders must not delete, skip, or weaken acceptance tests in the same step to manufacture a pass.
 5. **Loop bounds and escalation stop rule.** Explicit retry cap (for example `max_fix_rounds = 2`), budget ceiling, and blocked stop condition.
 6. **External executable done gate.** Deterministic commands (`pytest`, lint, build, validators) that run after the last edit with `set -o pipefail` so piped output never hides non-zero exit codes.
