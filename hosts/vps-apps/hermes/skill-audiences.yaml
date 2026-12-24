@@ -3,3 +3,5 @@
 # removes an obsolete paperclip-bridge skill directory when it finds one; it does not install that skill.
 ops-sre-diagnostics: [ops]
 memory-benchmarking: [researcher, curator]
+give-me-confidence: [default, architect, ops]
+prompt-context-compiler: [default, architect]

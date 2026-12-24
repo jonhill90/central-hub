@@ -253,8 +253,10 @@ for skill in ("hermes-self-engineering", "ops-sre-diagnostics", "memory-benchmar
           len(fm["description"]) <= 60 and str(fm["description"]).endswith("."),
           f"{skill}: MIT, linux/macos/windows, description within 60 characters", fm.get("description"))
 check(yaml.safe_load((hermes_dir / "skill-audiences.yaml").read_text()) ==
-      {"ops-sre-diagnostics": ["ops"], "memory-benchmarking": ["researcher", "curator"]},
-      "ops-sre-diagnostics is copied only onto ops; memory-benchmarking only onto researcher and curator")
+      {"ops-sre-diagnostics": ["ops"], "memory-benchmarking": ["researcher", "curator"],
+       "give-me-confidence": ["default", "architect", "ops"],
+       "prompt-context-compiler": ["default", "architect"]},
+      "skill-audiences.yaml scopes ops-sre-diagnostics, memory-benchmarking, give-me-confidence and prompt-context-compiler")
 check(yaml.safe_load((hermes_dir / "plugin-audiences.yaml").read_text()) ==
       {"profile-lab": ["default"], "zz-google-ultra-allowance-fallback": ["default", "architect"]},
       "profile-lab stays default-only; the Google Ultra allowance overlay goes to default and architect")
@@ -1143,11 +1145,15 @@ for p in PROFILES:
           not set(st[p]) & set(pack["absent"]) and not set(meta) & set(pack["absent"]),
           f"{p}: each pack plugin at its pin and enabled, local profile-lab enabled on default, bundled ones enabled, absent ones removed", (meta, st[p]))
     sk = sorted(str(x.parent.relative_to(home / "skills")) for x in (home / "skills").rglob("SKILL.md"))
-    local = ["central-hub-contract", "hermes-self-engineering", "remote-agent-harnesses", "t3-code"]
+    local = ["central-hub-contract", "hermes-self-engineering", "honest-verification-gate", "remote-agent-harnesses", "t3-code"]
     if p == "ops":
         local.append("ops-sre-diagnostics")
     if p in ("researcher", "curator"):
         local.append("memory-benchmarking")
+    if p in ("default", "architect", "ops"):
+        local.append("give-me-confidence")
+    if p in ("default", "architect"):
+        local.append("prompt-context-compiler")
     check(sk == sorted([s.split("/", 1)[1] for s in skills] + local) and "paperclip-bridge" not in sk and
           (home / ".no-bundled-skills").is_file(), f"{p}: the curated skills and the bundled-skill opt-out", sk)
 check(["pm", "install", "venv"] in calls and sum(c == ["pm", "install", "venv"] for c in calls) == 1 and
@@ -1160,6 +1166,16 @@ check(all(st["default"][n]["status"] == "disabled" for n in ("browser-browseruse
       sum(c[:2] == ["plugins", "disable"] for c in calls) == 4 and
       not (cdata / "skills/paperclip-bridge").exists() and not (cdata / "skills/ops-sre-diagnostics").exists() and
       not (cdata / "profiles/builder/skills/memory-benchmarking").exists() and
+      not (cdata / "profiles/builder/skills/give-me-confidence").exists() and
+      not (cdata / "profiles/builder/skills/prompt-context-compiler").exists() and
+      (cdata / "skills/give-me-confidence/SKILL.md").is_file() and
+      (cdata / "skills/give-me-confidence/references/cross-harness-contract.md").is_file() and
+      (cdata / "profiles/architect/skills/give-me-confidence/SKILL.md").is_file() and
+      (cdata / "profiles/ops/skills/give-me-confidence/SKILL.md").is_file() and
+      (cdata / "skills/prompt-context-compiler/SKILL.md").is_file() and
+      (cdata / "profiles/architect/skills/prompt-context-compiler/SKILL.md").is_file() and
+      not (cdata / "profiles/ops/skills/prompt-context-compiler").exists() and
+      all(((cdata if p == "default" else cdata / "profiles" / p) / "skills/honest-verification-gate/SKILL.md").is_file() for p in PROFILES) and
       (cdata / "profiles/researcher/skills/memory-benchmarking/SKILL.md").is_file() and
       (cdata / "profiles/curator/skills/memory-benchmarking/SKILL.md").is_file(),
       "cloud browser plugins are disabled once when enabled; paperclip-bridge and excluded skills are removed", calls)
