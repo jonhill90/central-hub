@@ -23,8 +23,10 @@ hermes user (`docker exec -u hermes hermes ...`), so root never writes through a
      and `verifier` never receive `hub-mcp` and are held strictly at `mcp_servers: {}`.
   2. Skills. Every profile keeps the bundled-skill opt-out (.no-bundled-skills). A skills JSON list is the fleet.
      A mapping {"fleet": [...], "profiles": {name: [...]}} adds per-profile image skills. skill-audiences.yaml limits
-     a Central Hub skill to named profiles; unlisted skills are fleet-wide. An obsolete paperclip-bridge directory
-     is removed when it is a real folder. Other skills (an agent's own) are kept.
+     a Central Hub skill to named profiles; unlisted skills are fleet-wide and are also synced onto live dynamically
+     forged profiles (without removals, leaving differently named custom skills, SOUL.md, and config.yaml untouched).
+     An obsolete paperclip-bridge directory is removed from Git-managed profiles when it is a real folder. Other skills
+     (an agent's own) are kept.
   3. Plugins. Plugin symlinks (the old hand-made bubblewrap link) are removed; each pack plugin a profile gets is
      installed at its pinned SHA with `hermes -p <p> plugins install <catalog> --ref <sha> --enable --yes-deps`,
      unless .install-metadata.json already records that SHA (then it is only enabled when needed); bundled plugins

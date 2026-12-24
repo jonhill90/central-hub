@@ -514,6 +514,10 @@ cdata.mkdir()
                                    "        - {name: forged-bot, description: Dynamic live bot}\n        - {name: retired, description: Gone}\n")
 (cdata / "profiles/forged-bot").mkdir(parents=True)
 (cdata / "profiles/forged-bot/config.yaml").write_text("model:\n  provider: omniroute\n  default: openrouter/deepseek/deepseek-v4.1-flash-1214\n")
+(cdata / "profiles/forged-bot/SOUL.md").write_text("Forged bot persona.\n")
+(cdata / "profiles/forged-bot/skills/custom-forged-skill").mkdir(parents=True)
+(cdata / "profiles/forged-bot/skills/custom-forged-skill/SKILL.md").write_text("Custom forged skill.\n")
+forged_cfg_before = (cdata / "profiles/forged-bot/config.yaml").read_text()
 (cdata / "plugins/bubblewrap").mkdir(parents=True)
 (cdata / "plugins/bubblewrap/plugin.yaml").write_text("name: bubblewrap\n")
 (cdata / "plugins/.install-metadata.json").write_text(json.dumps({
@@ -563,6 +567,18 @@ check(live["auxiliary"]["profile_describer"] == {"provider": "xai-oauth"} and
       live["memory"]["provider"] == "mem0" and (cdata / "SOUL.md").read_text() == (hermes_dir / "profiles/default/SOUL.md").read_text(),
       "default preserves live forged-bot in hosted_rooms/delegation, prunes retired, installs local profile-lab plugin, and sets declared keys",
       live)
+r_forged_idem, _ = native()
+check((cdata / "profiles/forged-bot/skills/central-hub-contract/SKILL.md").is_file() and
+      (cdata / "profiles/forged-bot/skills/honest-verification-gate/SKILL.md").is_file() and
+      (cdata / "profiles/forged-bot/.no-bundled-skills").is_file() and
+      not (cdata / "profiles/forged-bot/skills/ops-sre-diagnostics").exists() and
+      not (cdata / "profiles/forged-bot/skills/prompt-context-compiler").exists() and
+      (cdata / "profiles/forged-bot/skills/custom-forged-skill/SKILL.md").read_text() == "Custom forged skill.\n" and
+      (cdata / "profiles/forged-bot/SOUL.md").read_text() == "Forged bot persona.\n" and
+      (cdata / "profiles/forged-bot/config.yaml").read_text() == forged_cfg_before and
+      r_forged_idem.returncode == 0 and "0 change(s)" in r_forged_idem.stdout and "forged-bot" not in r_forged_idem.stdout,
+      "forged-bot receives fleet-wide skills and .no-bundled-skills idempotently without restricted skills or mutating custom skill, SOUL.md, or config.yaml",
+      (sorted(p.name for p in (cdata / "profiles/forged-bot/skills").iterdir()), r_forged_idem.stdout))
 st_after = json.loads(state.read_text())
 overlay_name = "zz-google-ultra-allowance-fallback"
 check((cdata / f"plugins/{overlay_name}/plugin.yaml").is_file() and
