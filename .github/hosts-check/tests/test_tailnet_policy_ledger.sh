@@ -45,13 +45,13 @@ job() { bash "$t/job.sh" "$@"; }
 c=$(git -C "$t/main.git" rev-parse main); tm=2026-11-20T00:00:00Z
 
 # 1
-for a in "apply-recorded" "apply-recorded 0123456789AB" "ledger x" "pass $c 0123456789ab cmsg_0123456789ab $tm" "go ${c:0:12} cmsg_0123456789ab $tm orchestrator"; do
+for a in "apply-recorded" "apply-recorded 0123456789AB" "ledger x" "pass $c 0123456789ab cmsg_0123456789ab $tm" "go ${c:0:12} cmsg_0123456789ab $tm orchestrator" "pass $c 0123456789ab bogus $tm reviewer" "go $c bogus $tm orchestrator" "apply bogus 0123456789ab" "apply pr-0-abcdef1 0123456789ab" "apply pr-1234-ABCDE12 0123456789ab"; do
   # shellcheck disable=SC2086
   job $a >/dev/null 2>&1; rc=$?; [ "$rc" = 2 ] || bad "1 '$a' gave $rc, not 2"
 done
 job pass "$c" 0123456789ab cmsg_0123456789ab "$tm" builder >/dev/null 2>&1; r1=$?
 job go "$c" cmsg_0123456789ab "$tm" reviewer >/dev/null 2>&1; r2=$?
-[ $r1 = 2 ] && [ $r2 = 2 ] && [ ! -d "$t/work/ledger" ] && [ ! -e "$t/calls" ] && ok "1 bad arguments and wrong recorders refused, nothing run or written" || bad "1 $r1 $r2"
+[ $r1 = 2 ] && [ $r2 = 2 ] && [ ! -d "$t/work/ledger" ] && [ ! -e "$t/calls" ] && ok "1 bad arguments, bogus refs and wrong recorders refused, nothing run or written" || bad "1 $r1 $r2"
 
 # 2
 job apply-recorded 0123456789ab > "$t/2a.out" 2>&1; rc=$?
@@ -66,11 +66,19 @@ job apply-recorded "$h" > "$t/2b.out" 2>&1; rc=$?
 job pass "$c" "$h" cmsg_0123456789ab "$tm" reviewer >/dev/null
 job go "$c" cmsg_0123456789cd "$tm" orchestrator >/dev/null
 job apply-recorded "$h" > "$t/3.out" 2>&1; rc=$?
-[ $rc = 0 ] && grep -q "applied plan $h" "$t/3.out" && [ "$(grep -c -- ' apply -input' "$t/calls")" = 1 ] && ok "3 with a pass and a go it applies once" || bad "3 rc=$rc $(cat "$t/3.out")"
+[ $rc = 0 ] && grep -q "applied plan $h" "$t/3.out" && [ "$(grep -c -- ' apply -input' "$t/calls")" = 1 ] && ok "3 with a legacy cmsg_ pass and go it applies once" || bad "3 rc=$rc $(cat "$t/3.out")"
 h2=$(job plan 2>&1 | sed -n 's/^tailnet-policy: plan \([0-9a-f]\{12\}\):.*/\1/p')
 job pass "$c" "$h2" cmsg_0123456789ab "$tm" reviewer >/dev/null
 job apply-recorded "$h2" > "$t/3b.out" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q "was used already" "$t/3b.out" && ok "3 the go is spent: a second apply needs a new go" || bad "3b rc=$rc $(cat "$t/3b.out")"
+# 3c: GitHub PR/commit review refs (pr-<PR>-<SHA>) accepted in pass, go, apply-recorded, and apply.
+job pass "$c" "$h2" pr-1234-abcdef1 "$tm" reviewer >/dev/null
+job go "$c" pr-1234-abcdef1 "$tm" orchestrator >/dev/null
+job apply-recorded "$h2" > "$t/3c.out" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "applied plan $h2" "$t/3c.out" && [ "$(grep -c -- ' apply -input' "$t/calls")" = 2 ] && ok "3c with pr-1234-abcdef1 pass and go it applies once" || bad "3c rc=$rc $(cat "$t/3c.out")"
+h3=$(job plan 2>&1 | sed -n 's/^tailnet-policy: plan \([0-9a-f]\{12\}\):.*/\1/p')
+job apply pr-1234-abcdef1 "$h3" > "$t/3d.out" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "applied plan $h3" "$t/3d.out" && grep -q "card pr-1234-abcdef1" "$t/3d.out" && ok "3d apply accepts pr-1234-abcdef1" || bad "3d rc=$rc $(cat "$t/3d.out")"
 
 # 4
 grep -q "id=TESTID123" "$t/calls" && ok "4 tofu got the client ID from the guard folder's env file" || bad "4 calls: $(head -2 "$t/calls")"

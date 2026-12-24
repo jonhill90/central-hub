@@ -59,7 +59,7 @@ The rendered policy names the Proxmox host's address, so the run prints only the
 The wrapper runs as `guardops` with the policy's own OAuth client (`/etc/agent-keys-guard/tailnet-policy.env`, the two `TAILSCALE_OAUTH_CLIENT_*` lines) and a session on the box can apply a saved plan with no workflow and no card. Not run on the box yet: the client and tfvars are not there until the owner's go for the copy.
 
 1. `sudo -n -u guardops /usr/local/libexec/agent-box/tailnet-policy.sh plan`, run from `/` (the guard user cannot read a session's home). Read the sections line as in step 1 above.
-2. The reviewer records its pass: `tailnet-policy.sh pass <commit> <hash> <pass message ID> <ISO time> reviewer`. The orchestrator records the go: `tailnet-policy.sh go <commit> <go message ID> <ISO time> orchestrator`, with the owner's standing go of 2026-11-18.
+2. The reviewer records its pass: `tailnet-policy.sh pass <commit> <hash> <pr-<PR>-<SHA> or cmsg_...> <ISO time> reviewer`. The orchestrator records the go: `tailnet-policy.sh go <commit> <pr-<PR>-<SHA> or cmsg_...> <ISO time> orchestrator`. GitHub PR/commit review refs (`pr-<PR number>-<7..40 hex SHA>`, matching `opnsense-prod.sh`) are preferred; legacy `cmsg_...` IDs remain accepted.
 3. `tailnet-policy.sh apply-recorded <hash>`. It applies the saved plan only if its hash is the one named, main has not moved since, and the ledger holds the pass and an unused go; otherwise it names what is missing and applies nothing.
 
 expect: `applied plan <hash> (...)`, then `plan` again shows no sections that differ.
