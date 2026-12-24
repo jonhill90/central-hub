@@ -7,7 +7,7 @@ name: vps-egress
 # The VPS's tailnet name. Private (CLAUDE.md rule 4): the root Application sets it (vpsEgressHost). Empty: only the namespace
 # and the ServiceAccount render.
 vpsTailnetHost: ""
-# The three VPS ports the policy allows. Clients aim at http://<vpsTailnetHost>:<port> through the proxy.
+# The four VPS ports the policy allows (Paperclip, OmniRoute, OpenClaw, and Caddy HTTPS 443 for memory facade).
 ports:
   paperclip: 3100
   omniroute: 20128
