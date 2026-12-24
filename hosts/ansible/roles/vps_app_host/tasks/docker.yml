@@ -140,6 +140,14 @@
     mode: "0644"
   loop: [compose.yaml, valkey.conf, caddy/Dockerfile, caddy/Caddyfile, caddy/apps.caddy, hermes/Dockerfile]
 
+- name: The read-only Mem0/Qdrant memory facade script alongside compose.yaml
+  ansible.builtin.copy:
+    src: hermes-memory-facade.py
+    dest: "{{ vps_app_host_compose_dir }}/hermes-memory-facade.py"
+    owner: root
+    group: root
+    mode: "0755"
+
 # Each container runs as its app user's uid and gid with its data in a folder that user owns (D-0046 rule 2).
 - name: Each app's data folder, and Paperclip's database folder
   ansible.builtin.file:

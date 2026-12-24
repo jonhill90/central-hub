@@ -1,4 +1,4 @@
-# The VPS apps (D-0046, docs/specs/0011-vps-docker-compose-caddy.md): eleven containers in one Docker Compose
+# The VPS apps (D-0046, docs/specs/0011-vps-docker-compose-caddy.md): twelve containers in one Docker Compose
 # project. Config only: no secret, host name, domain or address. Role vps_app_host copies this file to
 # /opt/vps-apps/compose.yaml and writes /opt/vps-apps/.env with this host's own values (each app user's uid, gid and
 # home folder, the tailnet IPv4 address). Every pulled image is pinned by digest; only Caddy (caddy/Dockerfile,
@@ -57,6 +57,9 @@ networks:
   matrix-hermes: {internal: true}      # matrix, hermes
   matrix-openclaw: {internal: true}    # matrix, openclaw
   hermes-qdrant: {internal: true}      # hermes-qdrant, hermes
+  edge-memory-facade: {internal: true} # caddy, hermes-memory-facade
+  memory-facade-qdrant: {internal: true} # hermes-memory-facade, hermes-qdrant
+  llm-memory-facade: {internal: true}  # omniroute, hermes-memory-facade
 
 services:
   valkey:
@@ -92,10 +95,10 @@ services:
     image: docker.io/diegosouzapw/omniroute@sha256:2c4c755a54f8ce5341bc1856580b71f47a0f16a9afab4a55f84d540810631f68
     container_name: omniroute
     user: "${OMNIROUTE_UID:?}:${OMNIROUTE_GID:?}"
-    # D-0046 rule 1 & 17: 1,792 MiB (rebalanced -768m from 2,560 MiB to fit manifest-gateway + manifest-db
-    # under the total cap ceiling; live omniroute usage measured at 593.1 MiB / 23.17%).
-    mem_limit: 1792m
-    memswap_limit: 1792m
+    # D-0046 rule 1 & 17: 1,728 MiB (rebalanced -64m from 1,792 MiB to fit hermes-memory-facade
+    # under the 13,312 MiB ceiling; live omniroute usage measured at 593.1 MiB).
+    mem_limit: 1728m
+    memswap_limit: 1728m
     pids_limit: 512
     networks:
       egress: {}
@@ -104,6 +107,7 @@ services:
       llm-openclaw: {aliases: [omniroute-llm]}
       llm-hermes: {aliases: [omniroute-llm]}
       llm-paperclip: {aliases: [omniroute-llm]}
+      llm-memory-facade: {aliases: [omniroute-llm]}
       # Caddy's upstream: resolves on edge-omniroute only, never to OmniRoute's address on egress.
       edge-omniroute: {aliases: [omniroute-edge]}
     # Loopback for vps-apply's proof, and the tailnet address for D-0046 rule 16's grant from c1.
@@ -236,11 +240,11 @@ services:
     mem_limit: 512m
     memswap_limit: 512m
     pids_limit: 256
-    # Internal only: no host port, no way out, and Hermes is the one peer. QDRANT__SERVICE__API_KEY is minted by
+    # Internal only: no host port, no way out. QDRANT__SERVICE__API_KEY is minted by
     # `vps-apply secrets` into a 0600 file attached only to this container: the hermes container env never sees it,
     # so no bubblewrap sandbox inherits it. Optional only so `docker compose config` passes before first
     # `vps-apply secrets`; hermes-native-build and vps-apply status fail closed without a valid 64-hex key.
-    networks: [hermes-qdrant]
+    networks: [hermes-qdrant, memory-facade-qdrant]
     # A folder the hermes user owns, outside ~hermes/data, so no Hermes process sees the files.
     volumes: ["${HERMES_HOME:?}/qdrant:/qdrant/storage"]
     env_file: [{path: "${HERMES_QDRANT_SECRETS_FILE:-${HERMES_HOME:?}/.config/vps-apps/qdrant.env}", required: false}]
@@ -256,6 +260,56 @@ services:
       timeout: 5s
       start_period: 15s
       retries: 6
+
+  hermes-memory-facade:
+    <<: *app
+    # Pure-stdlib read-only Mem0/Qdrant facade for hub-mcp (D-0077, STD-0006), started under profile memory-facade
+    # once the operator provisions the 0600 secret files under ~hermes/.config/vps-apps/memory-facade/.
+    image: docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
+    container_name: hermes-memory-facade
+    profiles: [memory-facade]
+    user: "${HERMES_UID:?}:${HERMES_GID:?}"
+    read_only: true
+    command:
+      - python
+      - -I
+      - /opt/hermes-memory-facade.py
+      - --bind
+      - "0.0.0.0"
+      - --allow-non-loopback
+      - --port
+      - "8650"
+      - --bearer-token-file
+      - /run/secrets/memory-facade/bearer-token
+      - --qdrant-api-key-file
+      - /run/secrets/memory-facade/qdrant-api-key
+      - --embed-api-key-file
+      - /run/secrets/memory-facade/embed-api-key
+    # D-0046 rule 17: 64 MiB rebalanced from omniroute (1792m -> 1728m), keeping the 13,312 MiB (13 GiB) ceiling.
+    mem_limit: 64m
+    memswap_limit: 64m
+    pids_limit: 64
+    networks:
+      edge-memory-facade: {aliases: [memory-facade-edge]}
+      memory-facade-qdrant: {}
+      llm-memory-facade: {}
+    volumes:
+      - ./hermes-memory-facade.py:/opt/hermes-memory-facade.py:ro
+      - "${HERMES_MEMORY_FACADE_SECRETS_DIR:-${HERMES_HOME:?}/.config/vps-apps/memory-facade}:/run/secrets/memory-facade:ro"
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      MEMORY_FACADE_QDRANT_URL: "http://hermes-qdrant:6333"
+      MEMORY_FACADE_EMBED_URL: "http://omniroute-llm:20128/v1"
+      MEMORY_FACADE_COLLECTIONS: "shared_cross_harness,hermes_default,hermes_researcher,hermes_curator,hermes_architect,hermes_ops"
+    depends_on:
+      hermes-qdrant: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "python", "-I", "-c", "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8650/healthz', timeout=3); assert r.status==200"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
 
   paperclip-db:
     <<: *app
@@ -436,7 +490,7 @@ services:
     build: {context: ./caddy, network: host}
     # localhost/: a local name, never pulled from a registry.
     # The Caddyfiles are baked into the image. Bump the revision when either changes.
-    image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4-r7
+    image: localhost/vps-apps/caddy:2.11.9-cloudflare-0.2.4-r8
     container_name: caddy
     # Started only once the private values exist (/etc/vps-apps/caddy.env): the role names this profile then.
     profiles: [edge]
@@ -445,7 +499,7 @@ services:
     mem_limit: 256m
     memswap_limit: 256m
     pids_limit: 256
-    networks: [egress, edge-omniroute, edge-openclaw, edge-hermes, edge-paperclip, edge-matrix, edge-manifest]
+    networks: [egress, edge-omniroute, edge-openclaw, edge-hermes, edge-paperclip, edge-matrix, edge-manifest, edge-memory-facade]
     # 443 on the tailnet address only, never 0.0.0.0, to 8443 inside (no capability).
     ports: ["${TAILNET_IPV4:?}:443:8443"]
     volumes:

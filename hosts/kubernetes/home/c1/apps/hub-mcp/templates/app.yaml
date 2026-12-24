@@ -23,12 +23,14 @@ API's URL, its token file and one egress rule to it.
 {{- end }}
 {{- include "hubmcp.factsDbChecks" (dict "v" $v "file" $v.feed.graphFile "fileKey" "feed.graphFile") }}
 {{- include "hubmcp.loopControlChecks" (dict "v" $v) }}
+{{- include "hubmcp.memoryChecks" (dict "v" $v) }}
 {{- $on := $v.auth.confirmed }}
 {{- $incluster := and $on (eq $v.c1Mode "incluster") }}
 {{- $feed := and $on $v.feed.enabled }}
 {{- $graphFile := and $feed $v.feed.graphFile }}
 {{- $facts := and $on $v.factsDb.enabled }}
 {{- $loop := and $on $v.loopControl.enabled }}
+{{- $memory := and $on $v.memory.enabled }}
 {{- if $on }}
 {{- if not (hasPrefix "https://" (toString $v.auth.issuer)) }}
 {{- fail "auth.confirmed true needs auth.issuer, https://sso.<zone>/realms/<realm> (the root Application passes it)" }}
@@ -285,6 +287,15 @@ spec:
             - {name: HUB_MCP_LOOP_API_TOKEN_FILE, value: /run/secrets/loop-engine/api-token}
             - {name: HUB_MCP_ADMIN_GROUPS, value: {{ $v.loopControl.adminGroups | quote }}}
 {{- end }}
+{{- if $memory }}
+            # Opt-in read-only cross-harness memory bridge (memory_bridge.py): token read from file each call.
+            - {name: HUB_MCP_MEMORY_ENABLED, value: "1"}
+            - {name: HUB_MCP_MEMORY_UPSTREAM_URL, value: {{ $v.memory.upstreamURL | quote }}}
+            - {name: HUB_MCP_MEMORY_PROXY_URL, value: {{ $v.memory.proxy.proxyURL | quote }}}
+            - {name: HUB_MCP_MEMORY_COLLECTIONS, value: {{ $v.memory.collections | quote }}}
+            - {name: HUB_MCP_MEMORY_TOKEN_FILE, value: /run/secrets/memory-facade/token}
+            - {name: HUB_MCP_MEMORY_TIMEOUT_SECONDS, value: {{ int $v.memory.timeoutSeconds | quote }}}
+{{- end }}
           ports:
             - {name: http, containerPort: {{ $v.port }}}
           startupProbe:
@@ -317,6 +328,9 @@ spec:
 {{- end }}
 {{- if $loop }}
             - {name: loop-engine-token, mountPath: /run/secrets/loop-engine, readOnly: true}
+{{- end }}
+{{- if $memory }}
+            - {name: memory-facade-token, mountPath: /run/secrets/memory-facade, readOnly: true}
 {{- end }}
       volumes:
         - name: fetch-script
@@ -361,6 +375,15 @@ spec:
             optional: true
             defaultMode: 0400
             items: [{key: api-token, path: api-token}]
+{{- end }}
+{{- if $memory }}
+        # optional: no Secret yet (memory.confirmed false) leaves the file missing until the token is provisioned.
+        - name: memory-facade-token
+          secret:
+            secretName: {{ $v.name }}-memory-facade-token
+            optional: true
+            defaultMode: 0400
+            items: [{key: token, path: token}]
 {{- end }}
 ---
 apiVersion: v1
@@ -436,6 +459,18 @@ spec:
       ports:
         - {protocol: TCP, port: {{ $v.loopControl.port }}}
 {{- end }}
+{{- if $memory }}
+    # The VPS egress proxy (apps/vps-egress, D-0046 rule 16): its own pods on its port only; the proxy reaches Caddy HTTPS (443).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $v.memory.proxy.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $v.memory.proxy.name }}
+      ports:
+        - {protocol: TCP, port: {{ int $v.memory.proxy.port }}}
+{{- end }}
 ---
 # Cilium's Gateway API traffic reaches a pod as the reserved "ingress" identity, which a Kubernetes NetworkPolicy namespace rule
 # can't select; nothing else may open the server's port. The API server is the reserved "kube-apiserver" entity, for the same reason.
@@ -485,5 +520,8 @@ spec:
 {{- end }}
 {{- if and $loop $v.loopControl.confirmed }}
 {{ include "hubmcp.loopControlObjects" (dict "v" $v "ns" $ns) }}
+{{- end }}
+{{- if and $memory $v.memory.confirmed }}
+{{ include "hubmcp.memoryObjects" (dict "v" $v "ns" $ns) }}
 {{- end }}
 {{- end }}

@@ -675,8 +675,11 @@ assert [x for x in ved if x["kind"] not in ("Deployment", "NetworkPolicy")] == [
 le_client = {"namespace": "loop-engine", "name": "loop-engine"}
 if le_live["vpsEgress"]["enabled"] or root_values["vpsEgressEnabled"]:
     assert le_client in ve_values["allowedClients"], ve_values["allowedClients"]
-assert ve_values["allowedClients"] == [{"namespace": "central-hub-app", "name": "central-hub-app"}, le_client], \
-    ve_values["allowedClients"]
+assert ve_values["allowedClients"] == [
+    {"namespace": "central-hub-app", "name": "central-hub-app"},
+    le_client,
+    {"namespace": "hub-mcp", "name": "hub-mcp"},
+], ve_values["allowedClients"]
 # The root passes vpsEgressHost as vpsEgress.host only when it is set, and vpsEgress.enabled true only with vpsEgressEnabled
 # (on, a real boolean, with vps-egress's own authKey.confirmed) and that host both set, so the default root above (no host,
 # as dev) is unchanged and a standalone render of either client never needs a host.

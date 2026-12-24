@@ -40,7 +40,7 @@
 		"tag:share-pod":      ["autogroup:admin"],
 %{ endif ~}
 %{ if vps_egress ~}
-		// The VPS egress proxy on c1 (apps/vps-egress, D-0046 rule 16): holds no lab secret, reaches only three VPS ports
+		// The VPS egress proxy on c1 (apps/vps-egress, D-0046 rule 16): holds no lab secret, reaches only four VPS ports
 		"tag:c1-vps-egress":  ["autogroup:admin"],
 %{ endif ~}
 	},
@@ -85,10 +85,10 @@
 %{ endif ~}
 %{ if vps_egress ~}
 
-		// c1's egress proxy reaches the VPS on Paperclip (3100), OmniRoute (20128) and OpenClaw (18789) only, one way
-		// (D-0046 rule 16), for central-hub-app's pods.
+		// c1's egress proxy reaches the VPS on Caddy HTTPS (443, for hub-mcp's memory facade), Paperclip (3100),
+		// OmniRoute (20128) and OpenClaw (18789) only, one way (D-0046 rule 16).
 		// No grant names tag:c1-vps-egress as a destination, so the VPS gets no path back through the proxy (D-0046 rule 3).
-		{"src": ["tag:c1-vps-egress"], "dst": ["tag:vps"], "ip": ["tcp:3100", "tcp:20128", "tcp:18789"]},
+		{"src": ["tag:c1-vps-egress"], "dst": ["tag:vps"], "ip": ["tcp:443", "tcp:3100", "tcp:20128", "tcp:18789"]},
 %{ endif ~}
 %{ if length(vps_lab_llm_targets) > 0 ~}
 
@@ -241,10 +241,10 @@
 %{ endif ~}
 %{ if vps_egress ~}
 		{
-			// The egress proxy reaches the three app ports and nothing else: not SSH, PostgreSQL, Valkey or a Kubernetes API
-			// on the VPS, and not the Proxmox host or any lab VLAN.
+			// The egress proxy reaches the four app ports (443 Caddy HTTPS, 3100, 20128, 18789) and nothing else:
+			// not SSH, PostgreSQL, Valkey or a Kubernetes API on the VPS, and not the Proxmox host or any lab VLAN.
 			"src":    "tag:c1-vps-egress",
-			"accept": ["tag:vps:3100", "tag:vps:20128", "tag:vps:18789"],
+			"accept": ["tag:vps:443", "tag:vps:3100", "tag:vps:20128", "tag:vps:18789"],
 			"deny":   [
 				"tag:vps:22", "tag:vps:5432", "tag:vps:6379", "tag:vps:6443",
 				"${proxmox_host_address}:22", "${proxmox_host_address}:8006", "${proxmox_host_address}:443",
@@ -256,7 +256,7 @@
 		{
 			// One way only: the VPS can't open the proxy's ports (D-0046 rule 3).
 			"src":  "tag:vps",
-			"deny": ["tag:c1-vps-egress:3100", "tag:c1-vps-egress:20128", "tag:c1-vps-egress:18789", "tag:c1-vps-egress:1056", "tag:c1-vps-egress:22"],
+			"deny": ["tag:c1-vps-egress:443", "tag:c1-vps-egress:3100", "tag:c1-vps-egress:20128", "tag:c1-vps-egress:18789", "tag:c1-vps-egress:1056", "tag:c1-vps-egress:22"],
 		},
 %{ endif ~}
 	],

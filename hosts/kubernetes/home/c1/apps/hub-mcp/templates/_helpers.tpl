@@ -176,3 +176,82 @@ spec:
     - secretKey: api-token
       remoteRef: {key: {{ $l.key }}, property: {{ $l.property }}}
 {{- end -}}
+
+{{- /*
+The opt-in read-only memory bridge guards (memory_bridge.py, D-0046 rule 16): both switches real booleans,
+confirmed only with enabled, and when enabled: bare https:// upstreamURL on default HTTPS or :443 only, valid
+vps-egress proxy target (.svc.cluster.local FQDN matching name/namespace/port), strict collection allowlist
+excluding mem0migrations, plain names for secretStore/key/property, and a whole timeoutSeconds in 1..10.
+*/ -}}
+{{- define "hubmcp.memoryChecks" -}}
+{{- $m := .v.memory }}
+{{- if not (and (kindIs "bool" $m.enabled) (kindIs "bool" $m.confirmed)) }}
+{{- fail "memory.enabled and memory.confirmed must be real booleans (true or false), not quoted strings" }}
+{{- end }}
+{{- if and $m.confirmed (not $m.enabled) }}
+{{- fail "memory.confirmed true needs memory.enabled true" }}
+{{- end }}
+{{- if $m.enabled }}
+{{- if not (regexMatch "^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:443)?$" (toString $m.upstreamURL)) }}
+{{- fail "memory.enabled true needs memory.upstreamURL, a bare https://<host>[:443] origin (default HTTPS or :443 only) with no path, query or trailing slash" }}
+{{- end }}
+{{- $p := $m.proxy }}
+{{- $dnsLabel := "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" }}
+{{- range $pkey := list "name" "namespace" }}
+{{- if not (regexMatch $dnsLabel (toString (index $p $pkey))) }}
+{{- fail (printf "memory.enabled true needs memory.proxy.%s, a DNS label" $pkey) }}
+{{- end }}
+{{- end }}
+{{- $pp := $p.port }}
+{{- $ppWhole := or (kindIs "int" $pp) (kindIs "int64" $pp) (and (kindIs "float64" $pp) (eq (float64 (int $pp)) $pp)) }}
+{{- if not (and $ppWhole (gt (int $pp) 0) (le (int $pp) 65535)) }}
+{{- fail "memory.enabled true needs memory.proxy.port, a whole number from 1 to 65535" }}
+{{- end }}
+{{- $wantProxy := printf "http://%s.%s.svc.cluster.local:%v" (toString $p.name) (toString $p.namespace) $p.port }}
+{{- if ne (toString $p.proxyURL) $wantProxy }}
+{{- fail "memory.enabled true needs memory.proxy.proxyURL, http://<name>.<namespace>.svc.cluster.local:<port> (never the short .svc form)" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9_-]{0,63}(,[a-z0-9][a-z0-9_-]{0,63})*$" (toString $m.collections)) }}
+{{- fail "memory.enabled true needs memory.collections, a comma-separated list of valid collection names" }}
+{{- end }}
+{{- if has "mem0migrations" (splitList "," (toString $m.collections)) }}
+{{- fail "memory.collections must not include mem0migrations" }}
+{{- end }}
+{{- range $key := list "secretStore" "key" "property" }}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_./-]*$" (toString (index $m $key))) }}
+{{- fail (printf "memory.enabled true needs memory.%s, a plain name (letters, digits, _ . / -)" $key) }}
+{{- end }}
+{{- end }}
+{{- $t := $m.timeoutSeconds }}
+{{- $isWhole := or (kindIs "int" $t) (kindIs "int64" $t) (and (kindIs "float64" $t) (eq (float64 (int $t)) $t)) }}
+{{- if not (and $isWhole (gt (int $t) 0) (le (int $t) 10)) }}
+{{- fail "memory.enabled true needs memory.timeoutSeconds, a whole number from 1 to 10" }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{- /*
+The memory facade's dedicated bearer token, property memory.property of memory.key only, as Secret
+<name>-memory-facade-token (read from /run/secrets/memory-facade/token by memory_bridge.py).
+*/ -}}
+{{- define "hubmcp.memoryObjects" -}}
+{{- $v := .v }}
+{{- $m := $v.memory }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $v.name }}-memory-facade-token
+  namespace: {{ .ns }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $m.secretStore }}
+  target:
+    name: {{ $v.name }}-memory-facade-token
+    creationPolicy: Owner
+  data:
+    - secretKey: token
+      remoteRef: {key: {{ $m.key }}, property: {{ $m.property }}}
+{{- end -}}
