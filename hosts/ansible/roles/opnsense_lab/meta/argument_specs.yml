@@ -217,6 +217,17 @@ argument_specs:
         elements: str
         default: [t3code, rex, orca]
         description: Agent-box control-plane short aliases (<name>.<zone>) pointing at opnsense_lab_agent_box_tailnet_address.
+      opnsense_lab_vps_tailnet_address:
+        type: str
+        default: ""
+        description: >-
+          Private tailnet IPv4 address of the VPS for opt-in VPS short-alias Unbound overrides (D-0046);
+          empty falls back to any root-level hermes entry in opnsense_lab_host_overrides.
+      opnsense_lab_vps_short_names:
+        type: list
+        elements: str
+        default: [memory]
+        description: VPS app short aliases (<name>.<zone>) pointing at opnsense_lab_vps_tailnet_address or the hermes host override address.
       opnsense_lab_host_overrides:
         type: list
         elements: dict

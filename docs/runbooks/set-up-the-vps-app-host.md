@@ -226,9 +226,9 @@ Three additional `vps_app_host` switches (`tasks/ops_guards.yml`) stay `false` b
 4. **Apply tailnet and chart switches:**
    - Apply `hosts/terraform/home/tailnet-policy` with `vps_egress_enabled = true` so `tag:c1-vps-egress` may reach `tag:vps` on `tcp:443` (alongside `3100`, `20128`, `18789`) while `tag:vps` stays denied `tag:c1-vps-egress:443`.
    - Confirm `hosts/kubernetes/home/c1/apps/vps-egress/values.yaml` lists `{namespace: hub-mcp, name: hub-mcp}` in `allowedClients`.
-   - In `hub-mcp`, set `memory.enabled: true`, `memory.confirmed: true`, `memory.upstreamURL: https://memory.<zone>`, and keep `memory.proxy.proxyURL` at `http://vps-egress.vps-egress.svc.cluster.local:1056`.
+   - `hosts/kubernetes/home/c1/root/values.yaml` passes `memory.upstreamURL: "https://memory.{zone}"` to `hub-mcp` and automatically switches `memory.enabled` and `memory.confirmed` to `"true"` via `switchAllParameters` when both `vpsEgressEnabled` and `vpsEgressHost` are set. Keep `hosts/kubernetes/home/c1/apps/hub-mcp/values.yaml` defaults at `false` (dev clusters) and keep `memory.proxy.proxyURL` at `http://vps-egress.vps-egress.svc.cluster.local:1056`.
 5. **Verify:** confirm `hermes-memory-facade` reports healthy (`/healthz` returns `200` inside the container) and that `hub-mcp` serves `memory_stats` and `memory_search` through the proxy with no bearer-token errors.
-6. **Rollback:** flip `memory.enabled` and `memory.confirmed` back to `false` in `hub-mcp`, then run `docker compose --profile memory-facade stop hermes-memory-facade` on the VPS.
+6. **Rollback:** remove `memory.enabled` / `memory.confirmed` from `hosts/kubernetes/home/c1/root/values.yaml` (or set `vpsEgressEnabled: false`), then run `docker compose --profile memory-facade stop hermes-memory-facade` on the VPS.
 
 ## Proofs
 

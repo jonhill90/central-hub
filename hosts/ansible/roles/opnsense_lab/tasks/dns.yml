@@ -95,3 +95,50 @@
   loop_control:
     label: "{{ item }}.<zone>"
   when: opnsense_lab_agent_box_tailnet_address | default('') | length > 0
+
+- name: Resolve VPS tailnet address and existing root-level overrides for VPS short aliases
+  ansible.builtin.set_fact:
+    opnsense_lab_vps_existing_short_names: >-
+      {{
+        (opnsense_lab_host_overrides
+          | rejectattr('subdomain', 'defined')
+          | map(attribute='hostname') | list)
+        + (opnsense_lab_host_overrides
+          | selectattr('subdomain', 'defined')
+          | selectattr('subdomain', 'equalto', '')
+          | map(attribute='hostname') | list)
+      }}
+    opnsense_lab_vps_resolved_address: >-
+      {{
+        opnsense_lab_vps_tailnet_address
+        if (opnsense_lab_vps_tailnet_address | default('') | trim | length > 0)
+        else (
+          (
+            (opnsense_lab_host_overrides
+              | rejectattr('subdomain', 'defined')
+              | selectattr('hostname', 'equalto', 'hermes')
+              | map(attribute='address') | list)
+            + (opnsense_lab_host_overrides
+              | selectattr('subdomain', 'defined')
+              | selectattr('subdomain', 'equalto', '')
+              | selectattr('hostname', 'equalto', 'hermes')
+              | map(attribute='address') | list)
+          ) | first | default('', true)
+        )
+      }}
+
+- name: Unbound host overrides for VPS short aliases
+  oxlorg.opnsense.unbound_host:
+    hostname: "{{ item }}"
+    domain: "{{ opnsense_dns_zone }}"
+    record_type: A
+    value: "{{ opnsense_lab_vps_resolved_address | trim }}"
+    description: "VPS app short alias, {{ item }} (D-0046)"
+    match_fields: [hostname, domain]
+    reload: true
+  loop: "{{ opnsense_lab_vps_short_names }}"
+  loop_control:
+    label: "{{ item }}.<zone>"
+  when:
+    - opnsense_lab_vps_resolved_address | default('') | trim | length > 0
+    - item not in opnsense_lab_vps_existing_short_names

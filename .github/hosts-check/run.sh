@@ -347,6 +347,13 @@ PY
       "$work/rendered/root-c1-vps-egress-host-only.yaml"; then
     echo "vps-egress: the root should switch on loop-engine's and central-hub-app's vpsEgress.enabled only with vpsEgressEnabled true and vpsEgressHost set" >&2; return 1
   fi
+  if ! grep -A1 'name: "memory.enabled"' "$work/rendered/root-c1-vps-egress.yaml" | grep -q 'value: "true"' ||
+    ! grep -A1 'name: "memory.confirmed"' "$work/rendered/root-c1-vps-egress.yaml" | grep -q 'value: "true"' ||
+    ! grep -A1 'name: "memory.upstreamURL"' "$work/rendered/root-c1-vps-egress.yaml" | grep -q 'value: "https://memory.example.com"' ||
+    grep -qE 'name: "memory\.(enabled|confirmed)"' "$work/rendered/root-c1.yaml" "$work/rendered/root-c1-vps-egress-off.yaml" \
+      "$work/rendered/root-c1-vps-egress-host-only.yaml"; then
+    echo "hub-mcp memory: the root should switch on memory.enabled and memory.confirmed only with vpsEgressEnabled true and vpsEgressHost set" >&2; return 1
+  fi
   helm template vps-egress "$ve" --namespace vps-egress --set vpsTailnetHost=vps.example.ts.net --set authKey.confirmed=false \
     > "$work/rendered/app-c1-vps-egress-unconfirmed.yaml"
   if grep -qE '^kind: (Deployment|ExternalSecret|Service|NetworkPolicy)$' "$work/rendered/app-c1-vps-egress.yaml" \
