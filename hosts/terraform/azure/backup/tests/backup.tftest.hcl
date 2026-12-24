@@ -358,7 +358,7 @@ override_resource {
 
 run "agent_access_unchanged_by_default" {
   assert {
-    condition     = length(azurerm_role_assignment.agent_role_admin) == 0 && length(azurerm_subscription_policy_assignment.deny_shared_key) == 0 && length(azurerm_subscription_policy_assignment.deny_vault_access_policies) == 0
+    condition     = length(azurerm_role_assignment.agent_rg_contributor) == 0 && length(azurerm_role_assignment.agent_sub_reader) == 0 && length(azurerm_role_assignment.agent_role_admin) == 0 && length(azurerm_subscription_policy_assignment.deny_shared_key) == 0 && length(azurerm_subscription_policy_assignment.deny_vault_access_policies) == 0
     error_message = "With narrow_agent_access off, nothing about agent-azure's rights may be planned."
   }
 }
@@ -367,6 +367,16 @@ run "agent_access_narrowed" {
   variables {
     narrow_agent_access = true
     agent_object_id     = "99999999-9999-9999-9999-999999999999"
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.agent_rg_contributor[0].role_definition_name == "Contributor" && azurerm_role_assignment.agent_rg_contributor[0].scope == azurerm_resource_group.backup.id && azurerm_role_assignment.agent_rg_contributor[0].principal_id == "99999999-9999-9999-9999-999999999999" && azurerm_role_assignment.agent_rg_contributor[0].principal_type == "ServicePrincipal"
+    error_message = "agent-azure gets Contributor on the backup resource group only, as the pinned principal."
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.agent_sub_reader[0].role_definition_name == "Reader" && azurerm_role_assignment.agent_sub_reader[0].scope == "/subscriptions/00000000-0000-0000-0000-000000000000" && azurerm_role_assignment.agent_sub_reader[0].principal_id == "99999999-9999-9999-9999-999999999999" && azurerm_role_assignment.agent_sub_reader[0].principal_type == "ServicePrincipal"
+    error_message = "agent-azure gets read-only Reader on the subscription so policy refresh and precheck stay readable after subscription Contributor is removed."
   }
 
   assert {
@@ -402,5 +412,123 @@ run "agent_access_needs_the_pinned_principal" {
     narrow_agent_access = true
   }
 
-  expect_failures = [azurerm_role_assignment.agent_role_admin]
+  expect_failures = [
+    azurerm_role_assignment.agent_rg_contributor,
+    azurerm_role_assignment.agent_sub_reader,
+    azurerm_role_assignment.agent_role_admin,
+  ]
+}
+
+# Opt-in GitHub Actions OIDC federated identity credential for agent-azure: off by default, and
+# locked to one repository and protected environment when enabled.
+run "agent_oidc_federation_disabled_by_default" {
+  assert {
+    condition     = length(azuread_application_federated_identity_credential.agent_github_oidc) == 0
+    error_message = "With enable_agent_oidc_federation off, no federated identity credential may be planned."
+  }
+}
+
+run "agent_oidc_federation_enabled" {
+  variables {
+    enable_agent_oidc_federation = true
+    agent_application_object_id  = "00000000-0000-0000-0000-000000000000"
+    oidc_github_repository       = "example/repo"
+  }
+
+  assert {
+    condition     = length(azuread_application_federated_identity_credential.agent_github_oidc) == 1
+    error_message = "With enable_agent_oidc_federation on, exactly one federated identity credential must be planned."
+  }
+
+  assert {
+    condition     = azuread_application_federated_identity_credential.agent_github_oidc[0].application_id == "/applications/00000000-0000-0000-0000-000000000000" && azuread_application_federated_identity_credential.agent_github_oidc[0].display_name == "github-actions-azure-backup"
+    error_message = "The federated identity credential must target agent-azure's app registration path with the configured display name."
+  }
+
+  assert {
+    condition     = azuread_application_federated_identity_credential.agent_github_oidc[0].issuer == "https://token.actions.githubusercontent.com" && tolist(azuread_application_federated_identity_credential.agent_github_oidc[0].audiences) == tolist(["api://AzureADTokenExchange"]) && azuread_application_federated_identity_credential.agent_github_oidc[0].subject == "repo:example/repo:environment:azure-backup-deploy"
+    error_message = "The federated identity credential must trust GitHub Actions OIDC with Entra audience and the exact repo+environment subject."
+  }
+}
+
+run "agent_oidc_federation_requires_inputs" {
+  command = plan
+
+  variables {
+    enable_agent_oidc_federation = true
+  }
+
+  expect_failures = [azuread_application_federated_identity_credential.agent_github_oidc]
+}
+
+run "agent_oidc_federation_requires_repository" {
+  command = plan
+
+  variables {
+    enable_agent_oidc_federation = true
+    agent_application_object_id  = "00000000-0000-0000-0000-000000000000"
+  }
+
+  expect_failures = [azuread_application_federated_identity_credential.agent_github_oidc]
+}
+
+run "agent_oidc_federation_requires_application_id" {
+  command = plan
+
+  variables {
+    enable_agent_oidc_federation = true
+    oidc_github_repository       = "example/repo"
+  }
+
+  expect_failures = [azuread_application_federated_identity_credential.agent_github_oidc]
+}
+
+run "refuses_bad_oidc_repository" {
+  command = plan
+
+  variables {
+    oidc_github_repository = "not-a-repo"
+  }
+
+  expect_failures = [var.oidc_github_repository]
+}
+
+run "refuses_dot_oidc_repository" {
+  command = plan
+
+  variables {
+    oidc_github_repository = "./."
+  }
+
+  expect_failures = [var.oidc_github_repository]
+}
+
+run "refuses_bad_oidc_environment" {
+  command = plan
+
+  variables {
+    oidc_github_environment = "bad env!"
+  }
+
+  expect_failures = [var.oidc_github_environment]
+}
+
+run "refuses_bad_oidc_display_name" {
+  command = plan
+
+  variables {
+    oidc_credential_display_name = "bad name with spaces"
+  }
+
+  expect_failures = [var.oidc_credential_display_name]
+}
+
+run "refuses_bad_agent_application_object_id" {
+  command = plan
+
+  variables {
+    agent_application_object_id = "not-a-uuid"
+  }
+
+  expect_failures = [var.agent_application_object_id]
 }
