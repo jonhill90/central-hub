@@ -92,12 +92,20 @@ class TestCheckRepoStandard(unittest.TestCase):
             self.assertEqual(findings, [])
 
     def test_symlink_edge_cases_and_loops_never_crash(self):
-        # Inverted AGENTS.md symlink
+        # Inverted AGENTS.md symlink and AGENTS.md-only symlink (missing CLAUDE.md)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "README.md").write_text("# Repo\n", encoding="utf-8")
             (root / "CLAUDE.md").write_text("# Real\n", encoding="utf-8")
             os.symlink("CLAUDE.md", root / "AGENTS.md")
+            _, findings = crs.check_repo(root)
+            self.assertTrue(any(f.rule == "instruction-symlink" and f.path == "AGENTS.md" for f in findings))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text("# Repo\n", encoding="utf-8")
+            (root / "other.md").write_text("# Real\n", encoding="utf-8")
+            os.symlink("other.md", root / "AGENTS.md")
             _, findings = crs.check_repo(root)
             self.assertTrue(any(f.rule == "instruction-symlink" and f.path == "AGENTS.md" for f in findings))
 
@@ -155,11 +163,13 @@ class TestCheckRepoStandard(unittest.TestCase):
     def test_docs_kinds_banned_nested_and_naming(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = _make_clean_repo(Path(tmp))
-            # Allowed D-0012 folders: diagrams/ and architecture/ (rule 3)
+            # Allowed D-0012 folders: diagrams/, architecture/ (rule 3), and runbooks/images/
             (root / "docs" / "diagrams").mkdir(parents=True)
             (root / "docs" / "diagrams" / "arch.svg").write_text("<svg/>", encoding="utf-8")
             (root / "docs" / "architecture").mkdir(parents=True)
             (root / "docs" / "architecture" / "overview.md").write_text("# Overview\n", encoding="utf-8")
+            (root / "docs" / "runbooks" / "images").mkdir(parents=True)
+            (root / "docs" / "runbooks" / "images" / "step.svg").write_text("<svg/>", encoding="utf-8")
             _, findings = crs.check_repo(root)
             self.assertEqual(findings, [])
 
@@ -191,7 +201,8 @@ class TestCheckRepoStandard(unittest.TestCase):
             (assets / "spaced file.svg").write_text("<svg/>", encoding="utf-8")
             (ref / "ok.md").write_text(
                 "# OK\n\n"
-                "Valid [parens](../diagrams/a_(b).svg), [angle](<../diagrams/spaced file.svg>), [ref][r1], and `broken [x](nope.md)`.\n\n"
+                "Valid [parens](../diagrams/a_(b).svg), [angle](<../diagrams/spaced file.svg>), "
+                "[root-abs](/README.md), [ref][r1], `broken [x](nope.md)`, and ``[y](nope2.md)``.\n\n"
                 "[^1]: Footnote text is not a link.\n\n"
                 "[r1]: ../diagrams/a_(b).svg\n\n"
                 "````markdown\n"
@@ -211,7 +222,7 @@ class TestCheckRepoStandard(unittest.TestCase):
                 "[escape](../../../outside.md)\n"
                 "[nb-ref][nb]\n"
                 "<https://github.com/jonhill90/agent-notebook/blob/main/README.md>\n\n"
-                "[nb]: ../agent-notebook/01-notes/a.md\n",
+                "[nb]: ../agent-notebook/x/a.md\n",
                 encoding="utf-8",
             )
             (root / "README.md").write_text(

@@ -93,7 +93,7 @@ PRIVATE_NOTEBOOK_TARGET_RE = re.compile(r"(?:^|/|\.\./)agent-notebook/", re.IGNO
 
 TITLE_VERSION_RE = re.compile(r"(?:\bv\d+(?:\.\d+)*\b|\b\d+\.\d+(?:\.\d+)*\b)", re.IGNORECASE)
 FENCE_OPEN_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$")
-CODE_SPAN_RE = re.compile(r"`[^`]*`")
+CODE_SPAN_RE = re.compile(r"(`+)(?!`).*?\1")
 REF_LINK_RE = re.compile(r"^[ ]{0,3}\[(?!\^)[^\]]+\]:\s*(?:<([^>\n]+)>|(\S+))(?:\s|$)")
 AUTOLINK_RE = re.compile(r"<([A-Za-z][A-Za-z0-9+.-]*:[^\s<>]+)>")
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -269,13 +269,13 @@ def check_entrypoints(root: Path, max_agents_lines: int) -> list[Finding]:
                     "AGENTS.md is a broken symlink or symlink loop",
                 )
             )
-        elif agents.is_symlink() and not claude.is_symlink():
+        elif agents.is_symlink():
             findings.append(
                 Finding(
                     "error",
                     "instruction-symlink",
                     "AGENTS.md",
-                    "AGENTS.md must be the canonical file; make CLAUDE.md the symlink to AGENTS.md",
+                    "AGENTS.md must be the canonical file (not a symlink); make CLAUDE.md the symlink to AGENTS.md",
                 )
             )
         if agents_resolved is not None and agents_resolved.is_file():
