@@ -216,8 +216,9 @@ mf = s["hermes-memory-facade"]
 check("ports" not in mf and mf.get("profiles") == ["memory-facade"] and mf.get("read_only") is True and
       set(mf["networks"]) == {"edge-memory-facade", "memory-facade-qdrant", "llm-memory-facade"} and
       "egress" not in mf["networks"] and "loop" not in mf["networks"] and
+      "shared_cross_harness" in mf["environment"].get("MEMORY_FACADE_COLLECTIONS", "").split(",") and
       "mem0migrations" not in mf["environment"].get("MEMORY_FACADE_COLLECTIONS", ""),
-      "hermes-memory-facade is opt-in, read-only, has no egress/loop/ports, and excludes mem0migrations", mf)
+      "hermes-memory-facade is opt-in, read-only, has no egress/loop/ports, allows shared_cross_harness, and excludes mem0migrations", mf)
 check(all(k not in (v.get("environment") or {}) for v in s.values()
           for k in ("QDRANT__SERVICE__API_KEY", "QDRANT__SERVICE__READ_ONLY_API_KEY")),
       "no service's environment mapping holds QDRANT__SERVICE__API_KEY or QDRANT__SERVICE__READ_ONLY_API_KEY; the key comes only from hermes-qdrant's env_file")

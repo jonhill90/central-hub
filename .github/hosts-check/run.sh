@@ -518,6 +518,8 @@ EOF
   done
   # hub-mcp strict OIDC audience enforcement (auth.strictAudience -> HUB_MCP_STRICT_AUDIENCE): live true, rollback false, type guards.
   bash "$here/tests/test_hub_mcp_strict_audience.sh" "$work/rendered"
+  # hub-mcp opt-in read-only memory bridge (memory.* -> HUB_MCP_MEMORY_* + /32 tcp:443 NetworkPolicy): default off, enabled/confirmed, guards.
+  bash "$here/tests/test_hub_mcp_memory.sh" "$work/rendered"
   # The fact graph's delivery (spec 0013-c1-facts-graph-postgres-and-delivery, Track B): app facts-db and the facts-db
   # connection of hub-mcp and central-hub-app, every new flag off and on; its "on" renders land in rendered/ for kubeconform.
   bash "$here/tests/test_facts_db_charts.sh" "$work/rendered"

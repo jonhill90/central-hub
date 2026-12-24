@@ -301,7 +301,7 @@ services:
       PYTHONUNBUFFERED: "1"
       MEMORY_FACADE_QDRANT_URL: "http://hermes-qdrant:6333"
       MEMORY_FACADE_EMBED_URL: "http://omniroute-llm:20128/v1"
-      MEMORY_FACADE_COLLECTIONS: "hermes_default,hermes_researcher,hermes_curator,hermes_architect,hermes_ops"
+      MEMORY_FACADE_COLLECTIONS: "shared_cross_harness,hermes_default,hermes_researcher,hermes_curator,hermes_architect,hermes_ops"
     depends_on:
       hermes-qdrant: {condition: service_started}
     healthcheck:

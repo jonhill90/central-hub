@@ -127,7 +127,7 @@ memory:
   confirmed: false
   upstreamURL: ""
   vpsTailnetIp: ""
-  collections: "hermes_default,hermes_researcher,hermes_curator,hermes_architect,hermes_ops"
+  collections: "shared_cross_harness,hermes_default,hermes_researcher,hermes_curator,hermes_architect,hermes_ops"
   secretStore: openbao
   key: c1/hub-mcp
   property: memory-facade-token

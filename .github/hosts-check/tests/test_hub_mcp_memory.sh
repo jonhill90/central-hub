@@ -39,6 +39,7 @@ import yaml
 vals = yaml.safe_load(Path(sys.argv[1]).read_text())
 assert vals["memory"]["enabled"] is False, vals["memory"]
 assert vals["memory"]["confirmed"] is False, vals["memory"]
+assert "shared_cross_harness" in vals["memory"]["collections"].split(","), vals["memory"]
 assert "mem0migrations" not in vals["memory"]["collections"], vals["memory"]
 
 def load_docs(path):
@@ -79,6 +80,7 @@ assert env_unc["HUB_MCP_MEMORY_ENABLED"] == "1"
 assert env_unc["HUB_MCP_MEMORY_UPSTREAM_URL"] == "https://memory.example.com"
 assert env_unc["HUB_MCP_MEMORY_TOKEN_FILE"] == "/run/secrets/memory-facade/token"
 assert env_unc["HUB_MCP_MEMORY_TIMEOUT_SECONDS"] == "8"
+assert "shared_cross_harness" in env_unc["HUB_MCP_MEMORY_COLLECTIONS"].split(",")
 assert "mem0migrations" not in env_unc["HUB_MCP_MEMORY_COLLECTIONS"]
 for c in others_unc:
     assert not any(e["name"].startswith("HUB_MCP_MEMORY_") for e in c.get("env", []))
