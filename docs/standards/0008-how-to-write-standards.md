@@ -1,12 +1,20 @@
 ---
 id: STD-0008
 title: How to write standards
-status: proposed
+status: active
 scope: every normative standard in docs/standards/ in this repository and any repository that adopts this standard
 owner-system: 8 Platform
 why: "D-0003 created the STD-NNNN family and docs/standards/README.md defined its register fields, but no normative standard defines when a rule belongs in a standard versus another document kind, how rules stay version-agnostic and testable, or how verification hooks are declared"
 follows: ["RFC 2119 (Key words for use in RFCs to Indicate Requirement Levels)", "RFC 8174 (Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words)", "ISO/IEC Directives Part 2 (Rules for the structure and drafting of International Standards)"]
 check: "`.github/docs-check/check_docs.py` checks front matter and IDs; `.github/docs-check/gen_index.py --check` checks the register table; `.github/docs-check/check_repo_standard.py` checks BCP 14 preamble and uppercase key words, required sections, version-agnostic titles, and non-empty check declarations on STD-0008 and newer; rules 7 and 8 (deduplication and hygiene/FOSS judgment) are verified by a reviewing agent"
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-12-24T03:43:04Z
+  approved-commit: f09a668cff8dde3e009210cda54b206e79b8b9bb
+  approval-ref: "the owner's typed approval of 2026-12-24 at 03:43 UTC directing promotion of STD-0008 and STD-0009 from proposed to active"
+  approval-names: "names STD-0008 and STD-0009 directly for promotion from proposed to active; the message names no PR or head, so the commit is main's head when it was typed (PR #1348 merged as f09a668cff8dde3e009210cda54b206e79b8b9bb)"
+  check: "read by the implementing agent against main at f09a668; this change flips status to active, records accepted-evidence, and regenerates the standards register row via gen_index.py; verified independently by a reviewing agent on this PR"
+  merged: "pending: the PR activating STD-0008 and STD-0009; the proposed texts landed in PR #1348 merged as f09a668cff8dde3e009210cda54b206e79b8b9bb"
 ---
 
 # STD-0008: How to write standards

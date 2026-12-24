@@ -1,12 +1,20 @@
 ---
 id: STD-0009
 title: Repository organization and progressive disclosure
-status: proposed
+status: active
 scope: this repository and any owned code, platform, application, dotfiles, skills, or library repository that adopts this standard
 owner-system: 8 Platform
 why: "D-0012 and D-0026 established kind-based docs and the docs-versus-knowledge split in central-hub; this version-agnostic standard unifies progressive-disclosure tiers, repository archetypes, pruning discipline, and mechanical compliance checks for repositories that adopt it"
 follows: ["Diataxis documentation framework (as contrast: kind-based folders over four-box taxonomy)", "MADR 4 (Markdown Architectural Decision Records)", "Agent Skills specification (agentskills.io)", "ISO 10241-1 (Terminological entries in standards)"]
 check: "`.github/docs-check/check_repo_standard.py` (stdlib-only, run by `.github/docs-check/run.sh guards`) checks entrypoints, AGENTS.md/CLAUDE.md parity and symlinks, bloat threshold, placeholder dirs, banned docs dirs, flat kind naming, private-notebook links, relative links, pytest basenames, and STD-0008 structure, with unit tests in `tests/test_check_repo_standard.py`; unknown top-level docs files, SECURITY.md presence, and capability naming are reviewer-checked (tracked automation gap)"
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-12-24T03:43:04Z
+  approved-commit: f09a668cff8dde3e009210cda54b206e79b8b9bb
+  approval-ref: "the owner's typed approval of 2026-12-24 at 03:43 UTC directing promotion of STD-0008 and STD-0009 from proposed to active"
+  approval-names: "names STD-0008 and STD-0009 directly for promotion from proposed to active; the message names no PR or head, so the commit is main's head when it was typed (PR #1348 merged as f09a668cff8dde3e009210cda54b206e79b8b9bb)"
+  check: "read by the implementing agent against main at f09a668; this change flips status to active, records accepted-evidence, and regenerates the standards register row via gen_index.py; verified independently by a reviewing agent on this PR"
+  merged: "pending: the PR activating STD-0008 and STD-0009; the proposed texts landed in PR #1348 merged as f09a668cff8dde3e009210cda54b206e79b8b9bb"
 ---
 
 # STD-0009: Repository organization and progressive disclosure
