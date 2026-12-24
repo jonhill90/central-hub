@@ -110,6 +110,26 @@ class DocFreshnessTests(unittest.TestCase):
         self.assertTrue(data["ok"])
         self.assertEqual(data["docs_scanned"], 1)
 
+    def test_empty_field_followed_by_valid_field_and_file_root_and_lone_cr(self):
+        # Empty updated: followed by valid reviewed: must NOT bleed across newline
+        self.write(
+            "docs/runbooks/empty-then-valid.md",
+            "---\ntitle: E\nupdated:\nreviewed: 2026-12-20\n---\n# E\n",
+        )
+        # Lone CR line endings
+        self.write(
+            "docs/runbooks/lone-cr.md",
+            "---\rtitle: CR\rreviewed: 2026-12-20\r---\r# CR\r",
+        )
+        scanned, findings = freshness.check_freshness(
+            self.root, max_age_days=60, today=date(2026, 12, 24)
+        )
+        self.assertEqual(scanned, 2)
+        self.assertEqual(findings, [])
+        # Regular file passed as --root -> exit 2
+        f = self.root / "docs/runbooks/empty-then-valid.md"
+        self.assertEqual(freshness.main([str(f), "--today", "2026-12-24"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

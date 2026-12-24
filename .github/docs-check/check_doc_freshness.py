@@ -42,7 +42,7 @@ class FreshnessFinding:
 
 
 def _front_matter_field(fm_text: str, field: str) -> str | None:
-    m = re.search(rf"^{re.escape(field)}:\s*(.*?)\s*$", fm_text, re.M)
+    m = re.search(rf"^{re.escape(field)}:[ \t]*(.*?)[ \t]*$", fm_text, re.M)
     if not m:
         return None
     val = m.group(1).strip().strip("\"'")
