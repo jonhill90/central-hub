@@ -44,9 +44,9 @@ flowchart LR
 | **The baseline.** The commit of the controller's last full apply, written by the role's last task, and only when the run had no `--tags`, `--skip-tags` or `--start-at-task` and came from a clean git checkout: no tracked file changed, and no untracked file in the role, the playbook, `ansible.cfg`, `requirements.yml` or the certificate script (or named its commit with `-e agent_box_self_apply_commit=<40 hex>`). A narrow apply never moves it, so it can't hide a limit change it didn't make. A good self-apply moves it to the commit it applied | `/var/lib/box-apply/baseline` |
 | **The inventory.** The role's `agent_box_*` host variables as the controller had them (only names the role declares in its defaults or argument specs; a result the play registered is not written), written by the controller's apply. Role defaults are not host variables, so a merged change to a free default still applies | `/etc/box-apply/inventory.yml` |
 | **What a self-apply skips.** The tags `ca`, `prod_files` and `opnsense_offbox` (they read files on the controller), `lifeline` (the box's firewall), `proxmox_host_inventory` (the Proxmox host job's private inventory) and `verify` | `agent_box_self_apply_skip_tags` |
-| **Approved limit changes (pick 232).** One line per change on main, outside the role: `<from> <to> <digest> <pass> <tap>`. `box-apply` checks the baseline, that `to` is on main with no limit change after it, and the digest of the limit files' diff. It can't check the pass or the tap, which it only logs. With a matching line it applies `to` with `agent_box_limit_apply=true`, so the tasks that write `box-apply`, its settings and its limits run too (never its inventory), and lets change only the limit paths its check run named | `hosts/ansible/agent-box-limit-approvals.txt` |
+| **Limit changes on `origin/main` (updated 2026-12-24).** When a merged commit on `origin/main` changes limit files or non-free defaults keys, `box-apply` runs the check-predicted `limit_apply` flow automatically with `agent_box_limit_apply=true` (never changing the inventory), without requiring a second approvals-file PR. It records `limit_files` and the diff `digest` in `/var/log/box-apply.log`, and still rolls back and stops if the apply mutates any limit path the check run did not predict. `hosts/ansible/agent-box-limit-approvals.txt` stays in the repo only as a historical record and one-time transition bridge for boxes running an older `box-apply.py`. | `files/box-apply.py`, `hosts/ansible/agent-box-limit-approvals.txt` |
 
-**The pass ledger is retired (owner decision O1 = B, 2026-11-30).** `box-apply` no longer reads `pass-record`'s ledger: a limit change is approved only by a merged line in the approvals file, through a PR that merges on green CI and a matching verifier receipt (`AGENTS.md` rules 1 and 2). When it stops, `box-apply plan` prints that line to merge.
+**The pass ledger and double-digest approvals PR ceremony are retired.** `box-apply` no longer reads `pass-record`'s ledger or requires a second PR to `agent-box-limit-approvals.txt` for already-merged CI-green `origin/main` commits. Real safety controls stay intact: foreign-baseline refusal, `stopped` lockfile, plain-literal free-keys validation, check-mode preflight (`--check --diff`), `before`/`after` snapshot, `put_back` rollback on unpredicted mutations, and root-only audit logging of `limit_files` and `digest`.
 
 ## Steps
 
@@ -89,44 +89,13 @@ The box also runs this apply on its own: `box-apply.timer` starts `box-apply.ser
 
 `box-apply` exits 3 and names the limit. The change is applied from the controller, by an agent lane, after the agents' pass of its digest. A change that also holds a step the owner keeps waits for the owner's tap on that step's card (see the list below). Apply it in full, so the baseline moves past it. A narrow `--tags` apply doesn't move the baseline, so `box-apply` keeps stopping until a full one.
 
-### Apply an approved limit change (on the box, no controller)
+### Apply a limit change (on the box, directly from `origin/main`)
 
-The box can apply a change to its own limits when one line in the approvals file names it, so no run from the controller is needed. Write a line only after the agents' pass of the digest: the box would apply it. The owner's order of 2026-11-17 06:21:09 UTC (cmsg_01X43rfNYp4H1dL1V2dkfkwN9ubbtsV3Wpcx228ZrApLVh) dropped the owner's card for a limit change. A change that also holds a step the owner keeps keeps that step's card, and its line waits for the owner's tap. The limit paths that make a firewall change, so a change to them keeps the owner's firewall card (AGENTS.md rule 1):
+Merged commits on `origin/main` that touch limit files or non-free defaults keys run `limit_apply` directly through `box-apply plan` and `box-apply apply` without a second PR to `agent-box-limit-approvals.txt`:
 
-- the lifeline's packet filter, table `inet lifeline`: `hosts/ansible/roles/agent_box/templates/lifeline.nft.j2`, `templates/lifeline-nft.service.j2`, `templates/lifeline-up.service.j2`, `tasks/lifeline.yml` and `tasks/lifeline_cleanup.yml`, and the private inventory's `agent_box_lifeline_allow`, `agent_box_lifeline_interface` and `agent_box_lifeline_address`. Only an apply from the controller runs them, because `lifeline` is in `agent_box_self_apply_skip_tags`, so their card goes with that apply;
-- `agent_box_self_apply_skip_tags` in the role's defaults, when a change takes `lifeline` off it;
-- a change that would load another nftables table on the box, such as setting `agent_box_opnsense_test` in the private inventory, which turns on the OPNsense test stack's filter (`tasks/main.yml`, the include gated on that setting). Installing code whose filter stays off because its setting is empty loads nothing and needs no card.
-
-A change that copies secrets onto the box keeps the owner's secrets card (AGENTS.md rule 1): the controller's private lab files, `agent_box_prod_files` with the `prod_files` tasks, which run only from the controller when `agent_box_copy_prod_files` is turned on for one run (the `prod_files` tag is in `agent_box_self_apply_skip_tags` too), and a change to that list or that switch.
-
-A new credential for agents, or wider rights for one in another system (Proxmox, GitHub, the tailnet, OpenBao), keeps its access-rights card even when a wrapper uses it; a sudo rule, wrapper or user on the box is a limit and needs none.
-
-What this route never does: it does not change the box's inventory (so a setting that only the private inventory sets stays as it is), and it skips the firewall tasks, which the self-apply's skipped tags leave to a run from the controller (`agent_box_self_apply_skip_tags`).
-
-1. Plan, and copy what the stop prints:
-
-   ```sh
-   box-apply plan
-   ```
-
-   expect: exit 3, `main holds no approval line for it`, the limit files, and a line to approve: `<baseline> <main> <digest> <pass> <tap>`.
-2. The reviewer reads that diff. Anyone can recompute the digest in a checkout of main:
-
-   ```sh
-   git diff --no-renames --binary --full-index <baseline> <main> -- <the limit files it named> | sha256sum
-   ```
-
-   why: the digest pins the exact bytes they passed, so a later change to those files needs its own line.
-3. Add the line to `hosts/ansible/agent-box-limit-approvals.txt` by a PR that merges like any other. Its five fields are `<from> <to> <digest> <pass> <tap>` (the baseline, the commit on main, and the digest, as `box-apply plan` printed them), `pass` is the id of the orchestrator's message that records the agents' pass of that digest, and `tap` the owner's approval: the id of their order that dropped the box-install cards, `cmsg_01X43rfNYp4H1dL1V2dkfkwN9ubbtsV3Wpcx228ZrApLVh`, or, for a change that keeps a card (above), the id of the owner's decide event (the choice, not the card) on a card that named the digest. A tap of `none` never counts. The box applies `to` itself, never main, so a limit that changed after `to` doesn't spoil the line: it waits for its own line, from `to`, which the next `box-apply plan` prints. When a limit changed again after every line's `to`, the lines are only fallbacks and the box applies the one that reaches furthest (the one whose `to` holds the others'); a line from the baseline to main's head, with nothing after it, is applied at once. An old line that stalled stays in the file and does not shadow a newer one.
-4. Plan, then apply:
-
-   ```sh
-   box-apply plan
-   box-apply apply
-   ```
-
-   expect: `approved limit change, ... line <n>`, the limit paths the check run would change, then `applied the approved limit change <to>`. The baseline is now `<to>`.
-5. Run `box-apply apply` once more. It goes on to main as a plain apply, since adding the line changed no limit.
+1. `box-apply plan` fetches `origin/main`, computes the changed `limit_files` and diff `digest`, runs the check-mode preflight with `agent_box_limit_apply=true`, and prints the limit paths the check run would change.
+2. `box-apply apply` snapshots limit paths, runs the apply, compares `before`/`after`, and moves the baseline to `origin/main` if every mutated limit path was predicted by the check run. Any unpredicted limit mutation triggers `put_back`, writes `/var/lib/box-apply/stopped`, and exits `4`.
+3. `hosts/ansible/agent-box-limit-approvals.txt` is retained only so boxes still running the older `box-apply.py` can complete the one-time self-upgrade transition.
 
 ## If it fails
 

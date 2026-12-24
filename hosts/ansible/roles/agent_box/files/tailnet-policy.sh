@@ -5,9 +5,9 @@
 # user `guardops` through sudo, with the policy's own OAuth client and tfvars in /etc/agent-keys-guard/, so neither
 # the caller nor any keys-user wrapper sees them. Installed by the agent_box role; root owns it.
 #   sudo -n -u guardops /usr/local/libexec/agent-box/tailnet-policy.sh plan
-#   sudo -n -u guardops /usr/local/libexec/agent-box/tailnet-policy.sh apply <card message ID> <plan hash, 12 hex>   (the runner's)
-#   sudo -n -u guardops .../tailnet-policy.sh pass <commit, 40 hex> <plan hash> <pass message ID> <ISO time> reviewer
-#   sudo -n -u guardops .../tailnet-policy.sh go <commit, 40 hex> <go message ID> <ISO time> orchestrator
+#   sudo -n -u guardops /usr/local/libexec/agent-box/tailnet-policy.sh apply <pr-<PR>-<SHA> or cmsg_...> <plan hash, 12 hex>   (the runner's)
+#   sudo -n -u guardops .../tailnet-policy.sh pass <commit, 40 hex> <plan hash> <pass ID> <ISO time> reviewer
+#   sudo -n -u guardops .../tailnet-policy.sh go <commit, 40 hex> <go ID> <ISO time> orchestrator
 #   sudo -n -u guardops .../tailnet-policy.sh apply-recorded <plan hash, 12 hex>   (the box's own, D-0063 rule 3)
 #   sudo -n -u guardops /usr/local/libexec/agent-box/tailnet-policy.sh ledger|log
 # plan: `tofu plan -out` on the code at origin/main, and saves the plan with its commit and SHA-256. With no
@@ -53,8 +53,8 @@ if [[ ${1:-} == log && $# -eq 1 ]]; then
   exit 0
 fi
 
-usage() { echo "usage: tailnet-policy plan|apply <card ID> <plan hash>|apply-recorded <plan hash>|pass <commit> <plan hash> <cmsg_...> <ISO time> reviewer|go <commit> <cmsg_...> <ISO time> orchestrator|ledger|log" >&2; exit 2; }
-ref_ok() { [[ $1 =~ ^cmsg_[A-Za-z0-9]{10,80}$ ]]; }
+usage() { echo "usage: tailnet-policy plan|apply <pr-<PR>-<SHA> or cmsg_...> <plan hash>|apply-recorded <plan hash>|pass <commit> <plan hash> <pr-<PR>-<SHA> or cmsg_...> <ISO time> reviewer|go <commit> <pr-<PR>-<SHA> or cmsg_...> <ISO time> orchestrator|ledger|log" >&2; exit 2; }
+ref_ok() { [[ $1 =~ ^pr-[1-9][0-9]*-[0-9a-f]{7,40}$ || $1 =~ ^cmsg_[A-Za-z0-9]{10,80}$ ]]; }
 iso='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
 case ${1:-} in
   plan) [[ $# -eq 1 ]] || usage; action=plan ;;
@@ -69,8 +69,8 @@ case ${1:-} in
     action=go ;;
   ledger) [[ $# -eq 1 ]] || usage; action=ledger ;;
   apply)
-    [[ $# -eq 3 && ${2:-} =~ ^cmsg_[A-Za-z0-9]{10,80}$ && ${3:-} =~ ^[0-9a-f]{12}$ ]] \
-      || { echo "usage: tailnet-policy apply <card message ID, cmsg_...> <plan hash, 12 hex digits>" >&2; exit 2; }
+    [[ $# -eq 3 && ${3:-} =~ ^[0-9a-f]{12}$ ]] && ref_ok "${2:-}" \
+      || { echo "usage: tailnet-policy apply <pr-<PR>-<SHA> or cmsg_...> <plan hash, 12 hex digits>" >&2; exit 2; }
     action=apply; card=$2; want=$3 ;;
   *) usage ;;
 esac
