@@ -311,12 +311,21 @@ resource "azuread_application_federated_identity_credential" "agent_github_oidc"
   description    = "GitHub Actions OIDC for agent-azure (${var.oidc_github_repository}, environment ${var.oidc_github_environment})"
   audiences      = ["api://AzureADTokenExchange"]
   issuer         = "https://token.actions.githubusercontent.com"
-  subject        = "repo:${var.oidc_github_repository}:environment:${var.oidc_github_environment}"
+  subject = (
+    var.oidc_github_owner_id != "" && var.oidc_github_repository_id != "" && var.oidc_github_repository != ""
+    ? "repo:${split("/", var.oidc_github_repository)[0]}@${var.oidc_github_owner_id}/${split("/", var.oidc_github_repository)[1]}@${var.oidc_github_repository_id}:environment:${var.oidc_github_environment}"
+    : "repo:${var.oidc_github_repository}:environment:${var.oidc_github_environment}"
+  )
 
   lifecycle {
     precondition {
       condition     = var.agent_application_object_id != null && var.oidc_github_repository != ""
       error_message = "enable_agent_oidc_federation needs both agent_application_object_id and oidc_github_repository."
+    }
+
+    precondition {
+      condition     = (var.oidc_github_owner_id == "") == (var.oidc_github_repository_id == "")
+      error_message = "Set both oidc_github_owner_id and oidc_github_repository_id together, or leave both empty."
     }
   }
 }

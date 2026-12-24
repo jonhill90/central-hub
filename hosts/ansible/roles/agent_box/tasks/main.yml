@@ -437,6 +437,94 @@
   when: not (ansible_check_mode and agent_box_downloads_dir is changed)
   tags: [wrappers]
 
+# --- Pinned FOSS operator CLIs (gh, gcloud, az) --------------------------------------------
+
+- name: Download GitHub CLI (gh), checked against its SHA-256
+  ansible.builtin.get_url:
+    url: >-
+      https://github.com/cli/cli/releases/download/v{{ agent_box_gh_version }}/gh_{{ agent_box_gh_version }}_linux_amd64.tar.gz
+    dest: "{{ agent_box_libexec_dir }}/downloads/gh_{{ agent_box_gh_version }}_linux_amd64.tar.gz"
+    checksum: "sha256:{{ agent_box_gh_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: agent_box_gh_tarball
+  when: not (ansible_check_mode and agent_box_downloads_dir is changed)
+  tags: [wrappers]
+
+- name: GitHub CLI (gh) folder
+  ansible.builtin.file:
+    path: "{{ agent_box_libexec_dir }}/gh-{{ agent_box_gh_version }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  register: agent_box_gh_dir
+  tags: [wrappers]
+
+- name: Unpack GitHub CLI (gh)
+  ansible.builtin.unarchive:
+    src: "{{ agent_box_libexec_dir }}/downloads/gh_{{ agent_box_gh_version }}_linux_amd64.tar.gz"
+    dest: "{{ agent_box_libexec_dir }}/gh-{{ agent_box_gh_version }}"
+    remote_src: true
+    creates: "{{ agent_box_libexec_dir }}/gh-{{ agent_box_gh_version }}/gh_{{ agent_box_gh_version }}_linux_amd64/bin/gh"
+    owner: root
+    group: root
+  when: not (ansible_check_mode and (agent_box_downloads_dir is changed or agent_box_gh_dir is changed or agent_box_gh_tarball is changed))
+  tags: [wrappers]
+
+- name: Put gh on the path
+  ansible.builtin.file:
+    src: "{{ agent_box_libexec_dir }}/gh-{{ agent_box_gh_version }}/gh_{{ agent_box_gh_version }}_linux_amd64/bin/gh"
+    dest: "{{ agent_box_front_dir }}/gh"
+    state: link
+    force: true
+  when: not (ansible_check_mode and (agent_box_downloads_dir is changed or agent_box_gh_dir is changed or agent_box_gh_tarball is changed))
+  tags: [wrappers]
+
+- name: Download Google Cloud CLI (gcloud), checked against its SHA-256
+  ansible.builtin.get_url:
+    url: >-
+      https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-{{ agent_box_gcloud_version }}-linux-x86_64.tar.gz
+    dest: "{{ agent_box_libexec_dir }}/downloads/google-cloud-cli-{{ agent_box_gcloud_version }}-linux-x86_64.tar.gz"
+    checksum: "sha256:{{ agent_box_gcloud_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: agent_box_gcloud_tarball
+  when: not (ansible_check_mode and agent_box_downloads_dir is changed)
+  tags: [wrappers]
+
+- name: Google Cloud CLI (gcloud) folder
+  ansible.builtin.file:
+    path: "{{ agent_box_libexec_dir }}/gcloud-{{ agent_box_gcloud_version }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  register: agent_box_gcloud_dir
+  tags: [wrappers]
+
+- name: Unpack Google Cloud CLI (gcloud)
+  ansible.builtin.unarchive:
+    src: "{{ agent_box_libexec_dir }}/downloads/google-cloud-cli-{{ agent_box_gcloud_version }}-linux-x86_64.tar.gz"
+    dest: "{{ agent_box_libexec_dir }}/gcloud-{{ agent_box_gcloud_version }}"
+    remote_src: true
+    creates: "{{ agent_box_libexec_dir }}/gcloud-{{ agent_box_gcloud_version }}/google-cloud-sdk/bin/gcloud"
+    owner: root
+    group: root
+  when: not (ansible_check_mode and (agent_box_downloads_dir is changed or agent_box_gcloud_dir is changed or agent_box_gcloud_tarball is changed))
+  tags: [wrappers]
+
+- name: Put gcloud on the path
+  ansible.builtin.file:
+    src: "{{ agent_box_libexec_dir }}/gcloud-{{ agent_box_gcloud_version }}/google-cloud-sdk/bin/gcloud"
+    dest: "{{ agent_box_front_dir }}/gcloud"
+    state: link
+    force: true
+  when: not (ansible_check_mode and (agent_box_downloads_dir is changed or agent_box_gcloud_dir is changed or agent_box_gcloud_tarball is changed))
+  tags: [wrappers]
+
 # The wrappers each clone their own checkout from this one's origin (checkouts/<wrapper>) and move
 # it to origin/main on each run; this one gives the Ansible collections' requirements file.
 - name: The keys user's checkout of central-hub
@@ -472,6 +560,70 @@
     virtualenv_command: python3 -m venv
   when: not ansible_check_mode
   tags: [wrappers]
+
+- name: Download Azure CLI (az) RPM, checked against its SHA-256
+  ansible.builtin.get_url:
+    url: "{{ 'https://packages.microsoft.com/rhel/' ~ agent_box_rhel_major ~ '/prod/Packages/a/azure-cli-' ~ agent_box_az_version ~ '-1.el'
+      ~ agent_box_rhel_major ~ '.x86_64.rpm' }}"
+    dest: "{{ agent_box_libexec_dir }}/downloads/azure-cli-{{ agent_box_az_version }}-1.el{{ agent_box_rhel_major }}.x86_64.rpm"
+    checksum: "sha256:{{ agent_box_az_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: agent_box_az_rpm
+  when: not (ansible_check_mode and agent_box_downloads_dir is changed)
+  tags: [wrappers]
+
+- name: Install Azure CLI (az) from the SHA-256-verified RPM
+  ansible.builtin.dnf:
+    name: "{{ agent_box_libexec_dir }}/downloads/azure-cli-{{ agent_box_az_version }}-1.el{{ agent_box_rhel_major }}.x86_64.rpm"
+    state: present
+    # Integrity is verified by the pinned SHA-256 checksum on get_url above (no external repo added).
+    disable_gpg_check: true
+  when: not (ansible_check_mode and (agent_box_downloads_dir is changed or agent_box_az_rpm is changed))
+  tags: [wrappers]
+
+- name: Verify gh starts as the agent user and matches the pinned version
+  ansible.builtin.command:
+    argv: ["{{ agent_box_front_dir }}/gh", "--version"]
+  become: true
+  become_user: "{{ agent_box_user }}"
+  register: agent_box_gh_verify
+  changed_when: false
+  when: not ansible_check_mode
+  tags: [wrappers, verify]
+
+- name: Verify gcloud starts as the agent user and matches the pinned version
+  ansible.builtin.command:
+    argv: ["{{ agent_box_front_dir }}/gcloud", "version"]
+  become: true
+  become_user: "{{ agent_box_user }}"
+  register: agent_box_gcloud_verify
+  changed_when: false
+  when: not ansible_check_mode
+  tags: [wrappers, verify]
+
+- name: Verify az starts as the agent user and matches the pinned version
+  ansible.builtin.command:
+    argv: ["az", "version"]
+  become: true
+  become_user: "{{ agent_box_user }}"
+  register: agent_box_az_verify
+  changed_when: false
+  when: not ansible_check_mode
+  tags: [wrappers, verify]
+
+- name: Assert pinned CLI versions match the installed gh, gcloud, and az binaries
+  ansible.builtin.assert:
+    that:
+      - "('gh version ' ~ agent_box_gh_version) in agent_box_gh_verify.stdout"
+      - "('Google Cloud SDK ' ~ agent_box_gcloud_version) in agent_box_gcloud_verify.stdout"
+      - "('\"azure-cli\": \"' ~ agent_box_az_version ~ '\"') in agent_box_az_verify.stdout"
+    fail_msg: >-
+      CLI version mismatch for {{ agent_box_user }}:
+      expected gh={{ agent_box_gh_version }}, gcloud={{ agent_box_gcloud_version }}, az={{ agent_box_az_version }}.
+  when: not ansible_check_mode
+  tags: [wrappers, verify]
 
 # Headless Chromium for the web proofs: agents sign in to a web page from the box and keep a screenshot
 # (`web-shot <url> <out.png>`). The version is pinned here, with the task, not in defaults, so a bump is a change

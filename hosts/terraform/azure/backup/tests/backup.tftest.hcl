@@ -532,3 +532,64 @@ run "refuses_bad_agent_application_object_id" {
 
   expect_failures = [var.agent_application_object_id]
 }
+
+run "agent_oidc_federation_immutable_subject" {
+  variables {
+    enable_agent_oidc_federation = true
+    agent_application_object_id  = "00000000-0000-0000-0000-000000000000"
+    oidc_github_repository       = "example/repo"
+    oidc_github_owner_id         = "12345678"
+    oidc_github_repository_id    = "87654321"
+  }
+
+  assert {
+    condition     = azuread_application_federated_identity_credential.agent_github_oidc[0].subject == "repo:example@12345678/repo@87654321:environment:azure-backup-deploy"
+    error_message = "When both numeric IDs are set, subject must use Entra's immutable repo:<owner>@<owner_id>/<repo>@<repo_id>:environment:<env> format."
+  }
+}
+
+run "agent_oidc_federation_refuses_owner_id_without_repo_id" {
+  command = plan
+
+  variables {
+    enable_agent_oidc_federation = true
+    agent_application_object_id  = "00000000-0000-0000-0000-000000000000"
+    oidc_github_repository       = "example/repo"
+    oidc_github_owner_id         = "12345678"
+  }
+
+  expect_failures = [azuread_application_federated_identity_credential.agent_github_oidc]
+}
+
+run "agent_oidc_federation_refuses_repo_id_without_owner_id" {
+  command = plan
+
+  variables {
+    enable_agent_oidc_federation = true
+    agent_application_object_id  = "00000000-0000-0000-0000-000000000000"
+    oidc_github_repository       = "example/repo"
+    oidc_github_repository_id    = "87654321"
+  }
+
+  expect_failures = [azuread_application_federated_identity_credential.agent_github_oidc]
+}
+
+run "refuses_bad_oidc_github_owner_id" {
+  command = plan
+
+  variables {
+    oidc_github_owner_id = "not-digits"
+  }
+
+  expect_failures = [var.oidc_github_owner_id]
+}
+
+run "refuses_bad_oidc_github_repository_id" {
+  command = plan
+
+  variables {
+    oidc_github_repository_id = "123abc"
+  }
+
+  expect_failures = [var.oidc_github_repository_id]
+}

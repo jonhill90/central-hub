@@ -5,7 +5,7 @@
 # store and of Keycloak's realm: ~/.config/central-hub/ssh-sign.env with BAO_ADDR=https://<store> and, if the store's
 # certificate is signed by the lab CA, BAO_CACERT=<path to the CA file>. And `bao` (OpenBao's CLI) on PATH, or BAO_BIN=<path>.
 # What it does: makes a throwaway ed25519 key in a private temporary folder, logs in to the store with
-# `bao login -method=oidc role=ssh-admin -no-store` (a browser opens at Keycloak: password and one-time code), has the
+# `bao login -method=oidc -no-store role=ssh-admin` (a browser opens at Keycloak: password and one-time code), has the
 # store sign the public key at ssh-user/sign/admin, loads key and certificate into ssh-agent for one hour, and deletes
 # the folder. Nothing stays on disk and no token is stored. Prints the certificate's principals and end time.
 set -euo pipefail
@@ -24,7 +24,7 @@ life=${SSH_SIGN_LIFE:-3600}
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 ssh-keygen -q -t ed25519 -N '' -C "lab-ssh-$(date -u +%Y%m%dT%H%M%SZ)" -f "$work/key"
-token=$("$bao" login -method=oidc role=ssh-admin -no-store -token-only)
+token=$("$bao" login -method=oidc -no-store -token-only role=ssh-admin)
 [[ -n $token ]] || { echo "ssh-sign: the login gave no token" >&2; exit 1; }
 BAO_TOKEN=$token "$bao" write -field=signed_key ssh-user/sign/admin "public_key=@$work/key.pub" >"$work/key-cert.pub"
 unset token
