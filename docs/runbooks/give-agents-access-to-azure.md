@@ -126,7 +126,7 @@ Stop if you can't sign in as a Global Administrator: nothing below works without
 
 ## Narrow agent-azure's rights
 
-Owner and subscription Contributor let agent-azure write across the whole subscription, and Owner lets it give any account any role, itself included, so it can read every backup and the vault. Narrowing replaces both subscription write roles with read-only subscription Reader, resource-group Contributor on the backup resource group only, a conditioned RBAC right that can give roles only to the three backup apps, and two deny rules for the whole subscription. It is code in `hosts/terraform/azure/backup` (agent pick 247), off until `narrow_agent_access = true`, and the script `narrow-agent-access.sh` beside it runs every step. Agents run it in the Mac lane, where this root's state lives (its `backend.tf`). It starts only on the owner's tap on a card that names the merge commit and the saved plan's sha256 (an access right, a step the owner keeps). The owner runs nothing, with one last resort: if the Mac's permission check refuses the script after the tap, as it refused installs after card taps on 2026-11-14 and 2026-11-15, the owner types one line naming the exact script command, the merge commit and the plan's sha256, in words the reviewer cleared with the card. Agents never route around a refusal; they report it.
+Owner and subscription Contributor let agent-azure write across the whole subscription, and Owner lets it give any account any role, itself included, so it can read every backup and the vault. Narrowing replaces both subscription write roles with read-only subscription Reader, resource-group Contributor on the backup resource group only, a conditioned RBAC right that can give roles only to the three backup apps, and two deny rules for the whole subscription. It is code in `hosts/terraform/azure/backup` (agent pick 247), off until `narrow_agent_access = true`, and the script `narrow-agent-access.sh` beside it runs every step. Agents run it in the Mac lane, where this root's state lives (its `backend.tf`). It starts only on the owner's tap on a card that names the merge commit and the saved plan's sha256 (an access right, a step the owner keeps). For this RBAC narrowing path (`narrow-agent-access.sh`), the owner runs no CLI commands once approved, with one last resort: if the Mac's permission check refuses the script after the tap, as it refused installs after card taps on 2026-11-14 and 2026-11-15, the owner types one line naming the exact script command, the merge commit and the plan's sha256, in words the reviewer cleared with the card. Agents never route around a refusal; they report it. (The separate optional GitHub Actions OIDC bootstrap below requires a one-time Entra ID administrator sign-in by the owner.)
 
 What changes:
 
@@ -154,11 +154,13 @@ Once narrowed, agent-azure cannot remove its own Role Based Access Control Admin
 
 ## Retire AZURE_CLIENT_SECRET with GitHub Actions OIDC
 
-Once narrowing is verified, retire the static `AZURE_CLIENT_SECRET` by attaching an opt-in GitHub Actions federated identity credential (`azuread_application_federated_identity_credential.agent_github_oidc[0]` in `hosts/terraform/azure/backup/main.tf`).
+Once narrowing is verified, you can attach an opt-in GitHub Actions federated identity credential (`azuread_application_federated_identity_credential.agent_github_oidc[0]` in `hosts/terraform/azure/backup/main.tf`) so future CI runs authenticate without `AZURE_CLIENT_SECRET`.
 
-**Compensating control (`D-0013`):** The lab's Keycloak realm has no public DNS record, so Entra ID cannot fetch its OIDC discovery document or JWKS. Trusting GitHub Actions OIDC (`https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`) scoped to one repository and one protected GitHub Actions environment (`subject = "repo:<owner>/<repo>:environment:<env>"`, used only from `workflow_dispatch` jobs and never `pull_request`) removes the long-lived client secret without exposing the private lab.
+**Compensating control (`D-0013`):** The lab's Keycloak realm has no public DNS record, so Entra ID cannot fetch its OIDC discovery document or JWKS. Trusting GitHub Actions OIDC (`https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`) scoped to one repository and one protected GitHub Actions environment (`subject = "repo:<owner>/<repo>:environment:<env>"`, used only from `workflow_dispatch` jobs and never `pull_request`) removes the long-lived client secret for CI without exposing the private lab.
 
-**Owner-bootstrapped boundary:** `agent-azure` holds `Application.ReadWrite.OwnedBy` only for the backup apps it owns, and must **never** be added as an owner of its own app registration (otherwise a compromised agent could mint new federated credentials or static secrets for itself). Creating the federated identity credential therefore runs once under the owner's Entra ID administrator login.
+**Owner-bootstrapped boundary & approval:** `agent-azure` holds `Application.ReadWrite.OwnedBy` only for the backup apps it owns, and must **never** be added as an owner of its own app registration (otherwise a compromised agent could mint new federated credentials or static secrets for itself). Creating the federated identity credential is therefore a one-time Entra ID administrator action by the owner, run only after a typed owner approval answering the copy-block that names the exact action and commit.
+
+**Local-state & workflow prerequisite:** `hosts/terraform/azure/backup/backend.tf` currently uses local Mac state (`$HOME/.local/state/central-hub/azure-backup.tfstate`) and this repository does not yet ship a GitHub Actions workflow for this root. GitHub Actions OIDC (`ARM_USE_OIDC=true` with `azure/login`) serves future CI workflows once a remote state backend and `workflow_dispatch` workflow targeting the protected environment are added.
 
 Steps:
 
@@ -172,11 +174,26 @@ Steps:
    oidc_github_environment      = "azure-backup-deploy"
    ```
 
-   Sign in once as the Entra ID administrator (`az login`), run `tofu plan -var-file=azure.tfvars` and `tofu apply -var-file=azure.tfvars` to create only `azuread_application_federated_identity_credential.agent_github_oidc[0]`, then run `az logout`.
-3. (Owner / CI) Verify keyless sign-in from a `workflow_dispatch` job targeting that protected environment using `azure/login` (OIDC) and `ARM_USE_OIDC=true` with `ARM_TENANT_ID`, `ARM_CLIENT_ID`, and `ARM_SUBSCRIPTION_ID` (and no `ARM_CLIENT_SECRET`), confirming `tofu plan` succeeds with zero changes.
-4. (Owner) Retire the static client secret everywhere:
+   **Never run an untargeted owner `tofu apply` on this root:** `hosts/terraform/azure/backup/main.tf` sets `owners = [data.azuread_client_config.current.object_id]` on all six backup Entra objects (`backup`, `reader`, and `opnsense` app registrations and service principals), so an untargeted apply signed in as the owner would replace `agent-azure` as their owner and break `Application.ReadWrite.OwnedBy`.
+
+   Sign in once as the Entra ID administrator (`az login`), initialize the local Mac state backend per `backend.tf`, run a **targeted** plan on the federated credential only, verify the plan summary is **exact: `1 to add, 0 to change, 0 to destroy`**, then apply and immediately sign out:
+
+   ```sh
+   tofu init -backend-config="path=$HOME/.local/state/central-hub/azure-backup.tfstate"
+   tofu plan -var-file=azure.tfvars \
+     -target='azuread_application_federated_identity_credential.agent_github_oidc[0]' \
+     -out=oidc.tfplan
+   # Stop unless the plan says exactly: Plan: 1 to add, 0 to change, 0 to destroy.
+   tofu apply oidc.tfplan
+   rm -f oidc.tfplan
+   az logout
+   ```
+
+   **Post-bootstrap state note:** Because `agent-azure` does not own its own app registration, check whether `agent-azure` can refresh `azuread_application_federated_identity_credential.agent_github_oidc[0]` during a routine `tofu plan`. If Microsoft Graph refuses read access on that resource, do not leave `enable_agent_oidc_federation = true` in `agent-azure`'s normal `azure.tfvars` — either manage the federated credential in a separate owner-admin root (or via `az ad app federated-credential create`) and remove it from this root's state (`tofu state rm 'azuread_application_federated_identity_credential.agent_github_oidc[0]'`) while keeping `enable_agent_oidc_federation = false` for routine `agent-azure` plans.
+3. (Owner / CI, once remote state and a `workflow_dispatch` workflow exist) Verify keyless sign-in from a `workflow_dispatch` job targeting that protected environment using `azure/login` (OIDC) and `ARM_USE_OIDC=true` with `ARM_TENANT_ID`, `ARM_CLIENT_ID`, and `ARM_SUBSCRIPTION_ID` (with `ARM_CLIENT_SECRET` unset).
+4. (Owner — only after **every** active caller has a verified keyless sign-in path) Retire the static client secret everywhere. Do **not** delete `AZURE_CLIENT_SECRET` while a Mac or cloud agent lane still relies on it; verify both CI (GitHub Actions OIDC) and any Mac operator path (interactive `az login` or client-certificate auth) work without a static secret first:
    - Remove `AZURE_CLIENT_SECRET` from cloud agent environment settings.
-   - Remove the `AZURE_CLIENT_SECRET=` line from `~/.config/central-hub/azure.env` on the Mac (`narrow-agent-access.sh` leaves `ARM_CLIENT_SECRET` unset when absent).
+   - Remove the `AZURE_CLIENT_SECRET=` line from `~/.config/central-hub/azure.env` on the Mac (`narrow-agent-access.sh` leaves `ARM_CLIENT_SECRET` unset when absent, assuming the Mac CLI session is already signed in keylessly).
    - Delete the static password credential from `agent-azure`'s app registration in Entra ID:
 
      ```sh
@@ -184,7 +201,7 @@ Steps:
      az ad app credential delete --id <appId> --key-id <keyId>
      ```
 
-   expect: `az ad app credential list --id <appId>` returns `[]`, and `narrow-agent-access.sh` / GitHub Actions OIDC runs still authenticate without a static secret.
+   expect: `az ad app credential list --id <appId>` returns `[]`, and every remaining active caller authenticates through its verified keyless path.
 
 ## Related
 

@@ -461,6 +461,28 @@ run "agent_oidc_federation_requires_inputs" {
   expect_failures = [azuread_application_federated_identity_credential.agent_github_oidc]
 }
 
+run "agent_oidc_federation_requires_repository" {
+  command = plan
+
+  variables {
+    enable_agent_oidc_federation = true
+    agent_application_object_id  = "00000000-0000-0000-0000-000000000000"
+  }
+
+  expect_failures = [azuread_application_federated_identity_credential.agent_github_oidc]
+}
+
+run "agent_oidc_federation_requires_application_id" {
+  command = plan
+
+  variables {
+    enable_agent_oidc_federation = true
+    oidc_github_repository       = "example/repo"
+  }
+
+  expect_failures = [azuread_application_federated_identity_credential.agent_github_oidc]
+}
+
 run "refuses_bad_oidc_repository" {
   command = plan
 
@@ -469,6 +491,36 @@ run "refuses_bad_oidc_repository" {
   }
 
   expect_failures = [var.oidc_github_repository]
+}
+
+run "refuses_dot_oidc_repository" {
+  command = plan
+
+  variables {
+    oidc_github_repository = "./."
+  }
+
+  expect_failures = [var.oidc_github_repository]
+}
+
+run "refuses_bad_oidc_environment" {
+  command = plan
+
+  variables {
+    oidc_github_environment = "bad env!"
+  }
+
+  expect_failures = [var.oidc_github_environment]
+}
+
+run "refuses_bad_oidc_display_name" {
+  command = plan
+
+  variables {
+    oidc_credential_display_name = "bad name with spaces"
+  }
+
+  expect_failures = [var.oidc_credential_display_name]
 }
 
 run "refuses_bad_agent_application_object_id" {

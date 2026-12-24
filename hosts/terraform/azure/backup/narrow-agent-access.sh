@@ -43,6 +43,8 @@ load_env() {
   # shellcheck disable=SC1090
   . "$env_file"
   set +a
+  # Clear any stray ARM_CLIENT_SECRET sourced from $env_file; only export when AZURE_CLIENT_SECRET is non-empty.
+  unset ARM_CLIENT_SECRET
   [ -n "${AZURE_CLIENT_ID:-}" ] || stop "AZURE_CLIENT_ID is not set in $env_file"
   [ -n "${AZURE_TENANT_ID:-}" ] || stop "AZURE_TENANT_ID is not set in $env_file"
   export ARM_TENANT_ID="$AZURE_TENANT_ID" ARM_CLIENT_ID="$AZURE_CLIENT_ID"
@@ -287,8 +289,8 @@ JSON
     probe_rg="narrow-check-sub-write-$(date +%s)"
     if ! expect_refused AuthorizationFailed "$AZ" group create --name "$probe_rg" --location "$location" -o none; then
       "$AZ" group delete --name "$probe_rg" --yes --no-wait -o none ||
-        stop "agent-azure created subscription resource group $probe_rg and it could not be removed; ask the owner to delete it and give Owner back"
-      stop "agent-azure could create a resource group at subscription scope (delete requested); subscription Contributor or Owner is still active"
+        stop "agent-azure created subscription resource group $probe_rg and its delete failed; ask the owner to confirm $probe_rg is deleted and give Owner back"
+      stop "agent-azure could create a resource group at subscription scope (async delete requested; confirm $probe_rg is gone); subscription Contributor or Owner is still active"
     fi
 
     # Positive control: an allowed grant that adds no reach. The backup app already holds Storage

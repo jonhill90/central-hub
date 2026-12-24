@@ -203,17 +203,24 @@ reset; ok deny-check; ok remove-owner a b; aged; touch "$cfg/sub_write_works"; :
 stops "create a resource group at subscription scope" verify
 called "group delete --name narrow-check-sub-write-"
 reset; ok deny-check; ok remove-owner a b; aged; touch "$cfg/sub_write_works" "$cfg/sub_write_delete_fails"
-stops "could not be removed" verify
+stops "delete failed" verify
 reset; ok deny-check; ok remove-owner a b; aged; echo 2 > "$cfg/plan_rc"; stops "plan is not clean" verify
 reset; ok deny-check; ok remove-owner a b; aged; touch "$cfg/grant_delete_fails"; stops "could not be removed" verify
 echo "ok 6 verify"
 
-# 7. keyless env (AZURE_CLIENT_SECRET unset; stale ARM_CLIENT_SECRET in shell cleared)
+# 7. keyless env (AZURE_CLIENT_SECRET unset or empty; stale shell and stray env-file ARM_CLIENT_SECRET cleared)
 reset
-grep -v AZURE_CLIENT_SECRET "$work/azure.env" > "$work/azure.env.keyless"
+{ grep -v AZURE_CLIENT_SECRET "$work/azure.env"; echo "ARM_CLIENT_SECRET=stray-file-secret"; } > "$work/azure.env.keyless"
 ARM_CLIENT_SECRET=stale-shell-secret STUB_CFG=$cfg STUB_CALLS=$calls NARROW_AZ=$work/bin/az NARROW_TOFU=$work/bin/tofu \
   NARROW_AZURE_ENV=$work/azure.env.keyless NARROW_STATE_DIR=$work/state bash "$script" plan > "$work/out" 2>&1 ||
   { cat "$work/out"; echo "FAIL: keyless plan failed" >&2; exit 1; }
+called "env ARM_CLIENT_SECRET=unset"
+not_called "env ARM_CLIENT_SECRET=set"
+reset
+{ grep -v AZURE_CLIENT_SECRET "$work/azure.env"; echo "AZURE_CLIENT_SECRET="; echo "ARM_CLIENT_SECRET=stray-file-secret"; } > "$work/azure.env.empty"
+ARM_CLIENT_SECRET=stale-shell-secret STUB_CFG=$cfg STUB_CALLS=$calls NARROW_AZ=$work/bin/az NARROW_TOFU=$work/bin/tofu \
+  NARROW_AZURE_ENV=$work/azure.env.empty NARROW_STATE_DIR=$work/state bash "$script" plan > "$work/out" 2>&1 ||
+  { cat "$work/out"; echo "FAIL: empty-secret plan failed" >&2; exit 1; }
 called "env ARM_CLIENT_SECRET=unset"
 not_called "env ARM_CLIENT_SECRET=set"
 echo "ok 7 keyless env"

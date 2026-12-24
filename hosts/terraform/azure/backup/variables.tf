@@ -149,8 +149,8 @@ variable "oidc_github_repository" {
   default     = ""
 
   validation {
-    condition     = var.oidc_github_repository == "" || can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.oidc_github_repository))
-    error_message = "oidc_github_repository must be empty or look like owner/repository."
+    condition     = var.oidc_github_repository == "" || can(regex("^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]*$", var.oidc_github_repository))
+    error_message = "oidc_github_repository must be empty or look like owner/repository (alphanumeric start on both owner and repository)."
   }
 }
 
