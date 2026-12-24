@@ -85,17 +85,14 @@ Run `box-apply` as the session user, without `sudo`: the front script calls `sud
 
 The box also runs this apply on its own: `box-apply.timer` starts `box-apply.service` every `agent_box_self_apply_interval` (10 minutes by default), as root, so a merged change reaches the box without a session remembering it. It runs `box-apply.py tick`, which sudoers doesn't give sessions: the same run as `apply`, except that it ends at once with `nothing new on main since the baseline` (log result `nothing-new`) when main has not moved, so the role isn't re-run every 10 minutes and the last 50 runs' output stays useful. A stop on a limit with no approval line (exit 3) counts as a normal end of that service; the run's record is the same log as a session's. A session's run while the timer's is going gets `another box-apply run is going`. Stop it with `systemctl stop box-apply.timer` from the controller; a plain self-apply never starts it again, because the timer tasks run only from the controller or in an approved limit apply. `agent_box_self_apply_timer: false` leaves it out.
 
-### Apply a limit change (from the controller)
-
-`box-apply` exits 3 and names the limit. The change is applied from the controller, by an agent lane, after the agents' pass of its digest. A change that also holds a step the owner keeps waits for the owner's tap on that step's card (see the list below). Apply it in full, so the baseline moves past it. A narrow `--tags` apply doesn't move the baseline, so `box-apply` keeps stopping until a full one.
-
 ### Apply a limit change (on the box, directly from `origin/main`)
 
-Merged commits on `origin/main` that touch limit files or non-free defaults keys run `limit_apply` directly through `box-apply plan` and `box-apply apply` without a second PR to `agent-box-limit-approvals.txt`:
+Merged commits on `origin/main` that touch limit files or non-free defaults keys run `limit_apply` directly through `box-apply plan` and `box-apply apply` without a second PR to `hosts/ansible/agent-box-limit-approvals.txt`:
 
 1. `box-apply plan` fetches `origin/main`, computes the changed `limit_files` and diff `digest`, runs the check-mode preflight with `agent_box_limit_apply=true`, and prints the limit paths the check run would change.
 2. `box-apply apply` snapshots limit paths, runs the apply, compares `before`/`after`, and moves the baseline to `origin/main` if every mutated limit path was predicted by the check run. Any unpredicted limit mutation triggers `put_back`, writes `/var/lib/box-apply/stopped`, and exits `4`.
-3. `hosts/ansible/agent-box-limit-approvals.txt` is retained only so boxes still running the older `box-apply.py` can complete the one-time self-upgrade transition.
+3. Controller-only tags (`ca`, `prod_files`, `opnsense_offbox`, `lifeline`, `proxmox_host_inventory`, `verify`) remain skipped on self-applies, including controller-only secrets tasks.
+4. **One-time upgrade transition for older boxes:** a box still running the pre-change `box-apply.py` stops at the old approval check until **either** a one-time transition line targeting this commit is merged to `hosts/ansible/agent-box-limit-approvals.txt` **or** a one-time full apply from the controller installs the updated `box-apply.py`. Once upgraded, future reviewed `origin/main` limit changes apply directly without approval lines.
 
 ## If it fails
 

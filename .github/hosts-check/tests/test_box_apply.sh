@@ -226,7 +226,7 @@ out=$(ba tick) || bad "8d: tick failed: $out"
 
 b9=$(base)
 printf -- '- name: w\n  ansible.builtin.debug:\n' >> "$t/src/$r/tasks/main.yml"
-l9=$(commit c9)
+commit c9 >/dev/null
 echo '{"plays":[],"stats":{"box1":{"failures":1,"unreachable":0}}}' > "$t/check.json"
 set +e; out=$(ba apply); rc=$?; set -e
 [[ $rc == 1 && $out == *"the check run failed"* && $(base) == "$b9" ]] \

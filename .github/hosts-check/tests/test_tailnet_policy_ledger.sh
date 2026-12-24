@@ -45,7 +45,7 @@ job() { bash "$t/job.sh" "$@"; }
 c=$(git -C "$t/main.git" rev-parse main); tm=2026-11-20T00:00:00Z
 
 # 1
-for a in "apply-recorded" "apply-recorded 0123456789AB" "ledger x" "pass $c 0123456789ab cmsg_0123456789ab $tm" "go ${c:0:12} cmsg_0123456789ab $tm orchestrator" "pass $c 0123456789ab bogus $tm reviewer" "go $c bogus $tm orchestrator" "apply bogus 0123456789ab"; do
+for a in "apply-recorded" "apply-recorded 0123456789AB" "ledger x" "pass $c 0123456789ab cmsg_0123456789ab $tm" "go ${c:0:12} cmsg_0123456789ab $tm orchestrator" "pass $c 0123456789ab bogus $tm reviewer" "go $c bogus $tm orchestrator" "apply bogus 0123456789ab" "apply pr-0-abcdef1 0123456789ab" "apply pr-1234-ABCDE12 0123456789ab"; do
   # shellcheck disable=SC2086
   job $a >/dev/null 2>&1; rc=$?; [ "$rc" = 2 ] || bad "1 '$a' gave $rc, not 2"
 done
