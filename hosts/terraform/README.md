@@ -42,9 +42,11 @@ Private values (node name, MACs, the connector's mgmt address) come from the sec
 
 ## State encryption
 
-OpenTofu 1.7+ supports native client-side state encryption (`pbkdf2` + `aes_gcm`, STD-0006). Existing run folders remain compatible with plaintext local state until explicitly migrated using an untracked, git-ignored `encryption.override.tf` (or `TF_ENCRYPTION`), so operators are never locked out by a sudden config change.
+OpenTofu 1.7+ supports native client-side state encryption (`pbkdf2` + `aes_gcm`, STD-0006):
 
-- **Runbook:** [docs/runbooks/encrypt-opentofu-state.md](../../docs/runbooks/encrypt-opentofu-state.md) (migration, fail-closed verification, key rotation, and pre-migration backup handling).
+- **Encrypted remote GCS backend (`backend "gcs" {}`, `enforced = true`):** `home/dns` and `gcp/*` (`foundation`, `billing-guard`, `gke-autopilot`, `agent-platform`, `workload-placement`). Pass `-backend-config="bucket=<state-bucket>" -backend-config="prefix=<prefix>"` at `tofu init` with `encryption.override.tf` (git-ignored) or `TF_ENCRYPTION`.
+- **Local backend with opt-in encryption (`backend "local" {}`):** Jumpbox-wrapper-managed roots (`home/tailnet-policy`, `home/tailnet`, `home/desktop`, `home/ci-runner`, `home/k8s`, `home/lab-test`, `home/opnsense-test`, `azure/backup`) and remaining local roots keep `backend "local" {}` so `-backend-config="path=..."` wrappers stay unchanged until migrated.
+- **Runbook:** [docs/runbooks/encrypt-opentofu-state.md](../../docs/runbooks/encrypt-opentofu-state.md) (remote GCS setup, migration, ciphertext verification, fail-closed checks, and key rotation).
 - **CI test:** `.github/hosts-check/tests/test_opentofu_state_encryption.sh` (runs offline via built-in `terraform_data` inside `.github/hosts-check/run.sh terraform`).
 
 ## Adopt a running lab after state is lost

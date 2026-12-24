@@ -113,7 +113,8 @@ terraform {
       keys = key_provider.pbkdf2.main
     }
     state {
-      method = method.aes_gcm.main
+      method   = method.aes_gcm.main
+      enforced = true
     }
   }
 }
