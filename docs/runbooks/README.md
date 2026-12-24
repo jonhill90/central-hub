@@ -81,6 +81,7 @@ A runbook is living: it is edited in place, and git keeps the history. No hostna
 | [Test the etcd restore](test-etcd-restore.md) | automated | draft |
 | [Set up lab DNS and make the owner's Mac resolve lab names](set-up-lab-dns.md) | automated | draft |
 | [Manage the public zone's DNS records with OpenTofu](manage-public-dns-records.md) | automated | draft |
+| [Encrypt OpenTofu local state with native AES-GCM](encrypt-opentofu-state.md) | automated | tested |
 | [Use break-glass access](use-break-glass-access.md) | manual | draft |
 | [Give agents their own access to the owner's Azure tenant](give-agents-access-to-azure.md) | manual | draft |
 | [Give agents read-only access to c1](give-agents-read-access-to-c1.md) | manual | draft |
