@@ -125,3 +125,53 @@ variable "opnsense_escrow_role_name" {
   type        = string
   default     = "opnsense-backup password escrow"
 }
+
+variable "enable_agent_oidc_federation" {
+  description = "Opt-in: attach a GitHub Actions OIDC federated identity credential to agent-azure's app registration so static AZURE_CLIENT_SECRET can be retired. Requires an owner-authenticated Entra admin apply."
+  type        = bool
+  default     = false
+}
+
+variable "agent_application_object_id" {
+  description = "Object ID of agent-azure's Entra ID app registration (not the service principal object ID). Private. Required when enable_agent_oidc_federation is true."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.agent_application_object_id == null || can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.agent_application_object_id))
+    error_message = "agent_application_object_id must be null or a valid UUID."
+  }
+}
+
+variable "oidc_github_repository" {
+  description = "GitHub owner/repository allowed to federate into agent-azure (for example example/repo). Required when enable_agent_oidc_federation is true."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.oidc_github_repository == "" || can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.oidc_github_repository))
+    error_message = "oidc_github_repository must be empty or look like owner/repository."
+  }
+}
+
+variable "oidc_github_environment" {
+  description = "Protected GitHub Actions environment whose OIDC tokens may sign in as agent-azure."
+  type        = string
+  default     = "azure-backup-deploy"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]{1,255}$", var.oidc_github_environment))
+    error_message = "oidc_github_environment must be 1 to 255 characters of letters, digits, '_', '.' and '-' only."
+  }
+}
+
+variable "oidc_credential_display_name" {
+  description = "Unique display name for agent-azure's GitHub Actions federated identity credential in Entra ID."
+  type        = string
+  default     = "github-actions-azure-backup"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]{1,120}$", var.oidc_credential_display_name))
+    error_message = "oidc_credential_display_name must be 1 to 120 characters of letters, digits, '_' and '-' only."
+  }
+}

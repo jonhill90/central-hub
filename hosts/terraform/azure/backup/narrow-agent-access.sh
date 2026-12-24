@@ -9,7 +9,7 @@
 #   narrow-agent-access.sh apply <sha256>        # apply that saved plan, only if its sha256 matches
 #   narrow-agent-access.sh deny-check            # the two deny rules refuse, Owner still held
 #   narrow-agent-access.sh remove-owner <c1-run> <opnsense-run>
-#                                                # after both backups passed: remove agent-azure's Owner
+#                                                # after both backups passed: remove subscription Owner & Contributor
 #   narrow-agent-access.sh verify                # refusals, then one allowed grant, then no changes
 #
 # Run it on the machine that holds this root's state (backend.tf: a local file), with the Azure CLI
@@ -38,14 +38,18 @@ usage() { sed -n '7,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 load_env() {
   [ -f "$env_file" ] || stop "no credentials file $env_file"
   # Only the credentials file counts, never values left in the calling shell.
-  unset AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET
+  unset AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET ARM_CLIENT_SECRET
   set -a
   # shellcheck disable=SC1090
   . "$env_file"
   set +a
   [ -n "${AZURE_CLIENT_ID:-}" ] || stop "AZURE_CLIENT_ID is not set in $env_file"
   [ -n "${AZURE_TENANT_ID:-}" ] || stop "AZURE_TENANT_ID is not set in $env_file"
-  export ARM_TENANT_ID="$AZURE_TENANT_ID" ARM_CLIENT_ID="$AZURE_CLIENT_ID" ARM_CLIENT_SECRET="${AZURE_CLIENT_SECRET:-}"
+  export ARM_TENANT_ID="$AZURE_TENANT_ID" ARM_CLIENT_ID="$AZURE_CLIENT_ID"
+  # Leave ARM_CLIENT_SECRET unset for keyless OIDC / federated Azure CLI sessions.
+  if [ -n "${AZURE_CLIENT_SECRET:-}" ]; then
+    export ARM_CLIENT_SECRET="$AZURE_CLIENT_SECRET"
+  fi
 }
 
 # The CLI must be signed in as agent-azure itself, never as a person.
@@ -115,7 +119,7 @@ expect_refused() {
   esac
 }
 
-expected_creates='["azurerm_role_assignment.agent_role_admin[0]", "azurerm_subscription_policy_assignment.deny_shared_key[0]", "azurerm_subscription_policy_assignment.deny_vault_access_policies[0]"]'
+expected_creates='["azurerm_role_assignment.agent_rg_contributor[0]", "azurerm_role_assignment.agent_role_admin[0]", "azurerm_role_assignment.agent_sub_reader[0]", "azurerm_subscription_policy_assignment.deny_shared_key[0]", "azurerm_subscription_policy_assignment.deny_vault_access_policies[0]"]'
 
 check_plan_file() {
   "$TOFU" show -json "$plan_file" | python3 -I -c '
@@ -225,12 +229,16 @@ JSON
     [ -f "$marks/deny-check.ok" ] || stop "deny-check has not passed since the last apply"
     load_env; signed_in_as_agent
     log "backups passed: c1 $c1_run, OPNsense copy $offbox_run"
-    log "removing agent-azure's Owner on the subscription"
+    log "removing agent-azure's subscription Contributor and Owner roles"
+    # Remove subscription Contributor before Owner while Owner still holds subscription RBAC write.
+    "$AZ" role assignment delete --assignee "$AZURE_CLIENT_ID" --role Contributor --scope "/subscriptions/$sub"
     "$AZ" role assignment delete --assignee "$AZURE_CLIENT_ID" --role Owner --scope "/subscriptions/$sub"
-    left=$("$AZ" role assignment list --assignee "$AZURE_CLIENT_ID" --role Owner --scope "/subscriptions/$sub" --query 'length(@)' -o tsv)
-    [ "$left" = 0 ] || stop "Owner is still assigned (a list can lag a delete by up to 10 minutes; list again before anything else)"
+    contrib_left=$("$AZ" role assignment list --assignee "$AZURE_CLIENT_ID" --role Contributor --scope "/subscriptions/$sub" --query 'length(@)' -o tsv)
+    [ "$contrib_left" = 0 ] || stop "subscription Contributor is still assigned (a list can lag a delete by up to 10 minutes; list again before anything else)"
+    owner_left=$("$AZ" role assignment list --assignee "$AZURE_CLIENT_ID" --role Owner --scope "/subscriptions/$sub" --query 'length(@)' -o tsv)
+    [ "$owner_left" = 0 ] || stop "Owner is still assigned (a list can lag a delete by up to 10 minutes; list again before anything else)"
     date +%s > "$marks/owner-removed.ok"
-    log "Owner removed; run verify after $(utc_at $(( $(date +%s) + rbac_wait ))), since role changes take up to 10 minutes"
+    log "subscription Contributor and Owner removed; run verify after $(utc_at $(( $(date +%s) + rbac_wait ))), since role changes take up to 10 minutes"
     ;;
 
   verify)
@@ -241,6 +249,7 @@ JSON
     tofu_init
     agent=$(state_value 'azurerm_role_assignment.agent_role_admin[0]' principal_id)
     rg_id=$(state_value azurerm_resource_group.backup id)
+    location=$(state_value azurerm_resource_group.backup location)
     vault_id=$(state_value azurerm_key_vault.opnsense id)
     container_id=$(state_value azurerm_storage_container.backup id)
     backup_sp=$(state_value azuread_service_principal.backup object_id)
@@ -274,6 +283,13 @@ JSON
         stop "an exemption from $rule could be made (removed again); ask the owner to give Owner back"
       fi
     done
+    log "create a resource group at subscription scope (must be refused)"
+    probe_rg="narrow-check-sub-write-$(date +%s)"
+    if ! expect_refused AuthorizationFailed "$AZ" group create --name "$probe_rg" --location "$location" -o none; then
+      "$AZ" group delete --name "$probe_rg" --yes --no-wait -o none ||
+        stop "agent-azure created subscription resource group $probe_rg and it could not be removed; ask the owner to delete it and give Owner back"
+      stop "agent-azure could create a resource group at subscription scope (delete requested); subscription Contributor or Owner is still active"
+    fi
 
     # Positive control: an allowed grant that adds no reach. The backup app already holds Storage
     # Blob Data Contributor on its container (main.tf), so Reader there gives it nothing new.

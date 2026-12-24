@@ -9,9 +9,11 @@
 #   3. apply refuses a plan whose sha256 is not the card's and applies only the saved file.
 #   4. deny-check passes only when both templates are refused by policy; it says "wait" within an hour
 #      of apply and "unproven" after that.
-#   5. remove-owner needs deny-check and both backup runs, then removes Owner only.
-#   6. verify waits 10 minutes after remove-owner, then passes on refusals plus one allowed grant and a
-#      clean plan; a refusal that does not happen is undone and stops; a cleanup that fails stops too.
+#   5. remove-owner needs deny-check and both backup runs, then removes subscription Contributor and Owner.
+#   6. verify waits 10 minutes after remove-owner, then passes on refusals (including subscription-scope
+#      resource group write) plus one allowed grant and a clean plan; a refusal that does not happen is
+#      undone and stops; a cleanup that fails stops too.
+#   7. keyless env (AZURE_CLIENT_SECRET unset) leaves ARM_CLIENT_SECRET unset for OIDC / keyless CLI.
 # Usage: .github/hosts-check/tests/test_narrow_agent_access.sh   (needs python3)
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -53,6 +55,8 @@ case "$*" in
     [ -f "$cfg/grant_delete_fails" ] && { echo "ERROR: (InternalServerError) try again" >&2; exit 1; }
     exit 0 ;;
   "role assignment delete"*) exit 0 ;;
+  "role assignment list"*"--role Contributor"*) get contrib_left 0; echo ;;
+  "role assignment list"*"--role Owner"*) get owner_left 0; echo ;;
   "role assignment list"*) get owner_left 0; echo ;;
   "role assignment create"*"Storage Blob Data Reader"*"blobServices"*)
     echo /subscriptions/0/providers/Microsoft.Authorization/roleAssignments/grant1 ;;
@@ -63,6 +67,12 @@ case "$*" in
     echo "ERROR: (AuthorizationFailed) does not have authorization" >&2; exit 1 ;;
   "policy assignment delete"*|"policy exemption create"*)
     echo "ERROR: (AuthorizationFailed) does not have authorization" >&2; exit 1 ;;
+  "group create"*)
+    [ -f "$cfg/sub_write_works" ] && exit 0
+    echo "ERROR: (AuthorizationFailed) does not have authorization" >&2; exit 1 ;;
+  "group delete"*)
+    [ -f "$cfg/sub_write_delete_fails" ] && { echo "ERROR: (InternalServerError) try again" >&2; exit 1; }
+    exit 0 ;;
   *) echo "az stand-in: unexpected call: $*" >&2; exit 9 ;;
 esac
 AZ
@@ -72,6 +82,11 @@ cat > "$work/bin/tofu" <<'TOFU'
 #!/usr/bin/env bash
 cfg=$STUB_CFG
 printf 'tofu %s\n' "$*" >> "$STUB_CALLS"
+if [ "${ARM_CLIENT_SECRET+set}" = set ]; then
+  printf 'env ARM_CLIENT_SECRET=set\n' >> "$STUB_CALLS"
+else
+  printf 'env ARM_CLIENT_SECRET=unset\n' >> "$STUB_CALLS"
+fi
 case "$1" in
   init) exit 0 ;;
   plan)
@@ -91,7 +106,9 @@ reset() {
   printf 'narrow_agent_access = true\nagent_object_id = "99999999-9999-9999-9999-999999999999"\n' > "$work/root/azure.tfvars"
   cat > "$cfg/plan.json" <<'JSON'
 {"resource_changes": [
+ {"address": "azurerm_role_assignment.agent_rg_contributor[0]", "change": {"actions": ["create"]}},
  {"address": "azurerm_role_assignment.agent_role_admin[0]", "change": {"actions": ["create"]}},
+ {"address": "azurerm_role_assignment.agent_sub_reader[0]", "change": {"actions": ["create"]}},
  {"address": "azurerm_subscription_policy_assignment.deny_shared_key[0]", "change": {"actions": ["create"]}},
  {"address": "azurerm_subscription_policy_assignment.deny_vault_access_policies[0]", "change": {"actions": ["create"]}},
  {"address": "azurerm_storage_account.backup", "change": {"actions": ["no-op"]}}]}
@@ -137,7 +154,8 @@ echo "ok 1 precheck"
 # 2. plan
 reset; ok plan
 grep -q "sha256 $(printf 'plan-bytes' | sha256sum | cut -d' ' -f1)" "$work/out" || { cat "$work/out"; echo "FAIL: plan did not print the saved plan's sha256" >&2; exit 1; }
-sed -i 's/"no-op"/"delete"/' "$cfg/plan.json"; stops "not the narrowing alone" plan
+python3 -I -c 'import pathlib, sys; p = pathlib.Path(sys.argv[1]); p.write_text(p.read_text().replace("\"no-op\"", "\"delete\""))' "$cfg/plan.json"
+stops "not the narrowing alone" plan
 echo "ok 2 plan"
 
 # 3. apply
@@ -157,9 +175,15 @@ echo "ok 4 deny-check"
 # 5. remove-owner
 reset; stops "deny-check has not passed" remove-owner run-c1 run-opn; not_called "role assignment delete"
 reset; ok deny-check; stops "name the passed" remove-owner run-c1
+: > "$calls"
 ok remove-owner run-c1 run-opn
+called "role assignment delete --assignee 33333333-3333-3333-3333-333333333333 --role Contributor --scope /subscriptions/00000000-0000-0000-0000-000000000000"
 called "role assignment delete --assignee 33333333-3333-3333-3333-333333333333 --role Owner --scope /subscriptions/00000000-0000-0000-0000-000000000000"
-reset; ok deny-check; echo 1 > "$cfg/owner_left"; stops "still assigned" remove-owner run-c1 run-opn
+contrib_line=$(grep -n -- "--role Contributor" "$calls" | head -n 1 | cut -d: -f1)
+owner_line=$(grep -n -- "--role Owner" "$calls" | head -n 1 | cut -d: -f1)
+[ "$contrib_line" -lt "$owner_line" ] || { cat "$calls"; echo "FAIL: Contributor must be deleted before Owner" >&2; exit 1; }
+reset; ok deny-check; echo 1 > "$cfg/contrib_left"; stops "subscription Contributor is still assigned" remove-owner run-c1 run-opn
+reset; ok deny-check; echo 1 > "$cfg/owner_left"; stops "Owner is still assigned" remove-owner run-c1 run-opn
 echo "ok 5 remove-owner"
 
 # 6. verify
@@ -169,12 +193,28 @@ reset; ok deny-check; ok remove-owner a b; stops "role changes take up to 10 min
 reset; ok deny-check; ok remove-owner a b; aged; : > "$calls"; ok verify
 called "policy assignment delete --name deny-storage-shared-key"
 called "policy exemption create --name narrow-check-deny-vault-access-policies"
+called "group create --name narrow-check-sub-write-"
 called "role assignment delete --ids /subscriptions/0/providers/Microsoft.Authorization/roleAssignments/grant1"
 called "tofu plan -input=false -no-color -detailed-exitcode"
 reset; ok deny-check; ok remove-owner a b; aged; touch "$cfg/self_grant_works"; : > "$calls"
 stops "could give itself a data role" verify
 called "role assignment delete --assignee 99999999-9999-9999-9999-999999999999 --role Storage Blob Data Reader"
+reset; ok deny-check; ok remove-owner a b; aged; touch "$cfg/sub_write_works"; : > "$calls"
+stops "create a resource group at subscription scope" verify
+called "group delete --name narrow-check-sub-write-"
+reset; ok deny-check; ok remove-owner a b; aged; touch "$cfg/sub_write_works" "$cfg/sub_write_delete_fails"
+stops "could not be removed" verify
 reset; ok deny-check; ok remove-owner a b; aged; echo 2 > "$cfg/plan_rc"; stops "plan is not clean" verify
 reset; ok deny-check; ok remove-owner a b; aged; touch "$cfg/grant_delete_fails"; stops "could not be removed" verify
 echo "ok 6 verify"
+
+# 7. keyless env (AZURE_CLIENT_SECRET unset; stale ARM_CLIENT_SECRET in shell cleared)
+reset
+grep -v AZURE_CLIENT_SECRET "$work/azure.env" > "$work/azure.env.keyless"
+ARM_CLIENT_SECRET=stale-shell-secret STUB_CFG=$cfg STUB_CALLS=$calls NARROW_AZ=$work/bin/az NARROW_TOFU=$work/bin/tofu \
+  NARROW_AZURE_ENV=$work/azure.env.keyless NARROW_STATE_DIR=$work/state bash "$script" plan > "$work/out" 2>&1 ||
+  { cat "$work/out"; echo "FAIL: keyless plan failed" >&2; exit 1; }
+called "env ARM_CLIENT_SECRET=unset"
+not_called "env ARM_CLIENT_SECRET=set"
+echo "ok 7 keyless env"
 echo "narrow-agent-access: all cases pass"

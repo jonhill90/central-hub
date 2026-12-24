@@ -116,22 +116,23 @@ Stop if you can't sign in as a Global Administrator: nothing below works without
 
 - This secret is a bootstrap step, not the end state. The owner wants no plaintext secret that a person or an agent can read once the infrastructure exists (owner, 2026-11-08 23:42 UTC). The way off it is workload identity federation: a federated identity credential on an app registration trusts an outside token issuer, so nothing in Azure holds a secret (research batch RB-0087, "Workload identity federation"):
 
-  | Who signs in | Token issuer Entra would trust | Replaces |
+  | Who signs in | Token issuer Entra trusts | Replaces |
   |---|---|---|
   | c1 workloads (restic backups first) | c1's service-account token issuer | the backup app's node certificates, which roll themselves (since 2026-11-09; revisit in TASK-0224) |
-  | agents | Keycloak, through a client in the realm | `AZURE_CLIENT_SECRET` |
+  | agents (immediate path) | GitHub Actions OIDC (`https://token.actions.githubusercontent.com`), locked to one protected environment | `AZURE_CLIENT_SECRET` (see [Retire AZURE_CLIENT_SECRET with GitHub Actions OIDC](#retire-azure_client_secret-with-github-actions-oidc)) |
+  | agents (future private-lab path) | Keycloak, through a client in the realm | GitHub Actions OIDC once a public discovery/JWKS path exists |
 
-  Both need the issuer's discovery document and signing keys to be reachable by Entra, so this waits on that being built and tested. Azure Arc is the fallback for c1 if federation can't be used.
+  Entra ID fetches the issuer's discovery document and signing keys over the public internet. Because the lab's Keycloak realm is private-only (Split DNS, no public DNS record), Keycloak cannot serve JWKS to Entra today; GitHub Actions OIDC scoped to a single protected deployment environment is the immediate compensating control per [D-0013](../decisions/0013-keep-central-hub-public.md). Azure Arc is the fallback for c1 if federation can't be used.
 
 ## Narrow agent-azure's rights
 
-Owner lets agent-azure give any account any role, itself included, so it can read every backup and the vault. Narrowing replaces that with a right that can give roles only to the three backup apps, and adds two deny rules for the whole subscription. It is code in `hosts/terraform/azure/backup` (agent pick 247), off until `narrow_agent_access = true`, and the script `narrow-agent-access.sh` beside it runs every step. Agents run it in the Mac lane, where this root's state lives (its `backend.tf`). It starts only on the owner's tap on a card that names the merge commit and the saved plan's sha256 (an access right, a step the owner keeps). The owner runs nothing, with one last resort: if the Mac's permission check refuses the script after the tap, as it refused installs after card taps on 2026-11-14 and 2026-11-15, the owner types one line naming the exact script command, the merge commit and the plan's sha256, in words the reviewer cleared with the card. Agents never route around a refusal; they report it.
+Owner and subscription Contributor let agent-azure write across the whole subscription, and Owner lets it give any account any role, itself included, so it can read every backup and the vault. Narrowing replaces both subscription write roles with read-only subscription Reader, resource-group Contributor on the backup resource group only, a conditioned RBAC right that can give roles only to the three backup apps, and two deny rules for the whole subscription. It is code in `hosts/terraform/azure/backup` (agent pick 247), off until `narrow_agent_access = true`, and the script `narrow-agent-access.sh` beside it runs every step. Agents run it in the Mac lane, where this root's state lives (its `backend.tf`). It starts only on the owner's tap on a card that names the merge commit and the saved plan's sha256 (an access right, a step the owner keeps). The owner runs nothing, with one last resort: if the Mac's permission check refuses the script after the tap, as it refused installs after card taps on 2026-11-14 and 2026-11-15, the owner types one line naming the exact script command, the merge commit and the plan's sha256, in words the reviewer cleared with the card. Agents never route around a refusal; they report it.
 
 What changes:
 
 | Before | After |
 |---|---|
-| Owner and Contributor on the subscription | Contributor on the subscription, and Role Based Access Control Administrator on the backup resource group with a condition: only Storage Blob Data Contributor, Storage Blob Data Reader and the OPNsense escrow role, only for the backup, reader and OPNsense apps, for both adding and removing ([constrained delegation](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-examples)) |
+| Owner and Contributor on the subscription | Reader on the subscription (read-only, so `tofu plan` refreshes the subscription deny rules and `precheck` can list accounts and vaults), Contributor on `rg-c1-backup` only, and Role Based Access Control Administrator on `rg-c1-backup` with a condition: only Storage Blob Data Contributor, Storage Blob Data Reader and the OPNsense escrow role, only for the backup, reader and OPNsense apps, for both adding and removing ([constrained delegation](https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-examples)) |
 | Contributor or Owner could turn the storage account's keys back on and read every blob with a key ([Learn](https://learn.microsoft.com/azure/storage/common/shared-key-authorization-prevent)) | Built-in policy "Storage accounts should prevent shared key access", effect Deny, on the subscription |
 | Contributor could switch the vault to access lists and grant itself a secret ([Learn](https://learn.microsoft.com/azure/key-vault/general/assign-access-policy)) | Built-in policy "Azure Key Vault should use RBAC permission model", effect Deny, on the subscription |
 
@@ -140,16 +141,50 @@ What stays: agent-azure owns the three apps (Graph `Application.ReadWrite.OwnedB
 Steps, each a subcommand of `hosts/terraform/azure/backup/narrow-agent-access.sh`, which logs what it runs and stops on the first result it did not expect:
 
 0. In the Mac's `azure.tfvars`, set `narrow_agent_access = true` and `agent_object_id` (agent-azure's service principal object ID: `az ad sp show --id <appId> --query id -o tsv`), and remove any `keep_sas_signer` line. Then `precheck`: read only; stops if any storage account in the subscription allows shared key access or any key vault uses access lists, since the deny rules would block their updates, or if `agent_object_id` is not the signed-in account's own service principal. It reads each vault with `az keyvault show`, because `az keyvault list` without a resource group returns no vault properties.
-1. `plan`, before the card: saves the plan and prints its sha256 for the card. After the tap: `apply <sha256>` applies that saved file only if its sha256 matches; tofu refuses a stale plan.
+1. `plan`, before the card: saves the plan (which must create only the 5 narrowing resources: `agent_rg_contributor[0]`, `agent_sub_reader[0]`, `agent_role_admin[0]`, `deny_shared_key[0]`, and `deny_vault_access_policies[0]`) and prints its sha256 for the card. After the tap: `apply <sha256>` applies that saved file only if its sha256 matches; tofu refuses a stale plan.
 2. `deny-check`, Owner still held: validates, in the backup resource group, a new storage account with shared keys and a new vault on access lists; both must be refused by policy. Validate creates nothing. If either passes, the script stops before the backups. A new Deny assignment can take 30 minutes on average and an hour at worst to start refusing ([Learn](https://learn.microsoft.com/azure/key-vault/general/azure-policy#feature-limitations)), so within an hour of `apply` the script says when to run `deny-check` again; after that it stops as unproven.
 3. Run both backups with their own jobs: a c1 backup and an OPNsense copy, and a restore read through the reader app. If either fails, stop here; Owner is still held.
-4. `remove-owner <c1 run> <OPNsense run>`: removes agent-azure's Owner on the subscription, with `az role assignment delete --assignee <appId> --role Owner --scope /subscriptions/<id>`.
-5. `verify`, at least 10 minutes after `remove-owner`, since a role change can take that long to apply ([Learn](https://learn.microsoft.com/azure/role-based-access-control/troubleshooting#azure-role-assignments)); the script refuses to start sooner and says when. Then agent-azure giving itself a data role, giving the OPNsense app Key Vault Secrets User, deleting either deny rule and exempting the backup group from either must each be refused. Next, one allowed grant that adds no reach (Storage Blob Data Reader for the backup app on its own container, where it already holds Contributor) must work and is removed at once, and `tofu plan` must show no changes. If anything it made cannot be removed, it stops and names it. A refusal with a code other than `AuthorizationFailed` also stops it: read the message before calling it a failure.
+4. `remove-owner <c1 run> <OPNsense run>`: removes agent-azure's subscription Contributor first (while Owner still holds subscription RBAC write) and then removes subscription Owner, confirming zero assignments remain for both: `az role assignment delete --assignee <appId> --role Contributor --scope /subscriptions/<id>` followed by `--role Owner`.
+5. `verify`, at least 10 minutes after `remove-owner`, since a role change can take that long to apply ([Learn](https://learn.microsoft.com/azure/role-based-access-control/troubleshooting#azure-role-assignments)); the script refuses to start sooner and says when. Then agent-azure giving itself a data role, giving the OPNsense app Key Vault Secrets User, deleting either deny rule, exempting the backup group from either, and creating a new resource group at subscription scope must each be refused with `AuthorizationFailed`. Next, one allowed grant that adds no reach (Storage Blob Data Reader for the backup app on its own container, where it already holds Contributor) must work and is removed at once, and `tofu plan` must show no changes. If anything it made cannot be removed, it stops and names it. A refusal with a code other than `AuthorizationFailed` also stops it: read the message before calling it a failure.
 6. Run both backups again.
 
 If any of steps 5 or 6 fails: stop and ask the owner to give Owner back, which agents cannot do: `az role assignment create --assignee <appId> --role Owner --scope /subscriptions/<id>`.
 
 Once narrowed, agent-azure cannot remove its own Role Based Access Control Administrator assignment (that role is not in its condition), so turning `narrow_agent_access` back to false, and any change to the escrow role's definition or the deny rules, needs the owner's login.
+
+## Retire AZURE_CLIENT_SECRET with GitHub Actions OIDC
+
+Once narrowing is verified, retire the static `AZURE_CLIENT_SECRET` by attaching an opt-in GitHub Actions federated identity credential (`azuread_application_federated_identity_credential.agent_github_oidc[0]` in `hosts/terraform/azure/backup/main.tf`).
+
+**Compensating control (`D-0013`):** The lab's Keycloak realm has no public DNS record, so Entra ID cannot fetch its OIDC discovery document or JWKS. Trusting GitHub Actions OIDC (`https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`) scoped to one repository and one protected GitHub Actions environment (`subject = "repo:<owner>/<repo>:environment:<env>"`, used only from `workflow_dispatch` jobs and never `pull_request`) removes the long-lived client secret without exposing the private lab.
+
+**Owner-bootstrapped boundary:** `agent-azure` holds `Application.ReadWrite.OwnedBy` only for the backup apps it owns, and must **never** be added as an owner of its own app registration (otherwise a compromised agent could mint new federated credentials or static secrets for itself). Creating the federated identity credential therefore runs once under the owner's Entra ID administrator login.
+
+Steps:
+
+1. (Owner) In the GitHub repository settings, create the protected environment matching `oidc_github_environment` (default `azure-backup-deploy`) with required reviewers and branch protection restricted to `main`.
+2. (Owner) In the local git-ignored `azure.tfvars`, set:
+
+   ```hcl
+   enable_agent_oidc_federation = true
+   agent_application_object_id  = "<agent-azure app registration object ID>"
+   oidc_github_repository       = "example/repo"
+   oidc_github_environment      = "azure-backup-deploy"
+   ```
+
+   Sign in once as the Entra ID administrator (`az login`), run `tofu plan -var-file=azure.tfvars` and `tofu apply -var-file=azure.tfvars` to create only `azuread_application_federated_identity_credential.agent_github_oidc[0]`, then run `az logout`.
+3. (Owner / CI) Verify keyless sign-in from a `workflow_dispatch` job targeting that protected environment using `azure/login` (OIDC) and `ARM_USE_OIDC=true` with `ARM_TENANT_ID`, `ARM_CLIENT_ID`, and `ARM_SUBSCRIPTION_ID` (and no `ARM_CLIENT_SECRET`), confirming `tofu plan` succeeds with zero changes.
+4. (Owner) Retire the static client secret everywhere:
+   - Remove `AZURE_CLIENT_SECRET` from cloud agent environment settings.
+   - Remove the `AZURE_CLIENT_SECRET=` line from `~/.config/central-hub/azure.env` on the Mac (`narrow-agent-access.sh` leaves `ARM_CLIENT_SECRET` unset when absent).
+   - Delete the static password credential from `agent-azure`'s app registration in Entra ID:
+
+     ```sh
+     az ad app credential list --id <appId> --query '[].{keyId:keyId,endDateTime:endDateTime}' -o table
+     az ad app credential delete --id <appId> --key-id <keyId>
+     ```
+
+   expect: `az ad app credential list --id <appId>` returns `[]`, and `narrow-agent-access.sh` / GitHub Actions OIDC runs still authenticate without a static secret.
 
 ## Related
 

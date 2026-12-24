@@ -197,20 +197,54 @@ resource "azurerm_role_assignment" "opnsense_escrow" {
 
 # Narrowing of the agents' own Azure rights (agent pick 247). Off by default: with
 # narrow_agent_access = false (the default) nothing here is planned. The apply that turns it on, and
-# the removal of agent-azure's Owner role afterwards, run only on the owner's tap (runbook
-# give-agents-access-to-azure.md, "Narrow agent-azure's rights").
+# the removal of agent-azure's subscription Owner and Contributor roles afterwards, run only on the
+# owner's tap (runbook give-agents-access-to-azure.md, "Narrow agent-azure's rights").
 #
 # With it on, agent-azure (pinned by var.agent_object_id, so an operator's own login never becomes
-# the principal) gets Role Based Access Control Administrator on the backup resource group, limited by
-# a condition to the three backup roles and the three backup apps, for both adding and removing a
-# role assignment (https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-examples).
+# the principal) gets:
+# - Contributor on the backup resource group only (no write rights anywhere else in the subscription)
+# - Reader on the subscription (read-only refresh of the subscription policy assignments and precheck)
+# - Role Based Access Control Administrator on the backup resource group, limited by a condition to
+#   the three backup roles and the three backup apps, for both adding and removing a role assignment
+#   (https://learn.microsoft.com/azure/role-based-access-control/delegate-role-assignments-examples).
 # Two subscription-wide deny rules stop storage account keys and Key Vault access lists being turned
 # back on, which Contributor could otherwise do and then read the data
 # (https://learn.microsoft.com/azure/storage/common/shared-key-authorization-prevent,
-# https://learn.microsoft.com/azure/key-vault/general/assign-access-policy). Contributor cannot write
-# or delete policy assignments, so once Owner is gone the rules hold against agents.
+# https://learn.microsoft.com/azure/key-vault/general/assign-access-policy). Neither resource-group
+# Contributor nor subscription Reader can write or delete policy assignments, so once subscription
+# Owner and Contributor are gone the rules hold against agents.
 
 data "azurerm_subscription" "current" {}
+
+resource "azurerm_role_assignment" "agent_rg_contributor" {
+  count                = var.narrow_agent_access ? 1 : 0
+  scope                = azurerm_resource_group.backup.id
+  role_definition_name = "Contributor"
+  principal_id         = var.agent_object_id
+  principal_type       = "ServicePrincipal"
+
+  lifecycle {
+    precondition {
+      condition     = var.agent_object_id != null
+      error_message = "narrow_agent_access needs agent_object_id, the object ID of agent-azure's service principal."
+    }
+  }
+}
+
+resource "azurerm_role_assignment" "agent_sub_reader" {
+  count                = var.narrow_agent_access ? 1 : 0
+  scope                = data.azurerm_subscription.current.id
+  role_definition_name = "Reader"
+  principal_id         = var.agent_object_id
+  principal_type       = "ServicePrincipal"
+
+  lifecycle {
+    precondition {
+      condition     = var.agent_object_id != null
+      error_message = "narrow_agent_access needs agent_object_id, the object ID of agent-azure's service principal."
+    }
+  }
+}
 
 resource "azurerm_role_assignment" "agent_role_admin" {
   count                = var.narrow_agent_access ? 1 : 0
@@ -264,4 +298,25 @@ resource "azurerm_subscription_policy_assignment" "deny_vault_access_policies" {
   subscription_id      = data.azurerm_subscription.current.id
   policy_definition_id = "/providers/Microsoft.Authorization/policyDefinitions/12d4fa5e-1f9f-4c21-97a9-b99b3c6611b5"
   parameters           = jsonencode({ effect = { value = "Deny" } })
+}
+
+# Opt-in keyless GitHub Actions OIDC federated identity credential for agent-azure, so the static
+# AZURE_CLIENT_SECRET can be retired (docs/runbooks/give-agents-access-to-azure.md). Off by default.
+# agent-azure must not own its own app registration (to prevent self-escalation), so enabling this
+# requires an owner-authenticated Entra ID administrator apply.
+resource "azuread_application_federated_identity_credential" "agent_github_oidc" {
+  count          = var.enable_agent_oidc_federation ? 1 : 0
+  application_id = var.agent_application_object_id != null ? "/applications/${var.agent_application_object_id}" : ""
+  display_name   = var.oidc_credential_display_name
+  description    = "GitHub Actions OIDC for agent-azure (${var.oidc_github_repository}, environment ${var.oidc_github_environment})"
+  audiences      = ["api://AzureADTokenExchange"]
+  issuer         = "https://token.actions.githubusercontent.com"
+  subject        = "repo:${var.oidc_github_repository}:environment:${var.oidc_github_environment}"
+
+  lifecycle {
+    precondition {
+      condition     = var.agent_application_object_id != null && var.oidc_github_repository != ""
+      error_message = "enable_agent_oidc_federation needs both agent_application_object_id and oidc_github_repository."
+    }
+  }
 }
