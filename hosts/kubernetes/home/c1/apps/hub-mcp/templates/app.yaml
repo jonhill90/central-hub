@@ -15,6 +15,9 @@ API's URL, its token file and one egress rule to it.
 {{- if not (kindIs "bool" $v.auth.confirmed) }}
 {{- fail "auth.confirmed must be a real boolean (true or false), not a quoted string" }}
 {{- end }}
+{{- if not (kindIs "bool" $v.auth.strictAudience) }}
+{{- fail "auth.strictAudience must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
 {{- if not (has $v.c1Mode (list "incluster" "disabled")) }}
 {{- fail (printf "c1Mode must be exactly \"incluster\" or \"disabled\", not %v" $v.c1Mode) }}
 {{- end }}
@@ -256,6 +259,7 @@ spec:
             - {name: HUB_MCP_OIDC_ISSUER, value: {{ $v.auth.issuer | quote }}}
             - {name: HUB_MCP_OIDC_JWKS_URL, value: {{ printf "%s/realms/%s/protocol/openid-connect/certs" $v.auth.keycloakURL $v.auth.realm | quote }}}
             - {name: HUB_MCP_OIDC_AUDIENCE, value: {{ $v.auth.audience | quote }}}
+            - {name: HUB_MCP_STRICT_AUDIENCE, value: {{ ternary "true" "false" $v.auth.strictAudience | quote }}}
             - {name: HUB_MCP_ALLOWED_GROUPS, value: {{ $v.auth.allowedGroups | quote }}}
 {{- with $v.auth.publicURL }}
             - {name: HUB_MCP_PUBLIC_URL, value: {{ . | quote }}}

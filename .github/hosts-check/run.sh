@@ -459,7 +459,8 @@ PY
   if [ "$(grep -c 'remoteRef: {key: c1/hub-feed, property: ' "$hon")" != 1 ] ||
     ! grep -q '^kind: Deployment$' "$hon" || ! grep -q '^kind: Service$' "$hon" || ! grep -q '^kind: ClusterRoleBinding$' "$hon" ||
     ! grep -q 'name: HUB_MCP_OIDC_ISSUER, value: "https://sso.example.com/realms/lab"' "$hon" ||
-    ! grep -q 'name: HUB_MCP_OIDC_AUDIENCE, value: "hub-mcp"' "$hon" || grep -q HUB_MCP_PUBLIC_URL "$hon" ||
+    ! grep -q 'name: HUB_MCP_OIDC_AUDIENCE, value: "hub-mcp"' "$hon" ||
+    ! grep -q 'name: HUB_MCP_STRICT_AUDIENCE, value: "true"' "$hon" || grep -q HUB_MCP_PUBLIC_URL "$hon" ||
     ! grep -q 'fsGroup: 1000$' "$hon" || ! grep -q 'example.invalid/notebook.git' "$hon" ||
     ! grep -q 'name: REPO_URL, value: "https://github.com/jonhill90/central-hub-app.git"' "$hon" ||
     ! grep -q 'name: SRC_PATH, value: "services/mcp"' "$hon" ||
@@ -503,7 +504,8 @@ assert rules == [{"apiGroups": [g], "resources": r, "verbs": ["get", "list"]} fo
 assert not {x for r in rules for x in r["resources"]} & {"secrets", "configmaps", "serviceaccounts", "*"}
 EOF
   local hmbad
-  for hmbad in "--set-string auth.confirmed=true" "--set auth.confirmed=true --set source.commit=$hmsha" \
+  for hmbad in "--set-string auth.confirmed=true" "--set-string auth.strictAudience=true" "--set auth.strictAudience=1" \
+    "--set auth.confirmed=true --set source.commit=$hmsha" \
     "--set auth.confirmed=true --set auth.issuer=https://sso.example.com/realms/lab --set source.commit=" "${hmon[*]} --set c1Mode=jumpbox" \
     "${hmon[*]} --set feed.notebookRepo=" "${hmon[*]} --set feed.notebookRepo=http://example.invalid/notebook.git" \
     "${hmon[*]} --set auth.publicURL=https://mcp.example.com/" "${hmon[*]} --set auth.publicURL=https://mcp.example.com/mcp" \
@@ -514,6 +516,8 @@ EOF
       echo "hub-mcp: should not render with $hmbad" >&2; return 1
     fi
   done
+  # hub-mcp strict OIDC audience enforcement (auth.strictAudience -> HUB_MCP_STRICT_AUDIENCE): live true, rollback false, type guards.
+  bash "$here/tests/test_hub_mcp_strict_audience.sh" "$work/rendered"
   # The fact graph's delivery (spec 0013-c1-facts-graph-postgres-and-delivery, Track B): app facts-db and the facts-db
   # connection of hub-mcp and central-hub-app, every new flag off and on; its "on" renders land in rendered/ for kubeconform.
   bash "$here/tests/test_facts_db_charts.sh" "$work/rendered"
