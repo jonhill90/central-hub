@@ -25,9 +25,9 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
 
-FRONT_MATTER_RE = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+FRONT_MATTER_RE = re.compile(r"\A---\n(.*?)\n---(?:\n|\Z)", re.S)
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-DATE_FIELDS = ("last-verified", "reviewed")
+DATE_FIELDS = ("last-verified", "reviewed", "updated")
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__"}
 
 
@@ -77,6 +77,9 @@ def check_freshness(
         scanned += 1
         rel = path.relative_to(root).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
+        if text.startswith("\ufeff"):
+            text = text[1:]
+        text = text.replace("\r\n", "\n")
         fm_m = FRONT_MATTER_RE.match(text)
         if not fm_m:
             continue
@@ -120,7 +123,16 @@ def check_freshness(
                 )
                 continue
             age_days = (ref_today - parsed).days
-            if age_days > max_age_days:
+            if age_days < 0:
+                findings.append(
+                    FreshnessFinding(
+                        severity="warning",
+                        rule="future-doc-date",
+                        path=rel,
+                        message=f"{field} is {raw} ({-age_days}d in the future relative to {ref_today.isoformat()})",
+                    )
+                )
+            elif age_days > max_age_days:
                 findings.append(
                     FreshnessFinding(
                         severity="warning",
@@ -156,7 +168,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {root} is not a directory", file=sys.stderr)
         return 2
 
-    today = date.fromisoformat(args.today) if args.today else date.today()
+    if args.max_age_days < 0:
+        print(f"error: --max-age-days must be >= 0 (got {args.max_age_days})", file=sys.stderr)
+        return 2
+
+    if args.today:
+        try:
+            today = date.fromisoformat(args.today)
+        except ValueError:
+            print(f"error: invalid --today date {args.today!r}; expected YYYY-MM-DD", file=sys.stderr)
+            return 2
+    else:
+        today = date.today()
     scanned, findings = check_freshness(root, max_age_days=args.max_age_days, today=today)
     errors = [f for f in findings if f.severity == "error"]
     warnings = [f for f in findings if f.severity != "error"]

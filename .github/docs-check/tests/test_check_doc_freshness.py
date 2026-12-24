@@ -52,6 +52,26 @@ class DocFreshnessTests(unittest.TestCase):
         self.assertEqual(findings[0].severity, "warning")
         self.assertEqual(findings[0].rule, "explicit-stale-marker")
 
+    def test_bom_crlf_eof_front_matter_parsed(self):
+        self.write("docs/runbooks/crlf.md", "\ufeff---\r\ntitle: CRLF\r\nupdated: 2026-09-01\r\n---")
+        _, findings = freshness.check_freshness(self.root, max_age_days=60, today=date(2026, 12, 24))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].rule, "stale-doc-date")
+
+    def test_future_date_warns(self):
+        self.write("docs/runbooks/future.md", "---\ntitle: Future\nupdated: 2027-01-10\n---\n# F\n")
+        _, findings = freshness.check_freshness(self.root, max_age_days=60, today=date(2026, 12, 24))
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].severity, "warning")
+        self.assertEqual(findings[0].rule, "future-doc-date")
+
+    def test_main_exit_codes(self):
+        self.write("docs/runbooks/old.md", "---\ntitle: Old\nupdated: 2026-09-01\n---\n# Old\n")
+        self.assertEqual(freshness.main([str(self.root), "--today", "2026-12-24"]), 0)
+        self.assertEqual(freshness.main([str(self.root), "--today", "2026-12-24", "--strict"]), 1)
+        self.assertEqual(freshness.main([str(self.root), "--today", "not-a-date"]), 2)
+        self.assertEqual(freshness.main([str(self.root), "--max-age-days", "-1"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

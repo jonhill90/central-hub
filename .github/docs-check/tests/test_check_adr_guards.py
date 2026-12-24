@@ -238,10 +238,15 @@ class Guards(unittest.TestCase):
         self.repo.write(
             "hosts/vps-apps/db.env",
             "DATABASE_URL=postgresql://db.example.test:5432/app\n"
+            "LOCAL_DB=postgresql://127.0.0.1:5432/app\n"
             "REDIS_URL=rediss://cache.example.test:6379/0\n"
             "SSH_TARGET=ssh://node.example.test:22\n",
         )
         self.assertPass()
+
+    def test_raw_ip_native_tcp_dsn_in_hosts_fails(self):
+        self.repo.write("hosts/vps-apps/db.env", "DATABASE_URL=postgresql://198.51.100.10:5432/db\n")
+        self.assertFail("raw non-loopback HTTP endpoint postgresql://198.51.100.10:5432")
 
     def test_non_loopback_http_ip_url_in_hosts_fails(self):
         self.repo.write("hosts/vps-apps/compose.yaml", "url: http://198.51.100.10:8080/api\n")

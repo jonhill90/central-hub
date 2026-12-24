@@ -61,7 +61,7 @@ NUM = r"(\d+|" + "|".join(WORDS) + r")"
 TOOLS = re.compile(r"(?i)\b(?:hub-mcp|MCP)\b[^.\n]{0,80}?(?<![\w-])" + NUM + r"\s+(?:MCP\s+)?tools\b")
 GRAPHS = re.compile(r"(?i)(?<![\w-])" + NUM + r"\s+(?:starter\s+|bundled\s+)?(?:loop\s+(?:graphs|graph\s+files|definitions)|starter\s+graphs)\b")
 OWNER_DECISION = re.compile(r"\bDecision #\w+")
-RAW_IP_URL = re.compile(r"(?i)http://(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:.]+\]):(\d+)")
+RAW_IP_URL = re.compile(r"(?i)(?:http|postgresql|postgres|redis|rediss)://(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:.]+\]):(\d+)")
 HOST_REF = re.compile(r"(?<![\w/.-])(hosts/[A-Za-z0-9_./-]+)")
 
 
