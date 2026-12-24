@@ -364,7 +364,7 @@ for child in inv.get("k8s_nodes", {}).get("children", []):
 target = cp[0] if cp else sorted(nodes)[0]
 v = hv.get(target, {})
 users = ["signin-test"]
-agent_norms = {}
+agent_norms = {"SIGNIN_TEST": "signin-test"}
 for flag, key, default in (
     ("k8s_identity_vps_agent_enabled", "k8s_identity_vps_agent_username", "agent-vps"),
     ("k8s_identity_jumpbox_agent_enabled", "k8s_identity_jumpbox_agent_username", "agent-jumpbox"),

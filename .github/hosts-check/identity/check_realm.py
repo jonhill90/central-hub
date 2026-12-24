@@ -131,7 +131,9 @@ def authorize_response(client_id, redirect_uri, scope="openid"):
 
 
 def container_logs():
-    return subprocess.run(["docker", "logs", CONTAINER], capture_output=True, text=True, check=True)
+    return subprocess.run(
+        ["docker", "logs", CONTAINER],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True)
 
 
 def sign_in_detail(name, password, code=None):
@@ -351,7 +353,7 @@ def main(src):
                            "https://hub.example.com/auth/callback"):
                 check(authorize_status("hub-mcp", bad_ag) == 400,
                       f"client hub-mcp refuses redirect {bad_ag}")
-            for bad_scope in ("openid kc-admin-api", "openid organization", "openid hub-mcp-nonexistent"):
+            for bad_scope in ("openid kc-admin-api", "openid hill90-app", "openid hub-mcp-nonexistent"):
                 st_sc, loc_sc, body_sc = authorize_response("hub-mcp", CALLBACK, scope=bad_scope)
                 q_sc = urllib.parse.parse_qs(urllib.parse.urlsplit(loc_sc).query) if loc_sc else {}
                 rejected = (st_sc == 302 and q_sc.get("error") == ["invalid_scope"]) or (
@@ -422,7 +424,7 @@ def main(src):
             check(sorted(r for r in token.get("roles", []) if r in ("admin", "viewer")) == roles,
                   f"{client_id} token for {name}: roles {token.get('roles')}")
         for client_id, audience in audiences.items():
-            logs_before = len((container_logs().stdout + container_logs().stderr).splitlines()) if client_id == "hub-mcp" else 0
+            logs_before = len(container_logs().stdout.splitlines()) if client_id == "hub-mcp" else 0
             token = get(f"clients/{clients[client_id]}/evaluate-scopes/generate-example-access-token",
                         f"userId={found[0]['id']}", "scope=openid")
             aud = token.get("aud")
@@ -431,16 +433,16 @@ def main(src):
             if client_id == "hub-mcp":
                 check("hill90-app" not in aud,
                       f"hub-mcp example access token for {name} does not leak hill90-app into aud ({aud})")
-                logs_after = (container_logs().stdout + container_logs().stderr).splitlines()[logs_before:]
+                logs_after = container_logs().stdout.splitlines()[logs_before:]
                 full_scope_warns = [ln for ln in logs_after if "full scope allowed" in ln.lower()]
                 check(not full_scope_warns,
                       f"hub-mcp evaluate-scopes for {name} emits zero Full scope allowed warnings ({full_scope_warns})")
             check(sorted(token.get("groups", [])) == groups, f"{client_id} access token for {name}: groups {token.get('groups')}")
 
     def check_hub_mcp_sign_in(name, info):
-        logs_before = len((container_logs().stdout + container_logs().stderr).splitlines())
+        logs_before = len(container_logs().stdout.splitlines())
         error, tokens = claude_code_sign_in("hub-mcp", name, info["password"], info["seed"])
-        logs_after = (container_logs().stdout + container_logs().stderr).splitlines()[logs_before:]
+        logs_after = container_logs().stdout.splitlines()[logs_before:]
         full_scope_warns = [ln for ln in logs_after if "full scope allowed" in ln.lower()]
         check(not full_scope_warns,
               f"hub-mcp: sign-in for {name} emits zero Full scope allowed deprecation warnings ({full_scope_warns})")
@@ -537,7 +539,7 @@ def main(src):
 
         # Global log sweep: ensure Keycloak never logged a Full scope allowed warning referencing hub-mcp.
         log_start = int(os.environ.get("KC_LOG_START_LINE", "0"))
-        all_logs = (container_logs().stdout + container_logs().stderr).splitlines()[log_start:]
+        all_logs = container_logs().stdout.splitlines()[log_start:]
         hub_mcp_full_scope_warns = [ln for ln in all_logs if "full scope allowed" in ln.lower() and "hub-mcp" in ln.lower()]
         check(not hub_mcp_full_scope_warns,
               f"Keycloak logs contain zero Full scope allowed warnings for hub-mcp ({hub_mcp_full_scope_warns})")
