@@ -4,11 +4,12 @@
 Checks mechanical repository-organization, progressive-disclosure, and
 standards-authoring rules using the Python standard library only so the
 single file can run in central-hub CI and be vendored or invoked against any
-repository across the portfolio.
+adopting repository.
 
 Usage:
-  python3 -I check_repo_standard.py [root] [--archetype auto|platform|app|knowledge-store|dotfiles|skills|library]
-                                           [--max-agents-lines 250] [--json] [--strict]
+  python3 -I check_repo_standard.py [root]
+      [--archetype auto|platform|app|dotfiles|skills|library]
+      [--skip-docs-rules] [--max-agents-lines 250] [--json] [--strict]
 
 Exit codes:
   0  no errors (warnings allowed unless --strict)
@@ -87,18 +88,14 @@ ALLOWED_KIND_SUBDIRS: dict[str, set[str]] = {
     "runbooks": {"images", "img"},
 }
 
-PRIVATE_NOTEBOOK_LINK_RE = re.compile(
-    r"\]\(\s*<?[^)]*(?:agent-notebook/[^\s)>]+|/Users/[^/]+/source/repos/Personal/agent-notebook)[^>)]*>?\s*\)",
-    re.IGNORECASE,
-)
+# Deep links into a private notebook store (repo root citation in PRD Non-goals is allowed).
+PRIVATE_NOTEBOOK_TARGET_RE = re.compile(r"(?:^|/|\.\./)agent-notebook/", re.IGNORECASE)
 
-STALE_VERSION_PIN_RE = re.compile(r"\bORGANIZE\s+1\.\d+\b", re.IGNORECASE)
-TITLE_VERSION_RE = re.compile(r"(?:\bv\d+(?:\.\d+)*\b|\b1\.\d{2}\b)", re.IGNORECASE)
-
-FENCE_RE = re.compile(r"^\s*(```|~~~)")
-INLINE_LINK_RE = re.compile(r"\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^)]*)?\)")
-REF_LINK_RE = re.compile(r"^\s*\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)")
+TITLE_VERSION_RE = re.compile(r"(?:\bv\d+(?:\.\d+)*\b|\b\d+\.\d+(?:\.\d+)*\b)", re.IGNORECASE)
+FENCE_OPEN_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$")
 CODE_SPAN_RE = re.compile(r"`[^`]*`")
+REF_LINK_RE = re.compile(r"^[ ]{0,3}\[(?!\^)[^\]]+\]:\s*(?:<([^>\n]+)>|(\S+))(?:\s|$)")
+AUTOLINK_RE = re.compile(r"<([A-Za-z][A-Za-z0-9+.-]*:[^\s<>]+)>")
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 FRONT_MATTER_RE = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 
@@ -111,6 +108,7 @@ STD_0008_REQUIRED_SECTIONS = (
     "not covered here",
 )
 BCP14_RE = re.compile(r"\bRFC\s*2119\b.*\bRFC\s*8174\b|\bBCP\s*14\b")
+BCP14_KEYWORD_RE = re.compile(r"\b(?:MUST NOT|MUST|SHOULD NOT|SHOULD|MAY)\b")
 
 
 @dataclass(frozen=True)
@@ -129,9 +127,7 @@ def walk(root: Path):
 
 
 def detect_archetype(root: Path) -> str:
-    """Heuristically classify a repository when --archetype=auto."""
-    if (root / "00-inbox").is_dir() and (root / "01-notes").is_dir() and (root / "99-meta").is_dir():
-        return "knowledge-store"
+    """Heuristically classify a code repository when --archetype=auto."""
     if (root / "hosts").is_dir() and (root / "docs" / "standards").is_dir():
         return "platform"
     if (root / "skills").is_dir() and any((root / "skills").glob("*/SKILL.md")):
@@ -151,6 +147,104 @@ def rel_posix(root: Path, path: Path) -> str:
         return path.as_posix()
 
 
+def _safe_resolve(path: Path) -> Path | None:
+    """Resolve symlinks safely; return None on symlink loop or OS error."""
+    try:
+        return path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+
+
+def _iter_unfenced(text: str):
+    """Yield (1-based line_no, line) outside CommonMark fenced code blocks."""
+    fence_char: str | None = None
+    fence_len = 0
+    for idx, line in enumerate(text.splitlines(), 1):
+        if fence_char is None:
+            m = FENCE_OPEN_RE.match(line)
+            if m:
+                marker, info = m.group(1), m.group(2)
+                if marker[0] == "~" or "`" not in info:
+                    fence_char, fence_len = marker[0], len(marker)
+                    continue
+            yield idx, line
+        else:
+            m = FENCE_OPEN_RE.match(line)
+            if (
+                m
+                and m.group(1)[0] == fence_char
+                and len(m.group(1)) >= fence_len
+                and not m.group(2).strip(" \t")
+            ):
+                fence_char, fence_len = None, 0
+
+
+def _extract_inline_destinations(line: str) -> list[str]:
+    """Extract Markdown inline link destinations, supporting <...> and balanced ()."""
+    targets: list[str] = []
+    i = 0
+    n = len(line)
+    while i < n:
+        pos = line.find("](", i)
+        if pos == -1:
+            break
+        j = pos + 2
+        while j < n and line[j] in " \t":
+            j += 1
+        if j >= n:
+            break
+        if line[j] == "<":
+            end = line.find(">", j + 1)
+            if end == -1:
+                i = j + 1
+                continue
+            dest = line[j + 1 : end].strip()
+            close = line.find(")", end + 1)
+            if close != -1 and dest:
+                targets.append(dest)
+                i = close + 1
+                continue
+            i = end + 1
+            continue
+        depth = 0
+        start = j
+        end_dest = -1
+        while j < n:
+            ch = line[j]
+            if ch == "\\" and j + 1 < n:
+                j += 2
+                continue
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                if depth == 0:
+                    end_dest = j
+                    break
+                depth -= 1
+            elif ch in " \t" and depth == 0:
+                end_dest = j
+                break
+            j += 1
+        if end_dest != -1:
+            dest = line[start:end_dest].strip()
+            if dest:
+                targets.append(dest)
+            i = end_dest + 1
+        else:
+            i = start + 1
+    return targets
+
+
+def _extract_links(line: str) -> list[str]:
+    cleaned = CODE_SPAN_RE.sub("", line)
+    targets = _extract_inline_destinations(cleaned)
+    ref = REF_LINK_RE.match(cleaned)
+    if ref:
+        targets.append(ref.group(1) or ref.group(2))
+    targets.extend(AUTOLINK_RE.findall(cleaned))
+    return targets
+
+
 def check_entrypoints(root: Path, max_agents_lines: int) -> list[Finding]:
     findings: list[Finding] = []
     readme = root / "README.md"
@@ -161,10 +255,21 @@ def check_entrypoints(root: Path, max_agents_lines: int) -> list[Finding]:
     if not readme.is_file():
         findings.append(Finding("error", "entrypoint-readme", ".", "missing root README.md"))
 
-    if not agents.exists():
+    agents_resolved: Path | None = None
+    if not agents.exists() and not agents.is_symlink():
         findings.append(Finding("error", "entrypoint-agents", ".", "missing root AGENTS.md"))
     else:
-        if agents.is_symlink() and not claude.is_symlink():
+        agents_resolved = _safe_resolve(agents)
+        if agents_resolved is None:
+            findings.append(
+                Finding(
+                    "error",
+                    "instruction-symlink",
+                    "AGENTS.md",
+                    "AGENTS.md is a broken symlink or symlink loop",
+                )
+            )
+        elif agents.is_symlink() and not claude.is_symlink():
             findings.append(
                 Finding(
                     "error",
@@ -173,8 +278,8 @@ def check_entrypoints(root: Path, max_agents_lines: int) -> list[Finding]:
                     "AGENTS.md must be the canonical file; make CLAUDE.md the symlink to AGENTS.md",
                 )
             )
-        if agents.is_file():
-            line_count = len(agents.read_text(encoding="utf-8", errors="replace").splitlines())
+        if agents_resolved is not None and agents_resolved.is_file():
+            line_count = len(agents_resolved.read_text(encoding="utf-8", errors="replace").splitlines())
             if line_count > max_agents_lines:
                 findings.append(
                     Finding(
@@ -187,35 +292,39 @@ def check_entrypoints(root: Path, max_agents_lines: int) -> list[Finding]:
 
     if claude.exists() or claude.is_symlink():
         if claude.is_symlink():
-            target = os.readlink(claude)
-            if Path(target).name != "AGENTS.md" or not claude.resolve().exists():
+            claude_resolved = _safe_resolve(claude)
+            if claude_resolved is None or agents_resolved is None or claude_resolved != agents_resolved:
                 findings.append(
                     Finding(
                         "error",
                         "instruction-symlink",
                         "CLAUDE.md",
-                        f"CLAUDE.md symlink target {target!r} does not resolve to AGENTS.md",
+                        "CLAUDE.md symlink must resolve to root AGENTS.md",
                     )
                 )
-        elif agents.exists():
-            first_lines = claude.read_text(encoding="utf-8", errors="replace").splitlines()[:5]
-            if not any("@AGENTS.md" in ln for ln in first_lines):
+        elif agents_resolved is not None:
+            non_blank = [
+                ln.strip()
+                for ln in claude.read_text(encoding="utf-8", errors="replace").splitlines()
+                if ln.strip()
+            ]
+            if not non_blank or not non_blank[0].startswith("@AGENTS.md"):
                 findings.append(
                     Finding(
                         "error",
                         "instruction-drift",
                         "CLAUDE.md",
-                        "CLAUDE.md is an independent file beside AGENTS.md; symlink CLAUDE.md -> AGENTS.md or import @AGENTS.md",
+                        "CLAUDE.md is an independent file beside AGENTS.md; symlink CLAUDE.md -> AGENTS.md or start with @AGENTS.md",
                     )
                 )
 
-    if copilot.is_symlink() and not copilot.resolve().exists():
+    if copilot.is_symlink() and _safe_resolve(copilot) is None:
         findings.append(
             Finding(
                 "error",
                 "instruction-symlink",
                 ".github/copilot-instructions.md",
-                "broken symlink in .github/copilot-instructions.md",
+                "broken symlink or symlink loop in .github/copilot-instructions.md",
             )
         )
     return findings
@@ -236,31 +345,35 @@ def check_placeholders(root: Path) -> list[Finding]:
     return findings
 
 
-def _unfenced_lines(text: str):
-    fenced = False
-    for idx, line in enumerate(text.splitlines(), 1):
-        if FENCE_RE.match(line):
-            fenced = not fenced
-            continue
-        if not fenced:
-            yield idx, line
-
-
-def check_links_in_file(root: Path, path: Path) -> list[Finding]:
+def check_links_in_file(root: Path, root_resolved: Path, path: Path) -> list[Finding]:
     findings: list[Finding] = []
-    text = path.read_text(encoding="utf-8", errors="replace")
     shown = rel_posix(root, path)
-    for line_no, line in _unfenced_lines(text):
-        cleaned = CODE_SPAN_RE.sub("", line)
-        targets = INLINE_LINK_RE.findall(cleaned) + REF_LINK_RE.findall(cleaned)
-        for raw in targets:
+    resolved_path = _safe_resolve(path)
+    if resolved_path is None:
+        return [Finding("error", "broken-symlink", shown, "broken symlink or symlink loop")]
+    if not resolved_path.is_file():
+        return []
+
+    text = resolved_path.read_text(encoding="utf-8", errors="replace")
+    for line_no, line in _iter_unfenced(text):
+        for raw in _extract_links(line):
+            if PRIVATE_NOTEBOOK_TARGET_RE.search(raw):
+                findings.append(
+                    Finding(
+                        "error",
+                        "private-notebook-link",
+                        f"{shown}:{line_no}",
+                        "code repository docs must stand alone and never link into a private notebook store (D-0026 rule 4)",
+                    )
+                )
             if raw.startswith("#") or SCHEME_RE.match(raw):
                 continue
             target = unquote(raw.split("#", 1)[0].split("?", 1)[0])
             if not target:
                 continue
-            resolved = root / target.lstrip("/") if target.startswith("/") else path.parent / target
-            if not resolved.exists():
+            candidate = root / target.lstrip("/") if target.startswith("/") else path.parent / target
+            target_resolved = _safe_resolve(candidate)
+            if target_resolved is None:
                 findings.append(
                     Finding(
                         "error",
@@ -269,20 +382,33 @@ def check_links_in_file(root: Path, path: Path) -> list[Finding]:
                         f"relative link does not resolve: {raw}",
                     )
                 )
+            else:
+                try:
+                    target_resolved.relative_to(root_resolved)
+                except ValueError:
+                    findings.append(
+                        Finding(
+                            "error",
+                            "broken-link",
+                            f"{shown}:{line_no}",
+                            f"relative link escapes repository root: {raw}",
+                        )
+                    )
     return findings
 
 
-def check_docs_layout(root: Path, archetype: str) -> list[Finding]:
+def check_docs_layout(root: Path, skip_docs_rules: bool) -> list[Finding]:
     findings: list[Finding] = []
+    root_resolved = root.resolve()
     docs_dir = root / "docs"
 
-    # Always check links in root entrypoints.
+    # Always check links and private-notebook boundaries in root entrypoints.
     for name in ("README.md", "AGENTS.md"):
         p = root / name
-        if p.is_file():
-            findings.extend(check_links_in_file(root, p))
+        if p.exists() or p.is_symlink():
+            findings.extend(check_links_in_file(root, root_resolved, p))
 
-    if archetype == "knowledge-store" or not docs_dir.is_dir():
+    if skip_docs_rules or not docs_dir.is_dir():
         return findings
 
     # Check immediate subdirectories under docs/ for banned drift folders.
@@ -293,7 +419,7 @@ def check_docs_layout(root: Path, archetype: str) -> list[Finding]:
                     "error",
                     "banned-docs-dir",
                     rel_posix(root, entry),
-                    f"docs/{entry.name}/ is disallowed by STD-0009; use specs/, runbooks/, reference/, decisions/, standards/, or postmortems/",
+                    f"docs/{entry.name}/ is disallowed by STD-0009; use specs/, runbooks/, reference/, decisions/, standards/, postmortems/, or diagrams/",
                 )
             )
 
@@ -330,45 +456,22 @@ def check_docs_layout(root: Path, archetype: str) -> list[Finding]:
                     )
                 )
 
-    # Walk all docs/**/*.md for broken links, private-notebook links, and STD-0008 rules.
+    # Walk all docs/**/*.md for links, private-notebook links, and STD-0008 structure.
     for md in sorted(docs_dir.rglob("*.md")):
         if any(part in SKIP_DIRS for part in md.relative_to(root).parts):
             continue
-        findings.extend(check_links_in_file(root, md))
-        text = md.read_text(encoding="utf-8", errors="replace")
+        if md.is_dir():
+            continue
+        findings.extend(check_links_in_file(root, root_resolved, md))
+        resolved_md = _safe_resolve(md)
+        if resolved_md is None or not resolved_md.is_file():
+            continue
+        text = resolved_md.read_text(encoding="utf-8", errors="replace")
         shown = rel_posix(root, md)
-        for line_no, line in _unfenced_lines(text):
-            cleaned = CODE_SPAN_RE.sub("", line)
-            if PRIVATE_NOTEBOOK_LINK_RE.search(cleaned):
-                findings.append(
-                    Finding(
-                        "error",
-                        "private-notebook-link",
-                        f"{shown}:{line_no}",
-                        "code repository docs must stand alone and never link into private agent-notebook (D-0026 rule 4)",
-                    )
-                )
-
-        # Check STD-0008 structural requirements on STD-0008+ standards.
         rel_docs = md.relative_to(docs_dir).as_posix()
         std_match = re.fullmatch(r"standards/(\d{4})-[a-z0-9-]+\.md", rel_docs)
         if std_match:
             findings.extend(check_standard_doc(shown, int(std_match.group(1)), text))
-
-        # Flag stale version-pinned adoption language in standards or decisions titles.
-        if rel_docs.startswith(("standards/", "decisions/")) and md.name != "README.md":
-            fm_m = FRONT_MATTER_RE.match(text)
-            if fm_m:
-                title_m = re.search(r"^title:\s*(.+)$", fm_m.group(1), re.M)
-                if title_m and STALE_VERSION_PIN_RE.search(title_m.group(1)):
-                    findings.append(
-                        Finding(
-                            "warning",
-                            "stale-version-pin",
-                            shown,
-                            "title pins to a legacy ORGANIZE 1.xx version; reference version-agnostic STD-0009 instead",
-                        )
-                    )
 
     return findings
 
@@ -406,21 +509,41 @@ def check_standard_doc(shown: str, std_num: int, text: str) -> list[Finding]:
         )
 
     body = text[fm_m.end() :]
-    if not BCP14_RE.search(body):
+    unfenced = list(_iter_unfenced(body))
+
+    # BCP 14 clause must appear between the H1 heading and the first ## section.
+    preamble_lines: list[str] = []
+    seen_h1 = False
+    for _, line in unfenced:
+        if line.startswith("# ") and not seen_h1:
+            seen_h1 = True
+            continue
+        if seen_h1:
+            if line.startswith("## "):
+                break
+            preamble_lines.append(line)
+    if not BCP14_RE.search("\n".join(preamble_lines)):
         findings.append(
             Finding(
                 "error",
                 "std-missing-bcp14",
                 shown,
-                "STD-0008 rule 5 requires the BCP 14 (RFC 2119, RFC 8174) key-word clause",
+                "STD-0008 rule 5 requires the BCP 14 (RFC 2119, RFC 8174) clause immediately beneath the H1",
             )
         )
 
-    present_headings = {
-        line[3:].strip().rstrip("#").strip().lower()
-        for _, line in _unfenced_lines(body)
-        if line.startswith("## ")
-    }
+    present_headings: set[str] = set()
+    rule_lines: list[str] = []
+    in_rule = False
+    for _, line in unfenced:
+        if line.startswith("## "):
+            heading = line[3:].strip().rstrip("#").strip().lower()
+            present_headings.add(heading)
+            in_rule = heading == "rule"
+            continue
+        if in_rule:
+            rule_lines.append(line)
+
     for req in STD_0008_REQUIRED_SECTIONS:
         if req not in present_headings:
             findings.append(
@@ -431,19 +554,48 @@ def check_standard_doc(shown: str, std_num: int, text: str) -> list[Finding]:
                     f"STD-0008 rule 5 requires a `## {req.title() if req == 'rule' else req.capitalize()}` section",
                 )
             )
+    if "rule" in present_headings and not BCP14_KEYWORD_RE.search("\n".join(rule_lines)):
+        findings.append(
+            Finding(
+                "error",
+                "std-missing-bcp14-keyword",
+                shown,
+                "STD-0008 rule 5 requires uppercase BCP 14 key words (MUST, SHOULD, MAY) inside `## Rule`",
+            )
+        )
     return findings
+
+
+def _config_enables_importlib(cfg: Path) -> bool:
+    for line in cfg.read_text(encoding="utf-8", errors="replace").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#") or stripped.startswith(";"):
+            continue
+        if IMPORTLIB_MODE_RE.search(stripped):
+            return True
+    return False
+
+
+def _has_importlib_in_ancestors(root: Path, directory: Path) -> bool:
+    cur = directory
+    while True:
+        for name in PYTEST_CONFIG_FILES:
+            cfg = cur / name
+            if cfg.is_file() and _config_enables_importlib(cfg):
+                return True
+        if cur == root or cur.parent == cur:
+            return False
+        cur = cur.parent
 
 
 def check_pytest_basenames(root: Path) -> list[Finding]:
     """Flag duplicate bare pytest test basenames when importlib mode is not configured."""
-    for name in PYTEST_CONFIG_FILES:
-        cfg = root / name
-        if cfg.is_file() and IMPORTLIB_MODE_RE.search(cfg.read_text(encoding="utf-8", errors="replace")):
-            return []
+    if _has_importlib_in_ancestors(root, root):
+        return []
 
     by_name: dict[str, list[Path]] = {}
     for current, _, files in walk(root):
-        if "__init__.py" in files:
+        if "__init__.py" in files or _has_importlib_in_ancestors(root, current):
             continue
         for name in files:
             if name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py")):
@@ -464,12 +616,17 @@ def check_pytest_basenames(root: Path) -> list[Finding]:
     return findings
 
 
-def check_repo(root: Path, archetype: str = "auto", max_agents_lines: int = 250) -> tuple[str, list[Finding]]:
+def check_repo(
+    root: Path,
+    archetype: str = "auto",
+    max_agents_lines: int = 250,
+    skip_docs_rules: bool = False,
+) -> tuple[str, list[Finding]]:
     resolved_archetype = detect_archetype(root) if archetype == "auto" else archetype
     findings: list[Finding] = []
     findings.extend(check_entrypoints(root, max_agents_lines))
     findings.extend(check_placeholders(root))
-    findings.extend(check_docs_layout(root, resolved_archetype))
+    findings.extend(check_docs_layout(root, skip_docs_rules=skip_docs_rules))
     findings.extend(check_pytest_basenames(root))
     return resolved_archetype, findings
 
@@ -480,8 +637,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--archetype",
         default="auto",
-        choices=("auto", "platform", "app", "knowledge-store", "dotfiles", "skills", "library"),
+        choices=("auto", "platform", "app", "dotfiles", "skills", "library"),
         help="repository archetype (default: auto)",
+    )
+    parser.add_argument(
+        "--skip-docs-rules",
+        action="store_true",
+        help="check root entrypoints/placeholders/pytest only (for repositories without code-repo docs/)",
     )
     parser.add_argument(
         "--max-agents-lines",
@@ -498,7 +660,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {root} is not a directory", file=sys.stderr)
         return 2
 
-    archetype, findings = check_repo(root, archetype=args.archetype, max_agents_lines=args.max_agents_lines)
+    archetype, findings = check_repo(
+        root,
+        archetype=args.archetype,
+        max_agents_lines=args.max_agents_lines,
+        skip_docs_rules=args.skip_docs_rules,
+    )
     errors = [f for f in findings if f.severity == "error"]
     warnings = [f for f in findings if f.severity != "error"]
 
