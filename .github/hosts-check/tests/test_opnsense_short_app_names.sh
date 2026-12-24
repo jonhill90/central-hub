@@ -46,5 +46,34 @@ check({"hub", "mcp"} <= set(names) and not set(names) & set(retired),
       "2. hub and mcp are listed, and no listed name is retired")
 check(all(f"`{n}`" in runbook for n in names), "3. the runbook names every alias")
 check(tailnet == names, "4. the tailnet's app_split_dns_names default is the same list")
+
+# 5. Opt-in VPS short aliases (opnsense_lab_vps_short_names) match argument_specs.yml, include "memory",
+#    have no duplicates, and appear in tailnet vps_split_dns_names.
+vps_names = defaults["opnsense_lab_vps_short_names"]
+vps_start = re.search(r'^[ \t]*variable[ \t]+"vps_split_dns_names"[ \t]*\{', hcl, re.M)
+vps_block, depth, pos, own = None, 1, 0, []
+vps_body = hcl[vps_start.end():] if vps_start else ""
+for m in re.finditer(r'"(?:\\.|[^"\\])*"|[{}]', vps_body):
+    if m[0] in ("{", "}"):
+        own += [vps_body[pos:m.start()]] if depth == 1 else []
+        depth, pos = depth + (1 if m[0] == "{" else -1), m.end()
+        if not depth:
+            vps_block = "".join(own)
+            break
+vps_tf = vps_block and len(re.findall(r'^[ \t]*default[ \t]*=', vps_block, re.M)) == 1 and re.search(
+    r'^[ \t]*default[ \t]*=[ \t]*\[(\s*(?:"[^"\\]*"\s*,\s*)*(?:"[^"\\]*"\s*,?\s*)?)\][ \t]*$', vps_block, re.M
+)
+vps_tailnet = re.findall(r'"([^"]*)"', vps_tf.group(1)) if vps_tf else None
+check(
+    vps_names == opts["opnsense_lab_vps_short_names"]["default"]
+    and defaults["opnsense_lab_vps_tailnet_address"] == ""
+    and opts["opnsense_lab_vps_tailnet_address"]["default"] == ""
+    and len(set(vps_names)) == len(vps_names)
+    and "memory" in vps_names
+    and not set(vps_names) & set(names)
+    and vps_tailnet is not None
+    and set(vps_names) <= set(vps_tailnet),
+    "5. VPS short aliases (incl. memory) match argument spec, have no conflict with app short aliases, and are in vps_split_dns_names",
+)
 sys.exit(fail)
 PY

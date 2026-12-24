@@ -42,7 +42,7 @@ variable "app_split_dns_names" {
 variable "vps_split_dns_names" {
   description = "VPS app short aliases <app>.<zone> (D-0046) that tailnet devices ask OPNsense Unbound for, added to split_dns_names so a private home.tfvars that sets split_dns_names does not hide them. Each points at the VPS tailnet IPv4 in OPNsense Unbound host overrides, never public Cloudflare DNS."
   type        = list(string)
-  default     = ["omniroute", "openclaw", "hermes", "paperclip", "matrix", "manifest"]
+  default     = ["omniroute", "openclaw", "hermes", "paperclip", "matrix", "manifest", "memory"]
 
   validation {
     condition     = alltrue([for n in var.vps_split_dns_names : can(regex("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$", n))])

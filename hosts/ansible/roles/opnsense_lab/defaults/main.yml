@@ -66,6 +66,14 @@ opnsense_lab_agent_box_short_names:
   - rex
   - orca
 
+# Opt-in VPS app short aliases (<name>.<zone>, D-0046). When opnsense_lab_vps_tailnet_address is
+# empty, tasks/dns.yml falls back to the address of any root-level hostname == "hermes" entry in
+# opnsense_lab_host_overrides. No override is created when neither is set or when the alias is
+# already listed in opnsense_lab_host_overrides.
+opnsense_lab_vps_tailnet_address: ""
+opnsense_lab_vps_short_names:
+  - memory
+
 # The DNS server the proof (tag dns_proof) asks. Empty means the mgmt gateway, Unbound itself; on a
 # tailnet device, 100.100.100.100 proves split DNS end to end.
 opnsense_lab_dns_proof_server: ""
