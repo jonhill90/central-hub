@@ -129,3 +129,10 @@ variable "bigquery_default_table_expiration_ms" {
     error_message = "bigquery_default_table_expiration_ms must be null or at least 3600000 ms (1 hour)."
   }
 }
+
+variable "state_key" {
+  description = "Passphrase for client-side OpenTofu AES-GCM state encryption (pass via TF_VAR_state_key)."
+  type        = string
+  sensitive   = true
+  default     = ""
+}

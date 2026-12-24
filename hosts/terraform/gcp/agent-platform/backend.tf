@@ -1,7 +1,21 @@
-# State for this run folder only, outside the repository (STD-0004):
-#   tofu init -backend-config="path=$HOME/.local/state/central-hub/gcp-agent-platform.tfstate"
-# No secret value lands in this state and no service account key exists. Keep the state file 0600
-# all the same, because it lists project IDs and logging sink writer identities.
+# State for this run folder only. Encrypted remote GCS state (client-side pbkdf2 + aes_gcm,
+# enforced = true; see docs/runbooks/encrypt-opentofu-state.md). Pass the private bucket, prefix,
+# and passphrase via TF_VAR_state_key:
+#   tofu init -backend-config="bucket=<state-bucket>" -backend-config="prefix=gcp/agent-platform"
+# No secret value lands in this state, and ciphertext hides project IDs and logging sink identities.
 terraform {
-  backend "local" {}
+  backend "gcs" {}
+
+  encryption {
+    key_provider "pbkdf2" "main" {
+      passphrase = var.state_key
+    }
+    method "aes_gcm" "main" {
+      keys = key_provider.pbkdf2.main
+    }
+    state {
+      method   = method.aes_gcm.main
+      enforced = true
+    }
+  }
 }

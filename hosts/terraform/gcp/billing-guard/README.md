@@ -33,11 +33,13 @@ Google Cloud provides no public API or OpenTofu/Terraform resource to enable or 
 1. Copy the example and fill in the private values (keep `dry_run = true` for initial smoke testing, then set `dry_run = false` when ready to arm automatic billing detach):
 
 ```sh
-install -d -m 0700 "$HOME/.local/state/central-hub"
 cp gcp.tfvars.example gcp.tfvars && chmod 0600 gcp.tfvars
-tofu init -backend-config="path=$HOME/.local/state/central-hub/gcp-billing-guard.tfstate"
+export TF_VAR_state_key="$(cat ~/.config/central-hub/tofu-state-key-v1.txt)"
+tofu init -backend-config="bucket=<state-bucket>" -backend-config="prefix=gcp/billing-guard"
 tofu plan -var-file=gcp.tfvars
 ```
+
+State is AES-GCM encrypted client-side in GCS (`enforced = true` in `backend.tf`); see [docs/runbooks/encrypt-opentofu-state.md](../../../../docs/runbooks/encrypt-opentofu-state.md).
 
 1. If the kill switch detaches a workload project, re-attaching billing requires a human operator with `roles/billing.user` on the billing account after resolving the runaway spend.
 

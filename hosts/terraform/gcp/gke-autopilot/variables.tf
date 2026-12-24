@@ -115,3 +115,10 @@ variable "deletion_protection" {
   type        = bool
   default     = true
 }
+
+variable "state_key" {
+  description = "Passphrase for client-side OpenTofu AES-GCM state encryption (pass via TF_VAR_state_key)."
+  type        = string
+  sensitive   = true
+  default     = ""
+}

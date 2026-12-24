@@ -1,5 +1,20 @@
-# Local state outside the repository (STD-0004):
-#   tofu init -backend-config="path=$HOME/.local/state/central-hub/gcp-workload-placement.tfstate"
+# State for this run folder only. Encrypted remote GCS state (client-side pbkdf2 + aes_gcm,
+# enforced = true; see docs/runbooks/encrypt-opentofu-state.md). Pass the private bucket, prefix,
+# and passphrase via TF_VAR_state_key:
+#   tofu init -backend-config="bucket=<state-bucket>" -backend-config="prefix=gcp/workload-placement"
 terraform {
-  backend "local" {}
+  backend "gcs" {}
+
+  encryption {
+    key_provider "pbkdf2" "main" {
+      passphrase = var.state_key
+    }
+    method "aes_gcm" "main" {
+      keys = key_provider.pbkdf2.main
+    }
+    state {
+      method   = method.aes_gcm.main
+      enforced = true
+    }
+  }
 }

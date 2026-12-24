@@ -34,7 +34,8 @@ output "canary_out" {
 EOF
 
 echo "=== tofu version ==="
-"$TOFU_BIN" version | head -n 1
+tofu_ver="$("$TOFU_BIN" version)"
+printf '%s\n' "${tofu_ver%%$'\n'*}"
 
 echo "=== 1. Plaintext baseline ==="
 (
@@ -113,7 +114,8 @@ terraform {
       keys = key_provider.pbkdf2.main
     }
     state {
-      method = method.aes_gcm.main
+      method   = method.aes_gcm.main
+      enforced = true
     }
   }
 }
