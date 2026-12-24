@@ -16,6 +16,9 @@
     "private-values": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9_./-]+$" } },
     "files": { "type": "array", "items": { "type": "string" } },
     "last-tested": { "type": ["null", "string"] },
+    "last-verified": { "$ref": "common.schema.json#/$defs/date" },
+    "reviewed": { "$ref": "common.schema.json#/$defs/date" },
+    "stale": { "type": ["boolean", "string"] },
     "superseded-by": { "type": ["null", "string"] }
   },
   "allOf": [

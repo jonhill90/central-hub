@@ -14,6 +14,9 @@
     "why": { "type": "string", "minLength": 1 },
     "follows": { "type": "array", "items": { "type": "string" } },
     "check": { "type": "string", "minLength": 1 },
+    "last-verified": { "$ref": "common.schema.json#/$defs/date" },
+    "reviewed": { "$ref": "common.schema.json#/$defs/date" },
+    "stale": { "type": ["boolean", "string"] },
     "accepted-evidence": { "oneOf": [ { "$ref": "common.schema.json#/$defs/approval" }, { "$ref": "common.schema.json#/$defs/approvalLegacy" } ] }
   },
   "if": { "properties": { "status": { "enum": ["active", "deprecated", "retired"] } } },

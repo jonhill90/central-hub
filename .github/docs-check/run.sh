@@ -82,6 +82,9 @@ guards() {
   # Repository organization, progressive disclosure, and standards-authoring compliance (STD-0008, STD-0009).
   python3 -I "$here/check_repo_standard.py" .
   python3 -I "$here/tests/test_check_repo_standard.py"
+  # Living-docs freshness and verification-date checks.
+  python3 -I "$here/check_doc_freshness.py" .
+  python3 -I "$here/tests/test_check_doc_freshness.py"
 }
 
 figures() {
