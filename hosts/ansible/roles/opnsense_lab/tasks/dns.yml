@@ -100,8 +100,13 @@
   ansible.builtin.set_fact:
     opnsense_lab_vps_existing_short_names: >-
       {{
-        (opnsense_lab_host_overrides | rejectattr('subdomain', 'defined') | map(attribute='hostname') | list)
-        + (opnsense_lab_host_overrides | selectattr('subdomain', 'defined') | selectattr('subdomain', 'equalto', '') | map(attribute='hostname') | list)
+        (opnsense_lab_host_overrides
+          | rejectattr('subdomain', 'defined')
+          | map(attribute='hostname') | list)
+        + (opnsense_lab_host_overrides
+          | selectattr('subdomain', 'defined')
+          | selectattr('subdomain', 'equalto', '')
+          | map(attribute='hostname') | list)
       }}
     opnsense_lab_vps_resolved_address: >-
       {{
@@ -109,8 +114,15 @@
         if (opnsense_lab_vps_tailnet_address | default('') | trim | length > 0)
         else (
           (
-            (opnsense_lab_host_overrides | rejectattr('subdomain', 'defined') | selectattr('hostname', 'equalto', 'hermes') | map(attribute='address') | list)
-            + (opnsense_lab_host_overrides | selectattr('subdomain', 'defined') | selectattr('subdomain', 'equalto', '') | selectattr('hostname', 'equalto', 'hermes') | map(attribute='address') | list)
+            (opnsense_lab_host_overrides
+              | rejectattr('subdomain', 'defined')
+              | selectattr('hostname', 'equalto', 'hermes')
+              | map(attribute='address') | list)
+            + (opnsense_lab_host_overrides
+              | selectattr('subdomain', 'defined')
+              | selectattr('subdomain', 'equalto', '')
+              | selectattr('hostname', 'equalto', 'hermes')
+              | map(attribute='address') | list)
           ) | first | default('', true)
         )
       }}

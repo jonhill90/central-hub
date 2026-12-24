@@ -10,7 +10,7 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 role=$root/hosts/ansible/roles/opnsense_lab
 python3 -I - "$role/defaults/main.yml" "$role/meta/argument_specs.yml" "$root/docs/runbooks/set-up-short-app-names.md" \
-  "$root/hosts/terraform/home/tailnet/variables.tf" <<'PY'
+  "$root/hosts/terraform/home/tailnet/variables.tf" "$role/tasks/dns.yml" <<'PY'
 import re, sys, yaml
 defaults = yaml.safe_load(open(sys.argv[1]))
 opts = yaml.safe_load(open(sys.argv[2]))["argument_specs"]["main"]["options"]
@@ -75,5 +75,100 @@ check(
     and set(vps_names) <= set(vps_tailnet),
     "5. VPS short aliases (incl. memory) match argument spec, have no conflict with app short aliases, and are in vps_split_dns_names",
 )
+
+# 6. Verify tasks/dns.yml VPS short-alias resolution and deduplication behavior.
+dns_tasks = yaml.safe_load(open(sys.argv[5]))
+fact_task = next(
+    (t for t in dns_tasks if "ansible.builtin.set_fact" in t and "opnsense_lab_vps_resolved_address" in t["ansible.builtin.set_fact"]),
+    None,
+)
+override_task = next(
+    (t for t in dns_tasks if t.get("loop") == "{{ opnsense_lab_vps_short_names }}"),
+    None,
+)
+assert fact_task is not None and override_task is not None, "missing VPS short-alias tasks in dns.yml"
+facts = fact_task["ansible.builtin.set_fact"]
+when_exprs = override_task.get("when", [])
+try:
+    from jinja2 import Environment, Undefined
+
+    env = Environment()
+    env.filters["rejectattr"] = lambda seq, attr, test="truthy", val=None: [
+        x for x in seq if (
+            (attr not in x or isinstance(x.get(attr), Undefined)) if test == "defined"
+            else x.get(attr) != val
+        )
+    ]
+    env.filters["selectattr"] = lambda seq, attr, test="truthy", val=None: [
+        x for x in seq if (
+            (attr in x and not isinstance(x.get(attr), Undefined)) if test == "defined"
+            else x.get(attr) == val
+        )
+    ]
+    env.filters["map"] = lambda seq, attribute=None: [x[attribute] for x in seq if attribute in x]
+    env.filters["first"] = lambda seq: seq[0] if seq else ""
+    env.filters["default"] = lambda v, d="", boolean=False: d if (v is None or (boolean and not v)) else v
+    env.filters["trim"] = lambda v: str(v).strip()
+    env.filters["list"] = list
+    env.filters["length"] = len
+
+    def eval_vps(explicit, overrides, item="memory"):
+        ctx = {
+            "opnsense_lab_vps_tailnet_address": explicit,
+            "opnsense_lab_host_overrides": overrides,
+            "item": item,
+        }
+        existing = env.from_string(facts["opnsense_lab_vps_existing_short_names"]).render(**ctx)
+        resolved = env.from_string(facts["opnsense_lab_vps_resolved_address"]).render(**ctx)
+        # Re-evaluate using native Python types from expression strings
+        import ast
+
+        existing_val = ast.literal_eval(existing) if existing.startswith("[") else existing
+        ctx["opnsense_lab_vps_existing_short_names"] = existing_val
+        ctx["opnsense_lab_vps_resolved_address"] = resolved
+        should_create = all(env.compile_expression(w)(**ctx) for w in when_exprs)
+        return (resolved.strip() if should_create else None)
+
+    eval_mode = "jinja2"
+except ImportError:
+    def eval_vps(explicit, overrides, item="memory"):
+        assert "rejectattr('subdomain', 'defined')" in facts["opnsense_lab_vps_existing_short_names"]
+        assert "selectattr('subdomain', 'equalto', '')" in facts["opnsense_lab_vps_existing_short_names"]
+        assert "selectattr('hostname', 'equalto', 'hermes')" in facts["opnsense_lab_vps_resolved_address"]
+        assert "opnsense_lab_vps_tailnet_address" in facts["opnsense_lab_vps_resolved_address"]
+        assert any("length > 0" in w for w in when_exprs)
+        assert any("item not in opnsense_lab_vps_existing_short_names" in w for w in when_exprs)
+        existing = [
+            o["hostname"] for o in overrides if "subdomain" not in o or o.get("subdomain") == ""
+        ]
+        if explicit and explicit.strip():
+            resolved = explicit.strip()
+        else:
+            matches = [
+                o["address"]
+                for o in overrides
+                if o.get("hostname") == "hermes" and ("subdomain" not in o or o.get("subdomain") == "")
+            ]
+            resolved = matches[0].strip() if matches else ""
+        return resolved if resolved and item not in existing else None
+
+    eval_mode = "python-fallback"
+
+cases_ok = (
+    # Explicit address wins over hermes fallback
+    eval_vps("192.0.2.10", [{"hostname": "hermes", "address": "192.0.2.20"}]) == "192.0.2.10"
+    # Root-level hermes fallback (subdomain absent)
+    and eval_vps("", [{"hostname": "hermes", "address": "192.0.2.20"}]) == "192.0.2.20"
+    # Root-level hermes fallback (subdomain empty)
+    and eval_vps("", [{"hostname": "hermes", "subdomain": "", "address": "192.0.2.21"}]) == "192.0.2.21"
+    # Non-root hermes with subdomain is ignored
+    and eval_vps("", [{"hostname": "hermes", "subdomain": "sub", "address": "192.0.2.22"}]) is None
+    # No matching address skips cleanly
+    and eval_vps("", [{"hostname": "api", "subdomain": "c1.prod", "address": "192.0.2.23"}]) is None
+    # Existing root-level memory override is skipped (no duplicate)
+    and eval_vps("192.0.2.10", [{"hostname": "memory", "address": "192.0.2.99"}]) is None
+    and eval_vps("", [{"hostname": "hermes", "address": "192.0.2.20"}, {"hostname": "memory", "subdomain": "", "address": "192.0.2.99"}]) is None
+)
+check(cases_ok, f"6. VPS short-alias resolution and deduplication cases pass ({eval_mode})")
 sys.exit(fail)
 PY
