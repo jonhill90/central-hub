@@ -833,6 +833,31 @@
   when: agent_box_harness_worker_enabled | bool
   tags: [wrappers, harness_worker]
 
+- name: Is the harness worker's token file there
+  ansible.builtin.stat:
+    path: "{{ agent_box_harness_worker_dir }}/worker-token"
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: agent_box_harness_worker_token_file
+  when: agent_box_harness_worker_enabled | bool
+  tags: [wrappers, harness_worker]
+
+- name: The harness worker's token file (the session user's, 0600, when present)
+  ansible.builtin.file:
+    path: "{{ agent_box_harness_worker_dir }}/worker-token"
+    state: file
+    owner: "{{ agent_box_user }}"
+    group: "{{ agent_box_user }}"
+    mode: "0600"
+  register: agent_box_harness_worker_token_owner
+  no_log: true
+  when:
+    - agent_box_harness_worker_enabled | bool
+    - agent_box_harness_worker_token_file.stat.exists | default(false)
+    - agent_box_harness_worker_token_file.stat.isreg | default(false)
+  tags: [wrappers, harness_worker]
+
 - name: The harness worker's unit
   ansible.builtin.template:
     src: central-hub-harness-worker.service.j2
@@ -850,7 +875,7 @@
   ansible.builtin.systemd_service:
     name: central-hub-harness-worker.service
     enabled: true
-    state: started
+    state: "{{ 'restarted' if ((agent_box_harness_worker_unit is changed or agent_box_harness_worker_token_owner is changed) and not ansible_check_mode) else 'started' }}"
     daemon_reload: "{{ agent_box_harness_worker_unit is changed }}"
   when: agent_box_harness_worker_enabled | bool and not (ansible_check_mode and agent_box_harness_worker_unit is changed)
   tags: [wrappers, harness_worker]

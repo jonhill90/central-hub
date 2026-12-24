@@ -129,3 +129,4 @@
   failed_when: >-
     ('trustedusercakeys ' ~ ssh_ca_trust_user_ca_dest) not in ssh_ca_sshd_after.stdout_lines
     or ('revokedkeys ' ~ ssh_ca_trust_krl_dest) not in ssh_ca_sshd_after.stdout_lines
+  when: not (ansible_check_mode and ssh_ca_dropin is changed)

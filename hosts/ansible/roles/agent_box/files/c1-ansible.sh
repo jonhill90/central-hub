@@ -92,19 +92,23 @@ export ANSIBLE_COLLECTIONS_PATH=$libexec/collections ANSIBLE_HOME=$work/ansible-
 # ntfy-restart: restarts deploy/ntfy in namespace alerts so it re-reads its user and token list, which it reads only at start (playbooks/k8s-ntfy-restart.yml:
 # one fixed kubectl rollout restart, then a wait for the new pod; check lists the pod and the ntfy-auth ExternalSecret's condition and restarts nothing). It
 # needs no tags, no variable and no file, prints no Secret value and never deletes.
-declare -A playbook=([identity-admin-recover]=playbooks/k8s-identity-admin-recover.yml [identity-admin-check]=playbooks/k8s-identity-admin-check.yml [node-ports]=playbooks/k8s-node-ports.yml [identity]=playbooks/k8s-identity.yml [gateway]=playbooks/k8s-gateway.yml [gitops]=playbooks/k8s-gitops.yml [observability]=playbooks/k8s-observability.yml [users]=playbooks/k8s-identity.yml [clients]=playbooks/k8s-identity.yml [identity-values]=playbooks/k8s-identity.yml [backup-status]=playbooks/k8s-backup-status.yml [backup-restore-test]=playbooks/k8s-backup-restore-test.yml [backup-check]=playbooks/k8s-backup.yml [restore-inspect]=playbooks/k8s-restore-inspect.yml [certs]=playbooks/k8s-certs.yml [ntfy-restart]=playbooks/k8s-ntfy-restart.yml [grow-root]=playbooks/k8s-grow-root.yml)
-declare -A needs_file=([identity]="$keys/prod/identity.env" [users]="$keys/prod/identity.env" [clients]="$keys/prod/identity.env" [identity-values]="$keys/prod/identity.env")
-declare -A needs_var=([identity]=k8s_identity_values_file [users]=k8s_identity_values_file [clients]=k8s_identity_values_file [identity-values]=k8s_identity_values_file)
+# ssh-ca-trust-worker, ssh-ca-trust-cp, ssh-ca-trust-undo: boxes trust the lab's SSH user CA (playbooks/ssh-ca-trust.yml, D-0064,
+# serial: 1), split by inventory group (k8s_workers first, then k8s_control_plane) plus a full k8s_nodes rollback lane
+# (ssh_ca_trust_remove=true). The apply lanes require the box's exported user CA public key (<keys>/prod/ssh-ca/user-ca.pub);
+# undo runs even if that file is absent. Output masks node hostnames as cp-N/wk-N and IPv4 addresses as <ip>.
+declare -A playbook=([identity-admin-recover]=playbooks/k8s-identity-admin-recover.yml [identity-admin-check]=playbooks/k8s-identity-admin-check.yml [node-ports]=playbooks/k8s-node-ports.yml [identity]=playbooks/k8s-identity.yml [gateway]=playbooks/k8s-gateway.yml [gitops]=playbooks/k8s-gitops.yml [observability]=playbooks/k8s-observability.yml [users]=playbooks/k8s-identity.yml [clients]=playbooks/k8s-identity.yml [identity-values]=playbooks/k8s-identity.yml [backup-status]=playbooks/k8s-backup-status.yml [backup-restore-test]=playbooks/k8s-backup-restore-test.yml [backup-check]=playbooks/k8s-backup.yml [restore-inspect]=playbooks/k8s-restore-inspect.yml [certs]=playbooks/k8s-certs.yml [ntfy-restart]=playbooks/k8s-ntfy-restart.yml [grow-root]=playbooks/k8s-grow-root.yml [ssh-ca-trust-worker]=playbooks/ssh-ca-trust.yml [ssh-ca-trust-cp]=playbooks/ssh-ca-trust.yml [ssh-ca-trust-undo]=playbooks/ssh-ca-trust.yml)
+declare -A needs_file=([identity]="$keys/prod/identity.env" [users]="$keys/prod/identity.env" [clients]="$keys/prod/identity.env" [identity-values]="$keys/prod/identity.env" [ssh-ca-trust-worker]="$keys/prod/ssh-ca/user-ca.pub" [ssh-ca-trust-cp]="$keys/prod/ssh-ca/user-ca.pub")
+declare -A needs_var=([identity]=k8s_identity_values_file [users]=k8s_identity_values_file [clients]=k8s_identity_values_file [identity-values]=k8s_identity_values_file [ssh-ca-trust-worker]=ssh_ca_trust_user_ca_file [ssh-ca-trust-cp]=ssh_ca_trust_user_ca_file)
 # Fixed extra variables per name. identity, users and clients also set k8s_identity_secrets_store=openbao, so the realm's Secrets
 # are made as ExternalSecrets on store `openbao` (plan step 8a; put-apps must have written the values first). identity never replaces realm lab on prod: the role's default deletes the realm and
 # imports it again when its code changes, which on prod ends every sign-in and drops enrolled one-time codes. With false
 # the realm is only made when missing; a client is added in place by the role's clients tag.
-declare -A fixed_vars=([identity]="k8s_identity_realm_replace=false k8s_identity_secrets_store=openbao" [users]="k8s_identity_realm_replace=false k8s_identity_secrets_store=openbao" [clients]="k8s_identity_realm_replace=false k8s_identity_secrets_store=openbao" [backup-check]="k8s_backup_env_file=$keys/c1-backup.env" [gitops]="k8s_gitops_source_jellyfin_setup=false")
+declare -A fixed_vars=([identity]="k8s_identity_realm_replace=false k8s_identity_secrets_store=openbao" [users]="k8s_identity_realm_replace=false k8s_identity_secrets_store=openbao" [clients]="k8s_identity_realm_replace=false k8s_identity_secrets_store=openbao" [backup-check]="k8s_backup_env_file=$keys/c1-backup.env" [gitops]="k8s_gitops_source_jellyfin_setup=false" [ssh-ca-trust-worker]="ssh_ca_trust_hosts=k8s_workers" [ssh-ca-trust-cp]="ssh_ca_trust_hosts=k8s_control_plane")
 # Tags per name. identity runs every task plus the clients tag, which is off by default. The tag acts only on the clients in
 # k8s_identity_ensure_clients (empty by default), so the wrapper names them: proxmox, the client the realm gained after prod's
 # realm was made. It is added in place, with no realm replace. Name another client here, in its own pull request, to add it.
 declare -A fixed_tags=([identity]="all,clients" [gateway]="gateway" [gitops]="source,ui,sso" [observability]="metrics_server,metrics,logs,route,proof" [users]="secrets,users" [clients]="secrets,clients" [identity-values]="always" [certs]="issue")
-declare -A fixed_json=([identity]='{"k8s_identity_ensure_clients":["proxmox"]}' [clients]='{"k8s_identity_ensure_clients":["proxmox","openbao","opnsense","central-hub-app","homeassistant","mealie","headlamp","hill90-app","hub-mcp","vaultwarden"]}')
+declare -A fixed_json=([identity]='{"k8s_identity_ensure_clients":["proxmox"]}' [clients]='{"k8s_identity_ensure_clients":["proxmox","openbao","opnsense","central-hub-app","homeassistant","mealie","headlamp","hill90-app","hub-mcp","vaultwarden"]}' [ssh-ca-trust-undo]='{"ssh_ca_trust_hosts":"k8s_nodes","ssh_ca_trust_remove":true,"ssh_ca_trust_user_ca_file":"","ssh_ca_trust_accounts":[]}')
 
 usage() { echo "usage: c1-ansible list|check <name>|apply <name> <clearance id>|log" >&2; exit 2; }
 action=${1:-} name='' clearance=''
@@ -323,10 +327,17 @@ def die(m):
     print("c1-ansible: " + m, file=sys.stderr); sys.exit(1)
 inv = json.load(sys.stdin)
 hv = inv.get("_meta", {}).get("hostvars", {})
-nodes = set(inv.get("k8s_nodes", {}).get("hosts", []))
-for child in inv.get("k8s_nodes", {}).get("children", []):
-    nodes.update(inv.get(child, {}).get("hosts", []))
+def members(g):
+    out = set(inv.get(g, {}).get("hosts", []))
+    for c in inv.get(g, {}).get("children", []):
+        out |= members(c)
+    return out
+nodes = members("k8s_nodes")
 if not nodes: die("the prod inventory lists no k8s_nodes hosts")
+if which == "ssh-ca-trust-worker" and not members("k8s_workers"):
+    die("the prod inventory lists no k8s_workers hosts; refusing")
+if which == "ssh-ca-trust-cp" and not members("k8s_control_plane"):
+    die("the prod inventory lists no k8s_control_plane hosts; refusing")
 want = "-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + known
 bad = ("ansible_ssh_host", "ansible_ssh_extra_args", "ansible_ssh_args", "ansible_ssh_executable", "ansible_private_key_file")
 for h in nodes:
@@ -410,7 +421,7 @@ exec > >(tee -a "$log") 2>&1
 echo "c1-ansible: $action $name at central-hub $commit${clearance:+, clearance $clearance}"
 mode=(--check --diff)
 [[ $action == apply ]] && mode=()
-if [[ $name == node-ports || $name == grow-root ]]; then
+if [[ $name == node-ports || $name == grow-root || $name == ssh-ca-trust-worker || $name == ssh-ca-trust-cp || $name == ssh-ca-trust-undo ]]; then
   amap=$(ansible-inventory -i "$inventory/" --list | python3 -I -c '
 import json, sys
 inv = json.load(sys.stdin); hv = inv["_meta"]["hostvars"]

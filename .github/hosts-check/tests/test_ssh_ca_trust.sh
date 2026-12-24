@@ -69,6 +69,12 @@ E2
 run() { out=$(ansible-playbook -i localhost, "$t/play.yml" -e ansible_managed=managed "$@" 2>&1); rc=$?; [[ -z ${SHOW:-} ]] || echo "$out"; }
 reloads() { [[ -f $t/etc/reloads ]] && wc -l < "$t/etc/reloads" || echo 0; }
 
+# 0. --check --diff on a fresh host succeeds without writing or reloading
+run --check --diff
+if [[ $rc -eq 0 && ! -e $t/etc/dropin.conf && ! -e $t/etc/ca.pub && ! -e $t/etc/lab.krl && $(reloads) -eq 0 ]]; then
+  ok "0. check mode on a fresh host succeeds and writes or reloads nothing"
+else bad "0. rc=$rc reloads=$(reloads) $(echo "$out" | grep -v -i 'deprec\|^Origin\|^$' | tail -6)"; fi
+
 run
 if [[ $rc -eq 0 && -f $t/etc/dropin.conf && -f $t/etc/ca.pub && -f $t/etc/lab.krl && $(cat "$t/etc/principals/alice" 2>/dev/null) == lab-admin ]] &&
    grep -q '^TrustedUserCAKeys' "$t/etc/dropin.conf" && grep -q '^AuthorizedPrincipalsFile' "$t/etc/dropin.conf"; then
@@ -77,6 +83,11 @@ else bad "1a. rc=$rc $(echo "$out" | grep -v -i 'deprec\|^Origin\|^$' | tail -6)
 if [[ $(reloads) -eq 1 ]] && grep -q '^TrustedUserCAKeys' "$t/etc/live.conf" 2>/dev/null; then
   ok "1b. apply reloads sshd once, and the live config then trusts the CA"
 else bad "1b. reloads=$(reloads), live.conf $([[ -f $t/etc/live.conf ]] && echo present || echo missing)"; fi
+
+run --check --diff
+if [[ $rc -eq 0 && $(reloads) -eq 1 && $out == *"changed=0"* ]]; then
+  ok "1c. check mode on an already-configured host verifies sshd -T with changed=0"
+else bad "1c. rc=$rc reloads=$(reloads) $(echo "$out" | tail -6)"; fi
 
 run
 if [[ $rc -eq 0 && $(reloads) -eq 1 ]]; then ok "2. a second apply reloads nothing"; else bad "2. rc=$rc reloads=$(reloads)"; fi

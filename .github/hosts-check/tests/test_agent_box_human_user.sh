@@ -11,6 +11,10 @@
 #      and carry zero hardcoded `claude` Linux user assumptions.
 #   5. self_apply_inventory_vars.yml includes agent_box_human_user and agent_box_human_groups in
 #      the declared role variable set.
+#   6. Harness worker token ownership & restart-on-change: worker-token is chowned/chmodded to
+#      agent_box_user 0600 only when present (never read or created when absent), and
+#      central-hub-harness-worker.service restarts when its unit or token ownership changes while
+#      staying idempotent (`started`) on unchanged passes.
 # Usage: .github/hosts-check/tests/test_agent_box_human_user.sh
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -133,6 +137,37 @@ self_apply_vars = open(role + "/tasks/self_apply_inventory_vars.yml").read()
 assert "defaults/main.yml" in self_apply_vars and "meta/argument_specs.yml" in self_apply_vars
 declared = set(defaults.keys()) | set(specs.keys())
 assert {"agent_box_user", "agent_box_human_user", "agent_box_human_groups"} <= declared
+
+# 6a. Harness worker token stat/chown and unit restart-on-change task structure
+tok_stat = next(x for x in tasks if x.get("name") == "Is the harness worker's token file there")
+assert tok_stat["ansible.builtin.stat"]["path"] == "{{ agent_box_harness_worker_dir }}/worker-token"
+assert tok_stat["ansible.builtin.stat"]["get_checksum"] is False
+assert tok_stat["ansible.builtin.stat"]["get_mime"] is False
+assert tok_stat["ansible.builtin.stat"]["get_attributes"] is False
+assert tok_stat["register"] == "agent_box_harness_worker_token_file"
+
+tok_file = next(x for x in tasks if x.get("name") == "The harness worker's token file (the session user's, 0600, when present)")
+tf = tok_file["ansible.builtin.file"]
+assert tf["path"] == "{{ agent_box_harness_worker_dir }}/worker-token"
+assert tf["state"] == "file"
+assert tf["owner"] == "{{ agent_box_user }}"
+assert tf["group"] == "{{ agent_box_user }}"
+assert tf["mode"] == "0600"
+assert tok_file["no_log"] is True
+assert tok_file["register"] == "agent_box_harness_worker_token_owner"
+assert "agent_box_harness_worker_token_file.stat.exists | default(false)" in tok_file["when"]
+assert "agent_box_harness_worker_token_file.stat.isreg | default(false)" in tok_file["when"]
+
+svc_task = next(x for x in tasks if x.get("name") == "The harness worker on")
+st_expr = svc_task["ansible.builtin.systemd_service"]["state"]
+# Evaluate Ansible's `is changed` test against mock registered results.
+jenv = jinja2.Environment()
+jenv.tests["changed"] = lambda obj: bool(obj.get("changed"))
+st_tmpl = jenv.from_string(st_expr)
+assert st_tmpl.render(agent_box_harness_worker_unit={"changed": True}, agent_box_harness_worker_token_owner={"changed": False}, ansible_check_mode=False) == "restarted"
+assert st_tmpl.render(agent_box_harness_worker_unit={"changed": False}, agent_box_harness_worker_token_owner={"changed": True}, ansible_check_mode=False) == "restarted"
+assert st_tmpl.render(agent_box_harness_worker_unit={"changed": False}, agent_box_harness_worker_token_owner={"changed": False}, ansible_check_mode=False) == "started"
+assert st_tmpl.render(agent_box_harness_worker_unit={"changed": True}, agent_box_harness_worker_token_owner={"changed": True}, ansible_check_mode=True) == "started"
 PY
 then
   ok "1/3/4/5. defaults, argument_specs, limits, sudoers, nft, worker unit, and tasks cleanly separate human and neutral agent users"
@@ -209,5 +244,57 @@ run_case fail "rejects caddy group on human user" "owner" '["caddy"]' "agent" ""
 run_case fail "rejects runner group on human user" "owner" '["ghrunner"]' "agent" "ghrunner"
 run_case fail "rejects keys group on human user" "owner" '["keys"]' "agent" ""
 run_case fail "rejects invalid group name on human user" "owner" '["Bad Group"]' "agent" ""
+
+# 6b. Run the real harness worker dir/stat/token-file tasks via ansible-playbook against a temp folder:
+# absent token is never created; present token is tightened to 0600 without altering content; second pass is changed=0.
+mkdir -p "$t/hw"
+python3 -I - "$role/tasks/main.yml" "$t/hw-play.yml" "$t/hw" "$(id -un)" "$(id -gn)" <<'PY'
+import sys, yaml
+tasks_path, out_path, hw_dir, user, group = sys.argv[1:6]
+tasks = yaml.safe_load(open(tasks_path))
+wanted = [
+    "The harness worker's own folder (the session user's, 0700)",
+    "Is the harness worker's token file there",
+    "The harness worker's token file (the session user's, 0600, when present)",
+]
+picked = []
+for name in wanted:
+    task = dict(next(x for x in tasks if x.get("name") == name))
+    task.pop("tags", None)
+    if "ansible.builtin.file" in task:
+        task["ansible.builtin.file"] = dict(task["ansible.builtin.file"])
+        task["ansible.builtin.file"]["group"] = group
+    picked.append(task)
+play = [{
+    "hosts": "localhost",
+    "connection": "local",
+    "gather_facts": False,
+    "vars": {
+        "agent_box_harness_worker_enabled": True,
+        "agent_box_harness_worker_dir": hw_dir,
+        "agent_box_user": user,
+    },
+    "tasks": picked,
+}]
+yaml.safe_dump(play, open(out_path, "w"), sort_keys=False)
+PY
+ANSIBLE_NOCOLOR=1 ansible-playbook -i localhost, "$t/hw-play.yml" >"$t/hw1.out" 2>&1; hw1rc=$?
+if [[ $hw1rc -eq 0 && ! -e $t/hw/worker-token ]]; then
+  ok "6b. absent worker-token is skipped cleanly and never created"
+else
+  bad "6b. absent worker-token failed: rc=$hw1rc $(tail -5 "$t/hw1.out")"
+fi
+printf 'placeholder-token-value\n' > "$t/hw/worker-token"
+chmod 0644 "$t/hw/worker-token"
+ANSIBLE_NOCOLOR=1 ansible-playbook -i localhost, "$t/hw-play.yml" >"$t/hw2.out" 2>&1; hw2rc=$?
+ANSIBLE_NOCOLOR=1 ansible-playbook -i localhost, "$t/hw-play.yml" >"$t/hw3.out" 2>&1; hw3rc=$?
+mode_after=$(python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$t/hw/worker-token")
+if [[ $hw2rc -eq 0 && $hw3rc -eq 0 && $mode_after == "0o600" &&
+      $(cat "$t/hw/worker-token") == "placeholder-token-value" &&
+      $(grep -c "changed=1" "$t/hw2.out") -ge 1 && $(grep -c "changed=0" "$t/hw3.out") -ge 1 ]]; then
+  ok "6c. present worker-token is set to 0600 without modifying contents and second pass reports changed=0"
+else
+  bad "6c. rc2=$hw2rc rc3=$hw3rc mode=$mode_after out3=$(tail -4 "$t/hw3.out")"
+fi
 
 exit "$fail"
