@@ -87,6 +87,8 @@ With `vps_app_host_runtime: docker`, the role's default since [spec 0023](../spe
 
 **The rollback.** A PR that sets `vps_app_host_runtime` back to `podman`, after the owner's go, then `apply`. The role puts the Quadlet files back unstarted, and `vps-backup switch podman` stops the writers' containers, takes the final backup from the Docker side, stops the project and Docker, puts the addresses back, restores Valkey's RDB (sha256 checked) before the host's Valkey starts, PostgreSQL into an emptied `paperclip-db` volume and Paperclip's data into `paperclip-data`, and only then starts the writers and runs every proof. A failed sha256 or row-count check stops it before any writer starts; the proofs run after the writers started, so a failed proof leaves them running and fails the apply. The Podman images, volumes and data stay until a later cleanup.
 
+**The shared memory collection.** While `hermes-qdrant` runs, `vps-apply secrets` and a passing `vps-apply host` make the collection `shared_cross_harness` (1024 dimensions, Cosine) if it is missing, and print `present`, `created` or `FAIL`; a `FAIL` fails the run. An existing collection is left as it is, its size unchecked. The first `host` run after this change still runs the old `vps-apply` while it installs the new one, so the collection appears on the next `host` or `secrets` run.
+
 ## Check access from the VPS to hub-mcp
 
 A healthy app can still time out when it calls the lab. Check this path after a rebuild or when all three apps lose access together. Use the private zone and addresses from inventory. Keep those values out of the repository.

@@ -54,6 +54,18 @@ The rendered policy names the Proxmox host's address, so the run prints only the
 5. Run `plan` again.
    - expect: `0 to add, 0 to change, 0 to destroy`.
 
+## The agent box SSH-user guard
+
+`apply` and `apply-recorded` compare the live policy with the planned one and refuse, applying nothing and spending no go, when a user that an `accept` rule lets `tag:agent` sign in as on `tag:agent-box` would no longer be allowed (`refused: ssh-user-drop`), or when that cannot be checked (`refused: ssh-user-check`). `plan` prints a `WARNING` line for either. Only a count is printed, never a name.
+
+The usual cause is a box tfvars whose `agent_box_agent_ssh_users` lags the live policy: fix that file and plan again. For an intended removal, someone with full `sudo` on the box, not the session's or the runner's rule, runs from `/`:
+
+```sh
+sudo -u guardops TAILNET_POLICY_ALLOW_SSH_USER_DROP=1 /usr/local/libexec/agent-box/tailnet-policy.sh apply <ref> <hash>
+```
+
+The guard is in this wrapper only, so a raw `tofu apply` from the Mac is not checked. It takes effect once the `agent_box` role installs this wrapper on the box.
+
 ## From the box itself
 
 The wrapper runs as `guardops` with the policy's own OAuth client (`/etc/agent-keys-guard/tailnet-policy.env`, the two `TAILSCALE_OAUTH_CLIENT_*` lines) and a session on the box can apply a saved plan with no workflow and no card. Not run on the box yet: the client and tfvars are not there until the owner's go for the copy.
