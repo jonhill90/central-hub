@@ -739,7 +739,7 @@ class Build:
             audience[skill] = who
         return names, audience
 
-    def seed_skills(self, profiles):
+    def seed_skills(self, profiles, forged=()):
         names, audience = self.local_audience(profiles)
         image = skill_targets(self.skills, profiles)
         local = self.root / "skills"
@@ -754,6 +754,16 @@ class Build:
             for line in r.stdout.decode().splitlines():
                 if line.startswith("changed: "):
                     self.note(f"{name} {line[len('changed: '):]}")
+        fleet_local = [n for n in names if n not in audience]
+        if forged and fleet_local:
+            pairs = [[f"@tmp/{n}", n] for n in fleet_local]
+            for name in forged:
+                r = self.sh('d=$(mktemp -d) && tar -x -C "$d" && OPT_OUT="$2" "$1" -I -c "$3" skills "$4" "$d" "$5" "$6"; rc=$?; '
+                            'rm -rf "$d"; exit $rc',
+                            PYTHON, OPT_OUT, FSOPS, self.home(name), json.dumps(pairs), json.dumps([]), stdin=blob)
+                for line in r.stdout.decode().splitlines():
+                    if line.startswith("changed: "):
+                        self.note(f"{name} {line[len('changed: '):]}")
 
     def live_profiles(self):
         r = self.fsops("live_profiles", DATA)
@@ -893,7 +903,8 @@ class Build:
         profiles = sorted(p.name for p in (self.root / "profiles").iterdir() if p.is_dir())
         self.sync_memory_configs()
         self.sync_provider_keys(profiles)
-        self.seed_skills(profiles)
+        forged = sorted(set(self.live_profiles()) - set(profiles))
+        self.seed_skills(profiles, forged=forged)
         local_plugins = self.seed_local_plugins(profiles)
         self.plugins(profiles, pack, local_plugins=local_plugins)
         print(f"hermes-native-build: {len(self.changed)} change(s) on {', '.join(profiles)}")
