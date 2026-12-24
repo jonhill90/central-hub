@@ -48,6 +48,7 @@ The body holds the rule itself, worded with BCP 14 key words (RFC 2119, RFC 8174
 | STD-0007 | [Reverse proxy and private HTTPS](0007-reverse-proxy-and-private-https.md) | proposed | every HTTP, HTTPS, and WebSocket service on every platform host (Kubernetes clusters, VPS hosts, inference hosts, and the agent box) | 8 Platform |
 | STD-0008 | [How to write standards](0008-how-to-write-standards.md) | active | every normative standard in docs/standards/ in this repository and any repository that adopts this standard | 8 Platform |
 | STD-0009 | [Repository organization and progressive disclosure](0009-repository-organization-and-progressive-disclosure.md) | active | this repository and any owned code, platform, application, dotfiles, skills, or library repository that adopts this standard | 8 Platform |
+| STD-0010 | [Azure resource naming and hierarchy](0010-azure-resource-naming-and-hierarchy.md) | proposed | every Azure management group, subscription, resource group, and Azure resource provisioned under this platform and adopting Azure repositories | 8 Platform |
 
 ## Files that go with a standard
 
