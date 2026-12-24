@@ -365,6 +365,18 @@ A session user cannot open `/var/log/box-apply.log` (root-only), so it reads it 
 
 If a result is not what the install should have produced, the install is not proven; read the box-apply line's `detail` before trying again.
 
+## GitHub App token CLI and operator CLIs
+
+By default (`agent_box_github_app_token_cli_enabled: true`), the role installs the strict-FOSS GitHub App installation token CLI at `/usr/local/libexec/agent-box/github-app-token.py` (root-owned, mode `0755`). After unpacking `gh` and `gcloud`, the role also applies recursive `a+rX` permissions on both unpacked trees so non-root sessions can run them even when `box-apply` runs under `umask 077`.
+
+- Verify the CLI tools as the session user (`agent`):
+  - `/usr/local/libexec/agent-box/github-app-token.py --help`
+  - `gh --version`
+  - `gcloud --version`
+  - `az --version`
+- Disable installation of `github-app-token.py`: set `agent_box_github_app_token_cli_enabled: false` in the inventory.
+- Security boundary: installing `github-app-token.py` holds zero credentials and does not grant sessions access to any GitHub App private key. App private keys stay strictly out of git in `0600`/`0400` host files or passed over stdin.
+
 ## Remote coding-agent control planes (opt-in)
 
 Set `agent_box_remote_harnesses_enabled: true` (and `agent_box_remote_harnesses_tailscale_ip` in private inventory) to write user-level systemd config for Rex (`rex.service.d/tailnet.conf`), T3 Code (`~/.t3/service.env`), Orca (`orca-serve.service.d/limits.conf`), and Herdr (`~/.config/systemd/user/herdr.service`) under the unprivileged session user (`agent_box_user`, with `loginctl enable-linger`). All file writes under the session user's home execute as `agent_box_user`, never `root`; over the tailnet, the tailnet policy admits `autogroup:admin` to `tag:agent-box` while keeping other tags (`tag:agent`, `tag:vps`) denied Caddy `443` and raw control-plane ports (`3773`, `4773`, `6768`).
