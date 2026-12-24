@@ -12,6 +12,9 @@
     "status": { "enum": ["draft", "proposed", "accepted", "done", "dropped", "superseded"] },
     "created": { "$ref": "common.schema.json#/$defs/date" },
     "updated": { "$ref": "common.schema.json#/$defs/date" },
+    "last-verified": { "$ref": "common.schema.json#/$defs/date" },
+    "reviewed": { "$ref": "common.schema.json#/$defs/date" },
+    "stale": { "type": ["boolean", "string"] },
     "supersedes": { "type": "array", "items": { "type": "string" } },
     "superseded-by": { "type": ["null", "string"] },
     "accepted-evidence": {

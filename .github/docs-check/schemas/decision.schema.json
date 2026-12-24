@@ -18,6 +18,9 @@
     "supersedes": { "$ref": "common.schema.json#/$defs/decisionIds" },
     "superseded-by": { "$ref": "common.schema.json#/$defs/nullOrDecisionId" },
     "accepted-evidence": { "oneOf": [ { "$ref": "common.schema.json#/$defs/approval" }, { "$ref": "common.schema.json#/$defs/approvalLegacy" } ] },
+    "last-verified": { "$ref": "common.schema.json#/$defs/date" },
+    "reviewed": { "$ref": "common.schema.json#/$defs/date" },
+    "stale": { "type": ["boolean", "string"] },
     "revisit-when": { "type": "string", "minLength": 1 }
   },
   "allOf": [

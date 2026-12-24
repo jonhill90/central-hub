@@ -130,6 +130,15 @@ class DocFreshnessTests(unittest.TestCase):
         f = self.root / "docs/runbooks/empty-then-valid.md"
         self.assertEqual(freshness.main([str(f), "--today", "2026-12-24"]), 2)
 
+    def test_front_matter_schemas_allow_freshness_fields(self):
+        import json
+        schemas_dir = Path(__file__).resolve().parent.parent / "schemas"
+        for name in ("runbook.schema.json", "standard.schema.json", "decision.schema.json", "spec.schema.json"):
+            schema = json.loads((schemas_dir / name).read_text(encoding="utf-8"))
+            props = schema.get("properties", {})
+            for field in ("last-verified", "reviewed", "stale"):
+                self.assertIn(field, props, f"{name} missing optional freshness field {field}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
