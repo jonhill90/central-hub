@@ -18,7 +18,8 @@ Five checks:
   decision-refs a file that cites an owner "Decision #N" but names no decision record (D-NNNN with a file)
                 and has no "No ADR:" line. Decision records themselves pass.
   raw-ip-urls   a raw non-loopback http://<ip>:<port> URL under hosts/ outside test files and allowlisted
-                healthchecks. Loopback addresses (127.0.0.0/8, [::1]) pass.
+                healthchecks. Loopback addresses (127.0.0.0/8, [::1]) and non-HTTP TCP DSNs/URIs using
+                private DNS names and native ports (e.g., postgresql://...:5432, rediss://...:6379) pass.
 
 Optional --json-report PATH (or "-" for stdout) writes a deterministic JSON report of guard findings plus
 accepted decision records (docs/decisions/*.md) and active standards (docs/standards/*.md) whose referenced
