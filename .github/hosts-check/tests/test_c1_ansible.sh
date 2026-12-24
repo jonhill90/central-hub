@@ -25,6 +25,10 @@
 #      clearance id); apply without one is refused.
 #  20. grow-root runs its playbook with no tags, no extra variables and no values file; its output shows nodes as cp-N and wk-N and
 #      masks every address, in the screen and in the log; apply needs a clearance id.
+#  21. ssh-ca-trust-worker, ssh-ca-trust-cp and ssh-ca-trust-undo run playbooks/ssh-ca-trust.yml (serial: 1) against k8s_workers,
+#      k8s_control_plane and k8s_nodes respectively; the apply lanes fail closed when user-ca.pub is missing/empty or their target
+#      group has no hosts, undo runs without user-ca.pub with ssh_ca_trust_remove=true, all three mask hostnames/IPs, and apply
+#      requires a clearance id.
 #   4c. apply takes a GitHub PR+SHA clearance id, pr-<PR number>-<7 to 40 lowercase hex>, and logs it; a malformed one
 #      (PR 0, a non-hex SHA, uppercase, too short or long, none, a space) exits 2 and runs nothing.
 #   5. log prints the run's own lines.
@@ -52,11 +56,21 @@ venv=$t/libexec/ansible-venv/bin
 mkdir -p "$t/libexec"; cp hosts/ansible/roles/agent_box/files/prod-root-vars.py "$t/libexec/prod-root-vars.py"
 mkdir -p "$t/bin" "$venv" "$t/keys/prod" "$t/work/state" "$t/work/central-hub" "$t/run"
 ln -s "$(command -v python3)" "$venv/python3"
+if ! command -v flock >/dev/null 2>&1; then
+  cat > "$t/bin/flock" <<'S'
+#!/usr/bin/env python3
+import fcntl, sys
+fd = int(sys.argv[-1])
+flags = fcntl.LOCK_EX | (fcntl.LOCK_NB if "-n" in sys.argv[1:-1] else 0)
+fcntl.flock(fd, flags)
+S
+  chmod +x "$t/bin/flock"
+fi
 cat > "$t/bin/git" <<'S'
 #!/bin/bash
 case "$*" in
   *"remote get-url"*) echo https://example.invalid/central-hub.git ;;
-  clone*) mkdir -p "${@: -1}/.git" "${@: -1}/hosts/ansible/playbooks"; for pb in identity-admin-check identity-admin-recover identity gateway gitops observability certs backup-status backup-restore-test backup restore-inspect node-ports ntfy-restart grow-root; do : > "${@: -1}/hosts/ansible/playbooks/k8s-$pb.yml"; done ;;
+  clone*) mkdir -p "${@: -1}/.git" "${@: -1}/hosts/ansible/playbooks"; for pb in identity-admin-check identity-admin-recover identity gateway gitops observability certs backup-status backup-restore-test backup restore-inspect node-ports ntfy-restart grow-root; do : > "${@: -1}/hosts/ansible/playbooks/k8s-$pb.yml"; done; : > "${@: -1}/hosts/ansible/playbooks/ssh-ca-trust.yml" ;;
   *rev-parse*) echo abc1234 ;;
 esac
 exit 0
@@ -74,7 +88,6 @@ S
 chmod +x "$t/bin/git" "$venv/ansible-inventory" "$venv/ansible-playbook"
 sed -e "s|^keys=.*|keys=$t/keys|" -e "s|^libexec=.*|libexec=$t/libexec|" -e "s|^work=.*|work=$t/work|" \
     -e "s|PATH=\$libexec/ansible-venv/bin:/usr/local/bin|PATH=\$libexec/ansible-venv/bin:$t/bin:/usr/local/bin|" \
-    -e "s|^declare -A needs_file=.*|declare -A needs_file=([identity]=\"$t/keys/prod/identity.env\" [users]=\"$t/keys/prod/identity.env\" [clients]=\"$t/keys/prod/identity.env\" [identity-values]=\"$t/keys/prod/identity.env\")|" \
     hosts/ansible/roles/agent_box/files/c1-ansible.sh > "$t/run/c1-ansible.sh"
 if ! grep -q "^keys=$t/keys" "$t/run/c1-ansible.sh" || ! grep -q "identity.env" "$t/run/c1-ansible.sh"; then
   echo "FAIL the test could not point the wrapper at its folders"; exit 1
@@ -99,7 +112,7 @@ if [[ $r1 == "2:none 2:none 2:none 2:none 2:none 2:none 2:none 2:none " ]]; then
 
 run list; l=$out
 run check identity
-if [[ $l == $'backup-check\nbackup-restore-test\nbackup-status\ncerts\nclients\ngateway\ngitops\ngrow-root\nidentity\nidentity-admin-check\nidentity-admin-recover\nidentity-values\nnode-ports\nntfy-restart\nobservability\nrestore-inspect\nusers' && $rc -ne 0 && $out == *"identity.env is missing"* && -z $calls ]]; then ok "2. list; a missing values file stops the run"; else bad "2. $l $rc $out"; fi
+if [[ $l == $'backup-check\nbackup-restore-test\nbackup-status\ncerts\nclients\ngateway\ngitops\ngrow-root\nidentity\nidentity-admin-check\nidentity-admin-recover\nidentity-values\nnode-ports\nntfy-restart\nobservability\nrestore-inspect\nssh-ca-trust-cp\nssh-ca-trust-undo\nssh-ca-trust-worker\nusers' && $rc -ne 0 && $out == *"identity.env is missing"* && -z $calls ]]; then ok "2. list; a missing values file stops the run"; else bad "2. $l $rc $out"; fi
 
 echo "X=1" > "$t/keys/prod/identity.env"
 ens='{"k8s_identity_ensure_clients":["proxmox"]}'
@@ -385,4 +398,71 @@ nc=$(grep -v '^ *#' "$nr")
 if [[ $(grep -c "'rollout', 'restart'" <<< "$nc") -eq 1 ]] && ! grep -qiE "delete|state: absent|'get', 'secret|-o', '(yaml|json)|jsonpath" <<< "$nc"; then
   ok "18b. the ntfy-restart playbook has one restart, no delete, and no read of a Secret's data"
 else bad "18b. the ntfy-restart playbook does more than restart or reads data"; fi
+
+# 21: ssh-ca-trust-worker, ssh-ca-trust-cp, ssh-ca-trust-undo
+inventory "${np_inv[@]}"
+cat > "$venv/ansible-playbook" <<S
+#!/bin/bash
+echo "playbook \$*" >> $t/calls
+echo "changed: [wk-aa.lab.example] (192.0.2.11)"
+echo "ok: [cp-zz.lab.example] (192.0.2.10, 198.51.100.7)"
+S
+# 21a: missing and empty user-ca.pub fail closed before ansible-playbook runs
+rm -rf "$t/keys/prod/ssh-ca"
+run check ssh-ca-trust-worker; sw_miss_rc=$rc sw_miss_calls=$calls sw_miss_out=$out
+run check ssh-ca-trust-cp; sc_miss_rc=$rc sc_miss_calls=$calls sc_miss_out=$out
+mkdir -p "$t/keys/prod/ssh-ca"
+: > "$t/keys/prod/ssh-ca/user-ca.pub"
+run check ssh-ca-trust-worker; sw_empty_rc=$rc sw_empty_calls=$calls sw_empty_out=$out
+if [[ $sw_miss_rc -ne 0 && -z $sw_miss_calls && $sw_miss_out == *"user-ca.pub is missing"* &&
+      $sc_miss_rc -ne 0 && -z $sc_miss_calls && $sc_miss_out == *"user-ca.pub is missing"* &&
+      $sw_empty_rc -ne 0 && -z $sw_empty_calls && $sw_empty_out == *"user-ca.pub is missing"* ]]; then
+  ok "21a. ssh-ca-trust-worker and ssh-ca-trust-cp refuse when user-ca.pub is missing or empty"
+else bad "21a. $sw_miss_rc [$sw_miss_out] | $sc_miss_rc [$sc_miss_out] | $sw_empty_rc [$sw_empty_out]"; fi
+
+# 21b: empty target group fails closed
+echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyExample test-ca" > "$t/keys/prod/ssh-ca/user-ca.pub"
+inventory "all:" "  children:" "    k8s_nodes:" "      children:" "        k8s_control_plane:" "          hosts:" "            cp-zz.lab.example: {ansible_host: 192.0.2.10}"
+run check ssh-ca-trust-worker; sw_nogrp_rc=$rc sw_nogrp_calls=$calls sw_nogrp_out=$out
+echo '{"seal_node": "wk-aa.lab.example", "store_host": "bao.invalid"}' > "$t/work/openbao-prod.json"
+inventory "all:" "  children:" "    k8s_nodes:" "      children:" "        k8s_workers:" "          hosts:" "            wk-aa.lab.example: {ansible_host: 192.0.2.11}"
+run check ssh-ca-trust-cp; sc_nogrp_rc=$rc sc_nogrp_calls=$calls sc_nogrp_out=$out
+echo '{"seal_node": "cp-zz.lab.example", "store_host": "bao.invalid"}' > "$t/work/openbao-prod.json"
+if [[ $sw_nogrp_rc -ne 0 && -z $sw_nogrp_calls && $sw_nogrp_out == *"no k8s_workers hosts"* &&
+      $sc_nogrp_rc -ne 0 && -z $sc_nogrp_calls && $sc_nogrp_out == *"no k8s_control_plane hosts"* ]]; then
+  ok "21b. ssh-ca-trust-worker and ssh-ca-trust-cp refuse when their target inventory group is empty"
+else bad "21b. $sw_nogrp_rc [$sw_nogrp_out] | $sc_nogrp_rc [$sc_nogrp_out]"; fi
+
+# 21c: worker & cp check/apply, output masking, and clearance-id enforcement
+rm -f "$t/work/c1-ansible/logs/"run-*.log
+inventory "${np_inv[@]}"
+run check ssh-ca-trust-worker; sw1rc=$rc sw1=$calls sw1o=$out; sw1log=$(cat "$(find "$t/work/c1-ansible/logs" -name 'run-*.log' | sort | tail -n 1)")
+run apply ssh-ca-trust-worker "$clr"; sw2rc=$rc sw2=$calls sw2o=$out
+run apply ssh-ca-trust-worker; sw3rc=$rc sw3=$calls
+run check ssh-ca-trust-cp; sc1rc=$rc sc1=$calls sc1o=$out
+run apply ssh-ca-trust-cp "$clr"; sc2rc=$rc sc2=$calls sc2o=$out
+run apply ssh-ca-trust-cp; sc3rc=$rc sc3=$calls
+if [[ $sw1rc -eq 0 && $sw1 == *"playbooks/ssh-ca-trust.yml -e ssh_ca_trust_user_ca_file=$t/keys/prod/ssh-ca/user-ca.pub -e ssh_ca_trust_hosts=k8s_workers --check --diff" &&
+      $sw1o == *"changed: [wk-1] (wk-1)"* && $sw1o != *"192.0.2."* && $sw1o != *"lab.example"* && $sw1log != *"192.0.2."* && $sw1log != *"lab.example"* &&
+      $sw2rc -eq 0 && $sw2 == *"playbooks/ssh-ca-trust.yml -e ssh_ca_trust_user_ca_file=$t/keys/prod/ssh-ca/user-ca.pub -e ssh_ca_trust_hosts=k8s_workers" && $sw2 != *--check* && $sw2o == *"clearance $clr"* &&
+      $sw3rc -eq 2 && -z $sw3 &&
+      $sc1rc -eq 0 && $sc1 == *"playbooks/ssh-ca-trust.yml -e ssh_ca_trust_user_ca_file=$t/keys/prod/ssh-ca/user-ca.pub -e ssh_ca_trust_hosts=k8s_control_plane --check --diff" &&
+      $sc1o == *"ok: [cp-1] (cp-1, <ip>)"* && $sc1o != *"192.0.2."* && $sc1o != *"lab.example"* &&
+      $sc2rc -eq 0 && $sc2 == *"playbooks/ssh-ca-trust.yml -e ssh_ca_trust_user_ca_file=$t/keys/prod/ssh-ca/user-ca.pub -e ssh_ca_trust_hosts=k8s_control_plane" && $sc2 != *--check* && $sc2o == *"clearance $clr"* &&
+      $sc3rc -eq 2 && -z $sc3 ]]; then
+  ok "21c. ssh-ca-trust-worker and ssh-ca-trust-cp target k8s_workers/k8s_control_plane with user-ca.pub, mask output/logs, and require a clearance id for apply"
+else bad "21c. sw=$sw1rc [$sw1] $sw2rc [$sw2] $sw3rc | sc=$sc1rc [$sc1] $sc2rc [$sc2] $sc3rc"; fi
+
+# 21d: ssh-ca-trust-undo works even when user-ca.pub is absent, passes ssh_ca_trust_remove=true, masks output, and requires clearance id
+rm -rf "$t/keys/prod/ssh-ca" "$t/work/c1-ansible/logs/"run-*.log
+undo_json='{"ssh_ca_trust_hosts":"k8s_nodes","ssh_ca_trust_remove":true,"ssh_ca_trust_user_ca_file":"","ssh_ca_trust_accounts":[]}'
+run check ssh-ca-trust-undo; su1rc=$rc su1=$calls su1o=$out; su1log=$(cat "$(find "$t/work/c1-ansible/logs" -name 'run-*.log' | sort | tail -n 1)")
+run apply ssh-ca-trust-undo "$clr"; su2rc=$rc su2=$calls su2o=$out
+run apply ssh-ca-trust-undo; su3rc=$rc su3=$calls
+if [[ $su1rc -eq 0 && $su1 == *"playbooks/ssh-ca-trust.yml -e $undo_json --check --diff" &&
+      $su1o == *"changed: [wk-1] (wk-1)"* && $su1o != *"192.0.2."* && $su1o != *"lab.example"* && $su1log != *"192.0.2."* && $su1log != *"lab.example"* &&
+      $su2rc -eq 0 && $su2 == *"playbooks/ssh-ca-trust.yml -e $undo_json" && $su2 != *--check* && $su2o == *"clearance $clr"* &&
+      $su3rc -eq 2 && -z $su3 ]] && grep -q '^  serial: 1$' hosts/ansible/playbooks/ssh-ca-trust.yml; then
+  ok "21d. ssh-ca-trust-undo runs serial: 1 rollback over k8s_nodes even without user-ca.pub, masks output/logs, and requires a clearance id"
+else bad "21d. $su1rc [$su1] $su2rc [$su2] $su3rc"; fi
 exit "$fail"
