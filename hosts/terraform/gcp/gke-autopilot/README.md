@@ -25,11 +25,13 @@ flowchart LR
 2. Copy the example and fill in the private values:
 
 ```sh
-install -d -m 0700 "$HOME/.local/state/central-hub"
 cp gcp.tfvars.example gcp.tfvars && chmod 0600 gcp.tfvars
-tofu init -backend-config="path=$HOME/.local/state/central-hub/gcp-gke-autopilot.tfstate"
+export TF_VAR_state_key="$(cat ~/.config/central-hub/tofu-state-key-v1.txt)"
+tofu init -backend-config="bucket=<state-bucket>" -backend-config="prefix=gcp/gke-autopilot"
 tofu plan -var-file=gcp.tfvars
 ```
+
+State is AES-GCM encrypted client-side in GCS (`enforced = true` in `backend.tf`); see [docs/runbooks/encrypt-opentofu-state.md](../../../../docs/runbooks/encrypt-opentofu-state.md).
 
 ## Day-1 billing guardrails (G5)
 

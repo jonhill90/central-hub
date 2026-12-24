@@ -36,11 +36,13 @@ flowchart LR
 1. Copy the example and fill in the private values:
 
 ```sh
-install -d -m 0700 "$HOME/.local/state/central-hub"
 cp gcp.tfvars.example gcp.tfvars && chmod 0600 gcp.tfvars
-tofu init -backend-config="path=$HOME/.local/state/central-hub/gcp-agent-platform.tfstate"
+export TF_VAR_state_key="$(cat ~/.config/central-hub/tofu-state-key-v1.txt)"
+tofu init -backend-config="bucket=<state-bucket>" -backend-config="prefix=gcp/agent-platform"
 tofu plan -var-file=gcp.tfvars
 ```
+
+State is AES-GCM encrypted client-side in GCS (`enforced = true` in `backend.tf`); see [docs/runbooks/encrypt-opentofu-state.md](../../../../docs/runbooks/encrypt-opentofu-state.md).
 
 1. Cloud Logging creates each partitioned table (`cloudaudit_googleapis_com_activity`, `cloudaudit_googleapis_com_data_access`, `cloudaudit_googleapis_com_policy`, `cloudaudit_googleapis_com_system_event`) lazily after the first matching audit event lands (`[not tested]` until live apply and first event).
 

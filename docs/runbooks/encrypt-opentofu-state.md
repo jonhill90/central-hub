@@ -7,7 +7,7 @@ runner: an operator or agent lane on the controller
 outcome: state files are AES-GCM encrypted client-side with zero plaintext values, fail closed on missing or wrong passphrases, and support zero-downtime key rotation
 needs: OpenTofu 1.7 or newer (tested on 1.13.2); a 0600 passphrase file stored outside the repository (or an OpenBao secret); for remote roots, a private versioned GCS bucket with uniform bucket-level access and public access prevention
 private-values: [state_encryption_passphrase, state_encryption_passphrase_old, state_encryption_passphrase_new, state_bucket_name]
-files: [hosts/terraform/README.md, .github/hosts-check/tests/test_opentofu_state_encryption.sh]
+files: [hosts/terraform/README.md, .github/hosts-check/tests/test_opentofu_state_encryption.sh, hosts/terraform/home/dns/backend.tf, hosts/terraform/gcp/foundation/backend.tf, hosts/terraform/gcp/billing-guard/backend.tf, hosts/terraform/gcp/gke-autopilot/backend.tf, hosts/terraform/gcp/agent-platform/backend.tf, hosts/terraform/gcp/workload-placement/backend.tf]
 last-tested: 2026-12-24, an agent lane on macOS with OpenTofu v1.13.2, running test_opentofu_state_encryption.sh offline and live GCS AES-GCM migration for home/dns and gcp/* roots
 superseded-by:
 ---
@@ -33,7 +33,7 @@ flowchart LR
 
 ## Remote GCS backend (controller-managed roots)
 
-Controller-managed roots (`home/dns`, `gcp/foundation`, `gcp/billing-guard`, `gcp/gke-autopilot`, `gcp/agent-platform`, `gcp/workload-placement`) declare partial `backend "gcs" {}` configuration. Bucket requirements: Standard class, uniform bucket-level access enabled, public access prevention enforced, object versioning enabled, and a lifecycle rule deleting noncurrent versions after 10 newer versions or 90 days.
+Controller-managed roots (`home/dns`, `gcp/foundation`, `gcp/billing-guard`, `gcp/gke-autopilot`, `gcp/agent-platform`, `gcp/workload-placement`) declare partial `backend "gcs" {}` configuration with client-side AES-GCM encryption (`enforced = true`) committed directly in `backend.tf`. Because enforcement lives in `backend.tf`, running `tofu plan` or `tofu apply` without `TF_VAR_state_key` fails closed instead of writing plaintext state. Bucket requirements: Standard class, uniform bucket-level access enabled, public access prevention enforced, object versioning enabled, and a lifecycle rule deleting noncurrent versions after 10 newer versions or 90 days.
 
 1. Authenticate to GCS without interactive browser ADC when `gcloud` already holds a session:
 
@@ -42,13 +42,15 @@ Controller-managed roots (`home/dns`, `gcp/foundation`, `gcp/billing-guard`, `gc
    export TF_VAR_state_key="$(cat ~/.config/central-hub/tofu-state-key-v1.txt)"
    ```
 
-2. Initialize with the bucket and prefix for the run folder (using an untracked `encryption.override.tf` with `enforced = true`):
+2. Initialize with the bucket and prefix for the run folder. On a fresh checkout, run `tofu init`; on an already-initialized checkout where you want to push state manually and keep the old local `.tfstate` untouched as a backup, pass `-reconfigure`:
 
    ```sh
-   tofu init -input=false \
+   tofu init -input=false -reconfigure \
      -backend-config="bucket=<state-bucket>" \
      -backend-config="prefix=<prefix>"
    ```
+
+   If you instead want OpenTofu itself to copy and convert an existing local state file during initialization, use `tofu init -migrate-state` (with a temporary `unencrypted` fallback block if the source state is plaintext).
 
 3. Migrate an existing local state file into encrypted remote GCS state (leaving the old local `.tfstate` untouched as an offline backup):
 

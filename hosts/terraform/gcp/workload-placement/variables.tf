@@ -180,3 +180,10 @@ variable "staging_bucket_retention_days" {
     error_message = "staging_bucket_retention_days must be between 1 and 90 days."
   }
 }
+
+variable "state_key" {
+  description = "Passphrase for client-side OpenTofu AES-GCM state encryption (pass via TF_VAR_state_key)."
+  type        = string
+  sensitive   = true
+  default     = ""
+}

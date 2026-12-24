@@ -75,10 +75,13 @@ Nothing. The bootstrap token that made the cert-manager token on 2026-10-27 also
 4. Import every record:
 
    ```sh
-   tofu init -backend-config="path=$HOME/.local/state/central-hub/home-dns.tfstate"
+   export TF_VAR_state_key="$(cat ~/.config/central-hub/tofu-state-key-v1.txt)"
+   tofu init -backend-config="bucket=<state-bucket>" -backend-config="prefix=home/dns"
    tofu plan -var-file=home.tfvars -var-file=home.records.tfvars.json -out=dns.tfplan
    tofu apply dns.tfplan
    ```
+
+   State is AES-GCM encrypted client-side in GCS (`enforced = true` in `backend.tf`); see [encrypt-opentofu-state.md](encrypt-opentofu-state.md).
 
    why: `imports.tf` adopts each record by its ID, so nothing is made or deleted at Cloudflare.
    expect: the plan says "N to import, 0 to add, 0 to change, 0 to destroy", with N the count from step 3. If it shows changes, stop and read them: they are differences between the records file and how the provider reads the record, and the file is fixed until the plan is clean.

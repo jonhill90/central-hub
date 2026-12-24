@@ -38,3 +38,10 @@ variable "records" {
     error_message = "Each record needs exactly one of content or data."
   }
 }
+
+variable "state_key" {
+  description = "Passphrase for client-side OpenTofu AES-GCM state encryption (pass via TF_VAR_state_key)."
+  type        = string
+  sensitive   = true
+  default     = ""
+}

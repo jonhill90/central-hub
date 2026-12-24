@@ -19,11 +19,13 @@ Enable BigQuery Billing Export in the console for `<project_id_prefix>-infra` on
 Follow [docs/runbooks/set-up-gcp-gcaf-foundation.md](../../../../docs/runbooks/set-up-gcp-gcaf-foundation.md) to prepare Cloud Identity Free, two FIDO2 emergency access accounts and the bootstrap project first, then run:
 
 ```sh
-install -d -m 0700 "$HOME/.local/state/central-hub"
 cp gcp.tfvars.example gcp.tfvars && chmod 0600 gcp.tfvars
 # Fill in the real organisation, billing, bootstrap project and OIDC values in gcp.tfvars.
-tofu init -backend-config="path=$HOME/.local/state/central-hub/gcp-foundation.tfstate"
+export TF_VAR_state_key="$(cat ~/.config/central-hub/tofu-state-key-v1.txt)"
+tofu init -backend-config="bucket=<state-bucket>" -backend-config="prefix=gcp/foundation"
 tofu plan -var-file=gcp.tfvars
 ```
+
+State is AES-GCM encrypted client-side in GCS (`enforced = true` in `backend.tf`); see [docs/runbooks/encrypt-opentofu-state.md](../../../../docs/runbooks/encrypt-opentofu-state.md).
 
 Keep `$HOME/.local/state/central-hub/gcp-foundation.tfstate` and `gcp.tfvars` at mode `0600`. Both are outside git (`*.tfstate*` and `*.tfvars` in `.gitignore`).

@@ -223,3 +223,10 @@ variable "credit_pool_budget_usd" {
     error_message = "credit_pool_budget_usd must be a positive whole number."
   }
 }
+
+variable "state_key" {
+  description = "Passphrase for client-side OpenTofu AES-GCM state encryption (pass via TF_VAR_state_key)."
+  type        = string
+  sensitive   = true
+  default     = ""
+}

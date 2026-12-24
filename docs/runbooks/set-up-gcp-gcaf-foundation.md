@@ -105,9 +105,12 @@ Stop if you do not have an active Google Cloud billing account ID (`XXXXXX-XXXXX
    chmod 0600 gcp.tfvars
    # Edit gcp.tfvars with the real org_id, billing_account_id, bootstrap_project_id,
    # project_id_prefix, oidc_issuer_uri and oidc_allowed_subject.
-   tofu init -backend-config="path=$HOME/.local/state/central-hub/gcp-foundation.tfstate"
+   export TF_VAR_state_key="$(cat ~/.config/central-hub/tofu-state-key-v1.txt)"
+   tofu init -backend-config="bucket=<state-bucket>" -backend-config="prefix=gcp/foundation"
    tofu plan -var-file=gcp.tfvars
    ```
+
+   State is AES-GCM encrypted client-side in GCS (`enforced = true` in `backend.tf`); see [encrypt-opentofu-state.md](encrypt-opentofu-state.md).
 
    why: real IDs stay out of git ([STD-0004](../standards/0004-hosts-code.md) rules 1, 4 and 5), and reviewing the plan before apply verifies all four organisation policies, both folders, both projects, the `$35/mo` budget and the Workload Identity Federation pool.
    ※ State lives outside the repository in `$HOME/.local/state/central-hub/gcp-foundation.tfstate`; set `chmod 0600` on the state file right after the first `tofu apply`.

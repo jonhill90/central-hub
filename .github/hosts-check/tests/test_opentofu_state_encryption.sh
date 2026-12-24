@@ -34,7 +34,8 @@ output "canary_out" {
 EOF
 
 echo "=== tofu version ==="
-"$TOFU_BIN" version | head -n 1
+tofu_ver="$("$TOFU_BIN" version)"
+printf '%s\n' "${tofu_ver%%$'\n'*}"
 
 echo "=== 1. Plaintext baseline ==="
 (
