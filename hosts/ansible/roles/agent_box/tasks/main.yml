@@ -473,6 +473,17 @@
   when: not (ansible_check_mode and (agent_box_downloads_dir is changed or agent_box_gh_dir is changed or agent_box_gh_tarball is changed))
   tags: [wrappers]
 
+- name: Ensure GitHub CLI (gh) tree is readable and executable by non-root users
+  ansible.builtin.file:
+    path: "{{ agent_box_libexec_dir }}/gh-{{ agent_box_gh_version }}/gh_{{ agent_box_gh_version }}_linux_amd64"
+    state: directory
+    owner: root
+    group: root
+    mode: "a+rX"
+    recurse: true
+  when: not (ansible_check_mode and (agent_box_downloads_dir is changed or agent_box_gh_dir is changed or agent_box_gh_tarball is changed))
+  tags: [wrappers]
+
 - name: Put gh on the path
   ansible.builtin.file:
     src: "{{ agent_box_libexec_dir }}/gh-{{ agent_box_gh_version }}/gh_{{ agent_box_gh_version }}_linux_amd64/bin/gh"
@@ -513,6 +524,17 @@
     creates: "{{ agent_box_libexec_dir }}/gcloud-{{ agent_box_gcloud_version }}/google-cloud-sdk/bin/gcloud"
     owner: root
     group: root
+  when: not (ansible_check_mode and (agent_box_downloads_dir is changed or agent_box_gcloud_dir is changed or agent_box_gcloud_tarball is changed))
+  tags: [wrappers]
+
+- name: Ensure Google Cloud CLI (gcloud) tree is readable and executable by non-root users
+  ansible.builtin.file:
+    path: "{{ agent_box_libexec_dir }}/gcloud-{{ agent_box_gcloud_version }}/google-cloud-sdk"
+    state: directory
+    owner: root
+    group: root
+    mode: "a+rX"
+    recurse: true
   when: not (ansible_check_mode and (agent_box_downloads_dir is changed or agent_box_gcloud_dir is changed or agent_box_gcloud_tarball is changed))
   tags: [wrappers]
 

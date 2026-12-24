@@ -609,8 +609,8 @@ agent_box_harness_worker_harnesses: [claude-acpx, codex-acpx]
 agent_box_harness_worker_commit: e3ee41380c2fdbe678054e152d825cc62704bdc9
 agent_box_harness_worker_dir: /var/lib/agent-box-harness-worker
 
-# Opt-in off-site dead-man's-switch watchdog, monthly restic restore drill, and GitHub App token CLI.
-# All default to false; real endpoint URLs, webhook secrets, and App keys stay out of git.
+# Opt-in off-site dead-man's-switch watchdog and monthly restic restore drill (default false),
+# plus the strict-FOSS GitHub App token CLI (enabled by default; App keys stay out of git).
 agent_box_offsite_watchdog_enabled: false
 agent_box_offsite_watchdog_config_path: /var/lib/agent-box/offsite-watchdog.json
 agent_box_offsite_watchdog_receipt_path: /var/lib/agent-box/state/offsite-watchdog-receipt.json
@@ -622,7 +622,7 @@ agent_box_offsite_restore_drill_receipt_path: /var/lib/agent-box/state/offsite-r
 agent_box_offsite_restore_drill_subset: "5%"
 agent_box_offsite_restore_drill_on_calendar: "*-*-01 06:00:00 UTC"
 
-agent_box_github_app_token_cli_enabled: false
+agent_box_github_app_token_cli_enabled: true
 
 # Opt-in systemd user unit config for remote coding-agent control planes (Rex, T3 Code, Orca, Herdr)
 # under agent_box_user (never root/admin). Defaults to false; private tailnet IP stays in private inventory.
