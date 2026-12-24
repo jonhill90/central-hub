@@ -437,6 +437,94 @@
   when: not (ansible_check_mode and agent_box_downloads_dir is changed)
   tags: [wrappers]
 
+# --- Pinned FOSS operator CLIs (gh, gcloud, az) --------------------------------------------
+
+- name: Download GitHub CLI (gh), checked against its SHA-256
+  ansible.builtin.get_url:
+    url: >-
+      https://github.com/cli/cli/releases/download/v{{ agent_box_gh_version }}/gh_{{ agent_box_gh_version }}_linux_amd64.tar.gz
+    dest: "{{ agent_box_libexec_dir }}/downloads/gh_{{ agent_box_gh_version }}_linux_amd64.tar.gz"
+    checksum: "sha256:{{ agent_box_gh_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: agent_box_gh_tarball
+  when: not (ansible_check_mode and agent_box_downloads_dir is changed)
+  tags: [wrappers]
+
+- name: GitHub CLI (gh) folder
+  ansible.builtin.file:
+    path: "{{ agent_box_libexec_dir }}/gh-{{ agent_box_gh_version }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  register: agent_box_gh_dir
+  tags: [wrappers]
+
+- name: Unpack GitHub CLI (gh)
+  ansible.builtin.unarchive:
+    src: "{{ agent_box_libexec_dir }}/downloads/gh_{{ agent_box_gh_version }}_linux_amd64.tar.gz"
+    dest: "{{ agent_box_libexec_dir }}/gh-{{ agent_box_gh_version }}"
+    remote_src: true
+    creates: "{{ agent_box_libexec_dir }}/gh-{{ agent_box_gh_version }}/gh_{{ agent_box_gh_version }}_linux_amd64/bin/gh"
+    owner: root
+    group: root
+  when: not (ansible_check_mode and (agent_box_downloads_dir is changed or agent_box_gh_dir is changed or agent_box_gh_tarball is changed))
+  tags: [wrappers]
+
+- name: Put gh on the path
+  ansible.builtin.file:
+    src: "{{ agent_box_libexec_dir }}/gh-{{ agent_box_gh_version }}/gh_{{ agent_box_gh_version }}_linux_amd64/bin/gh"
+    dest: "{{ agent_box_front_dir }}/gh"
+    state: link
+    force: true
+  when: not (ansible_check_mode and (agent_box_downloads_dir is changed or agent_box_gh_dir is changed or agent_box_gh_tarball is changed))
+  tags: [wrappers]
+
+- name: Download Google Cloud CLI (gcloud), checked against its SHA-256
+  ansible.builtin.get_url:
+    url: >-
+      https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-{{ agent_box_gcloud_version }}-linux-x86_64.tar.gz
+    dest: "{{ agent_box_libexec_dir }}/downloads/google-cloud-cli-{{ agent_box_gcloud_version }}-linux-x86_64.tar.gz"
+    checksum: "sha256:{{ agent_box_gcloud_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: agent_box_gcloud_tarball
+  when: not (ansible_check_mode and agent_box_downloads_dir is changed)
+  tags: [wrappers]
+
+- name: Google Cloud CLI (gcloud) folder
+  ansible.builtin.file:
+    path: "{{ agent_box_libexec_dir }}/gcloud-{{ agent_box_gcloud_version }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  register: agent_box_gcloud_dir
+  tags: [wrappers]
+
+- name: Unpack Google Cloud CLI (gcloud)
+  ansible.builtin.unarchive:
+    src: "{{ agent_box_libexec_dir }}/downloads/google-cloud-cli-{{ agent_box_gcloud_version }}-linux-x86_64.tar.gz"
+    dest: "{{ agent_box_libexec_dir }}/gcloud-{{ agent_box_gcloud_version }}"
+    remote_src: true
+    creates: "{{ agent_box_libexec_dir }}/gcloud-{{ agent_box_gcloud_version }}/google-cloud-sdk/bin/gcloud"
+    owner: root
+    group: root
+  when: not (ansible_check_mode and (agent_box_downloads_dir is changed or agent_box_gcloud_dir is changed or agent_box_gcloud_tarball is changed))
+  tags: [wrappers]
+
+- name: Put gcloud on the path
+  ansible.builtin.file:
+    src: "{{ agent_box_libexec_dir }}/gcloud-{{ agent_box_gcloud_version }}/google-cloud-sdk/bin/gcloud"
+    dest: "{{ agent_box_front_dir }}/gcloud"
+    state: link
+    force: true
+  when: not (ansible_check_mode and (agent_box_downloads_dir is changed or agent_box_gcloud_dir is changed or agent_box_gcloud_tarball is changed))
+  tags: [wrappers]
+
 # The wrappers each clone their own checkout from this one's origin (checkouts/<wrapper>) and move
 # it to origin/main on each run; this one gives the Ansible collections' requirements file.
 - name: The keys user's checkout of central-hub
@@ -470,6 +558,36 @@
       - "httpx=={{ agent_box_httpx_version }}"
     virtualenv: "{{ agent_box_libexec_dir }}/ansible-venv"
     virtualenv_command: python3 -m venv
+  when: not ansible_check_mode
+  tags: [wrappers]
+
+- name: Azure CLI (az), in its own virtual environment so the system Python stays as it is
+  ansible.builtin.pip:
+    name:
+      - "azure-cli=={{ agent_box_az_version }}"
+    virtualenv: "{{ agent_box_libexec_dir }}/az-venv"
+    virtualenv_command: python3 -m venv
+  when: not ansible_check_mode
+  tags: [wrappers]
+
+- name: Azure CLI (az) virtual environment, root-owned and readable by sessions
+  ansible.builtin.file:
+    path: "{{ agent_box_libexec_dir }}/az-venv"
+    state: directory
+    owner: root
+    group: root
+    mode: "u=rwX,go=rX"
+    recurse: true
+    follow: false
+  when: not ansible_check_mode
+  tags: [wrappers]
+
+- name: Put az on the path
+  ansible.builtin.file:
+    src: "{{ agent_box_libexec_dir }}/az-venv/bin/az"
+    dest: "{{ agent_box_front_dir }}/az"
+    state: link
+    force: true
   when: not ansible_check_mode
   tags: [wrappers]
 

@@ -1002,6 +1002,37 @@ components:
     exit-path: restic copy to S3, SFTP, rest-server or local disk (D-0033)
     sources: [url:graph.microsoft.com, url:login.microsoftonline.com, url:schema.management.azure.com, url:storage.azure.com, url:vault.azure.net, provider:hashicorp/azurerm, provider:hashicorp/azuread]
     checked: 2026-11-14
+  - name: GitHub CLI (gh)
+    kind: software
+    used-for: pull requests, issues and workflow checks from the agent box
+    licence: MIT
+    licence-source: https://raw.githubusercontent.com/cli/cli/trunk/LICENSE
+    paid-edition: none; official open-source GitHub CLI with no paid binary tier
+    paid-edition-source: https://github.com/cli/cli
+    verdict: pass
+    sources: [url:github.com/cli/cli/releases/download/]
+    checked: 2026-12-24
+  - name: Azure CLI (az)
+    kind: software
+    used-for: Azure login, backup storage inspection and resource management from the agent box
+    licence: MIT
+    licence-source: https://raw.githubusercontent.com/Azure/azure-cli/dev/LICENSE
+    paid-edition: none; official open-source Azure CLI with no paid edition
+    paid-edition-source: https://github.com/Azure/azure-cli
+    verdict: pass
+    sources: []
+    not-detected: installed by ansible.builtin.pip in hosts/ansible/roles/agent_box/tasks/main.yml (isolated az-venv, not a requirements.txt file)
+    checked: 2026-12-24
+  - name: Google Cloud CLI (gcloud)
+    kind: software
+    used-for: Google Cloud login, billing and project inspection from the agent box
+    licence: Apache-2.0
+    licence-source: https://docs.cloud.google.com/sdk/docs/release-notes
+    paid-edition: none; the versioned CLI archive LICENSE states Apache License v. 2.0 with no paid CLI edition
+    paid-edition-source: https://docs.cloud.google.com/sdk/docs/release-notes
+    verdict: pass
+    sources: [url:dl.google.com/dl/cloudsdk/channels/rapid/downloads/]
+    checked: 2026-12-24
   - name: Google Cloud
     kind: hosted
     used-for: optional off-box AlmaLinux 10 compute and air-gapped AI foundry artifact staging under a 35 USD monthly budget alert topic (hosts/terraform/gcp/foundation/)

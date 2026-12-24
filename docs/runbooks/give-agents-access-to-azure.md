@@ -156,7 +156,7 @@ Once narrowed, agent-azure cannot remove its own Role Based Access Control Admin
 
 Once narrowing is verified, you can attach an opt-in GitHub Actions federated identity credential (`azuread_application_federated_identity_credential.agent_github_oidc[0]` in `hosts/terraform/azure/backup/main.tf`) so future CI runs authenticate without `AZURE_CLIENT_SECRET`.
 
-**Compensating control (`D-0013`):** The lab's Keycloak realm has no public DNS record, so Entra ID cannot fetch its OIDC discovery document or JWKS. Trusting GitHub Actions OIDC (`https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`) scoped to one repository and one protected GitHub Actions environment (`subject = "repo:<owner>/<repo>:environment:<env>"`, used only from `workflow_dispatch` jobs and never `pull_request`) removes the long-lived client secret for CI without exposing the private lab.
+**Compensating control (`D-0013`):** The lab's Keycloak realm has no public DNS record, so Entra ID cannot fetch its OIDC discovery document or JWKS. Trusting GitHub Actions OIDC (`https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`) scoped to one repository and one protected GitHub Actions environment (using Entra ID's immutable format `subject = "repo:<owner>@<owner_id>/<repo>@<repo_id>:environment:<env>"` when `oidc_github_owner_id` and `oidc_github_repository_id` are set, or the legacy mutable `repo:<owner>/<repo>:environment:<env>` when both are omitted; used only from `workflow_dispatch` jobs and never `pull_request`) removes the long-lived client secret for CI without exposing the private lab.
 
 **Owner-bootstrapped boundary & approval:** `agent-azure` holds `Application.ReadWrite.OwnedBy` only for the backup apps it owns, and must **never** be added as an owner of its own app registration (otherwise a compromised agent could mint new federated credentials or static secrets for itself). Creating the federated identity credential is therefore a one-time Entra ID administrator action by the owner, run only after a typed owner approval answering the copy-block that names the exact action and commit.
 
@@ -171,6 +171,8 @@ Steps:
    enable_agent_oidc_federation = true
    agent_application_object_id  = "<agent-azure app registration object ID>"
    oidc_github_repository       = "example/repo"
+   oidc_github_owner_id         = "12345678" # numeric GitHub owner/org ID (set together with repository ID)
+   oidc_github_repository_id    = "87654321" # numeric GitHub repository ID (set together with owner ID)
    oidc_github_environment      = "azure-backup-deploy"
    ```
 

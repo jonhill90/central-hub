@@ -83,6 +83,11 @@ argument_specs:
       agent_box_tofu_sha256: {type: str, description: SHA-256 of the linux_amd64 zip of that version.}
       agent_box_kubectl_version: {type: str, description: "kubectl version for the c1-read wrapper, the one c1 runs."}
       agent_box_kubectl_sha256: {type: str, description: SHA-256 of that version's linux amd64 kubectl.}
+      agent_box_gh_version: {type: str, description: "GitHub CLI (gh) version installed for Mac-free operator workflows."}
+      agent_box_gh_sha256: {type: str, description: SHA-256 of that version's linux_amd64 gh tarball.}
+      agent_box_az_version: {type: str, description: "Azure CLI (azure-cli) version in its own virtual environment."}
+      agent_box_gcloud_version: {type: str, description: "Google Cloud CLI (gcloud) version installed from Google's versioned archive."}
+      agent_box_gcloud_sha256: {type: str, description: SHA-256 of that version's linux-x86_64 gcloud tarball.}
       agent_box_ansible_core_version: {type: str, description: ansible-core version in the rebuild wrapper's virtual environment.}
       agent_box_httpx_version: {type: str, description: httpx version in that environment (the OPNsense modules need it).}
       agent_box_tailscale_version: {type: str, description: Tailscale client version.}

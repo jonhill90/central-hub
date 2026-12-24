@@ -154,6 +154,28 @@ variable "oidc_github_repository" {
   }
 }
 
+variable "oidc_github_owner_id" {
+  description = "Optional numeric GitHub owner/org ID for Entra ID immutable OIDC subjects (repo:<owner>@<owner_id>/<repo>@<repo_id>:environment:<env>). Set together with oidc_github_repository_id, or leave both empty for the legacy mutable subject."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.oidc_github_owner_id == "" || can(regex("^[0-9]+$", var.oidc_github_owner_id))
+    error_message = "oidc_github_owner_id must be empty or digits only."
+  }
+}
+
+variable "oidc_github_repository_id" {
+  description = "Optional numeric GitHub repository ID for Entra ID immutable OIDC subjects (repo:<owner>@<owner_id>/<repo>@<repo_id>:environment:<env>). Set together with oidc_github_owner_id, or leave both empty for the legacy mutable subject."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.oidc_github_repository_id == "" || can(regex("^[0-9]+$", var.oidc_github_repository_id))
+    error_message = "oidc_github_repository_id must be empty or digits only."
+  }
+}
+
 variable "oidc_github_environment" {
   description = "Protected GitHub Actions environment whose OIDC tokens may sign in as agent-azure."
   type        = string
