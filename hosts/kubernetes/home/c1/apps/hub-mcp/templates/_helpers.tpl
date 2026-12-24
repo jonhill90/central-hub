@@ -10,14 +10,22 @@ dest=/notebook/repo
 sync() {
   tok=$(cat /var/run/hub/feed-token/notebook-token 2>/dev/null || true)
   if [ -z "$tok" ]; then echo "notebook-sync: no token yet"; return 0; fi
-  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader
+  export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=http.extraHeader
   GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$tok" | base64 | tr -d '\n')"
   export GIT_CONFIG_VALUE_0
+  export GIT_CONFIG_KEY_1=http.lowSpeedLimit GIT_CONFIG_VALUE_1=1000
+  export GIT_CONFIG_KEY_2=http.lowSpeedTime GIT_CONFIG_VALUE_2=30
   if [ -d "$dest/.git" ]; then
-    git -C "$dest" fetch --quiet --depth 1 origin main && git -C "$dest" reset --quiet --hard FETCH_HEAD && echo "notebook-sync: at $(git -C "$dest" rev-parse --short HEAD)" || echo "notebook-sync: fetch failed"
+    timeout 120 git -C "$dest" fetch --quiet --depth 1 origin main &&
+      git -C "$dest" reset --quiet --hard FETCH_HEAD &&
+      echo "notebook-sync: at $(git -C "$dest" rev-parse --short HEAD)" ||
+      echo "notebook-sync: fetch failed"
   else
     rm -rf "$dest.tmp"
-    git clone --quiet --depth 1 --branch main {{ .v.feed.notebookRepo | quote }} "$dest.tmp" && mv "$dest.tmp" "$dest" && echo "notebook-sync: cloned $(git -C "$dest" rev-parse --short HEAD)" || echo "notebook-sync: clone failed"
+    timeout 120 git clone --quiet --depth 1 --branch main {{ .v.feed.notebookRepo | quote }} "$dest.tmp" &&
+      mv "$dest.tmp" "$dest" &&
+      echo "notebook-sync: cloned $(git -C "$dest" rev-parse --short HEAD)" ||
+      echo "notebook-sync: clone failed"
   fi
   return 0
 }
