@@ -441,7 +441,7 @@ argument_specs:
         description: "systemd OnCalendar schedule for the monthly restic restore drill."
       agent_box_github_app_token_cli_enabled:
         type: bool
-        default: false
+        default: true
         description: "Install the strict-FOSS GitHub App installation token CLI under agent_box_libexec_dir."
       agent_box_remote_harnesses_enabled:
         type: bool

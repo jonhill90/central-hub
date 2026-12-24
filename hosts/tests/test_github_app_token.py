@@ -345,6 +345,47 @@ class GitHubAppTokenTests(unittest.TestCase):
         self.assertTrue(manifest["url"].startswith("https://example.com/"))
         self.assertTrue(manifest["redirect_url"].startswith("https://example.com/"))
 
+    def test_agent_box_enables_ghapp_cli_and_fixes_unpacked_cli_umask(self) -> None:
+        role_dir = REPO_ROOT / "hosts" / "ansible" / "roles" / "agent_box"
+        defaults = (role_dir / "defaults" / "main.yml").read_text(encoding="utf-8")
+        arg_specs = (role_dir / "meta" / "argument_specs.yml").read_text(encoding="utf-8")
+        tasks = (role_dir / "tasks" / "main.yml").read_text(encoding="utf-8")
+
+        self.assertRegex(defaults, r"(?m)^agent_box_github_app_token_cli_enabled:\s+true$")
+        self.assertRegex(
+            arg_specs,
+            r"agent_box_github_app_token_cli_enabled:\s*\n\s*type:\s*bool\s*\n\s*default:\s*true",
+        )
+
+        expected_trees = [
+            (
+                "{{ agent_box_libexec_dir }}/gh-{{ agent_box_gh_version }}/gh_{{ agent_box_gh_version }}_linux_amd64",
+                "agent_box_gh_dir",
+                "agent_box_gh_tarball",
+            ),
+            (
+                "{{ agent_box_libexec_dir }}/gcloud-{{ agent_box_gcloud_version }}/google-cloud-sdk",
+                "agent_box_gcloud_dir",
+                "agent_box_gcloud_tarball",
+            ),
+        ]
+        for tree_path, dir_reg, tarball_reg in expected_trees:
+            pattern = (
+                r"ansible\.builtin\.file:\s*\n"
+                r"\s*path:\s*\"" + re.escape(tree_path) + r"\"\s*\n"
+                r"\s*state:\s*directory\s*\n"
+                r"\s*owner:\s*root\s*\n"
+                r"\s*group:\s*root\s*\n"
+                r"\s*mode:\s*\"a\+rX\"\s*\n"
+                r"\s*recurse:\s*true\s*\n"
+                r"\s*when:\s*not \(ansible_check_mode and \(agent_box_downloads_dir is changed or "
+                + re.escape(dir_reg)
+                + r" is changed or "
+                + re.escape(tarball_reg)
+                + r" is changed\)\)"
+            )
+            self.assertRegex(tasks, pattern)
+
 
 if __name__ == "__main__":
     unittest.main()
