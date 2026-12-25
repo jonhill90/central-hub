@@ -24,6 +24,9 @@ API's URL, its token file and one egress rule to it.
 {{- include "hubmcp.factsDbChecks" (dict "v" $v "file" $v.feed.graphFile "fileKey" "feed.graphFile") }}
 {{- include "hubmcp.loopControlChecks" (dict "v" $v) }}
 {{- include "hubmcp.memoryChecks" (dict "v" $v) }}
+{{- if not (kindIs "bool" $v.connectors.enabled) }}
+{{- fail "connectors.enabled must be a real boolean (true or false), not a quoted string" }}
+{{- end }}
 {{- $on := $v.auth.confirmed }}
 {{- $incluster := and $on (eq $v.c1Mode "incluster") }}
 {{- $feed := and $on $v.feed.enabled }}
@@ -286,6 +289,10 @@ spec:
             - {name: HUB_MCP_SYNERGY_ENABLED, value: "1"}
             - {name: HUB_MCP_LOOP_API_TOKEN_FILE, value: /run/secrets/loop-engine/api-token}
             - {name: HUB_MCP_ADMIN_GROUPS, value: {{ $v.loopControl.adminGroups | quote }}}
+{{- if $v.connectors.enabled }}
+            # Read-only connector tools (connector_bridge.py): they call loop-engine with the URL and token above.
+            - {name: HUB_MCP_CONNECTORS_ENABLED, value: "1"}
+{{- end }}
 {{- end }}
 {{- if $memory }}
             # Opt-in read-only cross-harness memory bridge (memory_bridge.py): token read from file each call.

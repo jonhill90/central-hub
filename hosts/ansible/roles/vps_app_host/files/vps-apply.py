@@ -127,7 +127,7 @@ APP_UNITS = {"paperclip": ("paperclip-db", "paperclip")}
 # The only words a failed `secrets` run records or prints about the agent apps: fixed labels, never a value.
 APP_FAIL_LABELS = ("openclaw key", "hermes key", "openclaw restart", "hermes restart", "paperclip restart",
                    "paperclip health", "manifest secrets", "manifest-gateway restart", "manifest-gateway health",
-                   "hermes-qdrant secrets", "hermes-qdrant restart", "hermes-qdrant health")
+                   "hermes-qdrant secrets", "hermes-qdrant restart", "hermes-qdrant health", "hermes-qdrant collection")
 # Qdrant's own API key: a dedicated 0600 file attached only to hermes-qdrant, never to the hermes container env.
 HERMES_QDRANT_SECRET_NAME = "qdrant.env"
 HERMES_QDRANT_NAMES = ("QDRANT__SERVICE__API_KEY",)
@@ -148,6 +148,33 @@ probe() {
   case "$code" in [0-9][0-9][0-9]) printf '%s\n' "$code";; *) echo 000;; esac
 }
 printf '%s %s\n' "$(probe "")" "$(probe "api-key: $key")"
+"""
+# The memory facade's shared collection (compose.yaml MEMORY_FACADE_COLLECTIONS), sized for Mem0's bge-m3 embeddings.
+HERMES_SHARED_COLLECTION = "shared_cross_harness"
+HERMES_SHARED_COLLECTION_BODY = '{"vectors": {"size": 1024, "distance": "Cosine"}}'
+# Runs inside hermes-qdrant like the probe above, key on stdin only: $1 the collection's name, $2 its JSON body. Prints
+# `present`, `created` or `failed <GET code> <PUT code>`; a PUT that lost a race to another run reads back as present.
+HERMES_QDRANT_COLLECTION_SCRIPT = r"""
+read -r key
+req() {
+  local line=""
+  exec 3<>/dev/tcp/127.0.0.1/6333 || { echo 000; return; }
+  printf '%s /collections/%s HTTP/1.0\r\nHost: localhost\r\napi-key: %s\r\nContent-Type: application/json\r\nContent-Length: %s\r\n\r\n%s' \
+    "$1" "$2" "$key" "${#3}" "$3" >&3
+  IFS= read -r line <&3 || line=""
+  exec 3<&- 3>&-
+  line=${line#* }
+  case "${line%% *}" in [0-9][0-9][0-9]) echo "${line%% *}";; *) echo 000;; esac
+}
+got=$(req GET "$1" "")
+case "$got" in
+  200) echo present ;;
+  404) put=$(req PUT "$1" "$2")
+       if [ "$put" = 200 ]; then echo created
+       elif [ "$(req GET "$1" "")" = 200 ]; then echo present
+       else echo "failed $got $put"; fi ;;
+  *) echo "failed $got -" ;;
+esac
 """
 # Docker mode (the spec): the Compose project, its containers in start order, and Caddy's private file.
 COMPOSE = ["docker", "compose", "--project-directory", "/opt/vps-apps"]
@@ -328,6 +355,16 @@ def host(commit):
         rc = subprocess.run(["ansible-playbook", "-i", str(inventory), PLAYBOOK],
                             cwd=REPO / "hosts/ansible", env=env, stdout=log, stderr=log).returncode
     result = "ok" if rc == 0 else f"FAIL: ansible-playbook exit {rc}{failed_at(raw)}"
+    if rc == 0 and runtime() == "docker" and app_state("hermes-qdrant") == "active":
+        proof = wait_hermes_qdrant_ready()
+        if not proof.startswith("pass"):
+            print(f"vps-apply: hermes-qdrant proof: {proof}", file=sys.stderr)
+            rc, result = 1, "FAIL: hermes-qdrant health"
+        else:
+            collection = ensure_shared_cross_harness_collection()
+            print(f"vps-apply: hermes-qdrant collection {HERMES_SHARED_COLLECTION}: {collection}")
+            if collection.startswith("FAIL"):
+                rc, result = 1, "FAIL: hermes-qdrant collection"
     record("host", commit, result)
     print(f"vps-apply: host {commit[:12]}: {result} (log {raw.name})")
     sys.exit(0 if rc == 0 else 1)
@@ -1293,18 +1330,31 @@ def make_hermes_qdrant_secrets(rotate):
             print("vps-apply: hermes-qdrant: restart FAIL", file=sys.stderr)
             return ["hermes-qdrant restart"]
         print("vps-apply: hermes-qdrant: restarted")
-        deadline = time.monotonic() + HERMES_QDRANT_WAIT
-        while True:
-            if hermes_qdrant_proof().startswith("pass"):
-                break
-            if time.monotonic() >= deadline:
-                print("vps-apply: hermes-qdrant: health FAIL after restart", file=sys.stderr)
-                failed.append("hermes-qdrant health")
-                break
-            time.sleep(2)
     if app_state("hermes-qdrant") == "active":
-        print(f"vps-apply: hermes-qdrant proof: {hermes_qdrant_proof()}")
+        proof = wait_hermes_qdrant_ready()
+        print(f"vps-apply: hermes-qdrant proof: {proof}")
+        if proof.startswith("pass"):
+            collection = ensure_shared_cross_harness_collection()
+            print(f"vps-apply: hermes-qdrant collection {HERMES_SHARED_COLLECTION}: {collection}")
+            if collection.startswith("FAIL"):
+                failed.append("hermes-qdrant collection")
+        else:
+            print("vps-apply: hermes-qdrant: health FAIL, skipping collection bootstrap", file=sys.stderr)
+            failed.append("hermes-qdrant health")
+            failed.append("hermes-qdrant collection")
     return failed
+
+
+def wait_hermes_qdrant_ready():
+    """Poll hermes_qdrant_proof() until it passes or HERMES_QDRANT_WAIT elapses."""
+    deadline = time.monotonic() + HERMES_QDRANT_WAIT
+    while True:
+        proof = hermes_qdrant_proof()
+        if proof.startswith("pass"):
+            return proof
+        if time.monotonic() >= deadline:
+            return proof
+        time.sleep(2)
 
 
 class MintError(Exception):
@@ -1964,6 +2014,28 @@ def hermes_qdrant_proof():
     if u in ("401", "403") and a == "200":
         return f"pass (healthy, unauth /collections {u}, authed /collections {a})"
     return f"FAIL (healthy, unauth /collections {u}, authed /collections {a}; want 401/403 and 200)"
+
+
+def ensure_shared_cross_harness_collection():
+    """Make HERMES_SHARED_COLLECTION in hermes-qdrant if it is missing; an existing one is left as it is. Returns
+    `present`, `created` or `FAIL (...)`. The key goes on stdin, never argv, env or output."""
+    try:
+        key = read_env(active_secret_path("hermes-qdrant")).get("QDRANT__SERVICE__API_KEY", "")
+    except (KeyError, OSError):
+        return "FAIL (qdrant secrets unreadable)"
+    if not HERMES_QDRANT_HEX_KEY.fullmatch(key):
+        return "FAIL (missing or invalid QDRANT__SERVICE__API_KEY)"
+    try:
+        r = subprocess.run(["docker", "exec", "-i", "hermes-qdrant", "bash", "-c", HERMES_QDRANT_COLLECTION_SCRIPT,
+                            "ensure-collection", HERMES_SHARED_COLLECTION, HERMES_SHARED_COLLECTION_BODY],
+                           input=f"{key}\n", capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"FAIL ({type(e).__name__})"
+    answer = (r.stdout or "").strip()
+    if r.returncode == 0 and answer in ("present", "created"):
+        return answer
+    codes = re.fullmatch(r"failed (\d{3}) (\d{3}|-)", answer)
+    return f"FAIL (GET {codes.group(1)}, PUT {codes.group(2)})" if codes else "FAIL (no answer)"
 
 
 def manifest_db_proof():

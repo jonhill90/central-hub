@@ -46,11 +46,17 @@ Not proven when this was written: that the agents' Proxmox token sees nodes (its
 
 ## Runtime integrations on c1
 
-Beyond the notebook and Proxmox feed, `hosts/kubernetes/home/c1/apps/central-hub-app/values.yaml` wires three platform integrations on c1 (all kept in step with `hub-mcp` and `loop-engine` at the same pinned `jonhill90/central-hub-app` commit, currently `22737dbd`):
+Beyond the notebook and Proxmox feed, `hosts/kubernetes/home/c1/apps/central-hub-app/values.yaml` wires three platform integrations on c1 (all kept in step with `hub-mcp` and `loop-engine` at the same pinned `jonhill90/central-hub-app` commit, currently `fbc83b98`):
 
 - **`factsDb` (`enabled: true`, `confirmed: true`):** read-only PostgreSQL 16 connection (`facts_reader` over TLS `sslmode=verify-full` against `lab-ca`) to `facts-db` for the bi-temporal fact graph and read-only schema `loop` tables.
 - **`loopControl` (`enabled: true`, `confirmed: true`):** calls `loop-engine` on port `8090` with the `c1/loop-engine` `api-token` for admin-only (`lab-admins`) loop control routes under `/runs` and `/signals` (`/workbench/signals`; `/systems?view=capabilities` reads the app's build-bundled capability registry JSON directly).
 - **`vpsEgress` (`enabled: false` in the chart; switched on by the root when `vpsEgressEnabled` and `vpsEgressHost` are set):** one-way egress through `vps-egress` (`:1056`) to Paperclip (`3100`), OmniRoute (`20128`), and OpenClaw (`18789`) on the VPS tailnet name for `/connect` and live VPS fleet views.
+
+That commit also brings these, set outside this chart:
+
+- **Connector reads (on):** `apps/hub-mcp/values.yaml` sets `connectors.enabled: true` (`HUB_MCP_CONNECTORS_ENABLED="1"`), which adds `connector_list`, `connector_catalog` and `connector_read` to `hub-mcp` while its `loopControl` is on. Every caller `hub-mcp` admits, viewers included, can use them; writes are refused. The way back: `connectors.enabled: false`.
+- **Memory provider (bridge off on c1):** `memory_search` and `memory_stats` sit behind a pluggable `MemoryProvider`, `http_facade` (the default) or `sqlite`.
+- **Starter Hub (not used on c1):** the app repository's `compose.starter.yaml` runs a local Hub with Docker.
 
 ## If it fails
 

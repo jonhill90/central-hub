@@ -19,6 +19,9 @@
 #   ledger holds a reviewer pass for the plan's commit and hash and a go for that commit whose message ID no earlier
 #   apply used (the owner's standing go, D-0061 rule 3). pass, go and ledger write and read that ledger; any session
 #   can name itself the recorder, so a line proves a recorder's word and its message ID, which a reviewing agent checks.
+# SSH-user guard: apply and apply-recorded refuse a plan that takes away a user tag:agent may sign in as on tag:agent-box,
+#   or that cannot be checked, before any go is spent; plan warns. An intended drop needs TAILNET_POLICY_ALLOW_SSH_USER_DROP=1
+#   in this script's environment. sudo resets the environment, so the session's and the runner's sudo rules cannot pass it.
 # log: the newest run's summary lines, and, if that run failed, its scrubbed error lines.
 # What is printed (and so what GitHub's public run log holds): the stack, the commit, the plan's hash, the
 # counts of changes, the card ID, pass or fail, and on a failed init the last 12 lines of init's output with IP
@@ -164,6 +167,13 @@ for r in json.load(sys.stdin).get("resource_changes", []):
 print("%d to add, %d to change, %d to destroy" % (c["create"], c["update"], c["delete"]))'
 }
 
+# Sets `drop` to policy_sections.py's answer and `drop_rc` to 0 (no SSH user lost), 3 (one is) or anything else (unknown).
+ssh_drop_check() {
+  drop_rc=0
+  drop=$(tofu show -json "$plan" | python3 -I "$folder/policy_sections.py" --ssh-drop) || drop_rc=$?
+  [[ $drop_rc != 0 || $drop == none ]] || drop_rc=1
+}
+
 case $action in
   plan)
     rm -f "$plan" "$meta"
@@ -188,6 +198,12 @@ case $action in
     echo "tailnet-policy: policy sections that differ: ${sections:-unknown}"
     attrs=$(tofu show -json "$plan" | python3 -I "$folder/policy_sections.py" --attributes) || true
     echo "tailnet-policy: resource attributes that differ: ${attrs:-unknown}"
+    ssh_drop_check
+    if [[ $drop_rc == 3 ]]; then
+      echo "tailnet-policy: WARNING: this plan drops $drop that tag:agent can sign in as on tag:agent-box; apply will refuse it"
+    elif [[ $drop_rc != 0 ]]; then
+      echo "tailnet-policy: WARNING: cannot check tag:agent's SSH users on tag:agent-box; apply will refuse this plan"
+    fi
     echo "tailnet-policy: the owner's card for an apply names this commit (${commit:0:12}) and this plan hash ($hash)"
     ;;
   apply | apply-recorded)
@@ -196,6 +212,16 @@ case $action in
     have=$(sha256sum "$plan" | cut -c1-12)
     [[ $have == "$want" ]] || { echo "tailnet-policy: the saved plan's hash is not the one named ($want); nothing applied" >&2; exit 1; }
     [[ $saved_commit == "$commit" ]] || { echo "tailnet-policy: main moved since the plan (plan at ${saved_commit:0:12}); run plan again, nothing applied" >&2; exit 1; }
+    ssh_drop_check
+    if [[ $drop_rc == 3 && ${TAILNET_POLICY_ALLOW_SSH_USER_DROP:-} == 1 ]]; then
+      echo "tailnet-policy: TAILNET_POLICY_ALLOW_SSH_USER_DROP=1: applying a plan that drops $drop of tag:agent on tag:agent-box"
+    elif [[ $drop_rc == 3 ]]; then
+      record "$have" "none" "refused: ssh-user-drop"
+      echo "tailnet-policy: refused, nothing applied: the plan drops $drop that tag:agent can sign in as on tag:agent-box" >&2; exit 1
+    elif [[ $drop_rc != 0 ]]; then
+      record "$have" "none" "refused: ssh-user-check"
+      echo "tailnet-policy: refused, nothing applied: cannot check tag:agent's SSH users on tag:agent-box" >&2; exit 1
+    fi
     if [[ $action == apply-recorded ]]; then
       has_line() { # file kind [key value]... [--unspent used-file]: prints the relay_ref of the first matching line
         [[ -s $1 ]] || return 0

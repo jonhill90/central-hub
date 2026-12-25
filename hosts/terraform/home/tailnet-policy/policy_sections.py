@@ -11,10 +11,14 @@ printed, never their contents: the policy holds the Proxmox host's address and o
 that is not a plain word is printed as `(unnamed)`. Exit 0 on any answer it could give, 1 when the plan or a
 policy cannot be read (the line then says why, without content).
 
-Usage: tofu show -json plan.tfplan | python3 -I policy_sections.py [--attributes]
+Usage: tofu show -json plan.tfplan | python3 -I policy_sections.py [--attributes | --ssh-drop]
 
 With --attributes it prints instead the names of the resource's attributes that differ (TASK-0385: a plan that says "1 to change"
 with no section differing).
+
+With --ssh-drop it answers whether the plan would take away an SSH user that an `accept` rule lets tag:agent sign in as on
+tag:agent-box today. Exit 0 and `none`: no. Exit 3: yes, with the count only (user names come from private tfvars).
+Exit 1: it cannot tell, which the caller treats as a refusal.
 """
 import json
 import re
@@ -95,8 +99,41 @@ def changed_attributes(plan):
     return ", ".join(k if ATTR.match(k) else "(unnamed)" for k in names) or "none"
 
 
+def agent_box_ssh_users(policy):
+    """The users `accept` SSH rules give tag:agent on tag:agent-box."""
+    rules = policy.get("ssh", [])
+    if not isinstance(rules, list):
+        raise ValueError("ssh is not a list")
+    users = set()
+    for rule in rules:
+        if not isinstance(rule, dict) or not all(isinstance(rule.get(k), list) for k in ("src", "dst", "users")):
+            raise ValueError("an ssh rule is not readable")
+        if rule.get("action") == "accept" and "tag:agent" in rule["src"] and "tag:agent-box" in rule["dst"]:
+            users.update(rule["users"])
+    return users
+
+
+def dropped_ssh_users(plan):
+    acls = [r for r in plan.get("resource_changes", []) if r.get("type") == "tailscale_acl"]
+    if len(acls) != 1:
+        raise ValueError("the plan does not hold exactly one policy resource")
+    change = acls[0].get("change", {})
+    before = (change.get("before") or {}).get("acl")
+    after = (change.get("after") or {}).get("acl")
+    if not isinstance(before, str) or not isinstance(after, str):
+        raise ValueError("the plan has no live or no rendered policy text")
+    live, rendered = hujson_data(before), hujson_data(after)
+    if not isinstance(live, dict) or not isinstance(rendered, dict):
+        raise ValueError("a policy is not an object")
+    return agent_box_ssh_users(live) - agent_box_ssh_users(rendered)
+
+
 def main():
     try:
+        if "--ssh-drop" in sys.argv[1:]:
+            dropped = dropped_ssh_users(json.load(sys.stdin))
+            print(f"{len(dropped)} SSH user(s)" if dropped else "none")
+            return 3 if dropped else 0
         if "--attributes" in sys.argv[1:]:
             print(changed_attributes(json.load(sys.stdin)))
             return 0

@@ -263,7 +263,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "22737dbddafd47f319ef3cb6903d1b900dfd9820", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "fbc83b98b8f02e6d70e49f247b21af65c3db640d", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -1014,7 +1014,7 @@ assert rs_inits["fetch"]["image"] == node and rs_inits["clone-corpus"]["image"] 
 assert rs_inits["fetch"]["command"] == ["/bin/sh", "/fetch/fetch.sh"]
 assert {e["name"]: e["value"] for e in rs_inits["fetch"]["env"]} == {
     "REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-    "COMMIT": "22737dbddafd47f319ef3cb6903d1b900dfd9820",
+    "COMMIT": "fbc83b98b8f02e6d70e49f247b21af65c3db640d",
     "SRC_PATH": "services/loop-engine"}
 assert not any(m["name"] in ("feed-token", "api-token") for m in rs_inits["fetch"]["volumeMounts"])
 clone_script = rs_inits["clone-corpus"]["args"][0]
@@ -1084,7 +1084,7 @@ def hm_parts(path):
     return ds, pod, srv, env, egress
 
 
-pin = "22737dbddafd47f319ef3cb6903d1b900dfd9820"
+pin = "fbc83b98b8f02e6d70e49f247b21af65c3db640d"
 le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
@@ -1106,7 +1106,7 @@ ds, pod, srv, env, egress = hm_parts(tmp / "hm-off.yaml")
 fetch = {e["name"]: e["value"] for e in [c for c in pod["initContainers"] if c["name"] == "fetch"][0]["env"]}
 assert fetch["COMMIT"] == pin, fetch
 text = (tmp / "hm-off.yaml").read_text()
-for word in ("HUB_MCP_LOOP_API", "HUB_MCP_ADMIN_GROUPS", "loop-engine-token", "/run/secrets/loop-engine", "c1/loop-engine"):
+for word in ("HUB_MCP_LOOP_API", "HUB_MCP_ADMIN_GROUPS", "HUB_MCP_CONNECTORS_ENABLED", "loop-engine-token", "/run/secrets/loop-engine", "c1/loop-engine"):
     assert word not in text, word
 assert not any(p["port"] == 8090 for r in egress for p in r.get("ports", [])), egress
 assert not any(t.get("namespaceSelector", {}).get("matchLabels", {}).get("kubernetes.io/metadata.name") == "loop-engine"
@@ -1120,6 +1120,7 @@ for name, confirmed in (("app-c1-hub-mcp-loop-enabled.yaml", False), ("app-c1-hu
     assert env["HUB_MCP_LOOP_API_URL"] == "http://loop-engine.loop-engine.svc:8090", env
     assert env["HUB_MCP_LOOP_API_TOKEN_FILE"] == "/run/secrets/loop-engine/api-token", env
     assert env["HUB_MCP_ADMIN_GROUPS"] == "lab-admins", env
+    assert env["HUB_MCP_CONNECTORS_ENABLED"] == "1", env
     mounts = [m for m in srv["volumeMounts"] if m["name"] == "loop-engine-token"]
     assert mounts == [{"name": "loop-engine-token", "mountPath": "/run/secrets/loop-engine", "readOnly": True}], mounts
     # Only the server container gets the token: never the init containers or the notebook sidecar.

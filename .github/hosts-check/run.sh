@@ -156,6 +156,7 @@ check_ansible() {
   suite bash "$here/tests/test_tailnet_policy_log.sh"
   suite bash "$here/tests/test_tailnet_policy_sections.sh"
   suite bash "$here/tests/test_tailnet_policy_ledger.sh"
+  suite bash "$here/tests/test_tailnet_policy_ssh_guard.sh"
   suite bash "$here/tests/test_tailnet_stack_ledger.sh"
   suite bash "$here/tests/test_proxmox_host_args.sh"
   suite bash "$here/tests/test_opnsense_prod_args.sh"

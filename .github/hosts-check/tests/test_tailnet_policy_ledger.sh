@@ -19,7 +19,7 @@ mkdir -p "$t/keys" "$t/work" "$t/bin"
 printf 'TAILSCALE_OAUTH_CLIENT_ID=TESTID123\nTAILSCALE_OAUTH_CLIENT_SECRET="TESTSECRET456"\nOTHER=x\n' > "$t/keys/tailnet-policy.env"
 echo 'tailnet = "x"' > "$t/keys/tailnet-policy.tfvars"
 git init -q -b main "$t/src" && mkdir -p "$t/src/hosts/terraform/home/tailnet-policy" "$t/src/hosts/ansible/inventories/home/group_vars/all"
-echo 'print("acls")' > "$t/src/hosts/terraform/home/tailnet-policy/policy_sections.py"
+cp "$root/hosts/terraform/home/tailnet-policy/policy_sections.py" "$t/src/hosts/terraform/home/tailnet-policy/"
 git -C "$t/src" add -A && git -C "$t/src" -c user.name=t -c user.email=t@t commit -q -m one
 git clone -q --bare "$t/src" "$t/main.git"
 # The stand-in tofu: plan writes a plan file, show prints set JSON, apply records its call; it records the OAuth env it saw.
@@ -27,13 +27,13 @@ cat > "$t/bin/tofu" <<EOF
 #!/bin/bash
 echo "\$* id=\$TAILSCALE_OAUTH_CLIENT_ID" >> "$t/calls"
 for a in "\$@"; do case \$a in -out=*) echo planned > "\${a#-out=}" ;; esac; done
-case " \$* " in *" show "*) echo '{"resource_changes": [{"change": {"actions": ["update"]}}]}' ;; esac
+case " \$* " in *" show "*) echo '{"resource_changes": [{"type": "tailscale_acl", "change": {"actions": ["update"], "before": {"acl": "{}"}, "after": {"acl": "{}"}}}]}' ;; esac
 exit 0
 cat > "$t/bin/tofu" <<EOF
 #!/bin/bash
 echo "\$* id=\$TAILSCALE_OAUTH_CLIENT_ID" >> "$t/calls"
 for a in "\$@"; do case \$a in -out=*) echo "planned \$RANDOM" > "\${a#-out=}" ;; esac; done
-case " \$* " in *" show "*) echo '{"resource_changes": [{"change": {"actions": ["update"]}}]}' ;; esac
+case " \$* " in *" show "*) echo '{"resource_changes": [{"type": "tailscale_acl", "change": {"actions": ["update"], "before": {"acl": "{}"}, "after": {"acl": "{}"}}}]}' ;; esac
 exit 0
 EOF
 chmod +x "$t/bin/tofu"

@@ -36,6 +36,7 @@ loader = importlib.machinery.SourceFileLoader("vps_apply", src)
 spec = importlib.util.spec_from_loader("vps_apply", loader)
 m = importlib.util.module_from_spec(spec)
 loader.exec_module(m)
+system_run = subprocess.run  # the real one, before any stand-in
 
 fail = 0
 def ok(msg): print(f"ok   {msg}")
@@ -540,7 +541,7 @@ else: bad(f"host ok: exit {code}, {text!r}")
 running = {c: "true" for c in m.CONTAINERS if not c.startswith("manifest-")}
 health = {"caddy": "healthy", "manifest-db": "healthy", "hermes-qdrant": "healthy"}
 started = "2026-12-01T08:00:00.123456789Z"
-qdrant = {"unauth": "401", "authed_override": None}
+qdrant = {"unauth": "401", "authed_override": None, "collection": "created"}
 def drun(argv, **kw):
     calls.append(argv)
     if argv[:2] == ["docker", "inspect"]:
@@ -556,6 +557,8 @@ def drun(argv, **kw):
         if value is None:
             return subprocess.CompletedProcess(argv, 1, "", f"Error: No such object: {argv[-1]}\n")
         return subprocess.CompletedProcess(argv, 0, f"{value}" + chr(10), "")
+    if argv[:4] == ["docker", "exec", "-i", "hermes-qdrant"] and argv[6] == m.HERMES_QDRANT_COLLECTION_SCRIPT:
+        return subprocess.CompletedProcess(argv, 0, qdrant["collection"] + "\n", "")
     if argv[:5] == ["docker", "exec", "-i", "hermes-qdrant", "bash"]:
         key_in = (kw.get("input") or "").strip()
         actual = m.read_env(qdrant_file).get("QDRANT__SERVICE__API_KEY", "")
@@ -801,6 +804,59 @@ r = m.manifest_db_proof()
 if r == "FAIL (health unhealthy)": ok("manifest-db proof fails when container health is not healthy")
 else: bad(f"manifest-db proof unhealthy: {r}")
 health["manifest-db"] = "healthy"
+
+# shared_cross_harness: the real in-container script, run by this host's bash against a stand-in Qdrant on a free port.
+class Qd(http.server.BaseHTTPRequestHandler):
+    have, seen, put_code = False, [], 200
+    def log_message(self, *a): pass
+    def answer(self, code):
+        self.send_response(code); self.end_headers()
+    def do_GET(self):
+        Qd.seen.append(("GET", self.path, self.headers.get("api-key")))
+        self.answer(200 if Qd.have else 404)
+    def do_PUT(self):
+        Qd.seen.append(("PUT", self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        Qd.have = Qd.put_code == 200
+        self.answer(Qd.put_code)
+srv = socketserver.TCPServer(("127.0.0.1", 0), Qd)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+def script():
+    r = system_run(["bash", "-c", m.HERMES_QDRANT_COLLECTION_SCRIPT.replace("/6333", f"/{srv.server_address[1]}"),
+                  "x", m.HERMES_SHARED_COLLECTION, m.HERMES_SHARED_COLLECTION_BODY], input="k1\n", capture_output=True, text=True, timeout=30)
+    return r.stdout.strip()
+first_run, second_run = script(), script()
+puts = [s for s in Qd.seen if s[0] == "PUT"]
+Qd.have, Qd.put_code = False, 500
+refused_put = script()
+srv.shutdown(); srv.server_close()
+if (first_run, second_run, refused_put) == ("created", "present", "failed 404 500") and \
+        puts == [("PUT", "/collections/shared_cross_harness", {"vectors": {"size": 1024, "distance": "Cosine"}})] and \
+        ("GET", "/collections/shared_cross_harness", "k1") in Qd.seen:
+    ok("the shared collection is created once as 1024 Cosine, then found present; a refused PUT fails")
+else: bad(f"ensure script: {first_run!r} {second_run!r} {refused_put!r} {Qd.seen}")
+calls.clear()
+qkey = m.read_env(qdrant_file)["QDRANT__SERVICE__API_KEY"]
+got = []
+for answer in ("present", "created", "failed 401 -", ""):
+    qdrant["collection"] = answer
+    got.append(m.ensure_shared_cross_harness_collection())
+qdrant["collection"] = "created"
+if got == ["present", "created", "FAIL (GET 401, PUT -)", "FAIL (no answer)"] and qkey not in json.dumps(calls):
+    ok("ensure_shared_cross_harness_collection reports present, created or FAIL, with the key never in argv")
+else: bad(f"ensure results: {got}")
+
+# Unhealthy hermes-qdrant with unchanged key must fail rather than silently skipping collection bootstrap.
+orig_wait, orig_proof = m.HERMES_QDRANT_WAIT, m.hermes_qdrant_proof
+m.HERMES_QDRANT_WAIT = 0
+m.hermes_qdrant_proof = lambda: "FAIL (starting)"
+state["hermes-qdrant"] = "active"
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    unhealthy_failed = m.make_hermes_qdrant_secrets(False)
+m.HERMES_QDRANT_WAIT, m.hermes_qdrant_proof = orig_wait, orig_proof
+state["hermes-qdrant"] = "inactive"
+if "hermes-qdrant health" in unhealthy_failed and "hermes-qdrant collection" in unhealthy_failed:
+    ok("make_hermes_qdrant_secrets fails loudly when active hermes-qdrant stays unhealthy with an unchanged key")
+else: bad(f"unhealthy unchanged-key result: {unhealthy_failed!r}")
 
 # hermes-qdrant proof: healthy + unauth /collections 401/403 + authed 200 through the stdin-piped bash probe.
 def qdrant_probe_calls():
