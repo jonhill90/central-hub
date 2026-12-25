@@ -356,10 +356,15 @@ def host(commit):
                             cwd=REPO / "hosts/ansible", env=env, stdout=log, stderr=log).returncode
     result = "ok" if rc == 0 else f"FAIL: ansible-playbook exit {rc}{failed_at(raw)}"
     if rc == 0 and runtime() == "docker" and app_state("hermes-qdrant") == "active":
-        collection = ensure_shared_cross_harness_collection()
-        print(f"vps-apply: hermes-qdrant collection {HERMES_SHARED_COLLECTION}: {collection}")
-        if collection.startswith("FAIL"):
-            rc, result = 1, "FAIL: hermes-qdrant collection"
+        proof = wait_hermes_qdrant_ready()
+        if not proof.startswith("pass"):
+            print(f"vps-apply: hermes-qdrant proof: {proof}", file=sys.stderr)
+            rc, result = 1, "FAIL: hermes-qdrant health"
+        else:
+            collection = ensure_shared_cross_harness_collection()
+            print(f"vps-apply: hermes-qdrant collection {HERMES_SHARED_COLLECTION}: {collection}")
+            if collection.startswith("FAIL"):
+                rc, result = 1, "FAIL: hermes-qdrant collection"
     record("host", commit, result)
     print(f"vps-apply: host {commit[:12]}: {result} (log {raw.name})")
     sys.exit(0 if rc == 0 else 1)
@@ -1325,24 +1330,31 @@ def make_hermes_qdrant_secrets(rotate):
             print("vps-apply: hermes-qdrant: restart FAIL", file=sys.stderr)
             return ["hermes-qdrant restart"]
         print("vps-apply: hermes-qdrant: restarted")
-        deadline = time.monotonic() + HERMES_QDRANT_WAIT
-        while True:
-            if hermes_qdrant_proof().startswith("pass"):
-                break
-            if time.monotonic() >= deadline:
-                print("vps-apply: hermes-qdrant: health FAIL after restart", file=sys.stderr)
-                failed.append("hermes-qdrant health")
-                break
-            time.sleep(2)
     if app_state("hermes-qdrant") == "active":
-        proof = hermes_qdrant_proof()
+        proof = wait_hermes_qdrant_ready()
         print(f"vps-apply: hermes-qdrant proof: {proof}")
         if proof.startswith("pass"):
             collection = ensure_shared_cross_harness_collection()
             print(f"vps-apply: hermes-qdrant collection {HERMES_SHARED_COLLECTION}: {collection}")
             if collection.startswith("FAIL"):
                 failed.append("hermes-qdrant collection")
+        else:
+            print("vps-apply: hermes-qdrant: health FAIL, skipping collection bootstrap", file=sys.stderr)
+            failed.append("hermes-qdrant health")
+            failed.append("hermes-qdrant collection")
     return failed
+
+
+def wait_hermes_qdrant_ready():
+    """Poll hermes_qdrant_proof() until it passes or HERMES_QDRANT_WAIT elapses."""
+    deadline = time.monotonic() + HERMES_QDRANT_WAIT
+    while True:
+        proof = hermes_qdrant_proof()
+        if proof.startswith("pass"):
+            return proof
+        if time.monotonic() >= deadline:
+            return proof
+        time.sleep(2)
 
 
 class MintError(Exception):
