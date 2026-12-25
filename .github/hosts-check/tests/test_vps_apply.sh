@@ -851,7 +851,7 @@ m.HERMES_QDRANT_WAIT = 0
 m.hermes_qdrant_proof = lambda: "FAIL (starting)"
 state["hermes-qdrant"] = "active"
 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-    unhealthy_failed = m.make_hermes_qdrant_secrets()
+    unhealthy_failed = m.make_hermes_qdrant_secrets(False)
 m.HERMES_QDRANT_WAIT, m.hermes_qdrant_proof = orig_wait, orig_proof
 state["hermes-qdrant"] = "inactive"
 if "hermes-qdrant health" in unhealthy_failed and "hermes-qdrant collection" in unhealthy_failed:
