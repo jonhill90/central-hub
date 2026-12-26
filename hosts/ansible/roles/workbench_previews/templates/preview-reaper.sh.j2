@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# TTL auto-reaper for isolated per-branch Docker Compose preview stacks.
+PREVIEW_ROOT="{{ workbench_preview_root }}/stacks"
+CADDY_SITES_DIR="{{ workbench_caddy_sites_dir }}"
+TTL_HOURS="${TTL_HOURS:-{{ workbench_reaper_ttl_hours }}}"
+TTL_MINUTES=$((TTL_HOURS * 60))
+
+if [[ ! -d "${PREVIEW_ROOT}" ]]; then
+  exit 0
+fi
+
+find "${PREVIEW_ROOT}" -mindepth 1 -maxdepth 1 -type d -mmin "+${TTL_MINUTES}" | while read -r stack_dir; do
+  branch_slug="$(basename "${stack_dir}")"
+  project_name="wt-${branch_slug}"
+  if [[ -f "${stack_dir}/compose.yaml" ]]; then
+    docker compose -p "${project_name}" -f "${stack_dir}/compose.yaml" down --volumes --remove-orphans || true
+  fi
+  rm -f "${CADDY_SITES_DIR}/${branch_slug}.caddy"
+  rm -rf "${stack_dir}"
+  echo "Reaped expired preview stack: ${project_name}"
+done

@@ -1,0 +1,9 @@
+[Unit]
+Description=Periodic TTL auto-reaper for workbench branch preview stacks
+
+[Timer]
+OnCalendar={{ workbench_reaper_interval }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

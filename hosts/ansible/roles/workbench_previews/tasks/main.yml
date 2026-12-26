@@ -1,0 +1,99 @@
+---
+- name: Ensure prerequisite packages for rootless Docker and Caddy are installed
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - uidmap
+      - dbus-user-session
+      - slirp4netns
+      - fuse-overlayfs
+      - jq
+      - caddy
+    state: present
+    update_cache: true
+
+- name: Create workbench preview directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ workbench_user }}"
+    group: "{{ workbench_user }}"
+    mode: "0755"
+  loop:
+    - "{{ workbench_preview_root }}"
+    - "{{ workbench_preview_root }}/stacks"
+
+- name: Ensure Caddy sites-enabled directory exists
+  ansible.builtin.file:
+    path: "{{ workbench_caddy_sites_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Render Caddyfile for wildcard branch previews
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: "{{ workbench_caddy_config_dir }}/Caddyfile"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload caddy
+
+- name: Install TTL auto-reaper script
+  ansible.builtin.template:
+    src: preview-reaper.sh.j2
+    dest: /usr/local/bin/preview-reaper.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install TTL auto-reaper systemd service
+  ansible.builtin.template:
+    src: preview-reaper.service.j2
+    dest: /etc/systemd/system/preview-reaper.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Install TTL auto-reaper systemd timer
+  ansible.builtin.template:
+    src: preview-reaper.timer.j2
+    dest: /etc/systemd/system/preview-reaper.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Enable and start TTL auto-reaper timer
+  ansible.builtin.systemd:
+    name: preview-reaper.timer
+    enabled: true
+    state: started
+
+- name: Enable and start Caddy
+  ansible.builtin.systemd:
+    name: caddy
+    enabled: true
+    state: started
+
+- name: Ensure lingering is enabled for rootless Docker user
+  ansible.builtin.command: "loginctl enable-linger {{ workbench_user }}"
+  changed_when: false
+
+- name: Deploy optional narrow bastion sudoers proposal
+  ansible.builtin.template:
+    src: bastion-sudoers-proposal.j2
+    dest: /etc/workbench/bastion-sudoers-proposal
+    owner: root
+    group: root
+    mode: "0644"
+  when: workbench_deploy_sudoers_proposal | default(false)
+
+- name: Verify ephemeral GitHub Actions runner hook when enabled
+  ansible.builtin.stat:
+    path: "{{ workbench_runner_hook_path }}"
+  register: runner_hook_stat
+  when: workbench_runner_hook_enabled

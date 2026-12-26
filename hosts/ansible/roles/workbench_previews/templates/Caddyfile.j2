@@ -1,0 +1,17 @@
+# Managed by Ansible role workbench_previews
+# Wildcard TLS reverse proxy for isolated per-branch stacks: wt-<branch-slug>.{{ workbench_preview_domain }}
+
+*.{{ workbench_preview_domain }} {
+    tls {
+        dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+    }
+
+    @branch_host header_regexp host Host ^wt-([a-z0-9-]+)\.{{ workbench_preview_domain | replace('.', '\\.') }}$
+    handle @branch_host {
+        import {{ workbench_caddy_sites_dir }}/{http.regexp.host.1}.caddy
+    }
+
+    handle {
+        respond "Unknown preview branch" 404
+    }
+}
