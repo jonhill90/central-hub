@@ -9,9 +9,15 @@
       - slirp4netns
       - fuse-overlayfs
       - jq
+      - python3
+      - docker.io
+      - docker-compose
       - caddy
     state: present
     update_cache: true
+
+# NOTE: For Cloudflare DNS-01 wildcard TLS, replace the stock caddy binary with
+# a build that includes github.com/caddy-dns/cloudflare (e.g. built via xcaddy).
 
 - name: Create workbench preview directories
   ansible.builtin.file:
@@ -24,13 +30,13 @@
     - "{{ workbench_preview_root }}"
     - "{{ workbench_preview_root }}/stacks"
 
-- name: Ensure Caddy sites-enabled directory exists
+- name: Ensure Caddy sites-enabled directory is writable by preview user and readable by Caddy
   ansible.builtin.file:
     path: "{{ workbench_caddy_sites_dir }}"
     state: directory
-    owner: root
-    group: root
-    mode: "0755"
+    owner: "{{ workbench_user }}"
+    group: caddy
+    mode: "0750"
 
 - name: Render Caddyfile for wildcard branch previews
   ansible.builtin.template:
@@ -40,6 +46,14 @@
     group: root
     mode: "0644"
   notify: Reload caddy
+
+- name: Install preview deploy helper script
+  ansible.builtin.template:
+    src: preview-deploy.sh.j2
+    dest: /usr/local/bin/preview-deploy.sh
+    owner: root
+    group: root
+    mode: "0755"
 
 - name: Install TTL auto-reaper script
   ansible.builtin.template:
@@ -67,11 +81,32 @@
     mode: "0644"
   notify: Reload systemd daemon
 
-- name: Enable and start TTL auto-reaper timer
+- name: Install Caddy reload systemd service (zero-sudo reload on route changes)
+  ansible.builtin.template:
+    src: caddy-reload.service.j2
+    dest: /etc/systemd/system/caddy-reload.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Install Caddy reload systemd path unit
+  ansible.builtin.template:
+    src: caddy-reload.path.j2
+    dest: /etc/systemd/system/caddy-reload.path
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Enable and start TTL auto-reaper timer and Caddy reload watcher
   ansible.builtin.systemd:
-    name: preview-reaper.timer
+    name: "{{ item }}"
     enabled: true
     state: started
+  loop:
+    - preview-reaper.timer
+    - caddy-reload.path
 
 - name: Enable and start Caddy
   ansible.builtin.systemd:
@@ -82,6 +117,12 @@
 - name: Ensure lingering is enabled for rootless Docker user
   ansible.builtin.command: "loginctl enable-linger {{ workbench_user }}"
   changed_when: false
+
+- name: Configure rootless Docker daemon for preview user when setuptool is present
+  ansible.builtin.command: "su - {{ workbench_user }} -c 'dockerd-rootless-setuptool.sh install'"
+  args:
+    creates: "/home/{{ workbench_user }}/.config/systemd/user/docker.service"
+  failed_when: false
 
 - name: Deploy optional narrow bastion sudoers proposal
   ansible.builtin.template:

@@ -1,0 +1,12 @@
+# Minimal opt-in ephemeral build/preview burst worker template.
+# Used by burst-worker.sh (manual wake only; no WOL daemon).
+services:
+  burst-worker:
+    image: alpine:3.21
+    command: ["sh", "-c", "echo 'Burst worker ready (replace image/command with ephemeral runner or build job).' && sleep infinity"]
+    restart: "no"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp

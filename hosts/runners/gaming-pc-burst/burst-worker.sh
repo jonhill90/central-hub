@@ -38,11 +38,11 @@ case "${ACTION}" in
     ;;
   down)
     check_deps
-    if [[ -f "${COMPOSE_FILE}" ]]; then
-      docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}" down --volumes --remove-orphans
-    else
-      echo "No compose file at ${COMPOSE_FILE}; nothing to drain."
+    if [[ ! -f "${COMPOSE_FILE}" ]]; then
+      echo "Compose file not found: ${COMPOSE_FILE}" >&2
+      exit 1
     fi
+    docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}" down --volumes --remove-orphans
     ;;
   status)
     check_deps

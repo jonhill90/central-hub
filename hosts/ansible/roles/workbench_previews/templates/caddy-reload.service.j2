@@ -1,0 +1,7 @@
+[Unit]
+Description=Reload Caddy when workbench preview routes change
+After=caddy.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl reload caddy

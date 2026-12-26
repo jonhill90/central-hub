@@ -18,14 +18,15 @@ Running multiple concurrent feature branches on a single developer machine seria
 ## Approach
 
 - **OpenTofu + Debian cloud-init (`hosts/terraform/home/workbench/`):** Provisions `workbench-01` with parameterized sizing (`8` vCPU, `24576` MiB RAM default for `24–32 GiB`, `160` GiB disk), cloud-init user setup, and zero Packer or proprietary tooling (`STD-0006`).
-- **Ansible role & playbook (`hosts/ansible/roles/workbench_previews/`, `hosts/ansible/playbooks/workbench-previews.yml`):** Configures rootless Docker Engine prerequisites, Caddy wildcard TLS routing for `wt-<branch-slug>.dev.<domain>`, a systemd timer TTL auto-reaper (`preview-reaper.sh`), and an optional ephemeral GitHub Actions runner hook.
-- **Narrow bastion sudoers proposal (`hosts/ansible/roles/workbench_previews/templates/bastion-sudoers-proposal.j2`):** Documents the minimal 3-command rule keeping the bastion/jumpbox scoped with zero general root shell access:
+- **Ansible role & playbook (`hosts/ansible/roles/workbench_previews/`, `hosts/ansible/playbooks/workbench-previews.yml`):** Configures Docker Engine + rootless Docker (`dockerd-rootless-setuptool.sh`), Caddy wildcard TLS routing using a top-level `import` of per-branch `.caddy` site blocks (requiring a `caddy` binary built with `caddy-dns-cloudflare` via `xcaddy`), a zero-sudo `caddy-reload.path` watcher, `preview-deploy.sh` (ephemeral port allocation + `.last_activity` marker), a systemd timer TTL auto-reaper (`preview-reaper.sh`), and an optional ephemeral GitHub Actions runner hook.
+- **Narrow bastion sudoers proposal (`hosts/ansible/roles/workbench_previews/templates/bastion-sudoers-proposal.j2`):** Documents the minimal argument-restricted 3-command rule keeping the bastion/jumpbox scoped with zero general root shell access:
 
 ```sudoers
 Cmnd_Alias WORKBENCH_BASTION_CMDS = \
-    /usr/local/bin/dev-vms, \
-    /usr/local/bin/ci-runner, \
-    /usr/local/bin/inventory
+    /usr/local/bin/dev-vms status, \
+    /usr/local/bin/dev-vms list, \
+    /usr/local/bin/ci-runner status, \
+    /usr/local/bin/inventory read
 
 %agent-ops ALL=(root) NOPASSWD: WORKBENCH_BASTION_CMDS
 ```

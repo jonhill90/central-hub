@@ -1,7 +1,11 @@
 variable "proxmox_node_name" {
-  description = "Target Proxmox VE node name."
+  description = "Target Proxmox VE node name (required; supplied at apply time)."
   type        = string
-  default     = "pve-01"
+
+  validation {
+    condition     = length(trimspace(var.proxmox_node_name)) > 0
+    error_message = "proxmox_node_name must be non-empty."
+  }
 }
 
 variable "vm_id" {
@@ -11,9 +15,13 @@ variable "vm_id" {
 }
 
 variable "vm_name" {
-  description = "Hostname for the workbench preview VM."
+  description = "Hostname for the workbench preview VM (required; supplied at apply time)."
   type        = string
-  default     = "workbench-01"
+
+  validation {
+    condition     = length(trimspace(var.vm_name)) > 0
+    error_message = "vm_name must be non-empty."
+  }
 }
 
 variable "pool_id" {

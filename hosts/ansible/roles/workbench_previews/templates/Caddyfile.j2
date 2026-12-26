@@ -1,17 +1,11 @@
 # Managed by Ansible role workbench_previews
-# Wildcard TLS reverse proxy for isolated per-branch stacks: wt-<branch-slug>.{{ workbench_preview_domain }}
+# Requires a Caddy binary built with caddy-dns-cloudflare (for example via xcaddy).
 
-*.{{ workbench_preview_domain }} {
+(wildcard_tls) {
     tls {
         dns cloudflare {env.CLOUDFLARE_API_TOKEN}
     }
-
-    @branch_host header_regexp host Host ^wt-([a-z0-9-]+)\.{{ workbench_preview_domain | replace('.', '\\.') }}$
-    handle @branch_host {
-        import {{ workbench_caddy_sites_dir }}/{http.regexp.host.1}.caddy
-    }
-
-    handle {
-        respond "Unknown preview branch" 404
-    }
 }
+
+# Each branch preview writes its own site block importing (wildcard_tls).
+import {{ workbench_caddy_sites_dir }}/*.caddy

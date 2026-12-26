@@ -4,10 +4,9 @@ fqdn: ${hostname}.${preview_domain}
 manage_etc_hosts: false
 
 users:
+  # Unprivileged preview runtime user: zero sudo privileges.
   - name: ${admin_user}
-    groups: [sudo]
     shell: /bin/bash
-    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
     ssh_authorized_keys:
       - ${ssh_public_key}
 

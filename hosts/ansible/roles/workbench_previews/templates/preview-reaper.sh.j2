@@ -11,13 +11,43 @@ if [[ ! -d "${PREVIEW_ROOT}" ]]; then
   exit 0
 fi
 
-find "${PREVIEW_ROOT}" -mindepth 1 -maxdepth 1 -type d -mmin "+${TTL_MINUTES}" | while read -r stack_dir; do
+CANON_ROOT="$(realpath "${PREVIEW_ROOT}")"
+
+find "${PREVIEW_ROOT}" -mindepth 1 -maxdepth 1 -type d -print0 | while IFS= read -r -d '' stack_dir; do
   branch_slug="$(basename "${stack_dir}")"
-  project_name="wt-${branch_slug}"
-  if [[ -f "${stack_dir}/compose.yaml" ]]; then
-    docker compose -p "${project_name}" -f "${stack_dir}/compose.yaml" down --volumes --remove-orphans || true
+  if [[ ! "${branch_slug}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+    echo "Skipping invalid branch slug directory: ${branch_slug}" >&2
+    continue
   fi
+
+  canon_stack="$(realpath "${stack_dir}")"
+  if [[ "${canon_stack}" != "${CANON_ROOT}/"* ]]; then
+    echo "Skipping path outside preview root: ${canon_stack}" >&2
+    continue
+  fi
+
+  activity_file="${canon_stack}/.last_activity"
+  if [[ ! -f "${activity_file}" ]]; then
+    activity_file="${canon_stack}/compose.yaml"
+  fi
+  if [[ ! -f "${activity_file}" ]]; then
+    echo "Skipping stack with no .last_activity or compose.yaml: ${branch_slug}" >&2
+    continue
+  fi
+
+  if [[ -z "$(find "${activity_file}" -mmin "+${TTL_MINUTES}" -print -quit)" ]]; then
+    continue
+  fi
+
+  project_name="wt-${branch_slug}"
+  if [[ -f "${canon_stack}/compose.yaml" ]]; then
+    if ! docker compose -p "${project_name}" -f "${canon_stack}/compose.yaml" down --volumes --remove-orphans; then
+      echo "ERROR: docker compose down failed for ${project_name}; preserving stack and route." >&2
+      continue
+    fi
+  fi
+
   rm -f "${CADDY_SITES_DIR}/${branch_slug}.caddy"
-  rm -rf "${stack_dir}"
+  rm -rf "${canon_stack}"
   echo "Reaped expired preview stack: ${project_name}"
 done
