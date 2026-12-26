@@ -40,8 +40,7 @@ cd "${RUNNER_HOME}"
   --work "${RUNNER_WORK_DIR}" \
   --ephemeral \
   --unattended \
-  --disableupdate \
-  --replace
+  --disableupdate
 
 # Clear token before exec so PID 1 has no RUNNER_TOKEN in /proc/1/environ.
 # --ephemeral auto-deregisters the runner on job completion.

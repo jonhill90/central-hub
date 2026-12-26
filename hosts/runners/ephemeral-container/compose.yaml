@@ -26,7 +26,7 @@ services:
       RUNNER_URL: "${RUNNER_URL:-}"
       RUNNER_TOKEN: "${RUNNER_TOKEN:-}"
       RUNNER_LABELS: "${RUNNER_LABELS:-ephemeral-container}"
-      RUNNER_NAME: "${RUNNER_NAME:-ephemeral-runner-1}"
+      RUNNER_NAME: "${RUNNER_NAME:-}"
       RUNNER_GROUP: "${RUNNER_GROUP:-Default}"
       RUNNER_TOOL_CACHE: /home/runner/_tool
       RUNNER_MANUALLY_TRAP_SIG: "1"
