@@ -68,3 +68,4 @@ Each repository keeps its own decision records. This register holds central-hub'
 | D-0084 | [Run ephemeral containerized self-hosted runners with egress-only isolation](0084-run-ephemeral-containerized-self-hosted-runners-with-egress-only-isolation.md) | accepted | D-0013, D-0046 | 2026-12-26 |
 | D-0085 | [Encrypt OpenTofu state with native AES-GCM and GCS remote backend](0085-encrypt-opentofu-state-with-native-aes-gcm-and-gcs-remote-backend.md) | accepted | D-0013, D-0048 | 2026-12-26 |
 | D-0086 | [Streamline box-apply, wire memory Split DNS, and guard tailnet SSH users](0086-streamline-box-apply-wire-memory-split-dns-and-guard-tailnet-ssh-users.md) | accepted | D-0013, D-0043, D-0046 | 2026-12-26 |
+| D-0087 | [Build Azure AI Hub as a vendor-native landing zone spoke](0087-build-azure-ai-hub-as-vendor-native-landing-zone-spoke.md) | proposed | D-0013, D-0048, D-0085 | 2026-12-26 |

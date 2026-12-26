@@ -1,0 +1,11 @@
+# Example variable values for hosts/terraform/azure/ai-hub.
+# Copy to git-ignored ai-hub.tfvars and replace placeholders.
+# NEVER commit real subscription IDs, tenant IDs, object IDs, or private lab hostnames.
+
+name_prefix              = "centralhub"
+environment              = "sandbox"
+location                 = "eastus2"
+agent_azure_principal_id = "00000000-0000-0000-0000-000000000000"
+monthly_budget_amount    = 50
+budget_start_date        = "2027-01-01T00:00:00Z"
+budget_alert_emails      = ["alerts@example.com"]
