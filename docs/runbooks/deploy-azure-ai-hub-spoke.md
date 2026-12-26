@@ -74,6 +74,7 @@ Confirm the core platform boundary: `central-hub` core remains strict FOSS (`STD
   ```sh
   tofu destroy -var-file=ai-hub.tfvars
   ```
+
 - Note that Key Vault purge protection is enabled, so a destroyed vault remains soft-deleted until its retention period expires (7 days by default).
 
 ## Afterwards
