@@ -219,7 +219,6 @@ check_ansible() {
 }
 
 check_manifests() {
-  collections
   local path url sum role template out extra
   # Pinned schemas, each checked against its SHA-256.
   while read -r path url sum; do
@@ -864,7 +863,6 @@ check_identity() {
   # Realm lab imported into a real Keycloak in a container (identity/test_realm.sh), rendered with
   # an extra user so the users loop is tested with more than the owner, a Proxmox client (role proxmox_sso), a secrets store client (k8s_identity_openbao_hosts), an OPNsense client (k8s_identity_opnsense_hosts), and with the test sign-in
   # theme identity/theme/lab mounted the way the role mounts k8s_identity_theme_dir.
-  collections
   mkdir -p "$work/identity"
   (cd hosts/ansible && ANSIBLE_CONFIG=ansible.cfg ansible-playbook -i localhost, \
     "$here/manifests/render.yml" -e role=k8s_identity -e template=realm.yaml.j2 \
