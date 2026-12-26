@@ -15,7 +15,7 @@ superseded-by:
 
 OpenTofu state files can hold sensitive resource metadata and outputs. Prior to `#1356` (`38ea0fff`) and `#1362` (`32f211a2`), controller-managed Terraform/OpenTofu roots lacked both enforced client-side encryption and shared remote state locking across workstations. [D-0048](../decisions/0048-build-the-lab-with-opentofu-and-ansible-core.md) selects OpenTofu and `ansible-core` without specifying state encryption or backend split.
 
-This spec formalizes the client-side `pbkdf2` + `aes_gcm` state encryption contract and the remote GCS versus local backend boundary documented in [encrypt-opentofu-state.md](../runbooks/encrypt-opentofu-state.md) and [D-0079](../decisions/0079-encrypt-opentofu-state-with-native-aes-gcm-and-gcs-remote-backend.md).
+This spec formalizes the client-side `pbkdf2` + `aes_gcm` state encryption contract and the remote GCS versus local backend boundary documented in [encrypt-opentofu-state.md](../runbooks/encrypt-opentofu-state.md) and [D-0085](../decisions/0085-encrypt-opentofu-state-with-native-aes-gcm-and-gcs-remote-backend.md).
 
 ## Approach
 

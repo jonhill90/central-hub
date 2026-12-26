@@ -20,7 +20,7 @@ Wave 22–28 merged four closely related platform reliability and security chang
 - `#1366` (`c0ee877a`): fixed `0700` umask permissions on `gh`/`gcloud` credential trees and enabled `github-app-token.py`.
 - `#1368` (`1a40c5a1`): added a fail-closed SSH-user drop guard in `tailnet-policy.sh` and `policy_sections.py`, plus shared Qdrant collection bootstrapping in `vps-apply.py`.
 
-This spec aligns those merged changes with [D-0080](../decisions/0080-streamline-box-apply-wire-memory-split-dns-and-guard-tailnet-ssh-users.md) and the `D-0005` 6+2 pillars.
+This spec aligns those merged changes with [D-0086](../decisions/0086-streamline-box-apply-wire-memory-split-dns-and-guard-tailnet-ssh-users.md) and the `D-0005` 6+2 pillars.
 
 ## Approach
 

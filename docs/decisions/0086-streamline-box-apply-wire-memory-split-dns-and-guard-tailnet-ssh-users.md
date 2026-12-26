@@ -1,5 +1,5 @@
 ---
-id: D-0080
+id: D-0086
 title: Streamline box-apply, wire memory Split DNS, and guard tailnet SSH users
 status: proposed
 date: 2026-12-26
@@ -50,7 +50,7 @@ Proposed option: **1**.
 
 - Good: reduces unnecessary manual friction while strengthening credential permissions, private DNS hygiene, and tailnet SSH safety.
 - Good: maintains `$0` strict-FOSS alignment and clean rollback via Git.
-- Bad: any intentional removal of an agent-box SSH user requires explicitly updating the guard allowlist in the same reviewed PR.
+- Bad: an intentional removal of an agent-box SSH user requires an operator to set `TAILNET_POLICY_ALLOW_SSH_USER_DROP=1` in `tailnet-policy.sh`'s environment. Normal session and runner sudo rules cannot pass this override.
 
 ### Confirmation
 

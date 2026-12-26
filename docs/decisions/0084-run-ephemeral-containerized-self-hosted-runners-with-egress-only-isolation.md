@@ -1,5 +1,5 @@
 ---
-id: D-0078
+id: D-0084
 title: Run ephemeral containerized self-hosted runners with egress-only isolation
 status: proposed
 date: 2026-12-26
@@ -41,9 +41,9 @@ Proposed option: **1**.
 ### Rules
 
 1. **Same-repo-only public-repo boundary.** Self-hosted runners inside a private network must never execute untrusted public fork pull requests. Only private repositories or trusted same-repo workflows gated by maintainer approval or GitHub Environments may target this runner pool.
-2. **Single-job ephemeral lifecycle.** Register with `--ephemeral --unattended --disableupdate --replace`, run `unset RUNNER_TOKEN`, and execute `exec env -u RUNNER_TOKEN ./run.sh`.
+2. **Single-job ephemeral lifecycle.** Register with `--ephemeral --unattended --disableupdate` using a unique default runner name, run `unset RUNNER_TOKEN`, and execute `exec env -u RUNNER_TOKEN ./run.sh`.
 3. **Fail-closed container hardening.** Run as non-root `1001:1001`, omit `/var/run/docker.sock`, set `no-new-privileges:true` and `cap_drop: [ALL]`, enforce `mem_limit: 2g` and `pids_limit: 256`, and use bounded `tmpfs` mounts plus `/opt/runner-cache:ro`.
-4. **Egress-only firewalling.** Block outbound traffic from the runner bridge to RFC1918 and CGNAT/tailnet ranges (Proxmox, OpenBao `:8200`, Kubernetes API, and private peers) via `DOCKER-USER` and `INPUT` rules, permitting only HTTPS (`443`) egress to GitHub.
+4. **Private-network egress firewalling.** Block outbound traffic from the runner bridge to RFC1918, CGNAT/tailnet ranges, and host addresses (Proxmox, OpenBao `:8200`, Kubernetes API, and private peers) via `DOCKER-USER` and `INPUT` rules; public destinations remain reachable unless further restricted on the host firewall.
 
 ### Consequences
 

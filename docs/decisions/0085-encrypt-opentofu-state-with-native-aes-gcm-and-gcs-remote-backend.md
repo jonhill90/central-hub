@@ -1,5 +1,5 @@
 ---
-id: D-0079
+id: D-0085
 title: Encrypt OpenTofu state with native AES-GCM and GCS remote backend
 status: proposed
 date: 2026-12-26
@@ -56,7 +56,7 @@ Proposed option: **1**.
 
 ### Exit path
 
-Remove `enforced = true`, re-initialize with a temporary `unencrypted` fallback block (or migrate to another OpenTofu-supported backend such as local disk or S3-compatible storage), and refresh state.
+To return to plaintext state, remove `enforced = true`, declare `method "unencrypted" "migrate" {}`, select `method = method.unencrypted.migrate` in the `state` block, and retain the active `aes_gcm` method and key as `fallback`. Then run `tofu apply -refresh-only`. Alternatively, migrate to another OpenTofu-supported backend such as local disk or S3-compatible storage while retaining encryption.
 
 ## Pros and Cons of the Options
 
