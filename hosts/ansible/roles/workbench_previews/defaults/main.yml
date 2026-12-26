@@ -1,0 +1,10 @@
+---
+workbench_user: workbench
+workbench_preview_domain: dev.example.com
+workbench_preview_root: /srv/workbench/previews
+workbench_caddy_config_dir: /etc/caddy
+workbench_caddy_sites_dir: /etc/caddy/sites-enabled
+workbench_reaper_ttl_hours: 48
+workbench_reaper_interval: "*-*-* *:00/30:00"
+workbench_runner_hook_enabled: false
+workbench_runner_hook_path: /usr/local/bin/workbench-ephemeral-runner

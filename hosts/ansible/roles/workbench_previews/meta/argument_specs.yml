@@ -1,0 +1,56 @@
+---
+# Inputs of the workbench_previews role (STD-0004 ansible-1).
+argument_specs:
+  main:
+    short_description: Configure isolated per-branch rootless Docker Compose previews behind Caddy wildcard TLS
+    options:
+      workbench_user:
+        type: str
+        required: false
+        default: workbench
+        description: Unprivileged Linux user running rootless Docker and preview stacks.
+      workbench_preview_domain:
+        type: str
+        required: false
+        default: dev.example.com
+        description: Base domain for wildcard branch preview routes (wt-<slug>.<domain>).
+      workbench_preview_root:
+        type: str
+        required: false
+        default: /srv/workbench/previews
+        description: Root directory holding per-branch preview stack directories.
+      workbench_caddy_config_dir:
+        type: str
+        required: false
+        default: /etc/caddy
+        description: Directory holding the primary Caddyfile.
+      workbench_caddy_sites_dir:
+        type: str
+        required: false
+        default: /etc/caddy/sites-enabled
+        description: Directory holding per-branch Caddy route snippets.
+      workbench_reaper_ttl_hours:
+        type: int
+        required: false
+        default: 48
+        description: Idle TTL in hours before the preview reaper tears down a branch stack.
+      workbench_reaper_interval:
+        type: str
+        required: false
+        default: "*-*-* *:00/30:00"
+        description: Systemd OnCalendar schedule for the preview reaper timer.
+      workbench_runner_hook_enabled:
+        type: bool
+        required: false
+        default: false
+        description: Whether to verify the optional ephemeral GitHub Actions runner hook.
+      workbench_runner_hook_path:
+        type: str
+        required: false
+        default: /usr/local/bin/workbench-ephemeral-runner
+        description: Path to the optional ephemeral GitHub Actions runner hook binary.
+      workbench_deploy_sudoers_proposal:
+        type: bool
+        required: false
+        default: false
+        description: Whether to render the narrow 3-command bastion sudoers proposal file.

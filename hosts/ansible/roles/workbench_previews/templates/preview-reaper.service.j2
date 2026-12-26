@@ -1,0 +1,8 @@
+[Unit]
+Description=Reap expired workbench branch preview stacks
+After=network-online.target
+
+[Service]
+Type=oneshot
+User={{ workbench_user }}
+ExecStart=/usr/local/bin/preview-reaper.sh

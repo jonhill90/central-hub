@@ -1,0 +1,11 @@
+# Managed by Ansible role workbench_previews
+# Requires a Caddy binary built with caddy-dns-cloudflare (for example via xcaddy).
+
+(wildcard_tls) {
+    tls {
+        dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+    }
+}
+
+# Each branch preview writes its own site block importing (wildcard_tls).
+import {{ workbench_caddy_sites_dir }}/*.caddy

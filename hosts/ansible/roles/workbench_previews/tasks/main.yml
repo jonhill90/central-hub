@@ -1,0 +1,162 @@
+---
+- name: Ensure prerequisite packages for rootless Docker and Caddy are installed
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - uidmap
+      - dbus-user-session
+      - slirp4netns
+      - fuse-overlayfs
+      - jq
+      - python3
+      - docker.io
+      - docker-compose
+      - caddy
+    state: present
+    update_cache: true
+
+# NOTE: For Cloudflare DNS-01 wildcard TLS, replace the stock caddy binary with
+# a build that includes github.com/caddy-dns/cloudflare (e.g. built via xcaddy).
+- name: Verify Caddy includes the Cloudflare DNS-01 module
+  ansible.builtin.command: caddy list-modules
+  register: workbench_caddy_modules
+  changed_when: false
+  failed_when: "'dns.providers.cloudflare' not in workbench_caddy_modules.stdout_lines"
+
+- name: Create workbench preview directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ workbench_user }}"
+    group: "{{ workbench_user }}"
+    mode: "0755"
+  loop:
+    - "{{ workbench_preview_root }}"
+    - "{{ workbench_preview_root }}/stacks"
+
+- name: Ensure Caddy sites-enabled directory is writable by preview user and readable by Caddy
+  ansible.builtin.file:
+    path: "{{ workbench_caddy_sites_dir }}"
+    state: directory
+    owner: "{{ workbench_user }}"
+    group: caddy
+    mode: "0750"
+
+- name: Render Caddyfile for wildcard branch previews
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: "{{ workbench_caddy_config_dir }}/Caddyfile"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload caddy
+
+- name: Install preview deploy helper script
+  ansible.builtin.template:
+    src: preview-deploy.sh.j2
+    dest: /usr/local/bin/preview-deploy.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install TTL auto-reaper script
+  ansible.builtin.template:
+    src: preview-reaper.sh.j2
+    dest: /usr/local/bin/preview-reaper.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install TTL auto-reaper systemd service
+  ansible.builtin.template:
+    src: preview-reaper.service.j2
+    dest: /etc/systemd/system/preview-reaper.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Install TTL auto-reaper systemd timer
+  ansible.builtin.template:
+    src: preview-reaper.timer.j2
+    dest: /etc/systemd/system/preview-reaper.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Install Caddy reload systemd service (zero-sudo reload on route changes)
+  ansible.builtin.template:
+    src: caddy-reload.service.j2
+    dest: /etc/systemd/system/caddy-reload.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Install Caddy reload systemd path unit
+  ansible.builtin.template:
+    src: caddy-reload.path.j2
+    dest: /etc/systemd/system/caddy-reload.path
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+
+- name: Enable and start TTL auto-reaper timer and Caddy reload watcher
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - preview-reaper.timer
+    - caddy-reload.path
+
+- name: Enable and start Caddy
+  ansible.builtin.systemd:
+    name: caddy
+    enabled: true
+    state: started
+
+- name: Ensure lingering is enabled for rootless Docker user
+  ansible.builtin.command: "loginctl enable-linger {{ workbench_user }}"
+  changed_when: false
+
+- name: Resolve UID for rootless Docker user
+  ansible.builtin.command: "id -u {{ workbench_user }}"
+  register: workbench_uid
+  changed_when: false
+
+- name: Configure rootless Docker daemon for preview user
+  ansible.builtin.command: "dockerd-rootless-setuptool.sh install"
+  become: true
+  become_user: "{{ workbench_user }}"
+  args:
+    creates: "/home/{{ workbench_user }}/.config/systemd/user/docker.service"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ workbench_uid.stdout }}"
+
+- name: Verify rootless Docker daemon responds
+  ansible.builtin.command: "docker info"
+  become: true
+  become_user: "{{ workbench_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ workbench_uid.stdout }}"
+    DOCKER_HOST: "unix:///run/user/{{ workbench_uid.stdout }}/docker.sock"
+  changed_when: false
+
+- name: Deploy optional narrow bastion sudoers proposal
+  ansible.builtin.template:
+    src: bastion-sudoers-proposal.j2
+    dest: /etc/workbench/bastion-sudoers-proposal
+    owner: root
+    group: root
+    mode: "0644"
+  when: workbench_deploy_sudoers_proposal | default(false)
+
+- name: Verify ephemeral GitHub Actions runner hook when enabled
+  ansible.builtin.stat:
+    path: "{{ workbench_runner_hook_path }}"
+  register: runner_hook_stat
+  when: workbench_runner_hook_enabled

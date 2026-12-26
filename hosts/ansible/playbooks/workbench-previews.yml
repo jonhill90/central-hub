@@ -1,0 +1,9 @@
+---
+# Configure the workbench VM for isolated per-branch Docker Compose previews behind Caddy wildcard TLS.
+# Provision the VM first with hosts/terraform/home/workbench.
+- name: Workbench preview host
+  hosts: workbench
+  become: true
+  gather_facts: true
+  roles:
+    - role: workbench_previews

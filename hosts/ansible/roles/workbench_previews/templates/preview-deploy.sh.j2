@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Deploy or refresh an isolated per-branch Docker Compose preview stack.
+BRANCH_SLUG="${1:?usage: preview-deploy.sh <branch-slug> <compose-file>}"
+COMPOSE_SRC="${2:?usage: preview-deploy.sh <branch-slug> <compose-file>}"
+PREVIEW_ROOT="{{ workbench_preview_root }}/stacks"
+CADDY_SITES_DIR="{{ workbench_caddy_sites_dir }}"
+PREVIEW_DOMAIN="{{ workbench_preview_domain }}"
+
+if [[ ! "${BRANCH_SLUG}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+  echo "Invalid branch slug: ${BRANCH_SLUG}" >&2
+  exit 2
+fi
+if [[ ! -f "${COMPOSE_SRC}" ]]; then
+  echo "Compose file not found: ${COMPOSE_SRC}" >&2
+  exit 1
+fi
+
+stack_dir="${PREVIEW_ROOT}/${BRANCH_SLUG}"
+mkdir -p "${stack_dir}"
+cp "${COMPOSE_SRC}" "${stack_dir}/compose.yaml"
+
+# Allocate an unused local ephemeral port via Python stdlib.
+PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+
+export PREVIEW_PORT="${PORT}"
+docker compose -p "wt-${BRANCH_SLUG}" -f "${stack_dir}/compose.yaml" up -d
+touch "${stack_dir}/.last_activity"
+
+cat > "${CADDY_SITES_DIR}/${BRANCH_SLUG}.caddy" <<EOF
+wt-${BRANCH_SLUG}.${PREVIEW_DOMAIN} {
+    import wildcard_tls
+    reverse_proxy 127.0.0.1:${PORT}
+}
+EOF
+
+echo "Deployed preview wt-${BRANCH_SLUG}.${PREVIEW_DOMAIN} on 127.0.0.1:${PORT}"

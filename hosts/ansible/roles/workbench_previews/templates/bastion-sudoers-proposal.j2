@@ -1,0 +1,13 @@
+# Proposed narrow 3-command sudoers rule for the agent bastion/jumpbox.
+# Keeps the bastion strictly scoped with zero general root shell access and
+# NO unrestricted wildcard argument pass-through. Each wrapper must validate
+# its own subcommand allowlist and reject shell metacharacters.
+# Install only after owner review with visudo -cf <file>.
+
+Cmnd_Alias WORKBENCH_BASTION_CMDS = \
+    /usr/local/bin/dev-vms status, \
+    /usr/local/bin/dev-vms list, \
+    /usr/local/bin/ci-runner status, \
+    /usr/local/bin/inventory read
+
+%agent-ops ALL=(root) NOPASSWD: WORKBENCH_BASTION_CMDS
