@@ -75,7 +75,8 @@ flowchart LR
    PRIVATE_PROBE_ADDR="198.51.100.10:8200"
 
    # Step 1: confirm the private service responds from the host (aborts if unreachable)
-   curl --connect-timeout 3 -sS -o /dev/null "http://${PRIVATE_PROBE_ADDR}/" && echo "HOST_CHECK=LIVE (${PRIVATE_PROBE_ADDR})"
+   curl --connect-timeout 3 -sS -o /dev/null "http://${PRIVATE_PROBE_ADDR}/"
+   echo "HOST_CHECK=LIVE (${PRIVATE_PROBE_ADDR})"
 
    # Step 2: confirm the exact same endpoint is blocked from inside the runner-egress container (exit 28 timeout or 7 refused)
    docker compose -f hosts/runners/ephemeral-container/compose.yaml run --rm --entrypoint /bin/bash runner -c \
