@@ -6,6 +6,7 @@ PREVIEW_ROOT="{{ workbench_preview_root }}/stacks"
 CADDY_SITES_DIR="{{ workbench_caddy_sites_dir }}"
 TTL_HOURS="${TTL_HOURS:-{{ workbench_reaper_ttl_hours }}}"
 TTL_MINUTES=$((TTL_HOURS * 60))
+REAP_ERRORS=0
 
 if [[ ! -d "${PREVIEW_ROOT}" ]]; then
   exit 0
@@ -13,7 +14,7 @@ fi
 
 CANON_ROOT="$(realpath "${PREVIEW_ROOT}")"
 
-find "${PREVIEW_ROOT}" -mindepth 1 -maxdepth 1 -type d -print0 | while IFS= read -r -d '' stack_dir; do
+while IFS= read -r -d '' stack_dir; do
   branch_slug="$(basename "${stack_dir}")"
   if [[ ! "${branch_slug}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
     echo "Skipping invalid branch slug directory: ${branch_slug}" >&2
@@ -31,7 +32,8 @@ find "${PREVIEW_ROOT}" -mindepth 1 -maxdepth 1 -type d -print0 | while IFS= read
     activity_file="${canon_stack}/compose.yaml"
   fi
   if [[ ! -f "${activity_file}" ]]; then
-    echo "Skipping stack with no .last_activity or compose.yaml: ${branch_slug}" >&2
+    echo "ERROR: missing .last_activity and compose.yaml for ${branch_slug}; preserving stack." >&2
+    REAP_ERRORS=$((REAP_ERRORS + 1))
     continue
   fi
 
@@ -40,14 +42,24 @@ find "${PREVIEW_ROOT}" -mindepth 1 -maxdepth 1 -type d -print0 | while IFS= read
   fi
 
   project_name="wt-${branch_slug}"
-  if [[ -f "${canon_stack}/compose.yaml" ]]; then
-    if ! docker compose -p "${project_name}" -f "${canon_stack}/compose.yaml" down --volumes --remove-orphans; then
-      echo "ERROR: docker compose down failed for ${project_name}; preserving stack and route." >&2
-      continue
-    fi
+  if [[ ! -f "${canon_stack}/compose.yaml" ]]; then
+    echo "ERROR: missing compose.yaml for ${project_name}; preserving stack and route." >&2
+    REAP_ERRORS=$((REAP_ERRORS + 1))
+    continue
+  fi
+
+  if ! docker compose -p "${project_name}" -f "${canon_stack}/compose.yaml" down --volumes --remove-orphans; then
+    echo "ERROR: docker compose down failed for ${project_name}; preserving stack and route." >&2
+    REAP_ERRORS=$((REAP_ERRORS + 1))
+    continue
   fi
 
   rm -f "${CADDY_SITES_DIR}/${branch_slug}.caddy"
   rm -rf "${canon_stack}"
   echo "Reaped expired preview stack: ${project_name}"
-done
+done < <(find "${PREVIEW_ROOT}" -mindepth 1 -maxdepth 1 -type d -print0)
+
+if [[ "${REAP_ERRORS}" -gt 0 ]]; then
+  echo "ERROR: preview-reaper completed with ${REAP_ERRORS} error(s)." >&2
+  exit 1
+fi

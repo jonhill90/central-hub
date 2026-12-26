@@ -9,7 +9,7 @@ variable "proxmox_node_name" {
 }
 
 variable "vm_id" {
-  description = "Proxmox VM ID for workbench-01."
+  description = "Proxmox VM ID for the workbench VM."
   type        = number
   default     = 260
 }
@@ -55,7 +55,7 @@ variable "bridge" {
 }
 
 variable "vcpu_cores" {
-  description = "Number of vCPU cores allocated to workbench-01."
+  description = "Number of vCPU cores allocated to the workbench VM."
   type        = number
   default     = 8
 
@@ -66,7 +66,7 @@ variable "vcpu_cores" {
 }
 
 variable "memory_mb" {
-  description = "Dedicated RAM in MiB for workbench-01 (default 24 GiB; 24-32 GiB recommended)."
+  description = "Dedicated RAM in MiB for the workbench VM (default 24 GiB; 24-32 GiB recommended)."
   type        = number
   default     = 24576
 
@@ -77,7 +77,7 @@ variable "memory_mb" {
 }
 
 variable "disk_gb" {
-  description = "Root disk size in GiB for workbench-01."
+  description = "Root disk size in GiB for the workbench VM."
   type        = number
   default     = 160
 
@@ -100,7 +100,7 @@ variable "ipv4_gateway" {
 }
 
 variable "dns_servers" {
-  description = "DNS server list for workbench-01 (RFC 5737 placeholder default)."
+  description = "DNS server list for the workbench VM (RFC 5737 placeholder default)."
   type        = list(string)
   default     = ["192.0.2.1"]
 }

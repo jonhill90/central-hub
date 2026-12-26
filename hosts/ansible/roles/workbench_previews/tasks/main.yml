@@ -18,6 +18,9 @@
 
 # NOTE: For Cloudflare DNS-01 wildcard TLS, replace the stock caddy binary with
 # a build that includes github.com/caddy-dns/cloudflare (e.g. built via xcaddy).
+- name: Verify Caddy includes the Cloudflare DNS-01 module
+  ansible.builtin.shell: "caddy list-modules | grep -q '^dns\\.providers\\.cloudflare$'"
+  changed_when: false
 
 - name: Create workbench preview directories
   ansible.builtin.file:
@@ -118,11 +121,24 @@
   ansible.builtin.command: "loginctl enable-linger {{ workbench_user }}"
   changed_when: false
 
-- name: Configure rootless Docker daemon for preview user when setuptool is present
+- name: Resolve UID for rootless Docker user
+  ansible.builtin.command: "id -u {{ workbench_user }}"
+  register: workbench_uid
+  changed_when: false
+
+- name: Configure rootless Docker daemon for preview user
   ansible.builtin.command: "su - {{ workbench_user }} -c 'dockerd-rootless-setuptool.sh install'"
   args:
     creates: "/home/{{ workbench_user }}/.config/systemd/user/docker.service"
-  failed_when: false
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ workbench_uid.stdout }}"
+
+- name: Verify rootless Docker daemon responds
+  ansible.builtin.command: "su - {{ workbench_user }} -c 'docker info'"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ workbench_uid.stdout }}"
+    DOCKER_HOST: "unix:///run/user/{{ workbench_uid.stdout }}/docker.sock"
+  changed_when: false
 
 - name: Deploy optional narrow bastion sudoers proposal
   ansible.builtin.template:
