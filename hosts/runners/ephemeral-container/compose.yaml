@@ -1,0 +1,56 @@
+# Ephemeral single-job GitHub Actions runner stack (STD-0006, strict FOSS).
+# Security defaults:
+#   - Non-root user (1001:1001)
+#   - No host Docker socket mount (/var/run/docker.sock is NOT mounted)
+#   - Dropped Linux capabilities + no-new-privileges
+#   - Memory and PID resource limits
+#   - Read-only pre-warmed cache volume (/opt/runner-cache:ro)
+#   - Writable exec-allowed RUNNER_TOOL_CACHE (/home/runner/_tool) for setup-* actions
+#   - Dedicated egress-only bridge network (br-runner; apply host DOCKER-USER and
+#     INPUT firewall rules blocking RFC1918, CGNAT/tailnet, Proxmox, OpenBao :8200,
+#     K8s API, and host-local services)
+services:
+  runner:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    user: "1001:1001"
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 2g
+    pids_limit: 256
+    environment:
+      RUNNER_URL: "${RUNNER_URL:-}"
+      RUNNER_TOKEN: "${RUNNER_TOKEN:-}"
+      RUNNER_LABELS: "${RUNNER_LABELS:-ephemeral-container}"
+      RUNNER_NAME: "${RUNNER_NAME:-}"
+      RUNNER_GROUP: "${RUNNER_GROUP:-Default}"
+      RUNNER_TOOL_CACHE: /home/runner/_tool
+      RUNNER_MANUALLY_TRAP_SIG: "1"
+      PIP_FIND_LINKS: /opt/runner-cache/wheels
+      UV_CACHE_DIR: /opt/runner-cache/uv
+    volumes:
+      - runner-cache:/opt/runner-cache:ro
+      - type: tmpfs
+        target: /home/runner/work
+        tmpfs:
+          size: 4294967296
+    tmpfs:
+      - /home/runner/_tool:rw,exec,nosuid,nodev,uid=1001,gid=1001,mode=0755,size=2147483648
+      - /tmp:size=1073741824,noexec,nosuid,nodev
+    networks:
+      - runner-egress
+
+volumes:
+  runner-cache:
+    name: ephemeral-runner-cache
+
+networks:
+  runner-egress:
+    driver: bridge
+    internal: false
+    driver_opts:
+      com.docker.network.bridge.name: br-runner
