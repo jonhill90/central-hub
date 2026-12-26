@@ -231,3 +231,84 @@
   when:
     - not (vps_app_host_hermes_graphify_sync_enabled | bool)
     - vps_app_host_hermes_graphify_timer_unit.stat.exists | default(false)
+
+# Ensure forged memoryscout profile has max_turns: 150 parity (goals.max_turns and agent.max_turns)
+# without touching SOUL.md, skills, or any other file. Walks every component with O_NOFOLLOW.
+- name: Ensure forged memoryscout profile has max_turns 150 parity without overwriting SOUL.md or skills
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - -c
+      - |
+        import os, secrets, stat, sys, yaml
+        home = sys.argv[1]
+        D = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = os.open("/", D)
+        try:
+            for part in [p for p in home.split("/") if p] + ["data", "profiles", "memoryscout"]:
+                try:
+                    nfd = os.open(part, D, dir_fd=fd)
+                except FileNotFoundError:
+                    sys.exit(0)
+                except OSError:
+                    raise SystemExit(f"{part} on the way to memoryscout profile is a symlink or not a folder; refusing")
+                os.close(fd)
+                fd = nfd
+            name = "config.yaml"
+            try:
+                cfd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+            except FileNotFoundError:
+                sys.exit(0)
+            except OSError:
+                raise SystemExit(f"memoryscout/{name} is a symlink or unreadable; refusing")
+            try:
+                st = os.fstat(cfd)
+                if not stat.S_ISREG(st.st_mode):
+                    raise SystemExit(f"memoryscout/{name} is not a regular file; refusing")
+                with os.fdopen(cfd, "r", encoding="utf-8") as f:
+                    cfd = -1
+                    raw = f.read()
+            finally:
+                if cfd >= 0:
+                    os.close(cfd)
+            try:
+                data = yaml.safe_load(raw) or {}
+            except yaml.YAMLError:
+                raise SystemExit(f"memoryscout/{name} is not valid YAML")
+            if not isinstance(data, dict):
+                raise SystemExit(f"memoryscout/{name} root must be a YAML mapping")
+            changed = False
+            for section in ("goals", "agent"):
+                sec = data.get(section)
+                if not isinstance(sec, dict):
+                    sec = {}
+                    data[section] = sec
+                if sec.get("max_turns") != 150:
+                    sec["max_turns"] = 150
+                    changed = True
+            if not changed:
+                sys.exit(0)
+            tmp = f".{name}.{secrets.token_hex(8)}"
+            tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, stat.S_IMODE(st.st_mode), dir_fd=fd)
+            try:
+                with os.fdopen(tfd, "w", encoding="utf-8") as f:
+                    tfd = -1
+                    yaml.safe_dump(data, f, sort_keys=False)
+                    f.flush()
+                    os.fchown(f.fileno(), st.st_uid, st.st_gid)
+                    os.fchmod(f.fileno(), stat.S_IMODE(st.st_mode))
+                os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+            except Exception:
+                try:
+                    os.unlink(tmp, dir_fd=fd)
+                except OSError:
+                    pass
+                raise
+            print("changed: updated memoryscout max_turns=150")
+        finally:
+            os.close(fd)
+      - "{{ ansible_facts.getent_passwd['hermes'][4] }}"
+  register: vps_app_host_memoryscout_max_turns
+  changed_when: "'changed:' in (vps_app_host_memoryscout_max_turns.stdout | default(''))"
+  when: not ansible_check_mode
