@@ -1,7 +1,7 @@
 ---
 id: D-0086
 title: Streamline box-apply, wire memory Split DNS, and guard tailnet SSH users
-status: proposed
+status: accepted
 date: 2026-12-26
 decision-makers: [owner]
 proposed-by: drafting-agent
@@ -9,6 +9,14 @@ consulted: []
 waits-on: [D-0013, D-0043, D-0046]
 supersedes: []
 superseded-by:
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-12-26T09:13:49Z
+  approved-commit: b48d5eabdbe35f824abd76cdf1ae9079620d7f3e
+  approval-ref: "owner approval directive at 2026-12-26T09:13:49Z"
+  approval-names: "accepts D-0086 (together with D-0084 and D-0085) from proposed"
+  check: "verified offline against .github/docs-check/check_docs.py and .github/docs-check/check_adr_guards.py"
+  merged: "pending: PR accepting D-0084..D-0086"
 revisit-when: tailnet policy moves from Tailscale to Headscale, memory.<zone> relocates off the VPS host, or GitHub App token rotation replaces github-app-token.py
 ---
 
