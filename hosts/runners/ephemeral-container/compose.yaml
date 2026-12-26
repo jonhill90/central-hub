@@ -29,6 +29,7 @@ services:
       RUNNER_NAME: "${RUNNER_NAME:-ephemeral-runner-1}"
       RUNNER_GROUP: "${RUNNER_GROUP:-Default}"
       RUNNER_TOOL_CACHE: /home/runner/_tool
+      RUNNER_MANUALLY_TRAP_SIG: "1"
       PIP_FIND_LINKS: /opt/runner-cache/wheels
       UV_CACHE_DIR: /opt/runner-cache/uv
     volumes:
@@ -38,7 +39,7 @@ services:
         tmpfs:
           size: 4294967296
     tmpfs:
-      - /home/runner/_tool:rw,nosuid,nodev,size=2147483648
+      - /home/runner/_tool:rw,exec,nosuid,nodev,uid=1001,gid=1001,mode=0755,size=2147483648
       - /tmp:size=1073741824,noexec,nosuid,nodev
     networks:
       - runner-egress

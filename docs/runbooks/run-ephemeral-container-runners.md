@@ -35,9 +35,9 @@ flowchart LR
   for cidr in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10; do
     iptables -I DOCKER-USER -i br-runner -d "$cidr" -j DROP
   done
-  # Block runner access to host-local services while allowing return traffic:
-  iptables -I INPUT -i br-runner -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  iptables -A INPUT -i br-runner -j DROP
+  # Block runner access to host-local services while allowing return traffic (rule 1 ACCEPT, rule 2 DROP):
+  iptables -I INPUT 1 -i br-runner -j DROP
+  iptables -I INPUT 1 -i br-runner -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
   ```
 
 - **Least privilege and caps:** Containers run as `1001:1001` with `no-new-privileges:true`, `cap_drop: [ALL]`, `mem_limit: 2g`, `pids_limit: 256`, bounded `tmpfs` mounts for `/home/runner/work`, `/home/runner/_tool` (writable and exec-allowed for `setup-*` actions), and `/tmp` (`noexec,nosuid,nodev`), plus a read-only pre-warmed cache at `/opt/runner-cache:ro`.
@@ -70,13 +70,16 @@ flowchart LR
 4. Mandatory pre-flight negative connectivity probe before registering a live runner:
 
    ```bash
-   # Step 1: confirm a known private service responds from the host (proves target is live)
-   TARGET="private-service.example.com:8200"
-   curl -sk --connect-timeout 2 "https://${TARGET}" >/dev/null && echo "HOST_CHECK=LIVE (${TARGET})"
+   set -e
+   # Replace with your live private target (RFC 5737 placeholder shown)
+   PRIVATE_PROBE_ADDR="198.51.100.10:8200"
 
-   # Step 2: confirm the exact same endpoint is blocked from inside the runner-egress container
+   # Step 1: confirm the private service responds from the host (aborts if unreachable)
+   curl --connect-timeout 3 -sS -o /dev/null "http://${PRIVATE_PROBE_ADDR}/" && echo "HOST_CHECK=LIVE (${PRIVATE_PROBE_ADDR})"
+
+   # Step 2: confirm the exact same endpoint is blocked from inside the runner-egress container (exit 28 timeout or 7 refused)
    docker compose -f hosts/runners/ephemeral-container/compose.yaml run --rm --entrypoint /bin/bash runner -c \
-     "curl -sk --connect-timeout 2 'https://${TARGET}' >/dev/null && { echo 'FAIL: reached ${TARGET}'; exit 1; } || echo 'PASS: blocked ${TARGET}'"
+     "rc=0; curl --connect-timeout 3 -sS -o /dev/null 'http://${PRIVATE_PROBE_ADDR}/' || rc=\$?; case \$rc in 7|28) echo \"PASS: blocked (exit \$rc)\" ;; *) echo \"FAIL: unexpected exit \$rc\"; exit 1 ;; esac"
    ```
 
 ## Token lifecycle and live run
