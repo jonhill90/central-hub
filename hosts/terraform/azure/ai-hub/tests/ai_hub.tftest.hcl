@@ -154,7 +154,23 @@ run "verify_ai_hub_landing_zone_controls" {
     error_message = "agent-azure must receive least-privilege Reader role when principal ID is configured."
   }
 
-  # Hard monthly budget cap & multi-threshold alerts
+  # Private endpoints NSG allows HTTPS (443) from workload subnet only, then denies all inbound
+  assert {
+    condition = anytrue([
+      for r in azurerm_network_security_group.private_endpoints.security_rule :
+      r.name == "allow-workloads-https-inbound" &&
+      r.priority == 100 &&
+      r.direction == "Inbound" &&
+      r.access == "Allow" &&
+      r.protocol == "Tcp" &&
+      r.destination_port_range == "443" &&
+      r.source_address_prefix == "10.16.1.0/24" &&
+      r.destination_address_prefix == "10.16.2.0/24"
+    ])
+    error_message = "Private endpoints NSG must allow inbound TCP 443 from the workload subnet."
+  }
+
+  # Monthly spend alert threshold & multi-threshold notifications
   assert {
     condition     = azurerm_consumption_budget_resource_group.ai_hub.amount == 50
     error_message = "Monthly budget cap must match configured amount."

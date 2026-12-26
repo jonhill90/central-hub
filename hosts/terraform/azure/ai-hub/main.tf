@@ -7,30 +7,24 @@
 #   - Storage Account with shared keys disabled and default-deny ACLs
 #   - Log Analytics workspace + Application Insights for diagnostics
 #   - Azure AI Foundry Hub + Project skeleton
-#   - Hard monthly resource-group budget kill-switch alert
+#   - Monthly resource-group spend alert threshold
 
-locals {
-  base_name    = "${var.name_prefix}-${var.environment}"
-  compact_name = replace(local.base_name, "-", "")
+resource "azurerm_resource_group" "ai_hub" {
+  name     = "rg-${var.name_prefix}-${var.environment}-aihub"
+  location = var.location
   tags = merge(var.tags, {
     environment = var.environment
   })
 }
 
-resource "azurerm_resource_group" "ai_hub" {
-  name     = "rg-${local.base_name}-aihub"
-  location = var.location
-  tags     = local.tags
-}
-
 # --- Private Networking ---
 
 resource "azurerm_virtual_network" "ai_hub" {
-  name                = "vnet-${local.base_name}-aihub"
+  name                = "vnet-${var.name_prefix}-${var.environment}-aihub"
   location            = azurerm_resource_group.ai_hub.location
   resource_group_name = azurerm_resource_group.ai_hub.name
   address_space       = var.vnet_address_space
-  tags                = local.tags
+  tags                = merge(var.tags, { environment = var.environment })
 }
 
 resource "azurerm_subnet" "private_endpoints" {
@@ -49,10 +43,24 @@ resource "azurerm_subnet" "ai_workloads" {
 }
 
 resource "azurerm_network_security_group" "private_endpoints" {
-  name                = "nsg-${local.base_name}-pe"
+  name                = "nsg-${var.name_prefix}-${var.environment}-pe"
   location            = azurerm_resource_group.ai_hub.location
   resource_group_name = azurerm_resource_group.ai_hub.name
-  tags                = local.tags
+  tags = merge(var.tags, {
+    environment = var.environment
+  })
+
+  security_rule {
+    name                       = "allow-workloads-https-inbound"
+    priority                   = 100
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_range     = "443"
+    source_address_prefix      = var.ai_workloads_subnet_prefix
+    destination_address_prefix = var.private_endpoints_subnet_prefix
+  }
 
   security_rule {
     name                       = "deny-all-inbound"
@@ -68,10 +76,10 @@ resource "azurerm_network_security_group" "private_endpoints" {
 }
 
 resource "azurerm_network_security_group" "ai_workloads" {
-  name                = "nsg-${local.base_name}-workloads"
+  name                = "nsg-${var.name_prefix}-${var.environment}-workloads"
   location            = azurerm_resource_group.ai_hub.location
   resource_group_name = azurerm_resource_group.ai_hub.name
-  tags                = local.tags
+  tags                = merge(var.tags, { environment = var.environment })
 
   security_rule {
     name                       = "allow-vnet-https-outbound"
@@ -111,23 +119,23 @@ resource "azurerm_subnet_network_security_group_association" "ai_workloads" {
 resource "azurerm_private_dns_zone" "key_vault" {
   name                = "privatelink.vaultcore.azure.net"
   resource_group_name = azurerm_resource_group.ai_hub.name
-  tags                = local.tags
+  tags                = merge(var.tags, { environment = var.environment })
 }
 
 resource "azurerm_private_dns_zone" "blob" {
   name                = "privatelink.blob.core.windows.net"
   resource_group_name = azurerm_resource_group.ai_hub.name
-  tags                = local.tags
+  tags                = merge(var.tags, { environment = var.environment })
 }
 
 resource "azurerm_private_dns_zone_virtual_network_link" "key_vault" {
-  name                = "link-${local.base_name}-kv"
+  name                = "link-${var.name_prefix}-${var.environment}-kv"
   private_dns_zone_id = azurerm_private_dns_zone.key_vault.id
   virtual_network_id  = azurerm_virtual_network.ai_hub.id
 }
 
 resource "azurerm_private_dns_zone_virtual_network_link" "blob" {
-  name                = "link-${local.base_name}-blob"
+  name                = "link-${var.name_prefix}-${var.environment}-blob"
   private_dns_zone_id = azurerm_private_dns_zone.blob.id
   virtual_network_id  = azurerm_virtual_network.ai_hub.id
 }
@@ -135,30 +143,30 @@ resource "azurerm_private_dns_zone_virtual_network_link" "blob" {
 # --- Keyless Identity (OIDC / Managed Identity) ---
 
 resource "azurerm_user_assigned_identity" "ai_hub" {
-  name                = "id-${local.base_name}-aihub"
+  name                = "id-${var.name_prefix}-${var.environment}-aihub"
   location            = azurerm_resource_group.ai_hub.location
   resource_group_name = azurerm_resource_group.ai_hub.name
-  tags                = local.tags
+  tags                = merge(var.tags, { environment = var.environment })
 }
 
 # --- Observability Baseline ---
 
 resource "azurerm_log_analytics_workspace" "ai_hub" {
-  name                = "log-${local.base_name}-aihub"
+  name                = "log-${var.name_prefix}-${var.environment}-aihub"
   location            = azurerm_resource_group.ai_hub.location
   resource_group_name = azurerm_resource_group.ai_hub.name
   sku                 = "PerGB2018"
   retention_in_days   = 30
-  tags                = local.tags
+  tags                = merge(var.tags, { environment = var.environment })
 }
 
 resource "azurerm_application_insights" "ai_hub" {
-  name                = "appi-${local.base_name}-aihub"
+  name                = "appi-${var.name_prefix}-${var.environment}-aihub"
   location            = azurerm_resource_group.ai_hub.location
   resource_group_name = azurerm_resource_group.ai_hub.name
   workspace_id        = azurerm_log_analytics_workspace.ai_hub.id
   application_type    = "web"
-  tags                = local.tags
+  tags                = merge(var.tags, { environment = var.environment })
 }
 
 # --- Hardened Key Vault (RBAC + Default Deny + Purge Protection) ---
@@ -166,7 +174,7 @@ resource "azurerm_application_insights" "ai_hub" {
 data "azurerm_client_config" "current" {}
 
 resource "azurerm_key_vault" "ai_hub" {
-  name                          = "kv-${substr(local.compact_name, 0, 14)}-ai"
+  name                          = "kv-${substr(replace("${var.name_prefix}-${var.environment}", "-", ""), 0, 14)}-ai"
   location                      = azurerm_resource_group.ai_hub.location
   resource_group_name           = azurerm_resource_group.ai_hub.name
   tenant_id                     = data.azurerm_client_config.current.tenant_id
@@ -181,34 +189,34 @@ resource "azurerm_key_vault" "ai_hub" {
     default_action = "Deny"
   }
 
-  tags = local.tags
+  tags = merge(var.tags, { environment = var.environment })
 }
 
 resource "azurerm_private_endpoint" "key_vault" {
-  name                = "pe-${local.base_name}-kv"
+  name                = "pe-${var.name_prefix}-${var.environment}-kv"
   location            = azurerm_resource_group.ai_hub.location
   resource_group_name = azurerm_resource_group.ai_hub.name
   subnet_id           = azurerm_subnet.private_endpoints.id
 
   private_service_connection {
-    name                           = "psc-${local.base_name}-kv"
+    name                           = "psc-${var.name_prefix}-${var.environment}-kv"
     private_connection_resource_id = azurerm_key_vault.ai_hub.id
     subresource_names              = ["vault"]
     is_manual_connection           = false
   }
 
   private_dns_zone_group {
-    name                 = "pdz-${local.base_name}-kv"
+    name                 = "pdz-${var.name_prefix}-${var.environment}-kv"
     private_dns_zone_ids = [azurerm_private_dns_zone.key_vault.id]
   }
 
-  tags = local.tags
+  tags = merge(var.tags, { environment = var.environment })
 }
 
 # --- Backing Storage Account (No Shared Keys, Default Deny) ---
 
 resource "azurerm_storage_account" "ai_hub" {
-  name                            = "st${substr(local.compact_name, 0, 18)}ai"
+  name                            = "st${substr(replace("${var.name_prefix}-${var.environment}", "-", ""), 0, 18)}ai"
   resource_group_name             = azurerm_resource_group.ai_hub.name
   location                        = azurerm_resource_group.ai_hub.location
   account_tier                    = "Standard"
@@ -223,34 +231,34 @@ resource "azurerm_storage_account" "ai_hub" {
     bypass         = ["AzureServices"]
   }
 
-  tags = local.tags
+  tags = merge(var.tags, { environment = var.environment })
 }
 
 resource "azurerm_private_endpoint" "storage_blob" {
-  name                = "pe-${local.base_name}-blob"
+  name                = "pe-${var.name_prefix}-${var.environment}-blob"
   location            = azurerm_resource_group.ai_hub.location
   resource_group_name = azurerm_resource_group.ai_hub.name
   subnet_id           = azurerm_subnet.private_endpoints.id
 
   private_service_connection {
-    name                           = "psc-${local.base_name}-blob"
+    name                           = "psc-${var.name_prefix}-${var.environment}-blob"
     private_connection_resource_id = azurerm_storage_account.ai_hub.id
     subresource_names              = ["blob"]
     is_manual_connection           = false
   }
 
   private_dns_zone_group {
-    name                 = "pdz-${local.base_name}-blob"
+    name                 = "pdz-${var.name_prefix}-${var.environment}-blob"
     private_dns_zone_ids = [azurerm_private_dns_zone.blob.id]
   }
 
-  tags = local.tags
+  tags = merge(var.tags, { environment = var.environment })
 }
 
 # --- Azure AI Foundry Hub & Project Skeleton ---
 
 resource "azurerm_ai_foundry" "ai_hub" {
-  name                    = "aif-${local.base_name}-hub"
+  name                    = "aif-${var.name_prefix}-${var.environment}-hub"
   location                = azurerm_resource_group.ai_hub.location
   resource_group_name     = azurerm_resource_group.ai_hub.name
   storage_account_id      = azurerm_storage_account.ai_hub.id
@@ -263,11 +271,11 @@ resource "azurerm_ai_foundry" "ai_hub" {
     identity_ids = [azurerm_user_assigned_identity.ai_hub.id]
   }
 
-  tags = local.tags
+  tags = merge(var.tags, { environment = var.environment })
 }
 
 resource "azurerm_ai_foundry_project" "default" {
-  name               = "aifp-${local.base_name}-default"
+  name               = "aifp-${var.name_prefix}-${var.environment}-default"
   location           = azurerm_resource_group.ai_hub.location
   ai_services_hub_id = azurerm_ai_foundry.ai_hub.id
   description        = "Default isolated project for Azure AI Landing Zone spoke workloads."
@@ -277,7 +285,7 @@ resource "azurerm_ai_foundry_project" "default" {
     identity_ids = [azurerm_user_assigned_identity.ai_hub.id]
   }
 
-  tags = local.tags
+  tags = merge(var.tags, { environment = var.environment })
 }
 
 # --- Least-Privilege RBAC Assignments ---
@@ -304,7 +312,7 @@ resource "azurerm_role_assignment" "agent_azure_reader" {
 # --- Hard Monthly Budget Kill-Switch Alert ---
 
 resource "azurerm_consumption_budget_resource_group" "ai_hub" {
-  name              = "budget-${local.base_name}-aihub"
+  name              = "budget-${var.name_prefix}-${var.environment}-aihub"
   resource_group_id = azurerm_resource_group.ai_hub.id
   amount            = var.monthly_budget_amount
   time_grain        = "Monthly"

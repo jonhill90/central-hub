@@ -21,7 +21,7 @@ Central Hub's core platform runs strictly on Free and Open Source Software (`STD
 ## Decision Drivers
 
 - **Security:** private endpoints, deny-all-inbound NSGs, RBAC-only Key Vault with purge protection and default-deny network ACLs, disabled storage shared keys, and keyless User-Assigned Managed Identity / OIDC (`D-0013`).
-- **Cost Optimization:** blueprint validation stays strictly `$0` offline via `tofu test` mock providers; live deployments are gated by a hard monthly resource-group budget alert (`azurerm_consumption_budget_resource_group`).
+- **Cost Optimization:** blueprint validation stays strictly `$0` offline via `tofu test` mock providers; live deployments are gated by a monthly spend alert threshold (`azurerm_consumption_budget_resource_group`, notification-only until wired to an Action Group or automation runbook).
 - **Operational Excellence & Understandability:** follows Microsoft's official Azure AI Landing Zone (CAF/WAF) architecture so operators and tooling rely on standard vendor-native patterns and a dedicated runbook ([deploy-azure-ai-hub-spoke.md](../runbooks/deploy-azure-ai-hub-spoke.md)).
 - **Reliability:** native OpenTofu client-side state encryption (`pbkdf2` + `aes_gcm`, `enforced = true`) on partial `backend "gcs" {}` per [D-0085](0085-encrypt-opentofu-state-with-native-aes-gcm-and-gcs-remote-backend.md).
 - **Replaceability & Sustainability:** isolates vendor-native Azure resources into a standalone spoke root (`hosts/terraform/azure/ai-hub/`) with zero coupling to `c1` or `azure/backup`, preserving a clean teardown and exit path back to the FOSS core.
@@ -38,7 +38,7 @@ Proposed option: **1**.
 
 ### Rules
 
-1. **Core stays strict FOSS; cloud spokes are vendor-native.** `central-hub` core infrastructure and `c1` remain strict FOSS (`STD-0006`). Optional cloud spokes follow vendor-native CAF/WAF baselines (`A6`).
+1. **Core stays strict FOSS; cloud spokes are vendor-native.** `central-hub` core infrastructure and `c1` remain strict FOSS (`STD-0006`). Optional cloud spokes follow vendor-native CAF/WAF baselines.
 2. **Keyless and private by default.** No static client secrets, no storage shared keys, and `public_network_access` disabled on Key Vault, Storage Account, and AI Foundry Hub.
 3. **Encrypted state and hard budget guard.** State uses enforced native OpenTofu `pbkdf2` + `aes_gcm` encryption ([D-0085](0085-encrypt-opentofu-state-with-native-aes-gcm-and-gcs-remote-backend.md)), and every deployment requires a monthly budget alert cap.
 4. **Offline-first validation.** Changes to `hosts/terraform/azure/ai-hub/` are validated offline with `tofu fmt -check`, `tofu validate`, and `tofu test` mock providers. Live `tofu apply` requires explicit owner authorization.

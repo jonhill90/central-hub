@@ -2,7 +2,7 @@ variable "state_key" {
   description = "Passphrase for native OpenTofu pbkdf2 + aes_gcm state encryption (TF_VAR_state_key). Stored outside git."
   type        = string
   sensitive   = true
-  default     = "placeholder-offline-test-only-never-use-in-prod"
+  default     = ""
 }
 
 variable "name_prefix" {
@@ -33,21 +33,21 @@ variable "location" {
 }
 
 variable "vnet_address_space" {
-  description = "CIDR block for the isolated AI Hub virtual network."
+  description = "CIDR block for the isolated AI Hub virtual network (Azure East US 2 per STD-0002)."
   type        = list(string)
-  default     = ["10.42.0.0/16"]
+  default     = ["10.16.0.0/16"]
 }
 
 variable "private_endpoints_subnet_prefix" {
-  description = "CIDR block for the private endpoints subnet."
+  description = "CIDR block for the private endpoints subnet (STD-0002)."
   type        = string
-  default     = "10.42.1.0/24"
+  default     = "10.16.2.0/24"
 }
 
 variable "ai_workloads_subnet_prefix" {
-  description = "CIDR block for the isolated AI workloads subnet."
+  description = "CIDR block for the isolated AI workloads subnet (STD-0002)."
   type        = string
-  default     = "10.42.2.0/24"
+  default     = "10.16.1.0/24"
 }
 
 variable "agent_azure_principal_id" {
