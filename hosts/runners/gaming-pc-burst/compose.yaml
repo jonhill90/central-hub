@@ -2,7 +2,7 @@
 # Used by burst-worker.sh (manual wake only; no WOL daemon).
 services:
   burst-worker:
-    image: alpine:3.21
+    image: ghcr.io/almalinux/10-minimal
     command: ["sh", "-c", "echo 'Burst worker ready (replace image/command with ephemeral runner or build job).' && sleep infinity"]
     restart: "no"
     read_only: true

@@ -127,14 +127,18 @@
   changed_when: false
 
 - name: Configure rootless Docker daemon for preview user
-  ansible.builtin.command: "su - {{ workbench_user }} -c 'dockerd-rootless-setuptool.sh install'"
+  ansible.builtin.command: "dockerd-rootless-setuptool.sh install"
+  become: true
+  become_user: "{{ workbench_user }}"
   args:
     creates: "/home/{{ workbench_user }}/.config/systemd/user/docker.service"
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ workbench_uid.stdout }}"
 
 - name: Verify rootless Docker daemon responds
-  ansible.builtin.command: "su - {{ workbench_user }} -c 'docker info'"
+  ansible.builtin.command: "docker info"
+  become: true
+  become_user: "{{ workbench_user }}"
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ workbench_uid.stdout }}"
     DOCKER_HOST: "unix:///run/user/{{ workbench_uid.stdout }}/docker.sock"

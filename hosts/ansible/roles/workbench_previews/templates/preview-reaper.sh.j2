@@ -13,6 +13,9 @@ if [[ ! -d "${PREVIEW_ROOT}" ]]; then
 fi
 
 CANON_ROOT="$(realpath "${PREVIEW_ROOT}")"
+STACK_LIST="$(mktemp)"
+trap 'rm -f "${STACK_LIST}"' EXIT
+find "${PREVIEW_ROOT}" -mindepth 1 -maxdepth 1 -type d -print0 > "${STACK_LIST}"
 
 while IFS= read -r -d '' stack_dir; do
   branch_slug="$(basename "${stack_dir}")"
@@ -57,7 +60,7 @@ while IFS= read -r -d '' stack_dir; do
   rm -f "${CADDY_SITES_DIR}/${branch_slug}.caddy"
   rm -rf "${canon_stack}"
   echo "Reaped expired preview stack: ${project_name}"
-done < <(find "${PREVIEW_ROOT}" -mindepth 1 -maxdepth 1 -type d -print0)
+done < "${STACK_LIST}"
 
 if [[ "${REAP_ERRORS}" -gt 0 ]]; then
   echo "ERROR: preview-reaper completed with ${REAP_ERRORS} error(s)." >&2
