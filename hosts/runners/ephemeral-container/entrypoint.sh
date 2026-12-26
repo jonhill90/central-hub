@@ -2,7 +2,7 @@
 # Ephemeral single-job entrypoint for the containerized GitHub Actions runner.
 # Fail-closed: requires explicit repository URL and registration token, never
 # logs tokens, registers with --ephemeral --unattended --disableupdate, and
-# deregisters cleanly on SIGTERM/SIGINT.
+# traps SIGTERM/SIGINT to forward the signal and deregister cleanly.
 set -euo pipefail
 
 RUNNER_HOME="${RUNNER_HOME:-/home/runner/actions-runner}"
@@ -10,6 +10,7 @@ RUNNER_WORK_DIR="${RUNNER_WORK_DIR:-/home/runner/work}"
 RUNNER_LABELS="${RUNNER_LABELS:-ephemeral-container}"
 RUNNER_NAME="${RUNNER_NAME:-ephemeral-$(hostname)}"
 RUNNER_GROUP="${RUNNER_GROUP:-Default}"
+child_pid=""
 
 require_env() {
   local var_name="$1"
@@ -26,6 +27,15 @@ cleanup() {
   fi
 }
 
+handle_signal() {
+  if [[ -n "${child_pid}" ]]; then
+    kill -TERM "${child_pid}" 2>/dev/null || true
+    wait "${child_pid}" 2>/dev/null || true
+  fi
+  cleanup
+  exit 143
+}
+
 if [[ "${1:-}" == "--dry-run" ]]; then
   require_env RUNNER_URL
   echo "dry-run: would register ephemeral runner '${RUNNER_NAME}' with labels '${RUNNER_LABELS}' (token not checked or logged)"
@@ -35,7 +45,7 @@ fi
 require_env RUNNER_URL
 require_env RUNNER_TOKEN
 
-trap cleanup SIGTERM SIGINT
+trap handle_signal SIGTERM SIGINT
 
 cd "${RUNNER_HOME}"
 
@@ -51,5 +61,11 @@ cd "${RUNNER_HOME}"
   --disableupdate \
   --replace
 
-# Clear token from the child job environment after registration.
-exec env -u RUNNER_TOKEN ./run.sh
+export RUNNER_MANUALLY_TRAP_SIG=1
+
+# Run in background without exec so the bash SIGTERM/SIGINT trap remains active.
+# Unset RUNNER_TOKEN from the child job environment.
+env -u RUNNER_TOKEN ./run.sh &
+child_pid=$!
+
+wait "${child_pid}"

@@ -4,9 +4,10 @@
 #   - No host Docker socket mount (/var/run/docker.sock is NOT mounted)
 #   - Dropped Linux capabilities + no-new-privileges
 #   - Memory and PID resource limits
-#   - Read-only warm tool cache volume
-#   - Dedicated egress-only bridge network (enforce host/firewall egress policy
-#     blocking RFC1918 LAN, Proxmox, OpenBao :8200, and Kubernetes API)
+#   - Read-only pre-warmed cache volume (/opt/runner-cache:ro)
+#   - Writable RUNNER_TOOL_CACHE (/tmp/tool-cache) for setup-* actions
+#   - Dedicated egress-only bridge network (apply host DOCKER-USER firewall
+#     rules blocking RFC1918, CGNAT/tailnet, Proxmox, OpenBao :8200, and K8s API)
 services:
   runner:
     build:
@@ -21,11 +22,14 @@ services:
     mem_limit: 2g
     pids_limit: 256
     environment:
-      RUNNER_URL: "${RUNNER_URL:?set RUNNER_URL to the target repository or organization URL}"
-      RUNNER_TOKEN: "${RUNNER_TOKEN:?set RUNNER_TOKEN to a short-lived registration token}"
+      RUNNER_URL: "${RUNNER_URL:-}"
+      RUNNER_TOKEN: "${RUNNER_TOKEN:-}"
       RUNNER_LABELS: "${RUNNER_LABELS:-ephemeral-container}"
       RUNNER_NAME: "${RUNNER_NAME:-ephemeral-runner-1}"
       RUNNER_GROUP: "${RUNNER_GROUP:-Default}"
+      RUNNER_TOOL_CACHE: /tmp/tool-cache
+      PIP_FIND_LINKS: /opt/runner-cache/wheels
+      UV_CACHE_DIR: /opt/runner-cache/uv
     volumes:
       - runner-cache:/opt/runner-cache:ro
       - type: tmpfs

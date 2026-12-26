@@ -19,7 +19,7 @@ For the full public-repo same-repo-only security policy, egress firewall boundar
 docker compose -f hosts/runners/ephemeral-container/compose.yaml config >/dev/null
 shellcheck hosts/runners/ephemeral-container/entrypoint.sh
 docker build -t central-hub-ephemeral-runner:local hosts/runners/ephemeral-container
-docker run --rm -e RUNNER_URL=https://github.com/example-org/example-repo \
+docker run --rm -e RUNNER_URL=https://github.example.com/example-org/example-repo \
   central-hub-ephemeral-runner:local --dry-run
 ```
 
