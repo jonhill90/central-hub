@@ -19,8 +19,10 @@
 # NOTE: For Cloudflare DNS-01 wildcard TLS, replace the stock caddy binary with
 # a build that includes github.com/caddy-dns/cloudflare (e.g. built via xcaddy).
 - name: Verify Caddy includes the Cloudflare DNS-01 module
-  ansible.builtin.shell: "caddy list-modules | grep -q '^dns\\.providers\\.cloudflare$'"
+  ansible.builtin.command: caddy list-modules
+  register: workbench_caddy_modules
   changed_when: false
+  failed_when: "'dns.providers.cloudflare' not in workbench_caddy_modules.stdout_lines"
 
 - name: Create workbench preview directories
   ansible.builtin.file:
