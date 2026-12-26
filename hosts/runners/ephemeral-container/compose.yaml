@@ -5,9 +5,10 @@
 #   - Dropped Linux capabilities + no-new-privileges
 #   - Memory and PID resource limits
 #   - Read-only pre-warmed cache volume (/opt/runner-cache:ro)
-#   - Writable RUNNER_TOOL_CACHE (/tmp/tool-cache) for setup-* actions
-#   - Dedicated egress-only bridge network (apply host DOCKER-USER firewall
-#     rules blocking RFC1918, CGNAT/tailnet, Proxmox, OpenBao :8200, and K8s API)
+#   - Writable exec-allowed RUNNER_TOOL_CACHE (/home/runner/_tool) for setup-* actions
+#   - Dedicated egress-only bridge network (br-runner; apply host DOCKER-USER and
+#     INPUT firewall rules blocking RFC1918, CGNAT/tailnet, Proxmox, OpenBao :8200,
+#     K8s API, and host-local services)
 services:
   runner:
     build:
@@ -27,7 +28,7 @@ services:
       RUNNER_LABELS: "${RUNNER_LABELS:-ephemeral-container}"
       RUNNER_NAME: "${RUNNER_NAME:-ephemeral-runner-1}"
       RUNNER_GROUP: "${RUNNER_GROUP:-Default}"
-      RUNNER_TOOL_CACHE: /tmp/tool-cache
+      RUNNER_TOOL_CACHE: /home/runner/_tool
       PIP_FIND_LINKS: /opt/runner-cache/wheels
       UV_CACHE_DIR: /opt/runner-cache/uv
     volumes:
@@ -37,6 +38,7 @@ services:
         tmpfs:
           size: 4294967296
     tmpfs:
+      - /home/runner/_tool:rw,nosuid,nodev,size=2147483648
       - /tmp:size=1073741824,noexec,nosuid,nodev
     networks:
       - runner-egress
@@ -49,3 +51,5 @@ networks:
   runner-egress:
     driver: bridge
     internal: false
+    driver_opts:
+      com.docker.network.bridge.name: br-runner

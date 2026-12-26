@@ -8,8 +8,8 @@ Strict-FOSS (`STD-0006`) single-job containerized runner using the official MIT-
 - Non-root user (`1001:1001`), `cap_drop: [ALL]`, `no-new-privileges:true`.
 - Resource caps: `mem_limit: 2g`, `pids_limit: 256`, bounded `tmpfs` workdir and `/tmp`.
 - No host `/var/run/docker.sock` mount.
-- Read-only warm tool cache volume (`runner-cache:/opt/runner-cache:ro`).
-- Token is unset from the runner process environment immediately after registration via `exec env -u RUNNER_TOKEN ./run.sh`.
+- Read-only pre-warmed cache volume (`runner-cache:/opt/runner-cache:ro`) and writable exec-allowed `RUNNER_TOOL_CACHE` (`/home/runner/_tool`).
+- Token is unset and cleared before `exec env -u RUNNER_TOKEN ./run.sh` so PID 1 holds no `RUNNER_TOKEN` in `/proc/1/environ` and handles `SIGTERM` natively (`--ephemeral` auto-deregisters on job completion).
 
 For the full public-repo same-repo-only security policy, egress firewall boundary, and operational steps, see [`docs/runbooks/run-ephemeral-container-runners.md`](../../../docs/runbooks/run-ephemeral-container-runners.md).
 

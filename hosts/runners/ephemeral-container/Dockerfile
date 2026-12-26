@@ -11,7 +11,7 @@ ARG RUNNER_GID=1001
 ENV DEBIAN_FRONTEND=noninteractive \
     RUNNER_HOME=/home/runner/actions-runner \
     RUNNER_WORK_DIR=/home/runner/work \
-    RUNNER_TOOL_CACHE=/opt/runner-cache
+    RUNNER_TOOL_CACHE=/home/runner/_tool
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
@@ -28,7 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN groupadd --gid "${RUNNER_GID}" runner \
     && useradd --uid "${RUNNER_UID}" --gid "${RUNNER_GID}" --create-home --shell /bin/bash runner \
-    && mkdir -p "${RUNNER_HOME}" "${RUNNER_WORK_DIR}" "${RUNNER_TOOL_CACHE}"
+    && mkdir -p "${RUNNER_HOME}" "${RUNNER_WORK_DIR}" "${RUNNER_TOOL_CACHE}" /opt/runner-cache
 
 WORKDIR "${RUNNER_HOME}"
 

@@ -35,10 +35,13 @@ flowchart LR
   for cidr in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10; do
     iptables -I DOCKER-USER -i br-runner -d "$cidr" -j DROP
   done
+  # Block runner access to host-local services while allowing return traffic:
+  iptables -I INPUT -i br-runner -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  iptables -A INPUT -i br-runner -j DROP
   ```
 
-- **Least privilege and caps:** Containers run as `1001:1001` with `no-new-privileges:true`, `cap_drop: [ALL]`, `mem_limit: 2g`, `pids_limit: 256`, bounded `tmpfs` mounts for `/home/runner/work` and `/tmp`, a read-only pre-warmed cache at `/opt/runner-cache:ro`, and a writable `RUNNER_TOOL_CACHE` at `/tmp/tool-cache` so `setup-*` actions never fail on a read-only mount.
-- **Single-job lifecycle:** `entrypoint.sh` registers with `--ephemeral --unattended --disableupdate --replace`, sets `RUNNER_MANUALLY_TRAP_SIG=1`, runs `./run.sh` in the background (never `exec`), forwards `SIGTERM`/`SIGINT` to the child process, runs graceful deregistration via `config.sh remove`, and unsets `RUNNER_TOKEN` from the job environment.
+- **Least privilege and caps:** Containers run as `1001:1001` with `no-new-privileges:true`, `cap_drop: [ALL]`, `mem_limit: 2g`, `pids_limit: 256`, bounded `tmpfs` mounts for `/home/runner/work`, `/home/runner/_tool` (writable and exec-allowed for `setup-*` actions), and `/tmp` (`noexec,nosuid,nodev`), plus a read-only pre-warmed cache at `/opt/runner-cache:ro`.
+- **Single-job lifecycle:** `entrypoint.sh` registers with `--ephemeral --unattended --disableupdate --replace`, runs `unset RUNNER_TOKEN`, and executes `exec env -u RUNNER_TOKEN ./run.sh` so PID 1 holds zero `RUNNER_TOKEN` in `/proc/1/environ` and handles `SIGTERM` natively. The `--ephemeral` flag auto-deregisters the runner after one job; manual early removal on GitHub requires a separate removal token.
 
 ## Non-destructive rehearsal (no registration token)
 
@@ -64,13 +67,16 @@ flowchart LR
      central-hub-ephemeral-runner:local --dry-run
    ```
 
-4. Mandatory pre-flight negative connectivity probe before registering a live runner (must fail to connect to private LAN/tailnet targets):
+4. Mandatory pre-flight negative connectivity probe before registering a live runner:
 
    ```bash
+   # Step 1: confirm a known private service responds from the host (proves target is live)
+   TARGET="private-service.example.com:8200"
+   curl -sk --connect-timeout 2 "https://${TARGET}" >/dev/null && echo "HOST_CHECK=LIVE (${TARGET})"
+
+   # Step 2: confirm the exact same endpoint is blocked from inside the runner-egress container
    docker compose -f hosts/runners/ephemeral-container/compose.yaml run --rm --entrypoint /bin/bash runner -c \
-     'for target in 10.0.0.1:443 172.16.0.1:443 192.168.0.1:443 100.64.0.1:8200; do
-        curl -sk --connect-timeout 2 "https://${target}" >/dev/null && { echo "FAIL: reached ${target}"; exit 1; } || echo "PASS: blocked ${target}"
-      done'
+     "curl -sk --connect-timeout 2 'https://${TARGET}' >/dev/null && { echo 'FAIL: reached ${TARGET}'; exit 1; } || echo 'PASS: blocked ${TARGET}'"
    ```
 
 ## Token lifecycle and live run
