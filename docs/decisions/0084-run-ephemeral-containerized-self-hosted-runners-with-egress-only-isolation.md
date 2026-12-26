@@ -1,7 +1,7 @@
 ---
 id: D-0084
 title: Run ephemeral containerized self-hosted runners with egress-only isolation
-status: proposed
+status: accepted
 date: 2026-12-26
 decision-makers: [owner]
 proposed-by: drafting-agent
@@ -9,6 +9,14 @@ consulted: []
 waits-on: [D-0013, D-0046]
 supersedes: []
 superseded-by:
+accepted-evidence:
+  approved-by: owner
+  approved-at: 2026-12-26T09:13:49Z
+  approved-commit: b48d5eabdbe35f824abd76cdf1ae9079620d7f3e
+  approval-ref: "owner approval directive at 2026-12-26T09:13:49Z"
+  approval-names: "accepts D-0084 (together with D-0085 and D-0086) from proposed"
+  check: "verified offline against .github/docs-check/check_docs.py and .github/docs-check/check_adr_guards.py"
+  merged: "pending: PR accepting D-0084..D-0086"
 revisit-when: runner workloads need nested container builds without a rootless alternative, GitHub changes the actions/runner ephemeral registration contract, or hosted CI minutes become cheaper than self-hosted maintenance
 ---
 
