@@ -272,7 +272,10 @@
             finally:
                 if cfd >= 0:
                     os.close(cfd)
-            data = yaml.safe_load(raw) or {}
+            try:
+                data = yaml.safe_load(raw) or {}
+            except yaml.YAMLError:
+                raise SystemExit(f"memoryscout/{name} is not valid YAML")
             if not isinstance(data, dict):
                 raise SystemExit(f"memoryscout/{name} root must be a YAML mapping")
             changed = False
