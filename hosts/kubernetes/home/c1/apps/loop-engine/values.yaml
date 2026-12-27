@@ -149,6 +149,12 @@ screens:
   nekoUrl: ""
   novncUrl: ""
 
+# Optional brokered box egress proxy settings (D-0013 clean: empty by default in this public repo).
+boxEgressProxy:
+  bind: ""
+  url: ""
+  upstreamHeadersJson: ""
+
 # The Paperclip adapter (app spec 0059, serve's LOOP_ENGINE_PAPERCLIP_ENABLED), on since the owner's go (spec 0020). A real
 # boolean. true (with confirmed) gives serve LOOP_ENGINE_PAPERCLIP_ENABLED=1: the paperclip connector's actions run like any
 # connector's, and a call to the VPS answers egress_not_allowed until vpsEgress below is on. Optional companyId (default "",
@@ -288,3 +294,4 @@ resources:
     requests: {cpu: 20m, memory: 96Mi}
     limits: {memory: 384Mi}
 appSize: 256Mi
+dataSize: 128Mi
