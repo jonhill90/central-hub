@@ -1,85 +1,63 @@
--- loop-engine's checkpoint schema `loop` (central-hub-app services/loop-engine/sql/loop_schema.sql at 93f06f2b, specs
--- 0019, 0028, 0031, 0032, 0033, 0035, 0038, 0039, 0040, 0041, 0042, 0043, 0044, 0045, 0046, 0047, 0049, 0050, 0056, 0057,
--- 0059, 0078, 0080 and 0082, plus Research & Signal Radar): its statements as they are there, without its BEGIN and COMMIT, then the
--- grants below. The loop-schema Job runs it as the database owner with psql --single-transaction -v ON_ERROR_STOP=1, so
--- it applies whole or not at all, and runs it again on every Argo CD sync. Applying it again is safe: every statement
--- creates only what is missing (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS) or puts back a function, trigger or CHECK
--- constraint with the same text (OR REPLACE, or DROP CONSTRAINT IF EXISTS then ADD), so no row is dropped, and nothing in
--- schema public changes.
--- The owner owns schema `loop` and its tables, so neither role below can alter, truncate or drop them.
--- Steps, events, the usage ledger, the retrieval log, the task board's events, the workbench's changes, the runtime facts, /chat's messages and the ontology history are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE,
--- whoever asks. A run row changes only its status, final node, receipt and observed fields, and never leaves DELIVERED or
--- ABORTED. A steer message is consumed once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final.
--- The workbench's agents, providers and models (spec 0035) are configuration, changed in place; a provider holds only a
--- reference to its key and a masked hint, never the key, which workbench_providers_no_key checks. Their change trail
--- (spec 0040, loop.workbench_changes) is append-only, and facts_loader only adds to it. The task board's
--- tasks (spec 0039) change in place, each change growing the task's version by one. The runtime facts (spec 0041,
--- loop.runtime_facts) are append-only too: facts_loader reads and adds to them, and a fact is superseded by a new row.
--- The workbench's connectors and plugins (spec 0042) are configuration like its agents; a connector holds only a
--- reference to its key and a masked hint, which workbench_connectors_no_key checks, and workbench_changes records their
--- changes too (its entity_kind CHECK is put back with 'connector' and 'plugin' added).
--- /chat's threads (spec 0043, loop.chat_threads) change in place and are never deleted; their messages
--- (loop.chat_messages) are append-only. A transcript is private: facts_loader (loop-engine) reads, adds and edits threads
--- and only adds messages, and facts_reader gets neither table.
--- A run holds a lease its controller renews (spec 0044, loop.runs' lease columns). The subscription harness queue's
--- workers and jobs (spec 0044, loop.harness_workers and loop.harness_jobs) change in place and are never deleted; an
--- acpx_harness provider holds no key and no URL. A job's prompt may be an admin's chat: facts_loader (loop-engine) reads,
--- adds and edits both tables, and facts_reader reads the workers and never the jobs.
--- A provider's or connector's secret_ref may also be vault:providers/<slug> or vault:connectors/<slug> (spec 0045), a key
--- the workbench's own vault holds, never this database; workbench_changes records a vault write or removal as a `secret`
--- row, never the value. loop.ontology_meta, loop.ontology_kinds and loop.ontology_predicates (spec 0045) are a generated
--- projection of ontology.json, replaced whole by loop-engine: facts_loader reads, adds, edits and deletes them, and
--- facts_reader reads them.
--- An agent names the connectors bound to it (spec 0046, loop.workbench_agents' connector_ids_json). loop.box_executions
--- (spec 0046) holds each box launched for an agent, changed in place and never deleted; loop.box_events is its
--- append-only lifecycle, log and terminal lines. workbench_changes records a connector's action and a box's launch,
--- command and stop (its entity_kind CHECK adds 'box', its op CHECK 'executed'). A box's log is private: facts_loader
--- (loop-engine) reads, adds and edits executions and only adds events, and facts_reader reads the executions and never the
--- events.
--- A provider names its lane (spec 0047, loop.workbench_providers' lane: api, open_weight_fast or subscription, the last
--- only for an acpx_harness provider), and a provider and model the speed their last live call measured (tokens_per_sec,
--- latency_ms, measured_at). loop.scheduled_triggers (spec 0047) holds the loops serve's opt-in scheduler starts, changed
--- in place and deleted by loop-engine; its payload holds a run's inputs and nothing shaped like a key, so facts_reader
--- reads it. workbench_changes records a trigger made, changed, deleted or run now (its entity_kind CHECK adds 'schedule').
--- A connector may also be openbao, kubernetes, paperclip or tailscale (spec 0049, workbench_connectors_kind_check, dropped
--- if it exists and added again). loop.skill_sources (spec 0049) holds the marketplaces, plugin repositories and custom
--- skills an admin adds beside the pinned catalog (a URL and ref, or a skill's markdown, never a key), changed in place and
--- deleted by loop-engine; facts_reader reads it. workbench_changes records each as a `skill_source` row (its entity_kind
--- CHECK adds 'skill_source').
--- loop.box_templates (spec 0050) holds the agent-box templates an admin builds on /agents (a digest-pinned image, an argv
--- command and never a shell string, CPU, memory, disk and time bounds, an egress policy and the connectors it names,
--- never a key), changed in place and deleted by loop-engine; facts_reader reads it. workbench_changes records each as a
--- `box_template` row (its entity_kind CHECK adds 'box_template').
--- A run may have a parent (spec 0056, loop.runs.parent_run_id, a child of a Task DAG wave) and park as WAITING_CHILDREN
--- (runs_status_check, dropped if it exists and added again). loop.effect_ledger (spec 0056) holds every effect a run
--- applied, append-only but for one change, an applied row marked compensated once by saga-compensate's rollback.
--- loop.agent_messages (spec 0057) holds the typed messages runs send each other, acknowledged once and never changed
--- otherwise; loop.ontology_versions holds the versioned ontology documents, whose content never changes, only their
--- status, and loop.ontology_history their append-only propose, apply and rollback trail. loop.connector_approvals (spec
--- 0059) holds the connector writes waiting for a person, each approved or rejected once and an approved one run once with
--- its receipt; never deleted. facts_loader (loop-engine) reads, adds and changes all five as their triggers allow and only
--- adds history rows; facts_reader reads the effect ledger and the ontology versions and history, and never the messages
--- or the approvals, whose payloads and parameters are read only through loop-engine.
--- A connector may also be cloudflare (spec 0078) or web_feed (RSS/Atom/JSON Feed; workbench_connectors_kind_check,
--- dropped if it exists and added again).
--- /chat's threads gain room columns (project_id, mode, parent_thread_id, participants_json, and chat_threads_project_mode),
--- and /chat's messages gain sender_agent_id, idempotency_key and chat_messages_idempotency, all via ADD COLUMN IF NOT EXISTS.
--- loop.studio_dashboards (spec 0080) holds /studio's dashboard workspaces (pages of widget cards, as JSON of at most
--- 256 KiB that holds no key), each replaced whole by its last writer, whom updated_by names, or deleted; no trigger
--- guards it. facts_loader (loop-engine) reads, saves, replaces and deletes them, and facts_reader never reads them (a
--- person's own dashboards, read only through loop-engine).
+-- loop-engine checkpoints, PostgreSQL 16 (spec 0019). The same tables and columns as the SQLite store in
+-- src/loop_engine/checkpoint.py (tests/test_loop_schema_pg.py compares them and loads a real run's rows here).
+--
+-- Applied by the schema's owner, with `loop-engine migrate --pg-dsn-env VAR` (spec 0021) or
+-- psql -v ON_ERROR_STOP=1 -f sql/loop_schema.sql. Applying it again is safe: every statement creates only what is
+-- missing (IF NOT EXISTS) or replaces a function, trigger or CHECK constraint with the same text (OR REPLACE, or
+-- DROP CONSTRAINT IF EXISTS then ADD), so no row is dropped, and a transaction-level advisory lock makes two
+-- migrations at once take turns.
+-- The role that owns schema `loop`, and who may read it, are the platform's to grant; this file creates no role. It
+-- grants only the task board's, change trail's, runtime facts', connectors', plugins', chat's, harness queue's,
+-- ontology projection's, boxes', scheduled triggers', skill sources', studio dashboards', synergy's and signal radar's
+-- table rights (specs 0039 to 0082) to facts-db's facts_reader and facts_loader, where they exist.
+-- Steps and events are append-only: a trigger refuses UPDATE, DELETE and TRUNCATE. A run row changes only its
+-- status, final node, receipt and observed fields, and never leaves DELIVERED or ABORTED. A steer message is consumed
+-- once. UNKNOWN (spec 0028) is a run whose end was not observed: it is not final and keeps its slot until reclaimed
+-- to FAILED, which a reclaim_freed event records (spec 0031). The usage ledger (spec 0032) is append-only too, as
+-- is the retrieval log (spec 0033), the task board's events (spec 0039), the runtime facts (spec 0041) and /chat's
+-- messages (spec 0043). No table needs an extension: embeddings are JSON text, so stock PostgreSQL 16
+-- applies this file. The workbench tables (spec 0035) are configuration, changed in place, so no trigger guards them;
+-- a provider holds only a reference to its key (secret_ref) and a masked hint, never the key. Their change trail
+-- (spec 0040, loop.workbench_changes) is append-only. A run holds a lease its controller renews (spec 0044), and the
+-- harness queue's workers and jobs (spec 0044) change in place. Spec 0045: a secret_ref may also be
+-- vault:providers/<slug> or vault:connectors/<slug>, a key the workbench's own vault holds (never this database), and
+-- loop.ontology_meta, loop.ontology_kinds and loop.ontology_predicates are a generated projection of ontology.json,
+-- replaced whole by `loop-engine ontology-sync` and serve's start whenever the file's sha256 changes. Spec 0046: an agent
+-- names the connectors bound to it (connector_ids_json), loop.box_executions holds each box launched for an agent (a
+-- Kubernetes Job, or a dry run that applied nothing) and loop.box_events its append-only lifecycle, log and terminal
+-- lines; a connector's executed action and a box's launch, command and stop are rows of the change trail too.
+-- Spec 0047: a provider names its lane (api, open_weight_fast or subscription) and, with its models, the speed its last
+-- live call measured (latency_ms, tokens_per_sec, measured_at); loop.scheduled_triggers holds the loops serve's opt-in
+-- scheduler starts every interval_seconds, each claimed by compare and set on next_run_at so one firing starts one run.
+-- Spec 0049: a connector may also be openbao, kubernetes, paperclip or tailscale, and loop.skill_sources holds the marketplaces,
+-- plugin repositories and custom skills an admin adds beside the pinned catalog (a URL and ref, or a skill's markdown;
+-- never a key), each create, change and deletion a `skill_source` row of the change trail.
+-- Spec 0050: loop.box_templates holds the reusable agent-box templates an admin builds on /agents (a digest-pinned
+-- image, an argv keep-alive command and never a shell string, CPU, memory, disk and time bounds, an egress policy and
+-- the connectors it names; never a key), each create, change and deletion a `box_template` row of the change trail.
+-- Spec 0056: a run may be WAITING_CHILDREN, parked while the child runs it started go on (it holds no slot), and names
+-- the run that started it in parent_run_id. loop.effect_ledger records every external or mutating effect of a run (a
+-- child run started, an epic or task created, a fact asserted, a connector called, a repo gate run, a rollback's
+-- receipt): append-only but for one change, an applied row marked compensated once by a rollback (guarded below).
+-- Spec 0057: loop.agent_messages holds the typed messages runs send each other (an agent_message event on each run's
+-- timeline), and loop.ontology_versions and loop.ontology_history the versioned ontology documents G-Onto proposes,
+-- applies and rolls back; two more event and effect kinds (agent_message; agent_message and ontology_change).
+-- Spec 0059: loop.connector_approvals holds the connector writes waiting for a person (comment_issue, create_pr,
+-- append_note, Paperclip's), each approved or rejected once and an approved one run once with its receipt.
+-- Spec 0080: loop.studio_dashboards holds /studio's dashboard workspaces (pages of widget cards, as JSON of at most
+-- 256 KiB that holds no key), each replaced whole by its last writer, whom updated_by names, or deleted.
 -- Spec 0082: loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets, loop.minted_ids and
--- loop.synergy_sequences hold multi-agent workspace leases, lease audit events, handoff packets, minted ids and monotonic
--- counters (mirroring PG_SYNERGY_DDL in src/loop_engine/pg_checkpoint.py). facts_loader reads, inserts, updates and deletes
--- them (and uses workspace_lease_events_event_id_seq); facts_reader reads all five.
+-- loop.synergy_sequences hold the multi-agent workspace leases, lease audit events, handoff packets, minted ids and
+-- monotonic counters (mirroring PG_SYNERGY_DDL in src/loop_engine/pg_checkpoint.py).
 -- Research & Signal Radar: loop.signal_sources and loop.signals hold public feed sources and ingested signal items
 -- (including Execution Graph DAG depends_on_json and done_gate, mirroring PG_SIGNALS_DDL in
--- src/loop_engine/pg_checkpoint.py). facts_loader reads, inserts, updates and deletes both; facts_reader reads both.
--- Every statement from 93f06f2b's file is additive on a 1fbb0fb7 or f4f62d08 database: two tables with IF NOT EXISTS,
--- two columns via ADD COLUMN IF NOT EXISTS (for any pre-DAG loop.signals table), and three indexes with IF NOT EXISTS.
--- tests/test_facts_db_charts.sh applies b60a2655's, 374f43ca's and f4f62d08's files, adds rows, then this file twice on
--- PostgreSQL 16 and checks every row is still there.
--- No table needs an extension: embeddings are JSON text. A cost is NULL when it was not reported.
+-- src/loop_engine/pg_checkpoint.py).
+-- Columns added after a table's first release are added below it with ADD COLUMN IF NOT EXISTS, so a database made
+-- by an older file gains them, keeps its rows, and has its columns in the same order as a new one. A cost is NULL
+-- when it was not reported, never 0.
+-- Removing it: DROP SCHEMA loop CASCADE (export first with pg_dump -n loop).
+
+BEGIN;
 
 -- 0x6c6f6f70 is 'loop' in ASCII: the key every migration of this file waits on.
 SELECT pg_advisory_xact_lock(1819242352);
@@ -680,7 +658,7 @@ CREATE TABLE IF NOT EXISTS loop.harness_workers (
 CREATE TABLE IF NOT EXISTS loop.harness_jobs (
   job_id           TEXT PRIMARY KEY CHECK (job_id ~ '^hj-[0-9a-f]{8,64}$'),
   job_kind         TEXT NOT NULL CHECK (job_kind IN ('chat', 'loop_step')),
-  harness          TEXT NOT NULL CHECK (harness IN ('claude-acpx', 'codex-acpx', 'gemini-acpx')),
+  harness          TEXT NOT NULL CHECK (harness IN ('claude-acpx', 'codex-acpx', 'gemini-acpx', 'antigravity', 'hermes', 'claude-code', 'codex')),
   agent_id         TEXT NOT NULL CHECK (agent_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
   thread_id        TEXT CHECK (thread_id IS NULL OR thread_id ~ '^ct-[0-9a-f]{8,64}$'),
   run_id           TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
@@ -706,6 +684,12 @@ CREATE TABLE IF NOT EXISTS loop.harness_jobs (
 CREATE INDEX IF NOT EXISTS harness_jobs_queue ON loop.harness_jobs (status, harness, created_at);
 CREATE INDEX IF NOT EXISTS harness_jobs_thread ON loop.harness_jobs (thread_id);
 CREATE INDEX IF NOT EXISTS harness_jobs_run ON loop.harness_jobs (run_id);
+DO $$
+BEGIN
+  ALTER TABLE loop.harness_jobs DROP CONSTRAINT IF EXISTS harness_jobs_harness_check;
+  ALTER TABLE loop.harness_jobs ADD CONSTRAINT harness_jobs_harness_check
+    CHECK (harness IN ('claude-acpx', 'codex-acpx', 'gemini-acpx', 'antigravity', 'hermes', 'claude-code', 'codex'));
+END $$;
 
 -- Spec 0045: a generated projection of ontology.json (src/loop_engine/ontology.py, sync_ontology_projection), the
 -- same columns as SqliteWorkbenchStore's. The file in git is the source; these rows are replaced whole, in one
@@ -1036,8 +1020,7 @@ CREATE TABLE IF NOT EXISTS loop.loop_decision_cards (
   created_at    TEXT NOT NULL,
   decided_at    TEXT
 );
-ALTER TABLE loop.loop_decision_cards
-  ADD COLUMN IF NOT EXISTS decided_by TEXT;
+ALTER TABLE loop.loop_decision_cards ADD COLUMN IF NOT EXISTS decided_by TEXT;
 
 CREATE TABLE IF NOT EXISTS loop.intake_items (
   intake_id       TEXT PRIMARY KEY,
@@ -1088,6 +1071,7 @@ CREATE INDEX IF NOT EXISTS idx_capability_gaps_last_seen ON loop.capability_gaps
 CREATE INDEX IF NOT EXISTS idx_capability_gaps_promoted ON loop.capability_gaps (promoted_to_intake, last_seen_at DESC);
 
 CREATE TABLE IF NOT EXISTS loop.harness_events (
+  id            BIGINT GENERATED ALWAYS AS IDENTITY,
   event_id      TEXT PRIMARY KEY,
   harness       TEXT NOT NULL,
   session_id    TEXT,
@@ -1100,6 +1084,8 @@ CREATE TABLE IF NOT EXISTS loop.harness_events (
   occurred_at   TEXT NOT NULL,
   recorded_at   TEXT NOT NULL
 );
+ALTER TABLE loop.harness_events ADD COLUMN IF NOT EXISTS id BIGINT GENERATED ALWAYS AS IDENTITY;
+CREATE INDEX IF NOT EXISTS idx_harness_events_id ON loop.harness_events (id);
 CREATE INDEX IF NOT EXISTS idx_harness_events_harness ON loop.harness_events (harness);
 CREATE INDEX IF NOT EXISTS idx_harness_events_session ON loop.harness_events (session_id);
 CREATE INDEX IF NOT EXISTS idx_harness_events_recorded ON loop.harness_events (recorded_at DESC);
@@ -1229,6 +1215,73 @@ CREATE TABLE IF NOT EXISTS loop.run_receipts (
 );
 CREATE INDEX IF NOT EXISTS idx_run_receipts_bucket ON loop.run_receipts (agent_id, task_class, config_hash, id);
 CREATE INDEX IF NOT EXISTS idx_run_receipts_agent_task ON loop.run_receipts (agent_id, task_class, id DESC);
+
+-- W58-S1a: A11 Agent Governance & automatic canary calibration runs (mirroring pg_stores.py).
+CREATE TABLE IF NOT EXISTS loop.canary_runs (
+  id                   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  canary_id            TEXT NOT NULL UNIQUE,
+  agent_id             TEXT NOT NULL,
+  task_class           TEXT NOT NULL,
+  previous_config_hash TEXT,
+  config_hash          TEXT NOT NULL,
+  trigger_reason       TEXT NOT NULL,
+  status               TEXT NOT NULL,
+  sample_size          INTEGER NOT NULL DEFAULT 0,
+  recorded_at          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_canary_runs_agent ON loop.canary_runs (agent_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS loop.agent_anti_resume (
+  id             TEXT PRIMARY KEY,
+  agent_id       TEXT NOT NULL,
+  domain         TEXT NOT NULL,
+  reason         TEXT NOT NULL,
+  counter_check  TEXT NOT NULL DEFAULT '',
+  hard_exclusion INTEGER NOT NULL DEFAULT 0,
+  created_by     TEXT NOT NULL,
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_anti_resume_agent ON loop.agent_anti_resume (agent_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.agent_peer_reviews (
+  id              TEXT PRIMARY KEY,
+  agent_id        TEXT NOT NULL,
+  reviewer_id     TEXT NOT NULL,
+  reviewer_family TEXT NOT NULL DEFAULT 'unknown',
+  artifact_hash   TEXT NOT NULL,
+  verdict         TEXT NOT NULL,
+  summary         TEXT NOT NULL,
+  created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_peer_reviews_agent ON loop.agent_peer_reviews (agent_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.agent_channel_bindings (
+  agent_id     TEXT NOT NULL,
+  channel_type TEXT NOT NULL,
+  target       TEXT NOT NULL,
+  mode         TEXT NOT NULL,
+  enabled      INTEGER NOT NULL DEFAULT 1,
+  updated_at   TEXT NOT NULL,
+  PRIMARY KEY (agent_id, channel_type, target)
+);
+
+CREATE TABLE IF NOT EXISTS loop.agent_stop_states (
+  agent_id     TEXT PRIMARY KEY,
+  state        TEXT NOT NULL,
+  halted_boxes INTEGER NOT NULL DEFAULT 0,
+  updated_by   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS loop.agent_governance_events (
+  event_id    TEXT PRIMARY KEY,
+  agent_id    TEXT NOT NULL,
+  event_type  TEXT NOT NULL,
+  detail_json TEXT NOT NULL,
+  actor       TEXT NOT NULL,
+  recorded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gov_events_agent ON loop.agent_governance_events (agent_id, recorded_at DESC);
 
 CREATE TABLE IF NOT EXISTS loop.studio_room_layouts (
   room_id      TEXT PRIMARY KEY,
@@ -1439,96 +1492,110 @@ $$;
 CREATE OR REPLACE TRIGGER runs_identity_fixed BEFORE UPDATE ON loop.runs
   FOR EACH ROW EXECUTE FUNCTION loop.run_identity_fixed();
 
--- Who may do what, set again from nothing on each run so a stray grant does not survive it: every role but the owner, and
--- PUBLIC, loses everything on the schema, its tables (and so their columns), sequences and functions. Then nobody gets
--- the schema by default; facts_reader (hub-mcp and central-hub-app, with the password they already have) reads every
--- table but /chat's two (spec 0043: a transcript is read only through loop-engine) and the harness queue's jobs (spec
--- 0044: a job's prompt may be an admin's chat) and the boxes' events (spec 0046: a box's log and terminal lines are read
--- only through loop-engine) and the runs' messages (spec 0057) and the connector approvals (spec 0059: their parameters
--- and receipts are read only through loop-engine) and the studio dashboards (spec 0080: a person's own dashboards are
--- read only through loop-engine), so the scheduled triggers (spec 0047), the skill sources (spec 0049),
--- the box templates (spec 0050), the effect ledger (spec 0056) and the ontology versions and history (spec 0057) too; facts_loader (until loop-engine has a role
--- of its own) writes runs and the steer inbox, only adds steps,
--- events, usage ledger rows, retrieval documents and chunks, retrieval log rows, task events, workbench changes (spec 0040), runtime facts (spec 0041), chat messages (spec 0043) and box events (spec 0046), reads, creates and edits
--- tasks (never DELETE: a task is closed), chat threads (never DELETE: a thread is archived), the harness queue's
--- workers and jobs (spec 0044, never DELETE: a worker goes offline, a job ends), box executions (spec 0046, never
--- DELETE: a box is stopped), effects (spec 0056: marked compensated once), runs' messages (spec 0057: acknowledged once),
--- ontology versions (spec 0057: a status changes) and connector approvals (spec 0059: decided once, run once), only adds
--- ontology history rows (spec 0057), and creates, edits and deletes the
--- workbench's agents, providers and models (spec 0035), its connectors and plugins (spec 0042), the ontology
--- projection (spec 0045, DELETE so a sync drops a kind or predicate the source no longer has), the scheduled
--- triggers (spec 0047, DELETE so an admin removes one), the skill sources (spec 0049, DELETE likewise) and the box
--- templates (spec 0050, DELETE likewise), the studio dashboards (spec 0080, DELETE so a person removes one) and the five
--- synergy tables (spec 0082: workspace_leases, workspace_lease_events, handoff_packets, minted_ids, synergy_sequences;
--- facts_reader reads all five, facts_loader reads, inserts, updates and deletes them and uses workspace_lease_events_event_id_seq)
--- and the two signal radar tables (signal_sources, signals; facts_reader reads both, facts_loader reads, inserts, updates
--- and deletes both).
--- No role here gets TRUNCATE, DELETE on anything but the five workbench tables, the three ontology tables, the scheduled
--- triggers, the skill sources, the box templates, the studio dashboards, the five synergy tables and the two signal radar
--- tables, or UPDATE on anything
--- but those, runs, the steer inbox, tasks, chat threads, the harness queue's workers and jobs, box executions, effects,
--- runs' messages, ontology versions and connector approvals; the triggers above narrow each UPDATE further.
+-- Spec 0039: the task board's least privilege, for the platform's two facts-db roles where they exist (this file still
+-- creates no role, and USAGE on schema loop stays the platform's to grant): facts_reader reads the board, facts_loader
+-- reads and writes tasks (no DELETE: a task is closed, never removed) and only appends events. GRANT again is a no-op.
+-- Spec 0040: the same for the workbench's change trail: facts_reader reads it, facts_loader only appends to it.
+-- Spec 0041: and the runtime facts: facts_reader reads them, facts_loader reads and appends (no UPDATE, no DELETE);
+-- facts_reader also reads the retrieval documents and chunks (never the retrieval log), for hub-mcp's rag_search.
+-- Spec 0042: the connectors and plugins, configuration changed in place: facts_reader reads them, facts_loader reads and
+-- changes them (a connector holds a reference to its key, never the key).
+-- Spec 0043: the chat threads and messages, for loop-engine (which signs in as facts_loader): it reads and changes
+-- threads (no DELETE: a thread is archived, never removed) and only appends messages. facts_reader gets neither: a
+-- transcript is read only through loop-engine, never by hub-mcp.
+-- Spec 0044: the harness queue, for loop-engine: it reads, registers and changes workers and enqueues, claims and
+-- completes jobs (no DELETE on either: a worker goes offline, a job ends). facts_reader reads the workers (which name
+-- no address) and never the jobs, whose prompts may be an admin's chat.
+-- Spec 0045: the ontology projection: facts_reader reads it, facts_loader (loop-engine) reads and replaces it (DELETE
+-- too, so a sync removes a kind or predicate the source no longer has).
+-- Spec 0046: the boxes, for loop-engine: it reads, launches and changes box executions (no DELETE: a box is stopped,
+-- never removed) and only appends their events. facts_reader reads the executions (an agent, a target, a status) and
+-- never the events, whose log and terminal lines are read only through loop-engine, by an admin.
+-- Spec 0047: the scheduled triggers, for loop-engine: it reads, makes, changes and deletes them; facts_reader reads them
+-- (a name, a graph, an interval and a payload that holds no key).
+-- Spec 0049: the skill sources likewise: loop-engine reads, adds, changes and deletes them; facts_reader reads them (a
+-- name, a URL and ref or a skill's text, none of it a key).
+-- Spec 0050: the box templates likewise: loop-engine reads, adds, changes and deletes them; facts_reader reads them (an
+-- image, an argv command, bounds and an egress policy, none of it a key).
+-- Spec 0056: the effect ledger, as the board's events: facts_reader reads it (a run, a kind, a target and a payload that
+-- holds no key), facts_loader reads, appends and marks an effect compensated (UPDATE, which the trigger above allows
+-- only once and only for that), never DELETE.
+-- Spec 0057: the agents' messages, for loop-engine: it reads, sends and acknowledges them (UPDATE, which the trigger
+-- allows only for that), never DELETE; facts_reader never reads them (a payload is a run's working state). The ontology
+-- versions likewise (UPDATE of a status only) and the history appended only; facts_reader reads both.
+-- Spec 0059: the connector approvals, for loop-engine: it reads, queues and decides them (UPDATE, which the trigger
+-- allows only for a decision and its outcome), never DELETE; facts_reader never reads them (a queued write's
+-- parameters, a comment's body say, are read only through loop-engine, by an admin).
+-- Spec 0080: the studio dashboards, for loop-engine: it reads, saves, replaces and deletes them; facts_reader never
+-- reads them (a person's own dashboards, read only through loop-engine).
+-- Spec 0082: the synergy store (workspace leases, lease events, handoff packets, minted ids, synergy sequences):
+-- facts_reader reads all five; facts_loader reads, inserts, updates and deletes them.
+-- Research & Signal Radar: signal_sources and signals (public feed sources and ingested signal items):
+-- facts_reader reads both; facts_loader reads, inserts, updates and deletes both.
 DO $$
-DECLARE
-  who TEXT;
 BEGIN
-  FOR who IN SELECT rolname FROM pg_roles WHERE rolname <> current_user LOOP
-    EXECUTE format('REVOKE ALL ON SCHEMA loop FROM %I', who);
-    EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA loop FROM %I', who);
-    EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA loop FROM %I', who);
-    EXECUTE format('REVOKE ALL ON ALL FUNCTIONS IN SCHEMA loop FROM %I', who);
-  END LOOP;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_reader') THEN
+    GRANT SELECT ON loop.work_tasks, loop.work_events TO facts_reader;
+    GRANT SELECT ON loop.workbench_changes TO facts_reader;
+    GRANT SELECT ON loop.runtime_facts, loop.rag_documents, loop.rag_chunks TO facts_reader;
+    GRANT SELECT ON loop.workbench_connectors, loop.workbench_plugins TO facts_reader;
+    GRANT SELECT ON loop.harness_workers TO facts_reader;
+    GRANT SELECT ON loop.ontology_meta, loop.ontology_kinds, loop.ontology_predicates TO facts_reader;
+    GRANT SELECT ON loop.box_executions TO facts_reader;
+    GRANT SELECT ON loop.scheduled_triggers TO facts_reader;
+    GRANT SELECT ON loop.skill_sources TO facts_reader;
+    GRANT SELECT ON loop.box_templates TO facts_reader;
+    GRANT SELECT ON loop.effect_ledger TO facts_reader;
+    GRANT SELECT ON loop.ontology_versions, loop.ontology_history TO facts_reader;
+    GRANT SELECT ON loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets, loop.minted_ids,
+      loop.synergy_sequences TO facts_reader;
+    GRANT SELECT ON loop.signal_sources, loop.signals TO facts_reader;
+    GRANT SELECT ON loop.loop_preferences, loop.loop_decision_cards, loop.intake_items, loop.intake_events,
+      loop.capability_gaps, loop.step_timing_spans, loop.pr_roti_records, loop.ops_brief_nodes,
+      loop.ops_brief_edges, loop.ops_brief_candidates, loop.run_receipts, loop.tool_mastery_cards,
+      loop.trigger_events, loop.canary_runs, loop.agent_anti_resume, loop.agent_peer_reviews,
+      loop.agent_channel_bindings, loop.agent_stop_states, loop.agent_governance_events TO facts_reader;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'facts_loader') THEN
+    GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
+    GRANT SELECT, INSERT ON loop.work_events TO facts_loader;
+    GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
+    GRANT SELECT, INSERT ON loop.workbench_changes TO facts_loader;
+    GRANT USAGE, SELECT ON SEQUENCE loop.workbench_changes_seq_seq TO facts_loader;
+    GRANT SELECT, INSERT ON loop.runtime_facts TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workbench_connectors, loop.workbench_plugins TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE ON loop.chat_threads TO facts_loader;
+    GRANT SELECT, INSERT ON loop.chat_messages TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE ON loop.harness_workers, loop.harness_jobs TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.ontology_meta, loop.ontology_kinds, loop.ontology_predicates
+      TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE ON loop.box_executions TO facts_loader;
+    GRANT SELECT, INSERT ON loop.box_events TO facts_loader;
+    GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.scheduled_triggers TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.skill_sources TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.box_templates TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE ON loop.effect_ledger TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE ON loop.agent_messages, loop.ontology_versions TO facts_loader;
+    GRANT SELECT, INSERT ON loop.ontology_history TO facts_loader;
+    GRANT USAGE, SELECT ON SEQUENCE loop.ontology_history_seq_seq TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE ON loop.connector_approvals TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.studio_dashboards TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets,
+      loop.minted_ids, loop.synergy_sequences TO facts_loader;
+    GRANT USAGE, SELECT ON SEQUENCE loop.workspace_lease_events_event_id_seq TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.signal_sources, loop.signals TO facts_loader;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON loop.loop_preferences, loop.loop_decision_cards, loop.intake_items,
+      loop.intake_events, loop.capability_gaps, loop.harness_events, loop.harness_thread_acks, loop.box_exec_audit,
+      loop.step_timing_spans, loop.pr_roti_records, loop.ops_brief_nodes, loop.ops_brief_edges,
+      loop.ops_brief_candidates, loop.run_receipts, loop.studio_room_layouts, loop.studio_room_history,
+      loop.tool_mastery_cards, loop.trigger_events, loop.canary_runs, loop.agent_anti_resume,
+      loop.agent_peer_reviews, loop.agent_channel_bindings, loop.agent_stop_states,
+      loop.agent_governance_events TO facts_loader;
+    GRANT USAGE, SELECT ON SEQUENCE loop.pr_roti_records_id_seq, loop.run_receipts_id_seq,
+      loop.studio_room_history_id_seq, loop.canary_runs_id_seq TO facts_loader;
+  END IF;
 END
 $$;
-REVOKE ALL ON SCHEMA loop FROM PUBLIC;
-REVOKE ALL ON ALL TABLES IN SCHEMA loop FROM PUBLIC;
-REVOKE ALL ON ALL SEQUENCES IN SCHEMA loop FROM PUBLIC;
-REVOKE ALL ON ALL FUNCTIONS IN SCHEMA loop FROM PUBLIC;
-GRANT USAGE ON SCHEMA loop TO facts_reader, facts_loader;
-GRANT SELECT ON ALL TABLES IN SCHEMA loop TO facts_reader;
-REVOKE ALL ON loop.chat_threads, loop.chat_messages FROM facts_reader;
-REVOKE ALL ON loop.harness_jobs FROM facts_reader;
-REVOKE ALL ON loop.box_events FROM facts_reader;
-REVOKE ALL ON loop.agent_messages, loop.connector_approvals FROM facts_reader;
-REVOKE ALL ON loop.studio_dashboards FROM facts_reader;
-REVOKE ALL ON loop.harness_events, loop.harness_thread_acks, loop.box_exec_audit,
-  loop.studio_room_layouts, loop.studio_room_history FROM facts_reader;
-GRANT SELECT, INSERT, UPDATE ON loop.runs, loop.steer_inbox TO facts_loader;
-GRANT SELECT, INSERT ON loop.steps, loop.events TO facts_loader;
-GRANT SELECT, INSERT ON loop.usage_ledger, loop.rag_documents, loop.rag_chunks, loop.rag_retrievals TO facts_loader;
-GRANT SELECT, INSERT ON loop.workbench_changes TO facts_loader;
-GRANT USAGE, SELECT ON SEQUENCE loop.workbench_changes_seq_seq TO facts_loader;
-GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workbench_agents, loop.workbench_providers, loop.workbench_models
-  TO facts_loader;
-GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workbench_connectors, loop.workbench_plugins TO facts_loader;
-GRANT SELECT, INSERT, UPDATE ON loop.work_tasks TO facts_loader;
-GRANT SELECT, INSERT ON loop.work_events TO facts_loader;
-GRANT SELECT, INSERT ON loop.runtime_facts TO facts_loader;
-GRANT SELECT, INSERT, UPDATE ON loop.chat_threads TO facts_loader;
-GRANT SELECT, INSERT ON loop.chat_messages TO facts_loader;
-GRANT SELECT, INSERT, UPDATE ON loop.harness_workers, loop.harness_jobs TO facts_loader;
-GRANT SELECT, INSERT, UPDATE, DELETE ON loop.ontology_meta, loop.ontology_kinds, loop.ontology_predicates TO facts_loader;
-GRANT SELECT, INSERT, UPDATE ON loop.box_executions TO facts_loader;
-GRANT SELECT, INSERT ON loop.box_events TO facts_loader;
-GRANT SELECT, INSERT, UPDATE, DELETE ON loop.scheduled_triggers TO facts_loader;
-GRANT SELECT, INSERT, UPDATE, DELETE ON loop.skill_sources TO facts_loader;
-GRANT SELECT, INSERT, UPDATE, DELETE ON loop.box_templates TO facts_loader;
-GRANT SELECT, INSERT, UPDATE ON loop.effect_ledger TO facts_loader;
-GRANT SELECT, INSERT, UPDATE ON loop.agent_messages, loop.ontology_versions TO facts_loader;
-GRANT SELECT, INSERT ON loop.ontology_history TO facts_loader;
-GRANT SELECT, INSERT, UPDATE ON loop.connector_approvals TO facts_loader;
-GRANT SELECT, INSERT, UPDATE, DELETE ON loop.studio_dashboards TO facts_loader;
-GRANT SELECT, INSERT, UPDATE, DELETE ON loop.workspace_leases, loop.workspace_lease_events, loop.handoff_packets,
-  loop.minted_ids, loop.synergy_sequences TO facts_loader;
-GRANT SELECT, INSERT, UPDATE, DELETE ON loop.signal_sources, loop.signals TO facts_loader;
-GRANT SELECT, INSERT, UPDATE, DELETE ON loop.loop_preferences, loop.loop_decision_cards, loop.intake_items,
-  loop.intake_events, loop.capability_gaps, loop.harness_events, loop.harness_thread_acks, loop.box_exec_audit,
-  loop.step_timing_spans, loop.pr_roti_records, loop.ops_brief_nodes, loop.ops_brief_edges,
-  loop.ops_brief_candidates, loop.run_receipts, loop.studio_room_layouts, loop.studio_room_history,
-  loop.tool_mastery_cards, loop.trigger_events TO facts_loader;
-GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
-GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;
-GRANT USAGE, SELECT ON SEQUENCE loop.ontology_history_seq_seq TO facts_loader;
-GRANT USAGE, SELECT ON SEQUENCE loop.workspace_lease_events_event_id_seq TO facts_loader;
-GRANT USAGE, SELECT ON SEQUENCE loop.pr_roti_records_id_seq, loop.run_receipts_id_seq,
-  loop.studio_room_history_id_seq TO facts_loader;
+
+COMMIT;
