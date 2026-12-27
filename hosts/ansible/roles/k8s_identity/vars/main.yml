@@ -105,4 +105,6 @@ k8s_identity_client_secret_keys: >-
 k8s_identity_totp_keys: >-
   {{ k8s_identity_users | selectattr('groups', 'contains', k8s_identity_otp_group) | map(attribute='username')
   | map('upper') | map('regex_replace', '[^A-Z0-9]', '_') | map('regex_replace', '^', 'TOTP_') | list }}
-k8s_identity_value_keys: "{{ k8s_identity_client_secret_keys + k8s_identity_password_keys + k8s_identity_totp_keys }}"
+k8s_identity_lldap_keys: >-
+  {{ [k8s_identity_lldap_bind_secret_key] if k8s_identity_lldap_federation_enabled | bool else [] }}
+k8s_identity_value_keys: "{{ k8s_identity_client_secret_keys + k8s_identity_password_keys + k8s_identity_totp_keys + k8s_identity_lldap_keys }}"

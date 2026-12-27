@@ -266,3 +266,13 @@ k8s_identity_ensure_clients: []
 # user, without the realm replace, which ends every open sign-in. A user that is already there is not
 # changed.
 k8s_identity_ensure_users: []
+
+# Opt-in LLDAP UserStorageProvider federation (D-0039 rule 2). Double-gated OFF by default so existing
+# rendered realm YAML is unchanged until dev rehearsal proves D-0039 rule 5 (seeded OTP on federated users).
+k8s_identity_lldap_federation_enabled: false
+k8s_identity_lldap_federation_otp_verified: false
+k8s_identity_lldap_url: "ldap://lldap.identity.svc.cluster.local:3890"
+k8s_identity_lldap_users_dn: "ou=people,dc=lab,dc=internal"
+k8s_identity_lldap_groups_dn: "ou=groups,dc=lab,dc=internal"
+k8s_identity_lldap_bind_dn: "uid=keycloak-bind,ou=people,dc=lab,dc=internal"
+k8s_identity_lldap_bind_secret_key: "LLDAP_KEYCLOAK_BIND_PASS"

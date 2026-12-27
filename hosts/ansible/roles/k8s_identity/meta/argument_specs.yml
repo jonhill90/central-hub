@@ -216,3 +216,35 @@ argument_specs:
       k8s_identity_db_host: {type: str, description: "Inventory host whose disk holds the database folder. Default: the first host of group k8s_workers."}
       k8s_identity_db_path: {type: str, default: /var/lib/central-hub/identity-postgres, description: Folder on that host for the database.}
       k8s_identity_db_size: {type: str, default: 2Gi, description: Size of the static volume.}
+      k8s_identity_lldap_federation_enabled:
+        type: bool
+        default: false
+        description: >-
+          Opt-in READ_ONLY LLDAP UserStorageProvider federation (D-0039 rule 2). Default false keeps local realm
+          users and existing rendered realm YAML unchanged.
+      k8s_identity_lldap_federation_otp_verified:
+        type: bool
+        default: false
+        description: >-
+          Fail-closed D-0039 rule 5 gate: must be true (confirming seeded OTP attachment on federated users was
+          verified on dev) before k8s_identity_lldap_federation_enabled can render.
+      k8s_identity_lldap_url:
+        type: str
+        default: "ldap://lldap.identity.svc.cluster.local:3890"
+        description: "LDAP or LDAPS URL for the LLDAP UserStorageProvider connection."
+      k8s_identity_lldap_users_dn:
+        type: str
+        default: "ou=people,dc=lab,dc=internal"
+        description: "Users DN for LLDAP federation."
+      k8s_identity_lldap_groups_dn:
+        type: str
+        default: "ou=groups,dc=lab,dc=internal"
+        description: "Groups DN for the LLDAP group-ldap-mapper."
+      k8s_identity_lldap_bind_dn:
+        type: str
+        default: "uid=keycloak-bind,ou=people,dc=lab,dc=internal"
+        description: "Read-only bind DN used by Keycloak to read LLDAP."
+      k8s_identity_lldap_bind_secret_key:
+        type: str
+        default: "LLDAP_KEYCLOAK_BIND_PASS"
+        description: "Key in Secret realm-<realm>-secrets holding the LLDAP bind password."

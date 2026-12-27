@@ -860,6 +860,7 @@ manifests_test_checks() {
   bash "$here/tests/test_hermes_agent_k8s.sh" "$work/rendered"
   bash "$here/tests/test_vaultwarden_chart.sh" "$work/rendered"
   bash "$here/tests/test_lldap_chart.sh" "$work/rendered"
+  bash "$here/tests/test_lldap_federation_readiness.sh"
   python3 -I "$here/check-sso-realm.py" .
   bash "$here/tests/test_sso_realm.sh"
   bash "$here/tests/test_realm_idps.sh" "$work/rendered"

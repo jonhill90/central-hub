@@ -12,6 +12,7 @@ through sudo with these first arguments only (/etc/sudoers.d/vps-apply):
   vps-apply status            what is applied, which secrets exist (never a value), each app's service
                               state, and OmniRoute's, OpenClaw's, Hermes Agent's and Paperclip's proofs when they
                               run (under Docker also Caddy's)
+  vps-apply vitals            read-only memory, root disk usage, and load summary (free -m, df -h /, uptime)
 
 The apps run in rootless Podman until vps-backup's cutover writes `docker` into /var/lib/vps-apply/runtime, and in
 the Docker Compose project /opt/vps-apps after it (docs/specs/0011-vps-docker-compose-caddy.md). Each runtime
@@ -215,7 +216,7 @@ HERMES_SANDBOX_CWD = "/var/tmp/hermes-sandbox-work"
 HERMES_RO_VERIFY_BIN = Path("/usr/local/sbin/hermes-verify-ro-mounts")
 HERMES_SANDBOX_WORKSPACE_PROFILES = frozenset({"builder"})
 HERMES_SANDBOX_NETWORK_PROFILES = frozenset({"ops", "researcher"})
-USAGE = "usage: vps-apply host <40-hex commit> | secrets [rotate|decrypt|migrate|export-legacy|wipe-tmpfs] | status"
+USAGE = "usage: vps-apply host <40-hex commit> | secrets [rotate|decrypt|migrate|export-legacy|wipe-tmpfs] | status | vitals"
 
 
 def die(msg, code=1):
@@ -2084,11 +2085,36 @@ def acquire_lock(lock_name):
     return lock
 
 
+def vitals():
+    """Read-only host vitals: memory (free -m), disk (df -h /), and load (uptime). Never prints secrets or host identity."""
+    checks = (
+        ("memory (free -m)", ["free", "-m"]),
+        ("disk (df -h /)", ["df", "-h", "/"]),
+        ("load (uptime)", ["uptime"]),
+    )
+    ok = True
+    for label, argv in checks:
+        print(f"vps-apply: vitals: {label}")
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"vps-apply: vitals: {label}: FAIL ({type(e).__name__})", file=sys.stderr)
+            ok = False
+            continue
+        if r.stdout:
+            print(r.stdout.rstrip())
+        if r.returncode != 0:
+            print(f"vps-apply: vitals: {label}: FAIL (exit {r.returncode})", file=sys.stderr)
+            ok = False
+    if not ok:
+        sys.exit(1)
+
+
 def main(argv):
     if os.geteuid() != 0:
         die("run it through sudo", 2)
     WORK.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # `status` only reads, so it takes no lock: vps-backup runs it for its proofs inside a `host` run.
+    # `status` and `vitals` only read, so they take no lock: vps-backup runs `status` for its proofs inside a `host` run.
     # `host` and `secrets*` use separate lock files (`host.lock` vs `secrets.lock`) so `vps-apply host` running
     # Ansible tasks (`vps-apps-secrets.service` / `vps-apply secrets migrate`) never deadlocks against itself
     # while concurrent `host` runs or concurrent `secrets*` runs stay strictly serialized.
@@ -2118,6 +2144,8 @@ def main(argv):
                 sops_wipe_tmpfs()
             case ["status"]:
                 status()
+            case ["vitals"]:
+                vitals()
             case _:
                 die(USAGE, 2)
     finally:
