@@ -10,7 +10,7 @@ vaultLinks:
 # (Activation gate items 3 and 6: no token, no image automation; a new commit is a reviewed pull request).
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "67f1b1fbac83bfe13025b2a821a1a30edaed2af5"
+  commit: "dad28f3a1bb1bbb69445d97a2849d830e21c8ce0"
   # The app's folder in that repository: services/web, as now, for the commits from the services/ layout on. "": the pinned
   # commit is built at the repository root, the layout before services/.
   path: services/web
