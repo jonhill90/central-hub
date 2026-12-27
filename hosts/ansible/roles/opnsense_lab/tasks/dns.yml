@@ -142,3 +142,17 @@
   when:
     - opnsense_lab_vps_resolved_address | default('') | trim | length > 0
     - item not in opnsense_lab_vps_existing_short_names
+
+- name: Unbound host override for private VPS hostname (STD-0007)
+  oxlorg.opnsense.unbound_host:
+    hostname: "{{ opnsense_lab_vps_host_name | trim }}"
+    domain: "{{ opnsense_dns_zone }}"
+    record_type: A
+    value: "{{ opnsense_lab_vps_resolved_address | trim }}"
+    description: "VPS host override (STD-0007, D-0046)"
+    match_fields: [hostname, domain]
+    reload: true
+  when:
+    - opnsense_lab_vps_resolved_address | default('') | trim | length > 0
+    - opnsense_lab_vps_host_name | default('') | trim | length > 0
+    - (opnsense_lab_vps_host_name | trim) not in opnsense_lab_vps_existing_short_names

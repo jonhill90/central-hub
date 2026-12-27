@@ -73,7 +73,9 @@ opnsense_lab_agent_box_short_names:
 opnsense_lab_vps_tailnet_address: ""
 opnsense_lab_vps_short_names:
   - memory
-  - palapapps01
+# Optional private VPS host override (<hostname>.<zone>, STD-0007 / BUG-VPS-02), set in private
+# inventory (empty default keeps private hostnames out of this public repo per D-0013).
+opnsense_lab_vps_host_name: ""
 
 # The DNS server the proof (tag dns_proof) asks. Empty means the mgmt gateway, Unbound itself; on a
 # tailnet device, 100.100.100.100 proves split DNS end to end.
