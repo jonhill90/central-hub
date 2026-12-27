@@ -150,6 +150,9 @@ spec:
                     "--only-binary=:all:", --no-deps, --target, /app/lib, -r, /app/requirements.txt]
           env:
             - {name: HOME, value: /tmp}
+            - {name: TRUSTED_LEDGER_PATH, value: /app/docs/TRUSTED_LEDGER.json}
+            - {name: LOOP_ENGINE_AUTHORED_GRAPHS_DIR, value: /var/lib/loop-engine/authored-graphs}
+            - {name: HUB_BRAIN_DB_PATH, value: /var/lib/loop-engine/brain/hub-brain.sqlite}
           resources:
             requests: {cpu: {{ $v.resources.install.requests.cpu }}, memory: {{ $v.resources.install.requests.memory }}}
             limits: {memory: {{ $v.resources.install.limits.memory }}}
@@ -189,6 +192,9 @@ spec:
             - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
             - {name: PYTHONUNBUFFERED, value: "1"}
             - {name: HOME, value: /tmp}
+            - {name: TRUSTED_LEDGER_PATH, value: /app/docs/TRUSTED_LEDGER.json}
+            - {name: LOOP_ENGINE_AUTHORED_GRAPHS_DIR, value: /var/lib/loop-engine/authored-graphs}
+            - {name: HUB_BRAIN_DB_PATH, value: /var/lib/loop-engine/brain/hub-brain.sqlite}
             - {name: LOOP_ENGINE_PG_DSN, value: {{ printf "host=%s port=%d dbname=%s user=%s sslmode=verify-full sslrootcert=/var/run/loop-engine/facts-db-ca/ca.crt" $f.host (int $f.port) $f.database $f.user | quote }}}
             - {name: PGPASSFILE, value: /var/run/loop-engine/facts-db/pgpass}
           resources:
@@ -200,6 +206,7 @@ spec:
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: app, mountPath: /app, readOnly: true}
+            - {name: data, mountPath: /var/lib/loop-engine}
             - {name: tmp, mountPath: /tmp}
             - {name: facts-pgpass, mountPath: /var/run/loop-engine/facts-db, readOnly: true}
             - {name: facts-db-ca, mountPath: /var/run/loop-engine/facts-db-ca, readOnly: true}
@@ -216,6 +223,9 @@ spec:
             - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
             - {name: PYTHONUNBUFFERED, value: "1"}
             - {name: HOME, value: /tmp}
+            - {name: TRUSTED_LEDGER_PATH, value: /app/docs/TRUSTED_LEDGER.json}
+            - {name: LOOP_ENGINE_AUTHORED_GRAPHS_DIR, value: /var/lib/loop-engine/authored-graphs}
+            - {name: HUB_BRAIN_DB_PATH, value: /var/lib/loop-engine/brain/hub-brain.sqlite}
             # A libpq connection string with no password: the password is in the file PGPASSFILE names.
             - {name: LOOP_ENGINE_PG_DSN, value: {{ printf "host=%s port=%d dbname=%s user=%s sslmode=verify-full sslrootcert=/var/run/loop-engine/facts-db-ca/ca.crt" $f.host (int $f.port) $f.database $f.user | quote }}}
             - {name: PGPASSFILE, value: /var/run/loop-engine/facts-db/pgpass}
@@ -278,6 +288,16 @@ spec:
             {{- if $sc.novncUrl }}
             - {name: NOVNC_URL, value: {{ $sc.novncUrl | quote }}}
             {{- end }}
+            {{- $bep := default (dict) $v.boxEgressProxy }}
+            {{- if $bep.bind }}
+            - {name: HUB_BOX_EGRESS_PROXY_BIND, value: {{ $bep.bind | quote }}}
+            {{- end }}
+            {{- if $bep.url }}
+            - {name: HUB_BOX_EGRESS_PROXY_URL, value: {{ $bep.url | quote }}}
+            {{- end }}
+            {{- if $bep.upstreamHeadersSecretName }}
+            - {name: HUB_BOX_EGRESS_UPSTREAM_HEADERS_FILE, value: /var/run/hub/egress-headers/headers.json}
+            {{- end }}
             {{- if $paperclip }}
             # The Paperclip adapter (app spec 0059): its connector's actions; a call to the VPS still needs the egress proxy.
             - {name: LOOP_ENGINE_PAPERCLIP_ENABLED, value: "1"}
@@ -320,6 +340,7 @@ spec:
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: app, mountPath: /app, readOnly: true}
+            - {name: data, mountPath: /var/lib/loop-engine}
             - {name: tmp, mountPath: /tmp}
             - {name: facts-pgpass, mountPath: /var/run/loop-engine/facts-db, readOnly: true}
             - {name: facts-db-ca, mountPath: /var/run/loop-engine/facts-db-ca, readOnly: true}
@@ -332,6 +353,9 @@ spec:
             {{- if $llm }}
             - {name: local-llm, mountPath: {{ $ll.mountPath | quote }}, readOnly: true}
             {{- end }}
+            {{- if and $v.boxEgressProxy $v.boxEgressProxy.upstreamHeadersSecretName }}
+            - {name: egress-headers, mountPath: /var/run/hub/egress-headers, readOnly: true}
+            {{- end }}
       volumes:
         - name: fetch-script
           configMap: {name: {{ $v.name }}-fetch}
@@ -339,6 +363,8 @@ spec:
           emptyDir: {sizeLimit: 256Mi}
         - name: app
           emptyDir: {sizeLimit: {{ $v.appSize }}}
+        - name: data
+          emptyDir: {sizeLimit: {{ $v.dataSize | default "128Mi" }}}
         - name: tmp
           emptyDir: {sizeLimit: 64Mi}
         - name: facts-pgpass
@@ -373,6 +399,13 @@ spec:
             secretName: {{ $ll.secretName }}
             defaultMode: 0400
             items: [{key: {{ $ll.secretKey }}, path: {{ $ll.secretKey }}}]
+        {{- end }}
+        {{- if and $v.boxEgressProxy $v.boxEgressProxy.upstreamHeadersSecretName }}
+        - name: egress-headers
+          secret:
+            secretName: {{ $v.boxEgressProxy.upstreamHeadersSecretName | quote }}
+            defaultMode: 0400
+            items: [{key: headers.json, path: headers.json}]
         {{- end }}
 ---
 # Inside the cluster only: no LoadBalancer, no NodePort. The Gateway reaches it only through workerRoute, below.

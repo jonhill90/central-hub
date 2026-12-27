@@ -1088,6 +1088,7 @@ CREATE INDEX IF NOT EXISTS idx_capability_gaps_last_seen ON loop.capability_gaps
 CREATE INDEX IF NOT EXISTS idx_capability_gaps_promoted ON loop.capability_gaps (promoted_to_intake, last_seen_at DESC);
 
 CREATE TABLE IF NOT EXISTS loop.harness_events (
+  id            BIGINT GENERATED ALWAYS AS IDENTITY,
   event_id      TEXT PRIMARY KEY,
   harness       TEXT NOT NULL,
   session_id    TEXT,
@@ -1100,9 +1101,20 @@ CREATE TABLE IF NOT EXISTS loop.harness_events (
   occurred_at   TEXT NOT NULL,
   recorded_at   TEXT NOT NULL
 );
+ALTER TABLE loop.harness_events
+  ADD COLUMN IF NOT EXISTS id BIGINT GENERATED ALWAYS AS IDENTITY;
+CREATE INDEX IF NOT EXISTS idx_harness_events_id ON loop.harness_events (id);
 CREATE INDEX IF NOT EXISTS idx_harness_events_harness ON loop.harness_events (harness);
 CREATE INDEX IF NOT EXISTS idx_harness_events_session ON loop.harness_events (session_id);
 CREATE INDEX IF NOT EXISTS idx_harness_events_recorded ON loop.harness_events (recorded_at DESC);
+
+CREATE TABLE IF NOT EXISTS loop.screen_takeovers (
+  tile_id     TEXT PRIMARY KEY,
+  actor       TEXT NOT NULL,
+  reason      TEXT NOT NULL DEFAULT '',
+  acquired_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at  TIMESTAMPTZ NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS loop.harness_thread_acks (
   thread_id     TEXT PRIMARY KEY,
@@ -1605,7 +1617,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON loop.loop_preferences, loop.loop_decisio
   loop.ops_brief_candidates, loop.run_receipts, loop.studio_room_layouts, loop.studio_room_history,
   loop.tool_mastery_cards, loop.trigger_events, loop.canary_runs, loop.agent_anti_resume,
   loop.agent_peer_reviews, loop.agent_channel_bindings, loop.agent_stop_states,
-  loop.agent_governance_events, loop.x_radar_items TO facts_loader;
+  loop.agent_governance_events, loop.x_radar_items, loop.screen_takeovers TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.ontology_history_seq_seq TO facts_loader;
