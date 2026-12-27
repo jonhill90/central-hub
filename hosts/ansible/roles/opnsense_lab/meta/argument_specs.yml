@@ -226,7 +226,7 @@ argument_specs:
       opnsense_lab_vps_short_names:
         type: list
         elements: str
-        default: [memory]
+        default: [memory, palapapps01]
         description: VPS app short aliases (<name>.<zone>) pointing at opnsense_lab_vps_tailnet_address or the hermes host override address.
       opnsense_lab_host_overrides:
         type: list
