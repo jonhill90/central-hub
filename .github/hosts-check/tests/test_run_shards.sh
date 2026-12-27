@@ -10,7 +10,7 @@ ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; fail=1; }
 list() { HOSTS_CHECK_LIST=1 bash "$here/run.sh" "$@" 2>&1 | grep '^suite: ' | sort; }
 
-for spec in "backup 3" "ansible 2" "ansible 3" "proxy 3"; do
+for spec in "backup 3" "ansible 2" "ansible 3" "proxy 3" "manifests 3"; do
   job=${spec% *} n=${spec#* }
   whole=$(list "$job")
   total=$(grep -c . <<< "$whole")
@@ -22,7 +22,7 @@ for spec in "backup 3" "ansible 2" "ansible 3" "proxy 3"; do
     sizes+="$(grep -c . <<< "$part") "
   done
   union=$(grep . <<< "$joined" | sort)
-  if [[ $total -gt $n && $union == "$whole" && $(grep . <<< "$joined" | sort | uniq -d | wc -l) -eq 0 ]]; then
+  if [[ $total -ge $n && $union == "$whole" && $(grep . <<< "$joined" | sort | uniq -d | wc -l) -eq 0 ]]; then
     ok "$job in $n shards: $total suites, each exactly once (shard sizes: $sizes)"
   else bad "$job in $n shards: whole $total, union differs or repeats ($sizes)"; fi
 done

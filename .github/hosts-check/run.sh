@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the hosts checks (STD-0005). CI runs the same commands.
 # Usage: .github/hosts-check/run.sh [terraform|ansible|manifests|identity|scripts|backup|proxy|plugin-pin|vps|vps-alma|openbao|all] [K/N]   (default: all)
-# K/N (backup, ansible and proxy only) runs one shard of the job: see the shard note below.
+# K/N (backup, ansible, proxy and manifests only) runs one shard of the job: see the shard note below.
 # Needs: python3 with requirements.txt installed; tofu, tflint, kubeconform and helm on PATH, or
 # TOOLS=<dir> holding them (install-tools.sh builds them); for ansible and manifests, the
 # collections in hosts/ansible/requirements.yml (this script installs them when missing); for
@@ -218,20 +218,8 @@ check_ansible() {
   suite bash "$here/tests/test_opnsense_short_app_names.sh"
 }
 
-check_manifests() {
-  local path url sum role template out extra
-  # Pinned schemas, each checked against its SHA-256.
-  while read -r path url sum; do
-    case $path in ''|'#'*) continue ;; esac
-    # A branch name in the URL lets upstream change the file under the lock: only commit SHAs.
-    if [[ ! $url =~ ^https://raw\.githubusercontent\.com/[^/]+/[^/]+/[0-9a-f]{40}/ ]]; then
-      echo "schemas.lock: $path is not pinned to a 40-character commit SHA: $url" >&2
-      return 1
-    fi
-    mkdir -p "$work/schemas/$(dirname "$path")"
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 15 -o "$work/schemas/$path" "$url"
-    echo "$sum  $work/schemas/$path" | sha256sum --check --quiet
-  done < "$here/manifests/schemas.lock"
+manifests_render_base() {
+  local role template out extra root chart chartextra
   mkdir -p "$work/rendered"
   while read -r role template out extra; do
     case $role in ''|'#'*) continue ;; esac
@@ -240,7 +228,6 @@ check_manifests() {
       -e dest="$work/rendered/$out" -e "$extra" >/dev/null)
   done < "$here/manifests/cases.txt"
   # Each cluster's root chart, rendered as Argo CD renders it, with the made-up zone (values.yml).
-  local root
   for root in hosts/kubernetes/*/*/root; do
     [ -f "$root/Chart.yaml" ] || continue
     helm lint --quiet "$root" --set zone=example.com --set gatewayAddress=192.0.2.10
@@ -252,7 +239,6 @@ check_manifests() {
     fi
   done
   # Charts kept in this repository (root values `local: true`), rendered the same way.
-  local chart chartextra
   for chart in hosts/kubernetes/*/*/apps/*/Chart.yaml; do
     [ -f "$chart" ] || continue
     chart=$(dirname "$chart")
@@ -266,6 +252,26 @@ check_manifests() {
     helm template "$(basename "$chart")" "$chart" --namespace "$(basename "$chart")" --set zone=example.com --set address=192.0.2.10 \
       "${chartextra[@]}" > "$work/rendered/app-$(basename "$(dirname "$(dirname "$chart")")")-$(basename "$chart").yaml"
   done
+}
+
+manifests_schemas() {
+  local path url sum
+  # Pinned schemas, each checked against its SHA-256.
+  while read -r path url sum; do
+    case $path in ''|'#'*) continue ;; esac
+    # A branch name in the URL lets upstream change the file under the lock: only commit SHAs.
+    if [[ ! $url =~ ^https://raw\.githubusercontent\.com/[^/]+/[^/]+/[0-9a-f]{40}/ ]]; then
+      echo "schemas.lock: $path is not pinned to a 40-character commit SHA: $url" >&2
+      return 1
+    fi
+    mkdir -p "$work/schemas/$(dirname "$path")"
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 15 -o "$work/schemas/$path" "$url"
+    echo "$sum  $work/schemas/$path" | sha256sum --check --quiet
+  done < "$here/manifests/schemas.lock"
+}
+
+manifests_core_checks() {
+  [ -d "$work/rendered" ] || manifests_render_base
   # central-hub-app: sign-in guard. The live values have sign-in on; every off case below sets it off explicitly. oidc without
   # secretsConfirmed must fail to render (a pod that starts
   # with sign-in on and no Secrets answers 503 to everyone while Argo CD shows Healthy); oidc with it confirmed renders
@@ -527,39 +533,11 @@ EOF
     fi
   done
   # hub-mcp strict OIDC audience enforcement (auth.strictAudience -> HUB_MCP_STRICT_AUDIENCE): live true, rollback false, type guards.
-  bash "$here/tests/test_hub_mcp_strict_audience.sh" "$work/rendered"
-  # hub-mcp opt-in read-only memory bridge (memory.* -> HUB_MCP_MEMORY_* + vps-egress pod-to-pod NetworkPolicy): default off, enabled/confirmed, guards.
-  bash "$here/tests/test_hub_mcp_memory.sh" "$work/rendered"
-  # The fact graph's delivery (spec 0013-c1-facts-graph-postgres-and-delivery, Track B): app facts-db and the facts-db
-  # connection of hub-mcp and central-hub-app, every new flag off and on; its "on" renders land in rendered/ for kubeconform.
-  bash "$here/tests/test_facts_db_charts.sh" "$work/rendered"
-  # App loop-engine (services/loop-engine's serve) and its two callers' loopControl, on in the live values and off when asked;
-  # bad values refused.
-  bash "$here/tests/test_loop_engine_chart.sh" "$work/rendered"
-  # loop-engine's workbench vault in OpenBao (secretVault.backend openbao, off on c1) and openbao-store's `clients`; its "on"
-  # renders land in rendered/ for kubeconform.
-  bash "$here/tests/test_loop_engine_openbao_vault.sh" "$work/rendered"
-  # The store's web UI sign-in (openbaoRoute): nothing new off, the exact routes and policies on, the Keycloak client's callback.
-  bash "$here/tests/test_openbao_route.sh" "$work/rendered"
-  # Hermes Agent on Kubernetes (Slice 1): the c1 app entry gate, shared hardened base, c1 and GKE overlays,
-  # SQLite backup CronJob and secret-store namespace allowance. Render checks run when helm is runnable and
-  # write both overlays into rendered/ for kubeconform; values invariants always run.
-  bash "$here/tests/test_hermes_agent_k8s.sh" "$work/rendered"
-  # Vaultwarden (apps/vaultwarden): the digest pin, non-root, signups off, the two network policies and the routes.
-  bash "$here/tests/test_vaultwarden_chart.sh" "$work/rendered"
-  # LLDAP (apps/lldap, D-0039): double-gated off by default, enabled root Application in identity, digest-pinned rootless
-  # image, restricted pod security, local-path PVC, OpenBao ExternalSecret, ClusterIP-only Service and narrow NetworkPolicy.
-  bash "$here/tests/test_lldap_chart.sh" "$work/rendered"
-  # One Keycloak realm name (ssoRealm): no realm lab written out under hosts/ beyond the allowlist, and every sign-in URL
-  # rendered for realm lab and for realm home names only that realm (its renders are not all Kubernetes objects: a temp folder).
-  python3 -I "$here/check-sso-realm.py" .
-  bash "$here/tests/test_sso_realm.sh"
-  # Brokered sign-in (k8s_identity_identity_providers) in realm.yaml.j2: none by default, Entra ID, authentik and GitHub on.
-  bash "$here/tests/test_realm_idps.sh" "$work/rendered"
-  # Opt-in least-privilege VPS agent user (lab-viewers only) and hub-mcp device grant toggle in realm.yaml.j2.
-  bash "$here/tests/test_identity_vps_agent.sh" "$work/rendered"
-  # hub-mcp OAuth client JSON regression test (Antigravity HTTPS callback, loopback URIs, PKCE S256, mappers, device grant).
-  bash "$here/tests/test_identity_hub_mcp_oauth.sh" "$work/rendered"
+}
+
+manifests_verify_checks() {
+  [ -d "$work/rendered" ] || manifests_render_base
+  manifests_schemas
   # The secret-store app with OpenBao in the cluster turned on (dev first, D-0058), so its `openbao`
   # store and test ExternalSecret are schema-checked too.
   helm template secret-store hosts/kubernetes/home/c1/apps/secret-store --namespace external-secrets \
@@ -859,6 +837,33 @@ EOF
     "$work/rendered"
 }
 
+manifests_test_checks() {
+  [ -d "$work/rendered" ] || manifests_render_base
+  bash "$here/tests/test_hub_mcp_strict_audience.sh" "$work/rendered"
+  bash "$here/tests/test_hub_mcp_memory.sh" "$work/rendered"
+  bash "$here/tests/test_facts_db_charts.sh" "$work/rendered"
+  bash "$here/tests/test_loop_engine_chart.sh" "$work/rendered"
+  bash "$here/tests/test_loop_engine_openbao_vault.sh" "$work/rendered"
+  bash "$here/tests/test_openbao_route.sh" "$work/rendered"
+  bash "$here/tests/test_hermes_agent_k8s.sh" "$work/rendered"
+  bash "$here/tests/test_vaultwarden_chart.sh" "$work/rendered"
+  bash "$here/tests/test_lldap_chart.sh" "$work/rendered"
+  python3 -I "$here/check-sso-realm.py" .
+  bash "$here/tests/test_sso_realm.sh"
+  bash "$here/tests/test_realm_idps.sh" "$work/rendered"
+  bash "$here/tests/test_identity_vps_agent.sh" "$work/rendered"
+  bash "$here/tests/test_identity_hub_mcp_oauth.sh" "$work/rendered"
+  bash "$here/tests/test_identity_hub_mcp_agent.sh" "$work/rendered"
+}
+
+check_manifests() {
+  # Three balanced shards: shard 1 renders base + core chart checks, shard 2 runs the manifest bash/python suites,
+  # shard 3 runs openbao/store/admin/route/dev/jellyfin/grafana checks, promtool, parity.py, project_check.py and kubeconform.
+  suite_in 1 manifests_core_checks
+  suite_in 2 manifests_test_checks
+  suite_in 3 manifests_verify_checks
+}
+
 check_identity() {
   # Realm lab imported into a real Keycloak in a container (identity/test_realm.sh), rendered with
   # an extra user so the users loop is tested with more than the owner, a Proxmox client (role proxmox_sso), a secrets store client (k8s_identity_openbao_hosts), an OPNsense client (k8s_identity_opnsense_hosts), and with the test sign-in
@@ -957,6 +962,7 @@ check_scripts() {
   git ls-files -z -- '*.sh' | xargs -0 shellcheck --severity=warning
   echo "scripts: ShellCheck passed on $(git ls-files -- '*.sh' | wc -l) scripts"
   bash "$here/tests/test_run_shards.sh"
+  bash "$here/tests/test_hosts_workflow_routing.sh"
   bash "$here/tests/test_c1_read.sh"
   bash "$here/tests/test_box_apply.sh"
   bash "$here/tests/test_box_user_check_group.sh"

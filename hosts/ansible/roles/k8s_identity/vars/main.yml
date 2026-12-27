@@ -99,7 +99,8 @@ k8s_identity_client_secret_keys: >-
   'CENTRAL_HUB_APP_CLIENT_SECRET', 'MEALIE_CLIENT_SECRET', 'HEADLAMP_CLIENT_SECRET', 'HILL90_APP_CLIENT_SECRET',
   'VAULTWARDEN_CLIENT_SECRET']
   + (['OPENBAO_CLIENT_SECRET'] if k8s_identity_openbao_hosts | length > 0 else [])
-  + (['OPNSENSE_CLIENT_SECRET'] if k8s_identity_opnsense_hosts | length > 0 else []) }}
+  + (['OPNSENSE_CLIENT_SECRET'] if k8s_identity_opnsense_hosts | length > 0 else [])
+  + (['HUB_MCP_AGENT_CLIENT_SECRET'] if k8s_identity_hub_mcp_agent_enabled | bool else []) }}
 # Each member of k8s_identity_otp_group has a TOTP seed: TOTP_ and the user name as for passwords.
 k8s_identity_totp_keys: >-
   {{ k8s_identity_users | selectattr('groups', 'contains', k8s_identity_otp_group) | map(attribute='username')

@@ -160,3 +160,11 @@
     path: "{{ workbench_runner_hook_path }}"
   register: runner_hook_stat
   when: workbench_runner_hook_enabled
+
+- name: Assert ephemeral GitHub Actions runner hook exists and is executable
+  ansible.builtin.assert:
+    that:
+      - runner_hook_stat.stat.exists | default(false)
+      - runner_hook_stat.stat.executable | default(false)
+    fail_msg: "Ephemeral runner hook {{ workbench_runner_hook_path }} is missing or not executable."
+  when: workbench_runner_hook_enabled

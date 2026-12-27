@@ -16,7 +16,7 @@ accepted-evidence:
   approval-ref: "owner approval directive at 2026-12-26T09:13:49Z"
   approval-names: "accepts D-0085 (together with D-0084 and D-0086) from proposed"
   check: "verified offline against .github/docs-check/check_docs.py and .github/docs-check/check_adr_guards.py"
-  merged: "pending: PR accepting D-0084..D-0086"
+  merged: "cf793d83 docs(adr): accept D-0084 through D-0086 (W31-S1b) (#1376)"
 revisit-when: jumpbox-wrapper roots need multi-workstation remote state locking, OpenTofu deprecates pbkdf2 or aes_gcm providers, or an OpenBao-backed KMS key provider replaces local passphrase files
 ---
 
