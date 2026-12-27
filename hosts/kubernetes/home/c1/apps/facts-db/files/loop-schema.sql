@@ -1327,6 +1327,17 @@ CREATE TABLE IF NOT EXISTS loop.tool_mastery_cards (
 CREATE INDEX IF NOT EXISTS idx_tool_mastery_tool_name ON loop.tool_mastery_cards (tool_name);
 CREATE INDEX IF NOT EXISTS idx_tool_mastery_created_at ON loop.tool_mastery_cards (created_at DESC);
 
+CREATE TABLE IF NOT EXISTS loop.x_radar_items (
+  item_id      TEXT PRIMARY KEY,
+  bucket       TEXT NOT NULL,
+  score        INTEGER NOT NULL,
+  url          TEXT NOT NULL,
+  action       TEXT,
+  payload_json TEXT NOT NULL,
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_x_radar_bucket_score ON loop.x_radar_items (bucket, score DESC, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS loop.trigger_events (
   event_id               TEXT PRIMARY KEY,
   event_type             TEXT NOT NULL,
@@ -1594,7 +1605,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON loop.loop_preferences, loop.loop_decisio
   loop.ops_brief_candidates, loop.run_receipts, loop.studio_room_layouts, loop.studio_room_history,
   loop.tool_mastery_cards, loop.trigger_events, loop.canary_runs, loop.agent_anti_resume,
   loop.agent_peer_reviews, loop.agent_channel_bindings, loop.agent_stop_states,
-  loop.agent_governance_events TO facts_loader;
+  loop.agent_governance_events, loop.x_radar_items TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.work_events_seq_seq TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.box_events_seq_seq TO facts_loader;
 GRANT USAGE, SELECT ON SEQUENCE loop.ontology_history_seq_seq TO facts_loader;
