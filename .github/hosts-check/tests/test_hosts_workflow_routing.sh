@@ -82,5 +82,22 @@ for files in run_cases:
     assert got is True, f"expected run_identity=true for {files}, got {got}"
     print(f"ok   run   {files}")
 
-print(f"PASS: {len(skip_cases)} skip + {len(run_cases)} run cases verified")
+# 4. Verify hub-mcp/values.yaml pin-only line allowlist (fail-closed on auth.confirmed etc.)
+m_pin = re.search(r"hm_pin_allow='([^']+)'", diff_step["run"])
+assert m_pin, "hm_pin_allow regex not found in changes diff step"
+pin_re = re.compile(m_pin.group(1))
+
+def hm_diff_runs_identity(changed_lines):
+    if not changed_lines:
+        return True
+    return any(not pin_re.search(line) for line in changed_lines)
+
+assert hm_diff_runs_identity(["-  commit: aaaaaaa", "+  commit: bbbbbbb"]) is False
+assert hm_diff_runs_identity(["-  tag: v1", "+  tag: v2"]) is False
+assert hm_diff_runs_identity(["-  confirmed: true", "+  confirmed: false"]) is True
+assert hm_diff_runs_identity(["-  strictAudience: true", "+  strictAudience: false"]) is True
+assert hm_diff_runs_identity([]) is True
+print("ok   hub-mcp/values.yaml pin-only diff allowlist (fail-closed on confirmed/strictAudience/empty)")
+
+print(f"PASS: {len(skip_cases)} skip + {len(run_cases)} run + 5 hub-mcp diff cases verified")
 PY
