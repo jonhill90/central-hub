@@ -294,6 +294,27 @@ spec:
             # Read-only connector tools (connector_bridge.py): they call loop-engine with the URL and token above.
             - {name: HUB_MCP_CONNECTORS_ENABLED, value: "1"}
 {{- end }}
+{{- if ($v.controlPlane).intakeEnabled }}
+            - {name: HUB_MCP_INTAKE_ENABLED, value: "1"}
+{{- end }}
+{{- if ($v.controlPlane).studioEnabled }}
+            - {name: HUB_MCP_STUDIO_ENABLED, value: "1"}
+{{- end }}
+{{- if ($v.controlPlane).capabilityManifestEnabled }}
+            - {name: HUB_MCP_CAPABILITY_MANIFEST_ENABLED, value: "1"}
+{{- end }}
+{{- if ($v.controlPlane).boxScoreEnabled }}
+            - {name: HUB_MCP_BOX_SCORE_ENABLED, value: "1"}
+{{- end }}
+{{- if ($v.controlPlane).toolbeltEnabled }}
+            - {name: HUB_MCP_ENABLE_TOOLBELT, value: "1"}
+{{- end }}
+{{- if ($v.controlPlane).controlPlaneEnabled }}
+            - {name: HUB_MCP_CONTROL_PLANE_ENABLED, value: "1"}
+{{- end }}
+{{- if ($v.controlPlane).boxExecEnabled }}
+            - {name: HUB_MCP_BOX_EXEC_ENABLED, value: "1"}
+{{- end }}
 {{- end }}
 {{- if $memory }}
             # Opt-in read-only cross-harness memory bridge (memory_bridge.py): token read from file each call.
