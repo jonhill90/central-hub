@@ -1101,7 +1101,8 @@ CREATE TABLE IF NOT EXISTS loop.harness_events (
   occurred_at   TEXT NOT NULL,
   recorded_at   TEXT NOT NULL
 );
-ALTER TABLE loop.harness_events ADD COLUMN IF NOT EXISTS id BIGINT GENERATED ALWAYS AS IDENTITY;
+ALTER TABLE loop.harness_events
+  ADD COLUMN IF NOT EXISTS id BIGINT GENERATED ALWAYS AS IDENTITY;
 CREATE INDEX IF NOT EXISTS idx_harness_events_id ON loop.harness_events (id);
 CREATE INDEX IF NOT EXISTS idx_harness_events_harness ON loop.harness_events (harness);
 CREATE INDEX IF NOT EXISTS idx_harness_events_session ON loop.harness_events (session_id);
