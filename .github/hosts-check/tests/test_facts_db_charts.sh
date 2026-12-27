@@ -1421,12 +1421,12 @@ else
   [[ $acl == "{postgres=X/postgres}" ]] || { echo "loop-schema: loop's functions' privileges are $acl" >&2; exit 1; }
   acl=$(q postgres -c "SELECT count(*) FROM pg_class c, aclexplode(c.relacl) a
     WHERE c.relnamespace = 'loop'::regnamespace AND c.relkind = 'S' AND a.grantee <> c.relowner
-      AND NOT (c.relname IN ('box_events_seq_seq', 'ontology_history_seq_seq', 'pr_roti_records_id_seq', 'run_receipts_id_seq', 'studio_room_history_id_seq', 'work_events_seq_seq', 'workbench_changes_seq_seq', 'workspace_lease_events_event_id_seq') AND a.grantee = 'facts_loader'::regrole AND a.privilege_type IN ('USAGE', 'SELECT'))")
+      AND NOT (c.relname IN ('box_events_seq_seq', 'canary_runs_id_seq', 'ontology_history_seq_seq', 'pr_roti_records_id_seq', 'run_receipts_id_seq', 'studio_room_history_id_seq', 'work_events_seq_seq', 'workbench_changes_seq_seq', 'workspace_lease_events_event_id_seq') AND a.grantee = 'facts_loader'::regrole AND a.privilege_type IN ('USAGE', 'SELECT'))")
   [[ $acl == 0 ]] || { echo "loop-schema: $acl grants left on loop's sequences" >&2; exit 1; }
   acl=$(q postgres -c "SELECT string_agg(format('%s:%s', c.relname, a.privilege_type), ' ' ORDER BY c.relname, a.privilege_type)
     FROM pg_class c, aclexplode(c.relacl) a WHERE c.relnamespace = 'loop'::regnamespace AND c.relkind = 'S'
       AND a.grantee = 'facts_loader'::regrole")
-  want_seq="box_events_seq_seq:SELECT box_events_seq_seq:USAGE ontology_history_seq_seq:SELECT ontology_history_seq_seq:USAGE"
+  want_seq="box_events_seq_seq:SELECT box_events_seq_seq:USAGE canary_runs_id_seq:SELECT canary_runs_id_seq:USAGE ontology_history_seq_seq:SELECT ontology_history_seq_seq:USAGE"
   want_seq+=" pr_roti_records_id_seq:SELECT pr_roti_records_id_seq:USAGE"
   want_seq+=" run_receipts_id_seq:SELECT run_receipts_id_seq:USAGE"
   want_seq+=" studio_room_history_id_seq:SELECT studio_room_history_id_seq:USAGE"
