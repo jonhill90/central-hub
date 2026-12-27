@@ -97,6 +97,9 @@ json.dump({"vps_app_host": {"hosts": {"vps": {"ansible_host": sys.argv[1], "ansi
     as_deploy status 2>&1 | tee -a "$raw"
     ;;
   vitals)
-    as_deploy vitals 2>&1 | tee -a "$raw"
+    # Keep SSH stderr in the private raw log so a transport error never leaks the VPS hostname.
+    if ! as_deploy vitals 2>> "$raw" | tee -a "$raw"; then
+      echo "vps-host: FAIL: vitals (details in the box's log $raw)" >&2; exit 1
+    fi
     ;;
 esac

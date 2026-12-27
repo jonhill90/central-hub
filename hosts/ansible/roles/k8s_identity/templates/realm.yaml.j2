@@ -34,17 +34,18 @@
 {{ undef(hint='D-0039 rule 5: k8s_identity_lldap_federation_otp_verified must be true before enabling LLDAP user federation (seeded OTP attachment on federated users must be verified on dev first)') }}
 {%- endif -%}
 {%- set __lldap_url = k8s_identity_lldap_url | default('') | string | trim -%}
-{%- if __lldap_url is not match('^ldaps?://.+') -%}
-{{ undef(hint='k8s_identity_lldap_url must start with ldap:// or ldaps://') }}
+{%- if __lldap_url is not match('^ldaps?://[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(:[0-9]{1,5})?$') -%}
+{{ undef(hint='k8s_identity_lldap_url must be a valid ldap:// or ldaps:// host[:port] endpoint') }}
 {%- endif -%}
-{%- if (k8s_identity_lldap_bind_dn | default('') | string | trim | length) == 0 -%}
-{{ undef(hint='k8s_identity_lldap_bind_dn must not be empty when k8s_identity_lldap_federation_enabled is true') }}
+{%- set __dn_re = '^([a-zA-Z][a-zA-Z0-9-]*=[^,=\\s][^,=]*)(,[a-zA-Z][a-zA-Z0-9-]*=[^,=\\s][^,=]*)*$' -%}
+{%- if (k8s_identity_lldap_bind_dn | default('') | string | trim) is not match(__dn_re) -%}
+{{ undef(hint='k8s_identity_lldap_bind_dn must be a valid LDAP DN when k8s_identity_lldap_federation_enabled is true') }}
 {%- endif -%}
-{%- if (k8s_identity_lldap_users_dn | default('') | string | trim | length) == 0 -%}
-{{ undef(hint='k8s_identity_lldap_users_dn must not be empty when k8s_identity_lldap_federation_enabled is true') }}
+{%- if (k8s_identity_lldap_users_dn | default('') | string | trim) is not match(__dn_re) -%}
+{{ undef(hint='k8s_identity_lldap_users_dn must be a valid LDAP DN when k8s_identity_lldap_federation_enabled is true') }}
 {%- endif -%}
-{%- if (k8s_identity_lldap_groups_dn | default('') | string | trim | length) == 0 -%}
-{{ undef(hint='k8s_identity_lldap_groups_dn must not be empty when k8s_identity_lldap_federation_enabled is true') }}
+{%- if (k8s_identity_lldap_groups_dn | default('') | string | trim) is not match(__dn_re) -%}
+{{ undef(hint='k8s_identity_lldap_groups_dn must be a valid LDAP DN when k8s_identity_lldap_federation_enabled is true') }}
 {%- endif -%}
 {% endif %}
 apiVersion: k8s.keycloak.org/v2beta1

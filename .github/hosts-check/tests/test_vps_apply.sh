@@ -1235,9 +1235,10 @@ else: bad(f"sudoers-vps-apply.j2 missing vitals: {sudoers_tpl!r}")
 vh_script = Path("hosts/ansible/roles/agent_box/files/vps-host.sh").read_text()
 if ("bootstrap|apply|secrets [rotate]|status|vitals|log" in vh_script and
         "vitals::1" in vh_script and
-        'vitals)\n    as_deploy vitals 2>&1 | tee -a "$raw"' in vh_script):
-    ok("vps-host.sh usage and dispatch include read-only vitals")
-else: bad("vps-host.sh missing vitals usage/dispatch")
+        'as_deploy vitals 2>> "$raw" | tee -a "$raw"' in vh_script and
+        'as_deploy vitals 2>&1' not in vh_script):
+    ok("vps-host.sh usage and dispatch include read-only vitals without leaking SSH stderr")
+else: bad("vps-host.sh missing vitals usage/dispatch or leaks SSH stderr")
 
 tls_srv.close()
 srv.shutdown()

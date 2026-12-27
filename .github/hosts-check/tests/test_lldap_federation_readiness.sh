@@ -89,12 +89,16 @@ if render "$work/realm-no-otp.yaml" '{"k8s_identity_lldap_federation_enabled":tr
 fi
 grep -q "D-0039 rule 5" "$work/render.err" || fail "Gap 2: missing D-0039 rule 5 error: $(cat "$work/render.err")"
 
-# Gap 3: Fail-closed validation on invalid URL scheme and empty DNs
+# Gap 3: Fail-closed validation on invalid URL schemes/hosts and empty/malformed DNs
 for case in \
-  '{"k8s_identity_lldap_federation_enabled":true,"k8s_identity_lldap_federation_otp_verified":true,"k8s_identity_lldap_url":"http://lldap.identity.svc.cluster.local:3890"}|ldap:// or ldaps://' \
-  '{"k8s_identity_lldap_federation_enabled":true,"k8s_identity_lldap_federation_otp_verified":true,"k8s_identity_lldap_bind_dn":""}|k8s_identity_lldap_bind_dn must not be empty' \
-  '{"k8s_identity_lldap_federation_enabled":true,"k8s_identity_lldap_federation_otp_verified":true,"k8s_identity_lldap_users_dn":"  "}|k8s_identity_lldap_users_dn must not be empty' \
-  '{"k8s_identity_lldap_federation_enabled":true,"k8s_identity_lldap_federation_otp_verified":true,"k8s_identity_lldap_groups_dn":""}|k8s_identity_lldap_groups_dn must not be empty'; do
+  '{"k8s_identity_lldap_federation_enabled":true,"k8s_identity_lldap_federation_otp_verified":true,"k8s_identity_lldap_url":"http://lldap.identity.svc.cluster.local:3890"}|valid ldap:// or ldaps://' \
+  '{"k8s_identity_lldap_federation_enabled":true,"k8s_identity_lldap_federation_otp_verified":true,"k8s_identity_lldap_url":"ldap://:bad"}|valid ldap:// or ldaps://' \
+  '{"k8s_identity_lldap_federation_enabled":true,"k8s_identity_lldap_federation_otp_verified":true,"k8s_identity_lldap_bind_dn":""}|k8s_identity_lldap_bind_dn must be a valid LDAP DN' \
+  '{"k8s_identity_lldap_federation_enabled":true,"k8s_identity_lldap_federation_otp_verified":true,"k8s_identity_lldap_bind_dn":"invalid"}|k8s_identity_lldap_bind_dn must be a valid LDAP DN' \
+  '{"k8s_identity_lldap_federation_enabled":true,"k8s_identity_lldap_federation_otp_verified":true,"k8s_identity_lldap_users_dn":"  "}|k8s_identity_lldap_users_dn must be a valid LDAP DN' \
+  '{"k8s_identity_lldap_federation_enabled":true,"k8s_identity_lldap_federation_otp_verified":true,"k8s_identity_lldap_users_dn":"not-a-dn"}|k8s_identity_lldap_users_dn must be a valid LDAP DN' \
+  '{"k8s_identity_lldap_federation_enabled":true,"k8s_identity_lldap_federation_otp_verified":true,"k8s_identity_lldap_groups_dn":""}|k8s_identity_lldap_groups_dn must be a valid LDAP DN' \
+  '{"k8s_identity_lldap_federation_enabled":true,"k8s_identity_lldap_federation_otp_verified":true,"k8s_identity_lldap_groups_dn":"invalid"}|k8s_identity_lldap_groups_dn must be a valid LDAP DN'; do
   vars=${case%%|*}
   want=${case#*|}
   if render "$work/realm-bad.yaml" "$vars"; then
