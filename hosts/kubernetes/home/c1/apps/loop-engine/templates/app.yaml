@@ -253,6 +253,10 @@ spec:
             - {name: LOOP_ENGINE_BOX_NAMESPACE, value: {{ $lb.namespace | quote }}}
             # Each box's image, pinned by digest (the chart refuses one without).
             - {name: LOOP_ENGINE_BOX_IMAGE, value: {{ $lb.image | quote }}}
+            {{- if $lb.watchImage }}
+            # Watch sidecar image, pinned by digest (app spec 0117).
+            - {name: LOOP_ENGINE_BOX_WATCH_IMAGE, value: {{ $lb.watchImage | quote }}}
+            {{- end }}
             # This release's own namespace (app spec 0050), which a box's HUB_LOOP_ENGINE_URL and egress rule name.
             - {name: LOOP_ENGINE_NAMESPACE, value: {{ .Release.Namespace | quote }}}
             {{- if $boxTokens }}
@@ -263,6 +267,16 @@ spec:
             # The box terminal (app spec 0058) through the box pod's exec subresource.
             - {name: LOOP_ENGINE_BOX_TTY, value: k8s}
             {{- end }}
+            {{- end }}
+            {{- $sc := default (dict) $v.screens }}
+            {{- if $sc.ttydUrl }}
+            - {name: TTYD_URL, value: {{ $sc.ttydUrl | quote }}}
+            {{- end }}
+            {{- if $sc.nekoUrl }}
+            - {name: NEKO_URL, value: {{ $sc.nekoUrl | quote }}}
+            {{- end }}
+            {{- if $sc.novncUrl }}
+            - {name: NOVNC_URL, value: {{ $sc.novncUrl | quote }}}
             {{- end }}
             {{- if $paperclip }}
             # The Paperclip adapter (app spec 0059): its connector's actions; a call to the VPS still needs the egress proxy.
