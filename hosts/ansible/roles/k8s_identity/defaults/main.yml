@@ -194,6 +194,11 @@ k8s_identity_hub_mcp_name: hub-mcp
 # callbacks; set false to explicitly set `oauth2.device.authorization.grant.enabled: "false"` (so in-place `kcadm`
 # updates disable it on a live realm).
 k8s_identity_hub_mcp_device_grant: true
+# Opt-in M2M client (client_credentials only) for automated hub-mcp agents. Off by default so existing realms
+# and secrets stay unchanged until opted in. Secret comes from Secret realm-<realm>-secrets / OpenBao ExternalSecret
+# via HUB_MCP_AGENT_CLIENT_SECRET (never hardcoded).
+k8s_identity_hub_mcp_agent_enabled: false
+k8s_identity_hub_mcp_agent_name: hub-mcp-agent
 # Clients whose callers ask for scope offline_access (Claude Code's MCP sign-in and Vaultwarden's OIDC SSO do): `--tags secrets,clients` gives each
 # the offline_access client scope and the groups that hold realm role offline_access in realm.yaml.j2 that role (tasks/clients.yml).
 k8s_identity_offline_clients: ["{{ k8s_identity_hub_mcp_name }}", "{{ k8s_identity_vaultwarden_name }}"]

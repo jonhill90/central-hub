@@ -143,6 +143,15 @@ spec:
             credentialData: '{"subType":"totp","digits":{{ k8s_identity_otp_digits }},"counter":0,"period":{{ k8s_identity_otp_period }},"algorithm":"HmacSHA1","secretEncoding":"BASE32"}'
 {% endif %}
 {% endfor %}
+{% if k8s_identity_hub_mcp_agent_enabled | bool %}
+      # Service account user for the M2M hub-mcp-agent client (grants /lab-viewers group + viewer role
+      # so hub-mcp allowedGroups accepts client_credentials tokens without admin privileges).
+      - username: service-account-{{ k8s_identity_hub_mcp_agent_name }}
+        serviceAccountClientId: {{ k8s_identity_hub_mcp_agent_name }}
+        enabled: true
+        groups: [/lab-viewers]
+        realmRoles: [viewer]
+{% endif %}
 {% if k8s_identity_identity_providers | length > 0 %}
     # Brokered sign-in (k8s_identity_identity_providers): people may sign in with an upstream account, and Keycloak stays the
     # one issuer every app trusts. trustEmail is off, so an upstream email never links to an account here by itself, and
@@ -427,6 +436,32 @@ spec:
               id.token.claim: "false"
               access.token.claim: "true"
 {{ mappers | regex_replace('^ *protocolMappers:\n', '') }}
+{% if k8s_identity_hub_mcp_agent_enabled | bool %}
+      # Machine-to-machine client for automated hub-mcp agents (client_credentials only; secret comes from
+      # Secret {{ k8s_identity_realm_secret }} / OpenBao ExternalSecret via HUB_MCP_AGENT_CLIENT_SECRET).
+      - clientId: {{ k8s_identity_hub_mcp_agent_name }}
+        name: Hub MCP agent (M2M)
+        protocol: openid-connect
+        publicClient: false
+        clientAuthenticatorType: client-secret
+        secret: "${HUB_MCP_AGENT_CLIENT_SECRET}"
+        fullScopeAllowed: false
+        standardFlowEnabled: false
+        directAccessGrantsEnabled: false
+        implicitFlowEnabled: false
+        serviceAccountsEnabled: true
+        redirectUris: []
+        webOrigins: []
+        protocolMappers:
+          - name: hub-mcp audience
+            protocol: openid-connect
+            protocolMapper: oidc-audience-mapper
+            config:
+              included.client.audience: {{ k8s_identity_hub_mcp_name }}
+              id.token.claim: "false"
+              access.token.claim: "true"
+{{ mappers | regex_replace('^ *protocolMappers:\n', '') }}
+{% endif %}
 {% if k8s_identity_proxmox_hosts | length > 0 %}
       # Proxmox VE's web UI, through its own OpenID Connect realm (role proxmox_sso; Proxmox wiki, "User
       # Management", OpenID Connect): confidential, code flow. The UI sends its own origin, with no path, as
@@ -499,3 +534,7 @@ spec:
     scopeMappings:
       - client: {{ k8s_identity_hub_mcp_name }}
         roles: [admin, viewer, offline_access]
+{% if k8s_identity_hub_mcp_agent_enabled | bool %}
+      - client: {{ k8s_identity_hub_mcp_agent_name }}
+        roles: [viewer]
+{% endif %}
