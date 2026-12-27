@@ -210,6 +210,34 @@ and an activeDeadlineSeconds from 1 to 86400.
 {{- if and (eq $lb.tty "k8s") (not $lb.enabled) }}
 {{- fail "liveBoxes.tty k8s needs liveBoxes.enabled true: the terminal is a live box's pod exec" }}
 {{- end }}
+{{- $watchImg := default "" $lb.watchImage }}
+{{- if not (kindIs "string" $watchImg) }}
+{{- fail "liveBoxes.watchImage must be a string (empty or name@sha256:<64 hex>)" }}
+{{- end }}
+{{- if and $lb.enabled (ne $watchImg "") }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9./:_-]{0,200}@sha256:[0-9a-f]{64}$" $watchImg) }}
+{{- fail "liveBoxes.watchImage must be pinned by digest (name@sha256:<64 hex>)" }}
+{{- end }}
+{{- end }}
+{{- $sc := default (dict) $v.screens }}
+{{- range $sk := list "ttydUrl" "nekoUrl" "novncUrl" }}
+{{- $sv := default "" (index $sc $sk) }}
+{{- if not (kindIs "string" $sv) }}
+{{- fail (printf "screens.%s must be a string" $sk) }}
+{{- end }}
+{{- if and (ne $sv "") (not (regexMatch "^https?://[a-zA-Z0-9._-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/?#\\[\\]@!$&'()*+,;=%-]*)?$" $sv)) }}
+{{- fail (printf "screens.%s must be a valid ASCII http(s) URL without credentials or whitespace" $sk) }}
+{{- end }}
+{{- if ne $sv "" }}
+{{- $m := regexFind ":[0-9]{1,5}(/|$)" (trimPrefix "https://" (trimPrefix "http://" $sv)) }}
+{{- if ne $m "" }}
+{{- $p := atoi (trimSuffix "/" (trimPrefix ":" $m)) }}
+{{- if or (lt $p 1) (gt $p 65535) }}
+{{- fail (printf "screens.%s port %d must be between 1 and 65535" $sk $p) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $pc := $v.paperclip }}
 {{- if not (kindIs "bool" $pc.enabled) }}
 {{- fail "paperclip.enabled must be a real boolean (true or false), not a quoted string" }}

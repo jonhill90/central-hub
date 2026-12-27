@@ -263,7 +263,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "67904ebd33ac974e62b8774033863a1e2a41f4b6", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "cbd846762ddde173138c58f50c6fc1b15ba0918e", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -516,9 +516,11 @@ assert [x for x in wd if x["kind"] != "Deployment" and x is not wes] == [x for x
 # the root's project
 # has no box namespace.
 # The box image is the server's own stock image and digest (no new image on the nodes), pinned as box_runner checks.
-assert le_live["liveBoxes"] == {"enabled": True, "namespace": "hub-agents", "image": le_live["image"], "boxTokens": True,
-                                "tty": "k8s"}, le_live["liveBoxes"]
+assert le_live["liveBoxes"] == {"enabled": True, "namespace": "hub-agents", "image": le_live["image"],
+                                "watchImage": le_live["image"], "boxTokens": True, "tty": "k8s"}, le_live["liveBoxes"]
 assert re.fullmatch(r"[a-z0-9][a-z0-9./:_-]{0,200}@sha256:[0-9a-f]{64}", le_live["liveBoxes"]["image"])
+assert re.fullmatch(r"[a-z0-9][a-z0-9./:_-]{0,200}@sha256:[0-9a-f]{64}", le_live["liveBoxes"]["watchImage"])
+assert le_live["screens"] == {"ttydUrl": "", "nekoUrl": "", "novncUrl": ""}, le_live["screens"]
 for word in ("hub-agents", "--allow-live-boxes", "LOOP_ENGINE_BOX_", "LOOP_ENGINE_NAMESPACE", "loop-engine-boxes"):
     assert word not in on_text, word
 # On: the box namespace, restricted; a Role there on exactly these resources and verbs; its binding to this chart's
@@ -553,12 +555,13 @@ assert bpod["automountServiceAccountToken"] is True
 assert bsrv["command"] == srv["command"] + ["--allow-live-boxes"], bsrv["command"]
 # LOOP_ENGINE_NAMESPACE (app spec 0050) is the release's own, which box_runner names in a box's HUB_LOOP_ENGINE_URL and
 # egress rule; without it the app falls back to its default.
-box_vars = ("LOOP_ENGINE_BOX_NAMESPACE", "LOOP_ENGINE_BOX_IMAGE", "LOOP_ENGINE_NAMESPACE")
+box_vars = ("LOOP_ENGINE_BOX_NAMESPACE", "LOOP_ENGINE_BOX_IMAGE", "LOOP_ENGINE_BOX_WATCH_IMAGE", "LOOP_ENGINE_NAMESPACE")
 box_env = [e for e in bsrv["env"] if e["name"] in box_vars]
 assert box_env == [{"name": "LOOP_ENGINE_BOX_NAMESPACE", "value": "hub-agents"},
                    {"name": "LOOP_ENGINE_BOX_IMAGE", "value": le_live["liveBoxes"]["image"]},
+                   {"name": "LOOP_ENGINE_BOX_WATCH_IMAGE", "value": le_live["liveBoxes"]["watchImage"]},
                    {"name": "LOOP_ENGINE_NAMESPACE", "value": "loop-engine"}], box_env
-assert [e["name"] for e in bsrv["env"]][-3:] == list(box_vars), bsrv["env"]
+assert [e["name"] for e in bsrv["env"]][-4:] == list(box_vars), bsrv["env"]
 for c in bpod["initContainers"]:
     assert not any(e["name"] in box_vars for e in c.get("env", [])), c["name"]
 assert {**bpod, "automountServiceAccountToken": False,
@@ -1014,7 +1017,7 @@ assert rs_inits["fetch"]["image"] == node and rs_inits["clone-corpus"]["image"] 
 assert rs_inits["fetch"]["command"] == ["/bin/sh", "/fetch/fetch.sh"]
 assert {e["name"]: e["value"] for e in rs_inits["fetch"]["env"]} == {
     "REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-    "COMMIT": "67904ebd33ac974e62b8774033863a1e2a41f4b6",
+    "COMMIT": "cbd846762ddde173138c58f50c6fc1b15ba0918e",
     "SRC_PATH": "services/loop-engine"}
 assert not any(m["name"] in ("feed-token", "api-token") for m in rs_inits["fetch"]["volumeMounts"])
 clone_script = rs_inits["clone-corpus"]["args"][0]
@@ -1084,7 +1087,7 @@ def hm_parts(path):
     return ds, pod, srv, env, egress
 
 
-pin = "67904ebd33ac974e62b8774033863a1e2a41f4b6"
+pin = "cbd846762ddde173138c58f50c6fc1b15ba0918e"
 le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
@@ -1497,4 +1500,23 @@ for bad in "--set-string loopControl.enabled=true" "--set-string loopControl.con
     echo "central-hub-app: should not render with $bad" >&2; exit 1
   fi
 done
+# App spec 0117: liveBoxes.watchImage refuses unpinned tags; screens.*Url refuses non-http(s) URLs and renders when valid.
+for bad in "--set liveBoxes.enabled=true --set liveBoxes.watchImage=example.invalid/watch:latest" \
+  "--set screens.ttydUrl=javascript:alert(1)" \
+  "--set screens.nekoUrl=https://user:pass@example.test" \
+  "--set screens.nekoUrl=https://example.test:99999/" \
+  "--set screens.nekoUrl=https://example.test:0/" \
+  "--set screens.novncUrl=ftp://example.test"; do
+  # shellcheck disable=SC2086 # $bad is a list of words on purpose
+  if helm template loop-engine "$chart" "${base[@]}" $bad > /dev/null 2>&1; then
+    echo "loop-engine: should not render with $bad" >&2; exit 1
+  fi
+done
+if helm template loop-engine "$chart" "${base[@]}" --set-string "screens.ttydUrl=https://example.test/a$(printf '\xc2\xa0')b" > /dev/null 2>&1; then
+  echo "loop-engine: should not render with Unicode NBSP in screens.ttydUrl" >&2; exit 1
+fi
+screens_out="$(helm template loop-engine "$chart" "${base[@]}" --set screens.ttydUrl=https://ttyd.example.test --set screens.nekoUrl=https://neko.example.test --set screens.novncUrl=https://novnc.example.test)"
+echo "$screens_out" | grep -q 'name: TTYD_URL'
+echo "$screens_out" | grep -q 'name: NEKO_URL'
+echo "$screens_out" | grep -q 'name: NOVNC_URL'
 echo "test_loop_engine_chart: ok"

@@ -16,7 +16,7 @@ confirmed: true
 # that holds `path`; the chart refuses confirmed without it.
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "67904ebd33ac974e62b8774033863a1e2a41f4b6"
+  commit: "cbd846762ddde173138c58f50c6fc1b15ba0918e"
   path: services/loop-engine
 
 # Runs the server: the same stock Python image and digest as hub-mcp (no new image on the nodes). An init container installs
@@ -136,8 +136,18 @@ liveBoxes:
   enabled: true
   namespace: hub-agents
   image: docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
+  # Optional digest-pinned watch sidecar image (app spec 0117, LOOP_ENGINE_BOX_WATCH_IMAGE); pinned by digest so watch
+  # endpoints no longer fail with HTTP 409 and ready to swap to ghcr.io/jonhill90/central-hub-box-watch@sha256:<digest>.
+  watchImage: docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
   boxTokens: true
   tty: k8s
+
+# Optional screen-provider backend URLs (app spec 0117, D-0013 clean: empty by default in this public repo; private
+# lab URLs are supplied via cluster/inventory overrides). When non-empty, passed to serve as TTYD_URL / NEKO_URL / NOVNC_URL.
+screens:
+  ttydUrl: ""
+  nekoUrl: ""
+  novncUrl: ""
 
 # The Paperclip adapter (app spec 0059, serve's LOOP_ENGINE_PAPERCLIP_ENABLED), on since the owner's go (spec 0020). A real
 # boolean. true (with confirmed) gives serve LOOP_ENGINE_PAPERCLIP_ENABLED=1: the paperclip connector's actions run like any
