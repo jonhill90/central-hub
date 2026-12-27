@@ -225,8 +225,17 @@ and an activeDeadlineSeconds from 1 to 86400.
 {{- if not (kindIs "string" $sv) }}
 {{- fail (printf "screens.%s must be a string" $sk) }}
 {{- end }}
-{{- if and (ne $sv "") (not (regexMatch "^https?://[a-zA-Z0-9._-]+(:[0-9]{1,5})?(/[^\x00-\x20]*)?$" $sv)) }}
-{{- fail (printf "screens.%s must be a valid http(s) URL without credentials or whitespace" $sk) }}
+{{- if and (ne $sv "") (not (regexMatch "^https?://[a-zA-Z0-9._-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/?#\\[\\]@!$&'()*+,;=%-]*)?$" $sv)) }}
+{{- fail (printf "screens.%s must be a valid ASCII http(s) URL without credentials or whitespace" $sk) }}
+{{- end }}
+{{- if ne $sv "" }}
+{{- $m := regexFind ":[0-9]{1,5}(/|$)" (trimPrefix "https://" (trimPrefix "http://" $sv)) }}
+{{- if ne $m "" }}
+{{- $p := atoi (trimSuffix "/" (trimPrefix ":" $m)) }}
+{{- if or (lt $p 1) (gt $p 65535) }}
+{{- fail (printf "screens.%s port %d must be between 1 and 65535" $sk $p) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- $pc := $v.paperclip }}

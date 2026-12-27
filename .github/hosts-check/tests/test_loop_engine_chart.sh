@@ -1504,12 +1504,17 @@ done
 for bad in "--set liveBoxes.enabled=true --set liveBoxes.watchImage=ghcr.io/example/watch:latest" \
   "--set screens.ttydUrl=javascript:alert(1)" \
   "--set screens.nekoUrl=https://user:pass@example.test" \
+  "--set screens.nekoUrl=https://example.test:99999/" \
+  "--set screens.nekoUrl=https://example.test:0/" \
   "--set screens.novncUrl=ftp://example.test"; do
   # shellcheck disable=SC2086 # $bad is a list of words on purpose
   if helm template loop-engine "$chart" "${base[@]}" $bad > /dev/null 2>&1; then
     echo "loop-engine: should not render with $bad" >&2; exit 1
   fi
 done
+if helm template loop-engine "$chart" "${base[@]}" --set-string "screens.ttydUrl=https://example.test/a$(printf '\xc2\xa0')b" > /dev/null 2>&1; then
+  echo "loop-engine: should not render with Unicode NBSP in screens.ttydUrl" >&2; exit 1
+fi
 screens_out="$(helm template loop-engine "$chart" "${base[@]}" --set screens.ttydUrl=https://ttyd.example.test --set screens.nekoUrl=https://neko.example.test --set screens.novncUrl=https://novnc.example.test)"
 echo "$screens_out" | grep -q 'name: TTYD_URL'
 echo "$screens_out" | grep -q 'name: NEKO_URL'
