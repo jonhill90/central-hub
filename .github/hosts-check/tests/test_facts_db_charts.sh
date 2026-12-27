@@ -1333,7 +1333,7 @@ else
     INSERT INTO loop.agent_channel_bindings (agent_id, channel_type, target, mode, enabled, updated_at) VALUES ('a-1', 'github', 'repo', 'read_only', 1, '2026-12-27T00:00:00Z');
     INSERT INTO loop.agent_stop_states (agent_id, state, halted_boxes, updated_by, updated_at) VALUES ('a-1', 'running', 0, 'operator', '2026-12-27T00:00:00Z');
     INSERT INTO loop.agent_governance_events (event_id, agent_id, event_type, detail_json, actor, recorded_at) VALUES ('ge-1', 'a-1', 'preflight', '{}', 'operator', '2026-12-27T00:00:00Z');
-    INSERT INTO loop.x_radar_items (item_id, bucket, score, url, action, payload_json, created_at) VALUES ('xr-1', 'signal', 88, 'https://x.com/example/status/1', NULL, '{}', '2026-12-27T00:00:00Z');"
+    INSERT INTO loop.x_radar_items (item_id, bucket, score, url, action, payload_json, created_at) VALUES ('xr-1', 'signal', 88, 'https://example.invalid/xr1', NULL, '{}', '2026-12-27T00:00:00Z');"
   refused facts_loader "INSERT INTO loop.signals (signal_id, source_id, canonical_url, title, url, category, depends_on_json)
     VALUES ('sig-bad-1', 'src-1', 'https://example.invalid/b1', 'Bad', 'https://example.invalid/b1', 'research', '{}')" "signals_depends_on_json_check"
   refused facts_loader "INSERT INTO loop.signals (signal_id, source_id, canonical_url, title, url, category, done_gate)
