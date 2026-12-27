@@ -295,8 +295,8 @@ spec:
             {{- if $bep.url }}
             - {name: HUB_BOX_EGRESS_PROXY_URL, value: {{ $bep.url | quote }}}
             {{- end }}
-            {{- if $bep.upstreamHeadersJson }}
-            - {name: HUB_BOX_EGRESS_UPSTREAM_HEADERS_JSON, value: {{ $bep.upstreamHeadersJson | quote }}}
+            {{- if $bep.upstreamHeadersSecretName }}
+            - {name: HUB_BOX_EGRESS_UPSTREAM_HEADERS_FILE, value: /var/run/hub/egress-headers/headers.json}
             {{- end }}
             {{- if $paperclip }}
             # The Paperclip adapter (app spec 0059): its connector's actions; a call to the VPS still needs the egress proxy.
@@ -353,6 +353,9 @@ spec:
             {{- if $llm }}
             - {name: local-llm, mountPath: {{ $ll.mountPath | quote }}, readOnly: true}
             {{- end }}
+            {{- if and $v.boxEgressProxy $v.boxEgressProxy.upstreamHeadersSecretName }}
+            - {name: egress-headers, mountPath: /var/run/hub/egress-headers, readOnly: true}
+            {{- end }}
       volumes:
         - name: fetch-script
           configMap: {name: {{ $v.name }}-fetch}
@@ -396,6 +399,13 @@ spec:
             secretName: {{ $ll.secretName }}
             defaultMode: 0400
             items: [{key: {{ $ll.secretKey }}, path: {{ $ll.secretKey }}}]
+        {{- end }}
+        {{- if and $v.boxEgressProxy $v.boxEgressProxy.upstreamHeadersSecretName }}
+        - name: egress-headers
+          secret:
+            secretName: {{ $v.boxEgressProxy.upstreamHeadersSecretName | quote }}
+            defaultMode: 0400
+            items: [{key: headers.json, path: headers.json}]
         {{- end }}
 ---
 # Inside the cluster only: no LoadBalancer, no NodePort. The Gateway reaches it only through workerRoute, below.

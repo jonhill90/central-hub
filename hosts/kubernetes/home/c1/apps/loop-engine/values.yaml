@@ -150,10 +150,12 @@ screens:
   novncUrl: ""
 
 # Optional brokered box egress proxy settings (D-0013 clean: empty by default in this public repo).
+# upstreamHeadersSecretName names an optional Kubernetes Secret containing key `headers.json`, mounted read-only at
+# /var/run/hub/egress-headers and passed via HUB_BOX_EGRESS_UPSTREAM_HEADERS_FILE (never inline in Deployment env).
 boxEgressProxy:
   bind: ""
   url: ""
-  upstreamHeadersJson: ""
+  upstreamHeadersSecretName: ""
 
 # The Paperclip adapter (app spec 0059, serve's LOOP_ENGINE_PAPERCLIP_ENABLED), on since the owner's go (spec 0020). A real
 # boolean. true (with confirmed) gives serve LOOP_ENGINE_PAPERCLIP_ENABLED=1: the paperclip connector's actions run like any
