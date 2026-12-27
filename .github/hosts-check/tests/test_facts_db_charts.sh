@@ -1326,7 +1326,13 @@ else
     INSERT INTO loop.studio_room_layouts (room_id, revision, widgets_json, updated_at) VALUES ('rm-1', 1, '[]', '2026-12-27T00:00:00Z');
     INSERT INTO loop.studio_room_history (room_id, revision, widgets_json, created_at) VALUES ('rm-1', 1, '[]', '2026-12-27T00:00:00Z');
     INSERT INTO loop.tool_mastery_cards (id, tool_name, stages_json, verdict, skill_md_draft, config_hash, created_at, updated_at) VALUES ('tm-1', 'tool', '[]', 'pass', '', 'h', '2026-12-27T00:00:00Z', '2026-12-27T00:00:00Z');
-    INSERT INTO loop.trigger_events (event_id, event_type, payload_json, created_at) VALUES ('te-1', 'ev', '{}', '2026-12-27T00:00:00Z');"
+    INSERT INTO loop.trigger_events (event_id, event_type, payload_json, created_at) VALUES ('te-1', 'ev', '{}', '2026-12-27T00:00:00Z');
+    INSERT INTO loop.canary_runs (canary_id, agent_id, task_class, previous_config_hash, config_hash, trigger_reason, status, sample_size, recorded_at) VALUES ('cn-1', 'a-1', 't', 'h0', 'h1', 'config_hash_changed', 'triggered', 1, '2026-12-27T00:00:00Z');
+    INSERT INTO loop.agent_anti_resume (id, agent_id, domain, reason, counter_check, hard_exclusion, created_by, created_at) VALUES ('ar-1', 'a-1', 'prod', 'gitops', 'pr', 1, 'operator', '2026-12-27T00:00:00Z');
+    INSERT INTO loop.agent_peer_reviews (id, agent_id, reviewer_id, reviewer_family, artifact_hash, verdict, summary, created_at) VALUES ('pr-1', 'a-1', 'claude', 'anthropic', '8e9796a0', 'PASS', 'ok', '2026-12-27T00:00:00Z');
+    INSERT INTO loop.agent_channel_bindings (agent_id, channel_type, target, mode, enabled, updated_at) VALUES ('a-1', 'github', 'repo', 'read_only', 1, '2026-12-27T00:00:00Z');
+    INSERT INTO loop.agent_stop_states (agent_id, state, halted_boxes, updated_by, updated_at) VALUES ('a-1', 'running', 0, 'operator', '2026-12-27T00:00:00Z');
+    INSERT INTO loop.agent_governance_events (event_id, agent_id, event_type, detail_json, actor, recorded_at) VALUES ('ge-1', 'a-1', 'preflight', '{}', 'operator', '2026-12-27T00:00:00Z');"
   refused facts_loader "INSERT INTO loop.signals (signal_id, source_id, canonical_url, title, url, category, depends_on_json)
     VALUES ('sig-bad-1', 'src-1', 'https://example.invalid/b1', 'Bad', 'https://example.invalid/b1', 'research', '{}')" "signals_depends_on_json_check"
   refused facts_loader "INSERT INTO loop.signals (signal_id, source_id, canonical_url, title, url, category, done_gate)
