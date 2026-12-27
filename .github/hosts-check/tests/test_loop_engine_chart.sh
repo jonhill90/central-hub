@@ -1501,7 +1501,7 @@ for bad in "--set-string loopControl.enabled=true" "--set-string loopControl.con
   fi
 done
 # App spec 0117: liveBoxes.watchImage refuses unpinned tags; screens.*Url refuses non-http(s) URLs and renders when valid.
-for bad in "--set liveBoxes.enabled=true --set liveBoxes.watchImage=ghcr.io/example/watch:latest" \
+for bad in "--set liveBoxes.enabled=true --set liveBoxes.watchImage=example.invalid/watch:latest" \
   "--set screens.ttydUrl=javascript:alert(1)" \
   "--set screens.nekoUrl=https://user:pass@example.test" \
   "--set screens.nekoUrl=https://example.test:99999/" \
