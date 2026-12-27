@@ -100,11 +100,15 @@ check_terraform() {
 collections() {
   [[ -z ${HOSTS_CHECK_LIST:-} ]] || return 0
   [ -d hosts/ansible/collections/ansible_collections ] && return 0
-  # Galaxy sometimes answers without its results list, and ansible-galaxy then keeps that broken
-  # answer in its cache (seen in CI on 2026-11-08), so each try skips the cache and waits longer.
+  # Install the three pinned collections (hosts/ansible/requirements.yml) directly from their
+  # upstream GitHub release commits (--no-deps) so CI does not depend on galaxy.ansible.com
+  # availability (Galaxy 503 outages).
   local try
   for try in 1 2 3 4 5; do
-    ansible-galaxy collection install --no-cache -r hosts/ansible/requirements.yml \
+    ansible-galaxy collection install --no-deps --no-cache \
+      git+https://github.com/O-X-L/ansible-opnsense.git,7de29c528f9326b10ba74184e64a214d961c4811 \
+      git+https://github.com/ansible-collections/community.general.git,bbe4fa1a88a60db1000e18982849b4c54fa84fe0 \
+      git+https://github.com/ansible-collections/ansible.posix.git,e98d9a0756458be1ac710988498000973889075c \
       -p hosts/ansible/collections >/dev/null && return 0
     [ "$try" = 5 ] && return 1
     sleep $((try * 15))
