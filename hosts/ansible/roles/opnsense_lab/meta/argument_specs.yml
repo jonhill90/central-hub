@@ -228,6 +228,10 @@ argument_specs:
         elements: str
         default: [memory]
         description: VPS app short aliases (<name>.<zone>) pointing at opnsense_lab_vps_tailnet_address or the hermes host override address.
+      opnsense_lab_vps_host_name:
+        type: str
+        default: ""
+        description: Optional private VPS hostname (<name>.<zone>, STD-0007) pointing at the resolved VPS tailnet address; set in private inventory.
       opnsense_lab_host_overrides:
         type: list
         elements: dict
