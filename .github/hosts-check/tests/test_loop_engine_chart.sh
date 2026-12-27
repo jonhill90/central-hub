@@ -263,7 +263,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "cbd846762ddde173138c58f50c6fc1b15ba0918e", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "f6a29efc7d9d49087a9e68cf4cb41ee373d9f608", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -1017,7 +1017,7 @@ assert rs_inits["fetch"]["image"] == node and rs_inits["clone-corpus"]["image"] 
 assert rs_inits["fetch"]["command"] == ["/bin/sh", "/fetch/fetch.sh"]
 assert {e["name"]: e["value"] for e in rs_inits["fetch"]["env"]} == {
     "REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-    "COMMIT": "cbd846762ddde173138c58f50c6fc1b15ba0918e",
+    "COMMIT": "f6a29efc7d9d49087a9e68cf4cb41ee373d9f608",
     "SRC_PATH": "services/loop-engine"}
 assert not any(m["name"] in ("feed-token", "api-token") for m in rs_inits["fetch"]["volumeMounts"])
 clone_script = rs_inits["clone-corpus"]["args"][0]
@@ -1087,7 +1087,7 @@ def hm_parts(path):
     return ds, pod, srv, env, egress
 
 
-pin = "cbd846762ddde173138c58f50c6fc1b15ba0918e"
+pin = "f6a29efc7d9d49087a9e68cf4cb41ee373d9f608"
 le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
