@@ -123,6 +123,27 @@
     state: started
     daemon_reload: "{{ vps_app_host_backup_units is changed }}"
 
+- name: The backup freshness check and alert units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - vps-backup-freshness.service
+    - vps-backup-freshness.timer
+  register: vps_app_host_backup_freshness_units
+  when: vps_app_host_backup_freshness_enabled | bool
+
+- name: The backup freshness timer enabled and started
+  ansible.builtin.systemd_service:
+    name: vps-backup-freshness.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ vps_app_host_backup_freshness_units is changed }}"
+  when: vps_app_host_backup_freshness_enabled | bool
+
 - name: vps-apply's folder, root only
   ansible.builtin.file:
     path: "{{ vps_app_host_apply_dir }}"

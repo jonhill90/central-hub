@@ -289,3 +289,7 @@ vps_app_host_sops_dir: /etc/vps-apps/secrets
 vps_app_host_sops_age_key_file: /etc/vps-apps/age-key.txt
 vps_app_host_sops_tmpfs_dir: /run/vps-apps/secrets
 vps_app_host_sops_tmpfs_size: 16M
+
+# BUG-VPS-01: hourly backup freshness check and syslog/journald alert when no passing backup exists within 6h.
+vps_app_host_backup_freshness_enabled: true
+vps_app_host_backup_freshness_schedule: "*-*-* *:45:00"

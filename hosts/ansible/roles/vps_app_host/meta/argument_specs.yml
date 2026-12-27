@@ -324,3 +324,9 @@ argument_specs:
       vps_app_host_sops_tmpfs_size:
         type: str
         description: "Size cap for the RAM-only tmpfs mount holding decrypted VPS secrets (e.g. 16M)."
+      vps_app_host_backup_freshness_enabled:
+        type: bool
+        description: "Install and enable the hourly vps-backup-freshness.timer (6h RPO check and syslog alert)."
+      vps_app_host_backup_freshness_schedule:
+        type: str
+        description: "systemd OnCalendar schedule for vps-backup-freshness.timer."

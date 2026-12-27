@@ -1,0 +1,11 @@
+# Written by role vps_app_host (BUG-VPS-01 backup freshness check/alert).
+[Unit]
+Description=Check VPS backup freshness every hour (6h RPO)
+
+[Timer]
+OnCalendar={{ vps_app_host_backup_freshness_schedule }}
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

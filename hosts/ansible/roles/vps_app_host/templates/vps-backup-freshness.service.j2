@@ -1,0 +1,11 @@
+# Written by role vps_app_host (BUG-VPS-01 backup freshness check/alert).
+[Unit]
+Description=VPS app backup freshness check (vps-backup check-recent)
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+NoNewPrivileges=yes
+PrivateTmp=yes
+ExecStart=/bin/sh -c '{{ vps_app_host_backup_path }} check-recent || { logger -t vps-backup-freshness -p daemon.err "ALERT(BUG-VPS-01): no passing VPS backup within 6h"; exit 1; }'
