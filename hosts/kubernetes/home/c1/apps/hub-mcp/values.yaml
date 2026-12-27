@@ -145,7 +145,7 @@ connectors:
   enabled: true
 
 # W44 (SPEC-0108 / D-0031): activate the opt-in hub-mcp control-plane and scoped box_exec feature flags on c1
-# (only rendered while loopControl.enabled is true; rollback path: set any flag false or loopControl.enabled false).
+# (only rendered while loopControl.enabled is true; rollback path: set any flag false, or set both loopControl.enabled and loopControl.confirmed false).
 controlPlane:
   intakeEnabled: true
   studioEnabled: true
