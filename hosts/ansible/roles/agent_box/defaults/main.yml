@@ -186,8 +186,8 @@ agent_box_wrappers:
   # own vps-apply. A session may run bootstrap and apply too (secrets waits for S5), because a cloud session cannot start the
   # workflow lab-vps-host.yml (the GitHub App gets a 403); `secrets` and `secrets rotate` stay the workflow's.
   - name: vps-host
-    args: [bootstrap, apply, secrets, "secrets rotate", status, log]
-    session_args: [bootstrap, apply, status, log]
+    args: [bootstrap, apply, secrets, "secrets rotate", status, vitals, log]
+    session_args: [bootstrap, apply, status, vitals, log]
     runner: true
   # A throwaway OPNsense on dev, VM 257, for the sign-in proof (docs/runbooks/prove-opnsense-sign-in-on-dev.md).
   # Built and destroyed only while dev is down; it runs a Keycloak container on this box during `prove`.

@@ -5,10 +5,10 @@
 #   sudo -n -u keys /usr/local/libexec/agent-box/vps-host.sh bootstrap        (S3, once, as root, before the narrowing)
 #   sudo -n -u keys /usr/local/libexec/agent-box/vps-host.sh apply            (as deploy: vps-apply host <main's commit>)
 #   sudo -n -u keys /usr/local/libexec/agent-box/vps-host.sh secrets [rotate] (as deploy: vps-apply secrets, S5)
-#   sudo -n -u keys /usr/local/libexec/agent-box/vps-host.sh status|log
+#   sudo -n -u keys /usr/local/libexec/agent-box/vps-host.sh status|vitals|log
 # bootstrap: runs hosts/ansible/playbooks/vps-app-host.yml from origin/main over SSH as root. It works only
 #   while the tailnet lets the box sign in as root (S1 to S4); after S4 it is refused by the tailnet itself.
-# apply, secrets, status: sign in as deploy, whose sudo on the VPS allows vps-apply only.
+# apply, secrets, status, vitals: sign in as deploy, whose sudo on the VPS allows vps-apply only.
 # What is printed (and so what GitHub's public run log holds): the action, the commit, pass or fail. Never
 # the VPS's name or any value. Full output stays on the box in {work}/logs/vps-host/.
 set -euo pipefail
@@ -22,9 +22,9 @@ repo=$work/checkouts/vps-host   # this wrapper's own checkout of central-hub
 export HOME=$work PATH=/usr/local/libexec/agent-box/ansible-venv/bin:/usr/local/bin:/usr/bin:/bin
 export ANSIBLE_COLLECTIONS_PATH=/usr/local/libexec/agent-box/collections ANSIBLE_HOME=$work/ansible-home
 
-usage() { echo "usage: vps-host bootstrap|apply|secrets [rotate]|status|log" >&2; exit 2; }
+usage() { echo "usage: vps-host bootstrap|apply|secrets [rotate]|status|vitals|log" >&2; exit 2; }
 case "${1:-}:${2:-}:$#" in
-  bootstrap::1 | apply::1 | secrets::1 | status::1 | log::1) action=$1 ;;
+  bootstrap::1 | apply::1 | secrets::1 | status::1 | vitals::1 | log::1) action=$1 ;;
   secrets:rotate:2) action="secrets rotate" ;;
   *) usage ;;
 esac
@@ -95,5 +95,8 @@ json.dump({"vps_app_host": {"hosts": {"vps": {"ansible_host": sys.argv[1], "ansi
     ;;
   status)
     as_deploy status 2>&1 | tee -a "$raw"
+    ;;
+  vitals)
+    as_deploy vitals 2>&1 | tee -a "$raw"
     ;;
 esac

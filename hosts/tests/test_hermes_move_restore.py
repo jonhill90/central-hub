@@ -81,7 +81,7 @@ def _pinned_image() -> str:
 class RestoreTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory(prefix="hermes-c1-restore.")
-        self.tmp = Path(self._tmp.name)
+        self.tmp = Path(self._tmp.name).resolve()
         self.home = self.tmp / "home"
         self.home.mkdir(mode=0o700)
         self.seed = self.tmp / "seed" / "config.yaml"

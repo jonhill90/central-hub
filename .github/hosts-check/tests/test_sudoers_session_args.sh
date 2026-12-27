@@ -9,7 +9,7 @@
 #   7. proxmox-host runs as its own user (run_as hostops): the session's line has check, check <job>, log and guard status, the
 #      runner's adds apply, and neither runs it as the keys user. Sessions may also run guard clear.
 #   8-9. tailnet-policy: as guardops (D-0063), sessions get plan, the ledger actions, apply-recorded and log, the runner also the
-#        card-ID apply; vps-host: bootstrap, apply, status and log (no secrets until S5); the runner gets every action (D-0046).
+#        card-ID apply; vps-host: bootstrap, apply, status, vitals and log (no secrets until S5); the runner gets every action (D-0046).
 #   14. inventory: see the case in the script (invops, no session view, exact view parts, two exact cat lines).
 #   11. callers (D-0063 rule 4): guardops may run proxmox-host's guard arm, confirm, rollback and status as hostops, and nothing
 #       else; a session may run guard status only.
@@ -57,8 +57,8 @@ tpl = tp.splitlines()
 print("8", [l for l in tpl if l.startswith("sess ALL=")] == ["sess ALL=(guardops) NOPASSWD: /x/tailnet-policy.sh plan, /x/tailnet-policy.sh apply-recorded *, /x/tailnet-policy.sh pass *, /x/tailnet-policy.sh go *, /x/tailnet-policy.sh ledger, /x/tailnet-policy.sh log"],
       [l for l in tpl if l.startswith("run ALL=")] == ["run ALL=(guardops) NOPASSWD: /x/tailnet-policy.sh plan, /x/tailnet-policy.sh apply *, /x/tailnet-policy.sh apply-recorded *, /x/tailnet-policy.sh pass *, /x/tailnet-policy.sh go *, /x/tailnet-policy.sh ledger, /x/tailnet-policy.sh log"])
 vh = render([w for w in d if w["name"] == "vps-host"])
-print("9", lines(vh, "sess") == ["sess ALL=(keys) NOPASSWD: /x/vps-host.sh bootstrap, /x/vps-host.sh apply, /x/vps-host.sh status, /x/vps-host.sh log"],
-      lines(vh, "run") == ["run ALL=(keys) NOPASSWD: /x/vps-host.sh bootstrap, /x/vps-host.sh apply, /x/vps-host.sh secrets, /x/vps-host.sh secrets rotate, /x/vps-host.sh status, /x/vps-host.sh log"])
+print("9", lines(vh, "sess") == ["sess ALL=(keys) NOPASSWD: /x/vps-host.sh bootstrap, /x/vps-host.sh apply, /x/vps-host.sh status, /x/vps-host.sh vitals, /x/vps-host.sh log"],
+      lines(vh, "run") == ["run ALL=(keys) NOPASSWD: /x/vps-host.sh bootstrap, /x/vps-host.sh apply, /x/vps-host.sh secrets, /x/vps-host.sh secrets rotate, /x/vps-host.sh status, /x/vps-host.sh vitals, /x/vps-host.sh log"])
 oc = render([w for w in d if w["name"] == "opnsense-cert-check"])
 print("10", lines(oc, "sess") == ["sess ALL=(keys) NOPASSWD: /x/opnsense-cert-check.sh check, /x/opnsense-cert-check.sh status"], lines(oc, "run") == [])
 gl = [l for l in h if l.startswith("guardops ")]
@@ -120,7 +120,7 @@ check 5 "5. no pr-merge, pass-record or review-runner wrapper (retired)"
 check 6 "6. the sudoers template has no review-claude line"
 check 7 "7. proxmox-host: as hostops; the session checks and reads the log, only the runner has the ungated apply; sessions have apply-recorded"
 check 8 "8. tailnet-policy: as guardops, the session gets plan, the ledger and apply-recorded, the runner also the card-ID apply"
-check 9 "9. vps-host: the session gets bootstrap, apply, status and log (no secrets), the runner every action"
+check 9 "9. vps-host: the session gets bootstrap, apply, status, vitals and log (no secrets), the runner every action"
 check 10 "10. opnsense-cert-check: the session gets check and status as the keys user, the runner nothing"
 check 11 "11. guardops: only proxmox-host guard arm, confirm, rollback and status as hostops; the runner gets no guard"
 check 12 "12. lab-token: the session may status and mint as hostops; only hostops may run lab-token-put (as keys); the session has no line for it"

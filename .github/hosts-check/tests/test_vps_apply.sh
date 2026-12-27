@@ -1179,6 +1179,66 @@ if "vps-apply: manifest-db: off (no manifest secrets.env yet)" in lines and \
         "manifest-db proof" not in lines and "manifest-gateway proof" not in lines:
     ok("before first bootstrap (no secrets.env, no containers, no db), status shows Manifest off and runs no Manifest proof")
 else: bad(f"docker status without manifest secrets.env: {lines!r}")
+
+# BUG-VPS-03: read-only `vitals` subcommand runs free -m, df -h /, uptime with zero extra args.
+vitals_calls = []
+def vrun(argv, **kw):
+    vitals_calls.append((argv, kw.get("shell", False)))
+    return subprocess.CompletedProcess(argv, 0, f"out:{' '.join(argv)}\n", "")
+m.subprocess.run = vrun
+vout = io.StringIO()
+with contextlib.redirect_stdout(vout):
+    m.vitals()
+vtext = vout.getvalue()
+if ([c[0] for c in vitals_calls] == [["free", "-m"], ["df", "-h", "/"], ["uptime"]] and
+        all(not c[1] for c in vitals_calls) and
+        "vps-apply: vitals: memory (free -m)" in vtext and
+        "vps-apply: vitals: disk (df -h /)" in vtext and
+        "vps-apply: vitals: load (uptime)" in vtext):
+    ok("vitals runs free -m, df -h /, uptime without shell=True and prints labeled sections")
+else: bad(f"vitals output/calls: {vitals_calls} {vtext!r}")
+
+def vrun_fail(argv, **kw):
+    return subprocess.CompletedProcess(argv, 1 if argv[0] == "df" else 0, "ok\n", "")
+m.subprocess.run = vrun_fail
+vcode, vout, verr = None, io.StringIO(), io.StringIO()
+with contextlib.redirect_stdout(vout), contextlib.redirect_stderr(verr):
+    try:
+        m.vitals()
+    except SystemExit as e:
+        vcode = e.code
+m.subprocess.run = run
+if vcode == 1 and "disk (df -h /): FAIL (exit 1)" in verr.getvalue():
+    ok("vitals exits 1 when a read-only check fails")
+else: bad(f"vitals failure handling: code={vcode} err={verr.getvalue()!r}")
+
+prior_euid = m.os.geteuid
+m.os.geteuid = lambda: 0
+vex_code, vex_err = None, io.StringIO()
+try:
+    with contextlib.redirect_stderr(vex_err):
+        try:
+            m.main(["vitals", "extra"])
+        except SystemExit as e:
+            vex_code = e.code
+finally:
+    m.os.geteuid = prior_euid
+if vex_code == 2 and "vitals" in vex_err.getvalue():
+    ok("vitals rejects extra arguments with exit 2")
+else: bad(f"vitals extra arg: code={vex_code} err={vex_err.getvalue()!r}")
+
+sudoers_tpl = Path("hosts/ansible/roles/vps_app_host/templates/sudoers-vps-apply.j2").read_text()
+if "{{ vps_app_host_apply_path }} vitals" in sudoers_tpl:
+    ok("sudoers-vps-apply.j2 allows vps-apply vitals")
+else: bad(f"sudoers-vps-apply.j2 missing vitals: {sudoers_tpl!r}")
+
+vh_script = Path("hosts/ansible/roles/agent_box/files/vps-host.sh").read_text()
+if ("bootstrap|apply|secrets [rotate]|status|vitals|log" in vh_script and
+        "vitals::1" in vh_script and
+        'vitals)\n    as_deploy vitals 2>&1 | tee -a "$raw"' in vh_script):
+    ok("vps-host.sh usage and dispatch include read-only vitals")
+else: bad("vps-host.sh missing vitals usage/dispatch")
+
 tls_srv.close()
 srv.shutdown()
 srv.server_close()
