@@ -198,6 +198,7 @@ check_ansible() {
   suite bash "$here/tests/test_check_check_mode.sh"
   suite python3 "$here/check-hook-allowlist.py" .
   suite bash "$here/tests/test_runner_hook.sh"
+  suite bash "$here/tests/test_workbench_runner_hook.sh"
   suite bash "$here/tests/test_repo_create.sh"
   suite bash "$here/tests/test_box_proof.sh"
   suite bash "$here/tests/test_lifeline_nmcli_read.sh"
@@ -219,7 +220,8 @@ check_ansible() {
 }
 
 manifests_render_base() {
-  local role template out extra root chart chartextra
+  local role template out extra root chart chartextra do_lint=0
+  [ "${1:-}" = "--lint" ] && do_lint=1
   mkdir -p "$work/rendered"
   while read -r role template out extra; do
     case $role in ''|'#'*) continue ;; esac
@@ -230,7 +232,7 @@ manifests_render_base() {
   # Each cluster's root chart, rendered as Argo CD renders it, with the made-up zone (values.yml).
   for root in hosts/kubernetes/*/*/root; do
     [ -f "$root/Chart.yaml" ] || continue
-    helm lint --quiet "$root" --set zone=example.com --set gatewayAddress=192.0.2.10
+    [ "$do_lint" -eq 0 ] || helm lint --quiet "$root" --set zone=example.com --set gatewayAddress=192.0.2.10
     helm template root "$root" --set zone=example.com --set gatewayAddress=192.0.2.10 > "$work/rendered/root-$(basename "$(dirname "$root")").yaml"
     # The same with the pause switch on, so its sync window is schema-checked too.
     if grep -q '^  syncPaused:' "$root/values.yaml"; then
@@ -248,10 +250,18 @@ manifests_render_base() {
     [ "$(basename "$chart")" != hub-mcp ] || chartextra=(--set auth.issuer=https://sso.example.com/realms/lab
       --set auth.publicURL=https://mcp.example.com)
     [ "$(basename "$chart")" != vaultwarden ] || chartextra=(--set sso.gatewayAddress=192.0.2.10)
-    helm lint --quiet "$chart" --set zone=example.com --set address=192.0.2.10 "${chartextra[@]}"
+    [ "$do_lint" -eq 0 ] || helm lint --quiet "$chart" --set zone=example.com --set address=192.0.2.10 "${chartextra[@]}"
     helm template "$(basename "$chart")" "$chart" --namespace "$(basename "$chart")" --set zone=example.com --set address=192.0.2.10 \
       "${chartextra[@]}" > "$work/rendered/app-$(basename "$(dirname "$(dirname "$chart")")")-$(basename "$chart").yaml"
   done
+}
+
+manifests_kubeconform() {
+  [ -d "$work/schemas/core" ] || manifests_schemas
+  kubeconform -strict -summary -output text \
+    -schema-location "$work/schemas/core/{{ .ResourceKind }}{{ .KindSuffix }}.json" \
+    -schema-location "$work/schemas/crd/{{ .Group }}/{{ .ResourceKind }}_{{ .ResourceAPIVersion }}.json" \
+    "$work/rendered"
 }
 
 manifests_schemas() {
@@ -271,7 +281,7 @@ manifests_schemas() {
 }
 
 manifests_core_checks() {
-  [ -d "$work/rendered" ] || manifests_render_base
+  [ -d "$work/rendered" ] || manifests_render_base --lint
   # central-hub-app: sign-in guard. The live values have sign-in on; every off case below sets it off explicitly. oidc without
   # secretsConfirmed must fail to render (a pod that starts
   # with sign-in on and no Secrets answers 503 to everyone while Argo CD shows Healthy); oidc with it confirmed renders
@@ -533,6 +543,7 @@ EOF
     fi
   done
   # hub-mcp strict OIDC audience enforcement (auth.strictAudience -> HUB_MCP_STRICT_AUDIENCE): live true, rollback false, type guards.
+  manifests_kubeconform
 }
 
 manifests_verify_checks() {
@@ -831,10 +842,7 @@ manifests_verify_checks() {
   python3 "$here/parity.py" . "$work"
   # What the AppProject allows must cover what every child renders (project_check.py).
   python3 "$here/project_check.py" . "$work"
-  kubeconform -strict -summary -output text \
-    -schema-location "$work/schemas/core/{{ .ResourceKind }}{{ .KindSuffix }}.json" \
-    -schema-location "$work/schemas/crd/{{ .Group }}/{{ .ResourceKind }}_{{ .ResourceAPIVersion }}.json" \
-    "$work/rendered"
+  manifests_kubeconform
 }
 
 manifests_test_checks() {
@@ -854,6 +862,7 @@ manifests_test_checks() {
   bash "$here/tests/test_identity_vps_agent.sh" "$work/rendered"
   bash "$here/tests/test_identity_hub_mcp_oauth.sh" "$work/rendered"
   bash "$here/tests/test_identity_hub_mcp_agent.sh" "$work/rendered"
+  manifests_kubeconform
 }
 
 check_manifests() {

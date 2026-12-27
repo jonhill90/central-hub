@@ -77,6 +77,15 @@ assert aud["config"]["id.token.claim"] == "false"
 scope_mappings = on_doc["spec"]["realm"].get("scopeMappings", [])
 agent_scopes = [m for m in scope_mappings if m.get("client") == "hub-mcp-agent"]
 assert agent_scopes == [{"client": "hub-mcp-agent", "roles": ["viewer"]}], agent_scopes
+
+users_on = {u["username"]: u for u in on_doc["spec"]["realm"].get("users", [])}
+users_off = {u["username"]: u for u in off_doc["spec"]["realm"].get("users", [])}
+assert "service-account-hub-mcp-agent" not in users_off
+sa = users_on["service-account-hub-mcp-agent"]
+assert sa["serviceAccountClientId"] == "hub-mcp-agent"
+assert sa["enabled"] is True
+assert sa["groups"] == ["/lab-viewers"]
+assert sa["realmRoles"] == ["viewer"]
 PY
 
 # 4. Placeholder parity with proxmox included
