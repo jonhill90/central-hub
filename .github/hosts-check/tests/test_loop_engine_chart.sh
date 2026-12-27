@@ -263,7 +263,7 @@ assert inits["fetch"]["image"] == node
 assert inits["deps"]["image"] == py and inits["facts-pgpass"]["image"] == py
 fenv = {e["name"]: e["value"] for e in inits["fetch"]["env"]}
 assert fenv == {"REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-                "COMMIT": "10a4667b4cb4983f361527b78c30ed51655e7164", "SRC_PATH": "services/loop-engine"}, fenv
+                "COMMIT": "8490becfeb10152495b06186d348c277dedcbf4f", "SRC_PATH": "services/loop-engine"}, fenv
 deps = inits["deps"]["command"]
 assert "--require-hashes" in deps and "--only-binary=:all:" in deps and "--no-deps" in deps, deps
 assert deps[-2:] == ["-r", "/app/requirements.txt"], deps
@@ -836,10 +836,11 @@ assert seed["image"] == srv["image"] == py and seed["workingDir"] == srv["workin
 assert seed["securityContext"] == srv["securityContext"]
 assert seed["env"] == [e for e in srv["env"] if e["name"] != "LOOP_ENGINE_API_TOKEN"], seed["env"]
 assert [e["name"] for e in seed["env"]] == ["PYTHONPATH", "PYTHONDONTWRITEBYTECODE", "PYTHONUNBUFFERED", "HOME",
+                                            "TRUSTED_LEDGER_PATH", "LOOP_ENGINE_AUTHORED_GRAPHS_DIR", "HUB_BRAIN_DB_PATH",
                                             "LOOP_ENGINE_PG_DSN", "PGPASSFILE"], seed["env"]
 assert not any("valueFrom" in e for e in seed["env"]) and "password" not in str(seed["env"])
 assert seed["volumeMounts"] == srv["volumeMounts"], seed["volumeMounts"]
-assert all(m.get("readOnly") for m in seed["volumeMounts"] if m["name"] != "tmp"), seed["volumeMounts"]
+assert all(m.get("readOnly") for m in seed["volumeMounts"] if m["name"] not in ("tmp", "data")), seed["volumeMounts"]
 assert seed["resources"] == srv["resources"]
 assert set(seed) == {"name", "image", "command", "workingDir", "env", "resources", "securityContext", "volumeMounts"}, set(seed)
 assert {**kpod, "initContainers": kpod["initContainers"][:-1]} == pod
@@ -1017,7 +1018,7 @@ assert rs_inits["fetch"]["image"] == node and rs_inits["clone-corpus"]["image"] 
 assert rs_inits["fetch"]["command"] == ["/bin/sh", "/fetch/fetch.sh"]
 assert {e["name"]: e["value"] for e in rs_inits["fetch"]["env"]} == {
     "REPO_URL": "https://github.com/jonhill90/central-hub-app.git",
-    "COMMIT": "10a4667b4cb4983f361527b78c30ed51655e7164",
+    "COMMIT": "8490becfeb10152495b06186d348c277dedcbf4f",
     "SRC_PATH": "services/loop-engine"}
 assert not any(m["name"] in ("feed-token", "api-token") for m in rs_inits["fetch"]["volumeMounts"])
 clone_script = rs_inits["clone-corpus"]["args"][0]
@@ -1087,7 +1088,7 @@ def hm_parts(path):
     return ds, pod, srv, env, egress
 
 
-pin = "10a4667b4cb4983f361527b78c30ed51655e7164"
+pin = "8490becfeb10152495b06186d348c277dedcbf4f"
 le_values = yaml.safe_load((c1 / "apps/loop-engine/values.yaml").read_text())
 hm_values = yaml.safe_load((c1 / "apps/hub-mcp/values.yaml").read_text())
 assert le_values["source"]["commit"] == hm_values["source"]["commit"] == pin
