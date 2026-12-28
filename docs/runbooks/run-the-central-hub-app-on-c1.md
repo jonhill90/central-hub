@@ -60,13 +60,13 @@ That commit also brings these, set outside this chart:
 
 ## Live screen matrix
 
-The app chart adds four disposable pods when `liveScreens.enabled` is true. The root sets this and all four Gateway routes to false when `hubFeed=false` on dev. The two graphical pods run Selenium with noVNC. WebDriver stays inside the cluster. The other two pods run writable ttyd shells.
+The app chart adds four disposable pods when `liveScreens.enabled` is true. The root sets this to false when `hubFeed=false` on dev. The two graphical pods run Selenium with noVNC. WebDriver stays inside the cluster. The other two pods run writable ttyd shells.
 
-Before rollout, verify that only trusted operators can reach the screen routes. They bypass the Hub login and provide direct passwordless access. Keep credentials and private data out of these sessions. Check both short and long Gateway names using [the short-name procedure](set-up-short-app-names.md). Confirm that the pinned web build reads `HUB_LIVE_SCREENS_JSON` and uses each internal `probeUrl`.
+Use the Hub’s same-origin `/live-screens/<id>/` proxy behind Keycloak. The Gateway must have no direct routes to the screen Services. After sync, verify that Gateway pruning removed all four `screen-*` HTTPRoutes and that anonymous requests through the Hub require login or are denied. Keep credentials and private data out of these sessions.
 
 After sync, check `c1-read get pods -n central-hub-app -l app.kubernetes.io/component=live-screen` for four ready pods. Open the matrix and verify both graphical sessions and independent shell input. Pod readiness alone only proves the viewer ports accept connections.
 
-To roll back, set the four `screen-*` routes to `enabled: false` in the Gateway values and `liveScreens.enabled: false` in the app values in the same change. Both Applications prune. Verify that the routes and screen pods disappear. Leave `hubFeed` alone to preserve the notebook feed.
+To disable the screens, set `liveScreens.enabled: false` in the app values. Verify that the app prunes the screen pods and Services and that the direct routes remain absent. Leave `hubFeed` alone to preserve the notebook feed.
 
 ## If it fails
 

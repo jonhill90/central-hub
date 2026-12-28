@@ -105,10 +105,8 @@ for tile in tiles:
     assert tile["probeUrl"] == f"http://{name}:{port}/"
     assert tile["mode"] == ("terminal" if term else i)
     assert tile["agentName"] and tile["provider"] and tile["laneLabel"]
-    route = gateway["HTTPRoute", key]["spec"]
-    assert host in route["hostnames"]
-    assert key + "." + zone in route["hostnames"]
-    assert route["rules"][0]["backendRefs"] == [{"name": name, "port": port}]
+    assert ("HTTPRoute", key) not in gateway
+    assert name not in str(gateway)
 
 for kind, suffix, selector in (("NetworkPolicy", "-egress", "podSelector"),
                                ("CiliumNetworkPolicy", "-ingress", "endpointSelector")):
@@ -146,7 +144,7 @@ for child in (app, "gateway"):
         assert "live-screen" not in str(off) and app + "-screen-" not in str(off)
         assert flag not in web_env(render(child, **values))
     else:
-        assert all(values[f"routes.screen-{i}.enabled"] == "false" for i in ids)
+        assert not any(k.startswith("routes.screen-") for k in values)
         assert not any(n.startswith("screen-") for k, n in render(child, **values))
-print("PASS four live screens, restricted pods, routes, isolation and dev opt-out")
+print("PASS four live screens, restricted pods, no direct Gateway routes, isolation and dev opt-out")
 PY

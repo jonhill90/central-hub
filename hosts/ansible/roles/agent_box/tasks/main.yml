@@ -1084,12 +1084,16 @@
 - name: The Studio worker's unit
   ansible.builtin.template:
     src: central-hub-studio-worker.service.j2
-    dest: /etc/systemd/system/central-hub-studio-worker.service
+    dest: "{{ item }}"
     owner: root
     group: root
     mode: "0644"
   vars:
     agent_box_harness_worker_home: "{{ ansible_facts.getent_passwd[agent_box_user][4] }}"
+  # A new template can lack dest in --check. Give box-apply the path in the loop label.
+  loop: [/etc/systemd/system/central-hub-studio-worker.service]
+  loop_control:
+    label: "{{ item }}"
   register: agent_box_studio_worker_unit
   when: agent_box_harness_worker_enabled | bool and agent_box_studio_worker_enabled
   tags: [wrappers, harness_worker]

@@ -273,6 +273,11 @@ assert u["groups"] == "{{ agent_box_human_groups }}"
 assert human_task["loop"] == ["{{ agent_box_human_user }}"]
 assert human_task["loop_control"]["label"] == "{{ item }}"
 
+# box-apply reads the loop label when --check omits a new template's destination.
+studio_unit = next(x for x in tasks if x.get("register") == "agent_box_studio_worker_unit")
+assert studio_unit["loop"] == ["/etc/systemd/system/central-hub-studio-worker.service"]
+assert studio_unit["loop_control"]["label"] == studio_unit["ansible.builtin.template"]["dest"] == "{{ item }}"
+
 # 5. self_apply_inventory_vars.yml propagates declared defaults and argument_specs options
 self_apply_vars = open(role + "/tasks/self_apply_inventory_vars.yml").read()
 assert "defaults/main.yml" in self_apply_vars and "meta/argument_specs.yml" in self_apply_vars
