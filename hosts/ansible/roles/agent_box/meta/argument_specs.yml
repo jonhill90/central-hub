@@ -466,8 +466,12 @@ argument_specs:
       agent_box_hub_worker_harnesses:
         type: list
         elements: str
-        default: [antigravity]
+        default: [antigravity, claude-code, codex]
         description: "Harness IDs accepted by the pinned worker."
+      agent_box_hub_worker_auth_broker:
+        type: bool
+        default: true
+        description: "Enable SPEC-0130 CLI sign-in broker polling (--auth-broker) on the hub harness worker."
       agent_box_remote_harnesses_enabled:
         type: bool
         default: false

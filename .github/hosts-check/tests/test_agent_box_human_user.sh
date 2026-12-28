@@ -144,6 +144,7 @@ for name in ("hub-harness-worker", "hub-pack-probe"):
         from pathlib import Path
 
         assert "PrivateTmp=yes" in unit
+        assert "--auth-broker" in unit
         assert "ReadWritePaths=%h/.gemini %h/.config %h/.cache %h/.claude %h/.codex" in unit
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "source.git"
