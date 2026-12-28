@@ -1,0 +1,51 @@
+# Managed by agent_box at central-hub-app commit {{ agent_box_harness_worker_commit }}.
+[Unit]
+Description=Central Hub Antigravity Studio worker
+Wants=network-online.target
+After=network-online.target
+# The owner puts the worker token here (a secret: the role never writes it); without it the unit does not start.
+ConditionPathExists={{ agent_box_harness_worker_dir }}/worker-token
+
+[Service]
+Type=simple
+User={{ agent_box_user }}
+Group={{ agent_box_user }}
+WorkingDirectory={{ agent_box_harness_worker_dir }}
+Environment=HOME={{ agent_box_harness_worker_home }}
+Environment=PATH={{ agent_box_harness_worker_home }}/.local/bin:{{ agent_box_front_dir }}:/usr/bin
+Environment=PYTHONPATH={{ agent_box_libexec_dir }}/central-hub-app/services/loop-engine/src
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+# Copy objects from the root-owned checkout without sharing writable Git state.
+ExecStartPre=/usr/bin/rm -rf -- /tmp/wt-studio /tmp/studio-bare.git
+ExecStartPre=/usr/bin/git clone --bare --no-local "--upload-pack=git -c safe.directory={{ agent_box_libexec_dir }}/central-hub-app/.git upload-pack" {{ agent_box_libexec_dir }}/central-hub-app /tmp/studio-bare.git
+ExecStartPre=/usr/bin/git -C /tmp/studio-bare.git remote set-url origin https://github.com/jonhill90/central-hub-app.git
+ExecStartPre=/usr/bin/git -C /tmp/studio-bare.git worktree add -B feat/studio-edit /tmp/wt-studio HEAD
+ExecStart=/usr/bin/env -C /tmp/wt-studio /usr/bin/python3 -m loop_engine worker --studio --workdir /tmp/wt-studio --hub-url {{ agent_box_harness_worker_hub_url }} --token-file {{ agent_box_harness_worker_dir }}/worker-token --worker-id {{ agent_box_harness_worker_id }}-studio --harnesses antigravity --host-label agent-box
+KillSignal=SIGTERM
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=30
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths={{ agent_box_harness_worker_dir }} {{ agent_box_harness_worker_home }}
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+# No RestrictNamespaces: claude's and codex's own sandboxes may use unprivileged user namespaces.
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
