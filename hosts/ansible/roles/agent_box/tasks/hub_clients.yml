@@ -30,7 +30,11 @@
     PYTHONDONTWRITEBYTECODE: "1"
     PYTHONNOUSERSITE: "1"
   loop:
-    - { command: worker, flags: "{{ ['--max-jobs', '--studio', '--workdir', '--hub-url', '--token-file'] + (['--auth-broker'] if agent_box_hub_worker_auth_broker else []) }}", enabled: "{{ agent_box_hub_worker_enabled }}" }
+    - command: worker
+      flags: >-
+        {{ ['--max-jobs', '--studio', '--workdir', '--hub-url', '--token-file']
+        + (['--auth-broker'] if agent_box_hub_worker_auth_broker else []) }}
+      enabled: "{{ agent_box_hub_worker_enabled }}"
     - { command: probe-packs, flags: [--once, --api-url, --token-file, --domain], enabled: "{{ agent_box_hub_probe_enabled }}" }
   loop_control:
     label: "{{ item.command }}"
