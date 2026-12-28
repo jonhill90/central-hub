@@ -174,7 +174,7 @@ for name in ("hub-harness-worker", "hub-pack-probe"):
                 assert not git(tree, "status", "--porcelain")
                 (tree / "stale").touch()
         assert "-C /tmp/wt-hub" in unit and "worker --max-jobs 1 --studio --workdir /tmp/wt-hub" in unit
-        assert "--harnesses antigravity --host-label" in unit
+        assert "--harnesses antigravity,claude-code,codex --host-label" in unit
     else:
         assert 'probe-packs --once --api-url "${LOOP_ENGINE_HUB_URL}"' in unit
         assert "--domain example.invalid" in unit
