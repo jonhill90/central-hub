@@ -1,0 +1,152 @@
+{{- $v := .Values }}
+{{- $s := $v.liveScreens }}
+{{- if not (kindIs "bool" $s.enabled) }}
+{{- fail "liveScreens.enabled must be a boolean" }}
+{{- end }}
+{{- if $s.enabled }}
+{{- range $id := list "desktop" "browser" "term1" "term2" }}
+{{- $name := printf "%s-screen-%s" $v.name $id }}
+{{- $term := hasPrefix "term" $id }}
+{{- $port := ternary 7681 7900 $term }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels: {app.kubernetes.io/component: live-screen}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: {{ $name }}}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        app.kubernetes.io/component: live-screen
+        screen-type: {{ ternary "terminal" "graphical" $term }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ ternary 1000 1200 $term }}
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: {{ $id }}
+          image: {{ ternary $s.terminalImage $s.desktopImage $term }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+{{ ternary $s.resources.terminal $s.resources.desktop $term | toYaml | indent 12 }}
+          ports:
+            - {name: http, containerPort: {{ $port }}}
+{{- if $term }}
+          command: [ttyd, "-p", "7681", "-W", /bin/sh]
+          env:
+            - {name: HOME, value: /tmp}
+{{- else }}
+            - {name: webdriver, containerPort: 4444}
+          env:
+            - {name: SE_VNC_NO_PASSWORD, value: "1"}
+            - {name: SE_SCREEN_WIDTH, value: "1280"}
+            - {name: SE_SCREEN_HEIGHT, value: "720"}
+{{- end }}
+          readinessProbe:
+            tcpSocket: {port: http}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+{{- if not $term }}
+            - {name: shm, mountPath: /dev/shm}
+            - {name: supervisor, mountPath: /var/log/supervisor}
+{{- end }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+{{- if not $term }}
+        - {name: shm, emptyDir: {medium: Memory, sizeLimit: 256Mi}}
+        - {name: supervisor, emptyDir: {}}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels: {app.kubernetes.io/component: live-screen}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: {{ $name }}}
+  ports:
+    - {name: http, port: {{ $port }}, targetPort: http}
+{{- if not $term }}
+    - {name: webdriver, port: 4444, targetPort: webdriver}
+{{- end }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}-live-screens
+  labels: {app.kubernetes.io/component: live-screen}
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: live-screen}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ $v.name }}}
+      ports:
+        - {protocol: TCP, port: 7900}
+        - {protocol: TCP, port: 7681}
+        - {protocol: TCP, port: 4444}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+# Add public web access only to the two Chromium pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}-live-screens-web
+  labels: {app.kubernetes.io/component: live-screen}
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: live-screen, screen-type: graphical}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+{{ include "hub.publicExceptions" . | indent 12 }}
+      ports:
+        - {protocol: TCP, port: 80}
+        - {protocol: TCP, port: 443}
+---
+# The Gateway never needs access to WebDriver.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $v.name }}-live-screens-gateway
+  labels: {app.kubernetes.io/component: live-screen}
+  namespace: {{ .Release.Namespace }}
+spec:
+  endpointSelector:
+    matchLabels: {app.kubernetes.io/component: live-screen}
+  ingress:
+    - fromEntities: [ingress]
+      toPorts:
+        - ports:
+            - {port: "7900", protocol: TCP}
+            - {port: "7681", protocol: TCP}
+{{- end }}

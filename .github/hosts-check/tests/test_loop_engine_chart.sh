@@ -1151,7 +1151,7 @@ for name, confirmed in (("app-c1-hub-mcp-loop-enabled.yaml", False), ("app-c1-hu
 # hub-mcp's is.
 def ca_parts(path):
     ds = docs(path)
-    pod = one(ds, "Deployment")["spec"]["template"]["spec"]
+    pod = one(ds, "Deployment", "central-hub-app")["spec"]["template"]["spec"]
     (srv,) = [c for c in pod["containers"] if c["name"] == "app"]
     env = {e["name"]: e.get("value") for e in srv["env"]}
     egress = one(ds, "NetworkPolicy", "central-hub-app-egress")["spec"]["egress"]

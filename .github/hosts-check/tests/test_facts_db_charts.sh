@@ -115,6 +115,8 @@ def kinds(ds, kind):
 
 def one(ds, kind):
     found = kinds(ds, kind)
+    if kind in ("Deployment", "NetworkPolicy"):
+        found = [d for d in found if d["metadata"].get("labels", {}).get("app.kubernetes.io/component") != "live-screen"]
     assert len(found) == 1, (kind, len(found))
     return found[0]
 
