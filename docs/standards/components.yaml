@@ -498,6 +498,26 @@ components:
     verdict: pass
     sources: [image:docker.io/curlimages/curl]
     checked: 2026-11-14
+  - name: Selenium Standalone Chromium
+    kind: software
+    used-for: the Central Hub live desktop on c1
+    licence: Apache-2.0
+    licence-source: https://github.com/SeleniumHQ/docker-selenium
+    paid-edition: none found in the upstream repository
+    paid-edition-source: https://github.com/SeleniumHQ/docker-selenium
+    verdict: pass
+    sources: [image:docker.io/selenium/standalone-chromium]
+    checked: 2026-12-28
+  - name: ttyd
+    kind: software
+    used-for: the Central Hub browser terminal on c1
+    licence: MIT
+    licence-source: https://github.com/tsl0922/ttyd
+    paid-edition: none found in the upstream repository
+    paid-edition-source: https://github.com/tsl0922/ttyd
+    verdict: pass
+    sources: [image:docker.io/tsl0922/ttyd]
+    checked: 2026-12-28
   - name: Python
     kind: software
     used-for: the notebook runner pod's job environment on c1 (the official python image, on a Debian base)
