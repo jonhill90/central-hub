@@ -979,6 +979,7 @@ check_scripts() {
   bash "$here/tests/test_hosts_workflow_routing.sh"
   bash "$here/tests/test_hosts_identity_filter.sh"
   bash "$here/tests/test_hosts_venv_cache.sh"
+  bash "$here/tests/test_hosts_cache_seed_keys.sh"
   bash "$here/tests/test_c1_read.sh"
   bash "$here/tests/test_box_apply.sh"
   bash "$here/tests/test_box_user_check_group.sh"

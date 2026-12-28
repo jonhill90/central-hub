@@ -1,15 +1,18 @@
-# Seed the shared Python venv cache on main so new PRs hit a warm cache on their first run.
+# Seed shared CI caches on main so new PRs hit warm caches on their first run.
 name: hosts-cache-seed
 on:
   push:
     branches: [main]
     paths:
       - .github/hosts-check/requirements.txt
+      - .github/hosts-check/install-tools.sh
+      - hosts/ansible/requirements.yml
       - .github/workflows/hosts-cache-seed.yml
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  seed-venv-cache:
+  seed-python-venv:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,6 +30,47 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           for try in 1 2 3 4 5; do
             "$RUNNER_TEMP/venv/bin/pip" install --require-hashes -r .github/hosts-check/requirements.txt && break
+            [ "$try" = 5 ] && exit 1
+            sleep $((try * 15))
+          done
+
+  seed-k8s-tools:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore or save the built tools cache
+        id: tools
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/bin
+          key: hosts-tools-kubeconform-helm-promtool-${{ runner.os }}-${{ hashFiles('.github/hosts-check/install-tools.sh') }}
+      - name: Build pinned kubeconform, helm and promtool
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: .github/hosts-check/install-tools.sh "$RUNNER_TEMP/bin" kubeconform helm promtool
+
+  seed-ansible-collections:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore or save Ansible collections cache
+        id: collections
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: hosts/ansible/collections
+          key: ansible-collections-${{ runner.os }}-${{ hashFiles('hosts/ansible/requirements.yml') }}
+      - name: Install pinned Ansible collections
+        if: steps.collections.outputs.cache-hit != 'true'
+        run: |
+          for try in 1 2 3 4 5; do
+            ansible-galaxy collection install --no-deps --no-cache \
+              git+https://github.com/O-X-L/ansible-opnsense.git,7de29c528f9326b10ba74184e64a214d961c4811 \
+              git+https://github.com/ansible-collections/community.general.git,bbe4fa1a88a60db1000e18982849b4c54fa84fe0 \
+              git+https://github.com/ansible-collections/ansible.posix.git,e98d9a0756458be1ac710988498000973889075c \
+              -p hosts/ansible/collections >/dev/null && exit 0
             [ "$try" = 5 ] && exit 1
             sleep $((try * 15))
           done
