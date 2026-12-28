@@ -613,11 +613,6 @@ apps:
     # hub-mcp's route, only where hubMcpEnabled is true.
     switchParameters:
       routes.mcp.enabled: hubMcpEnabled
-    switchOffParameters:
-      routes.screen-desktop.enabled: hubFeed
-      routes.screen-browser.enabled: hubFeed
-      routes.screen-term1.enabled: hubFeed
-      routes.screen-term2.enabled: hubFeed
     wave: -1
     autoSync: true
     # Prunes: its objects are the Gateway's routes and listeners, so a route that leaves git must leave the cluster. With prune
