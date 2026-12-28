@@ -75,7 +75,7 @@ for tile in tiles:
     c, = pod["containers"]
     if term:
         assert "command" not in c
-        assert c["args"] == ["ttyd", "-p", "7681", "-W", "/bin/sh"]
+        assert c["args"] == ["ttyd", "-p", "7681", "-O", "-W", "/bin/sh"]
     else:
         assert c["resources"]["requests"]["memory"] == "128Mi"
         assert c["resources"]["limits"]["memory"] == "1024Mi"
