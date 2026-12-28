@@ -855,6 +855,7 @@ manifests_test_checks() {
   bash "$here/tests/test_hub_mcp_memory.sh" "$work/rendered"
   bash "$here/tests/test_facts_db_charts.sh" "$work/rendered"
   bash "$here/tests/test_loop_engine_chart.sh" "$work/rendered"
+  bash "$here/tests/test_live_screens_chart.sh"
   bash "$here/tests/test_loop_engine_openbao_vault.sh" "$work/rendered"
   bash "$here/tests/test_openbao_route.sh" "$work/rendered"
   bash "$here/tests/test_hermes_agent_k8s.sh" "$work/rendered"

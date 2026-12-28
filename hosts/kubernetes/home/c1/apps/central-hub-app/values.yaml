@@ -152,3 +152,16 @@ resources:
     limits: {memory: 384Mi}
 workSize: 2Gi
 outSize: 256Mi
+
+liveScreens:
+  enabled: true
+  desktopImage: docker.io/selenium/standalone-chromium:156.0@sha256:d0e779c70b1a656007100111274aebef9e40075a24bb6c138de2025de092e1b3
+  terminalImage: docker.io/tsl0922/ttyd:1.7.8-alpine@sha256:9355735b28a407fe7fb09597f6773d5550f2502259d22b350a2e2460125f9072
+  hostKeys: {desktop: screen-desktop, browser: screen-browser, term1: screen-term1, term2: screen-term2}
+  resources:
+    desktop:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {memory: 1024Mi}
+    terminal:
+      requests: {cpu: 20m, memory: 16Mi}
+      limits: {memory: 96Mi}

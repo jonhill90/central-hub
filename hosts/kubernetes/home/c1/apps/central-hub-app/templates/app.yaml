@@ -211,6 +211,21 @@ spec:
             - {name: LOOP_ENGINE_VPS_EGRESS_HOSTS, value: {{ $v.vpsEgress.host | quote }}}
 {{- end }}
 {{- if $v.zone }}
+{{- if $v.liveScreens.enabled }}
+{{- $screens := list }}
+{{- range $id := list "desktop" "browser" "term1" "term2" }}
+{{- $term := hasPrefix "term" $id }}
+{{- $label := index (dict "desktop" "Desktop" "browser" "Browser" "term1" "Terminal 1" "term2" "Terminal 2") $id }}
+{{- $path := ternary "/" "/vnc.html?autoconnect=true&resize=scale" $term }}
+{{- $url := printf "https://%s.%s%s" (index $v.liveScreens.hostKeys $id) $v.zone $path }}
+{{- $probe := printf "http://%s-screen-%s:%d/" $v.name $id (ternary 7681 7900 $term) }}
+{{- $screens = append $screens (dict "id" $id "agentName" $label "mode" (ternary "terminal" $id $term)
+      "provider" (ternary "ttyd" "noVNC" $term) "embedUrl" $url "probeUrl" $probe "laneLabel" $label
+      "url" $url "label" $label) }}
+{{- end }}
+            - name: HUB_LIVE_SCREENS_JSON
+              value: {{ $screens | mustToJson | quote }}
+{{- end }}
             # Companion vault UIs on Gateway apps (app spec 0084): read at request time by /connect/guardrails?view=vault.
             # OpenBao's opens its sign-in page with the OIDC method already chosen (?with=oidc).
             - {name: NEXT_PUBLIC_OPENBAO_URL, value: {{ printf "https://%s.%s/ui/vault/auth?with=oidc" $v.vaultLinks.openbaoHost $v.zone | quote }}}
@@ -341,6 +356,15 @@ spec:
   ports:
     - {name: http, port: {{ $v.port }}, targetPort: http}
 ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}-default-deny
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
 # Takes nothing in except through the Gateway; sends out only DNS and public addresses (GitHub, npm), so
 # the pod has no path to a lab address. With vpsEgress.enabled, also the VPS egress proxy's own pods on its port, the app's
 # one-way path to the VPS.
@@ -350,9 +374,19 @@ metadata:
   name: {{ $v.name }}-egress
   namespace: {{ .Release.Namespace }}
 spec:
-  podSelector: {}
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: {{ $v.name }}}
   policyTypes: [Egress]
   egress:
+{{- if $v.liveScreens.enabled }}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/component: live-screen}
+      ports:
+        - {protocol: TCP, port: 7900}
+        - {protocol: TCP, port: 7681}
+        - {protocol: TCP, port: 4444}
+{{- end }}
     - to:
         - namespaceSelector:
             matchLabels:
@@ -411,12 +445,7 @@ spec:
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
-            # Every IPv4 block that is not public unicast (IANA's special-purpose registry, RFC 6890): "this network", private,
-            # CGNAT, loopback, link-local, IETF protocol assignments, the three documentation nets, 6to4 relay, benchmarking,
-            # multicast and reserved (with broadcast). The same list as loop-engine's; test_loop_engine_chart.sh holds them equal.
-            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
-                     192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24,
-                     224.0.0.0/4, 240.0.0.0/4]
+{{ include "hub.publicExceptions" . | indent 12 }}
 ---
 # Cilium's Gateway API traffic reaches a pod as the reserved "ingress" identity, which a Kubernetes
 # NetworkPolicy namespace rule can't select.
@@ -426,7 +455,8 @@ metadata:
   name: {{ $v.name }}-ingress
   namespace: {{ .Release.Namespace }}
 spec:
-  endpointSelector: {}
+  endpointSelector:
+    matchLabels: {app.kubernetes.io/name: {{ $v.name }}}
   ingress:
     - fromEntities: [ingress]
 {{- if $feed }}

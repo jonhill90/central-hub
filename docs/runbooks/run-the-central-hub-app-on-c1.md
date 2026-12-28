@@ -58,6 +58,16 @@ That commit also brings these, set outside this chart:
 - **Memory provider (bridge off on c1):** `memory_search` and `memory_stats` sit behind a pluggable `MemoryProvider`, `http_facade` (the default) or `sqlite`.
 - **Starter Hub (not used on c1):** the app repository's `compose.starter.yaml` runs a local Hub with Docker.
 
+## Live screen matrix
+
+The app chart adds four disposable pods when `liveScreens.enabled` is true. The root sets this and all four Gateway routes to false when `hubFeed=false` on dev. The two graphical pods run Selenium with noVNC. WebDriver stays inside the cluster. The other two pods run writable ttyd shells.
+
+Before rollout, verify that only trusted operators can reach the screen routes. They bypass the Hub login and provide direct passwordless access. Keep credentials and private data out of these sessions. Check both short and long Gateway names using [the short-name procedure](set-up-short-app-names.md). Confirm that the pinned web build reads `HUB_LIVE_SCREENS_JSON` and uses each internal `probeUrl`.
+
+After sync, check `c1-read get pods -n central-hub-app -l app.kubernetes.io/component=live-screen` for four ready pods. Open the matrix and verify both graphical sessions and independent shell input. Pod readiness alone only proves the viewer ports accept connections.
+
+To roll back, set the four `screen-*` routes to `enabled: false` in the Gateway values and `liveScreens.enabled: false` in the app values in the same change. Both Applications prune. Verify that the routes and screen pods disappear. Leave `hubFeed` alone to preserve the notebook feed.
+
 ## If it fails
 
 - Init container `OOMKilled`: raise `resources.build.limits.memory` in values; the prod worker has about 7.9 GiB shared, so check node memory first (`c1-read top nodes`).
