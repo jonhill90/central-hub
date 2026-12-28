@@ -1,0 +1,20 @@
+[Unit]
+Description=Poll Hub for one harness job in a private checkout
+After=network-online.target
+
+{% include 'hub-client.conf.j2' %}
+Type=simple
+ReadWritePaths=%h/.gemini %h/.config %h/.cache %h/.claude %h/.codex
+ReadOnlyPaths=%h/.config/central-hub %h/.config/systemd
+# Both paths belong to this unit's PrivateTmp. Never register branches in the source mirror.
+ExecStartPre=/usr/bin/rm -rf -- /tmp/wt-hub /tmp/hub-studio.git
+ExecStartPre=/usr/bin/git clone --quiet --bare --no-local -- {{ agent_box_hub_worker_source }} /tmp/hub-studio.git
+ExecStartPre=/usr/bin/git -C /tmp/hub-studio.git remote set-url origin https://github.com/jonhill90/central-hub-app.git
+ExecStartPre=/usr/bin/git -C /tmp/hub-studio.git worktree add --quiet -B feat/studio-edit /tmp/wt-hub HEAD
+ExecStart=/usr/bin/env -C /tmp/wt-hub /usr/bin/python3 -m loop_engine worker --max-jobs 1 --studio --workdir /tmp/wt-hub --hub-url "${LOOP_ENGINE_HUB_URL}" --token-file %h/.config/central-hub/worker-token --worker-id {{ agent_box_harness_worker_id }} --harnesses {{ agent_box_hub_worker_harnesses | join(",") }} --host-label agent-box
+Restart=always
+RestartSec=10s
+TimeoutStopSec=60s
+
+[Install]
+WantedBy=default.target

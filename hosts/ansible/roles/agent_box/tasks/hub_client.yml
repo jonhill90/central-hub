@@ -1,0 +1,65 @@
+---
+- name: Manage Hub user units without privileged home writes
+  become: true
+  become_user: "{{ agent_box_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ agent_box_remote_harnesses_uid }}"
+  block:
+    - name: Check for a previous installation
+      ansible.builtin.stat:
+        path: "{{ agent_box_unit_dir }}/{{ agent_box_client.target }}"
+        get_checksum: false
+        get_mime: false
+      register: agent_box_client_unit
+
+    - name: Require the user bus for activation or removal
+      ansible.builtin.assert:
+        that: agent_box_remote_harnesses_user_bus.stat.exists
+      when: not ansible_check_mode and (agent_box_client.enabled or agent_box_client_unit.stat.exists)
+
+    - name: Render Hub units
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "{{ agent_box_unit_dir }}/{{ item }}"
+        mode: "0644"
+      loop: "{{ agent_box_client.units }}"
+      loop_control:
+        label: "{{ agent_box_unit_dir }}/{{ item }}"
+      register: agent_box_client_render
+      when: agent_box_client.enabled
+
+    - name: Enable the worker or timer and pick up changed units
+      ansible.builtin.systemd_service:
+        scope: user
+        daemon_reload: true
+        name: "{{ agent_box_client.target }}"
+        enabled: true
+        state: "{{ 'restarted' if agent_box_client_render is changed else 'started' }}"
+      when: agent_box_client.enabled and not ansible_check_mode
+
+    - name: Stop the client before removing its units
+      ansible.builtin.systemd_service:
+        scope: user
+        name: "{{ item }}"
+        state: stopped
+        enabled: "{{ false if item == agent_box_client.target else omit }}"
+      loop: "{{ agent_box_client.units }}"
+      loop_control:
+        label: "{{ agent_box_unit_dir }}/{{ item }}"
+      when: not agent_box_client.enabled and agent_box_client_unit.stat.exists and not ansible_check_mode
+
+    - name: Remove disabled Hub units
+      ansible.builtin.file:
+        path: "{{ agent_box_unit_dir }}/{{ item }}"
+        state: absent
+      loop: "{{ agent_box_client.units }}"
+      loop_control:
+        label: "{{ agent_box_unit_dir }}/{{ item }}"
+      register: agent_box_client_removed
+      when: not agent_box_client.enabled and agent_box_client_unit.stat.exists
+
+    - name: Forget removed Hub units
+      ansible.builtin.systemd_service:
+        scope: user
+        daemon_reload: true
+      when: agent_box_client_removed is changed and not ansible_check_mode

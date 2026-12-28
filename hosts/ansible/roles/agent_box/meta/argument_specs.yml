@@ -395,9 +395,13 @@ argument_specs:
         elements: str
         default: [claude-acpx, codex-acpx]
         description: "The harnesses the worker takes jobs for: claude-acpx, codex-acpx, gemini-acpx."
+      agent_box_harness_worker_push_pack_telemetry:
+        type: bool
+        default: true
+        description: "Periodically publish pack telemetry from the system worker."
       agent_box_harness_worker_commit:
         type: str
-        default: e3ee41380c2fdbe678054e152d825cc62704bdc9
+        default: fe72c10684896636e372ac9f6966d77aa3e1fa9f
         description: "The central-hub-app commit (full sha) whose services/loop-engine the worker runs."
       agent_box_harness_worker_dir:
         type: path
@@ -443,6 +447,27 @@ argument_specs:
         type: bool
         default: true
         description: "Install the strict-FOSS GitHub App installation token CLI under agent_box_libexec_dir."
+      agent_box_hub_worker_enabled:
+        type: bool
+        default: false
+        description: "Run the pull worker in a fresh checkout per poll."
+      agent_box_hub_probe_enabled:
+        type: bool
+        default: false
+        description: "Publish pack measurements every two minutes."
+      agent_box_hub_app_commit:
+        type: str
+        default: fe72c10684896636e372ac9f6966d77aa3e1fa9f
+        description: "Reviewed app commit supporting the selected commands."
+      agent_box_hub_worker_source:
+        type: str
+        default: ""
+        description: "Absolute path of the local bare Git mirror for jobs."
+      agent_box_hub_worker_harnesses:
+        type: list
+        elements: str
+        default: [antigravity]
+        description: "Harness IDs accepted by the pinned worker."
       agent_box_remote_harnesses_enabled:
         type: bool
         default: false
