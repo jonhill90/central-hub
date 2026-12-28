@@ -14,10 +14,10 @@ sync() {
   GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$tok" | base64 | tr -d '\n')"
   export GIT_CONFIG_VALUE_0
   if [ -d "$dest/.git" ]; then
-    git -C "$dest" fetch --quiet --depth 1 origin main && git -C "$dest" reset --quiet --hard FETCH_HEAD && echo "notebook-sync: at $(git -C "$dest" rev-parse --short HEAD)" || echo "notebook-sync: fetch failed"
+    timeout 45 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 -C "$dest" fetch --quiet --depth 1 origin main && git -C "$dest" reset --quiet --hard FETCH_HEAD && echo "notebook-sync: at $(git -C "$dest" rev-parse --short HEAD)" || echo "notebook-sync: fetch failed"
   else
     rm -rf "$dest.tmp"
-    git clone --quiet --depth 1 --branch main {{ .v.feed.notebookRepo | quote }} "$dest.tmp" && mv "$dest.tmp" "$dest" && echo "notebook-sync: cloned $(git -C "$dest" rev-parse --short HEAD)" || echo "notebook-sync: clone failed"
+    timeout 45 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 clone --quiet --depth 1 --branch main {{ .v.feed.notebookRepo | quote }} "$dest.tmp" && mv "$dest.tmp" "$dest" && echo "notebook-sync: cloned $(git -C "$dest" rev-parse --short HEAD)" || echo "notebook-sync: clone failed"
   fi
   return 0
 }
