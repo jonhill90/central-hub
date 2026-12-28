@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh Hub pack evidence before the five minute expiry
+
+[Timer]
+OnStartupSec=15s
+OnUnitActiveSec=120s
+AccuracySec=1s
+Unit=hub-pack-probe.service
+
+[Install]
+WantedBy=timers.target

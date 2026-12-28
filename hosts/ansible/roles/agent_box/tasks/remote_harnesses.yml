@@ -236,3 +236,7 @@
     - agent_box_remote_harnesses_user_bus.stat.exists | default(false)
     - item.changed | bool
   tags: [remote_harnesses]
+
+- name: Manage Hub clients in the same lingering user manager
+  ansible.builtin.include_tasks: hub_clients.yml
+  tags: [remote_harnesses]

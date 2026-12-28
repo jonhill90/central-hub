@@ -1,0 +1,14 @@
+[Service]
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONPATH={{ agent_box_libexec_dir }}/hub-{{ agent_box_hub_app_commit }}/services/loop-engine/src
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONNOUSERSITE=1
+Environment=PYTHONSAFEPATH=1
+Environment=LOOP_ENGINE_HUB_URL=https://hub.{{ agent_box_caddy_zone }}
+EnvironmentFile=%h/.config/central-hub/{{ agent_box_client.name }}.env
+ExecStartPre=/usr/bin/python3 -I {{ agent_box_libexec_dir }}/hub-client-check.py {{ agent_box_caddy_zone }} {{ agent_box_client.name }}
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only

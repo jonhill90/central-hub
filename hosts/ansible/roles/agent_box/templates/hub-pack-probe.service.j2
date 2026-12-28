@@ -1,0 +1,8 @@
+[Unit]
+Description=Measure installed packs and send evidence to Hub
+After=network-online.target
+
+{% include 'hub-client.conf.j2' %}
+Type=oneshot
+ExecStart=/usr/bin/python3 -m loop_engine probe-packs --once
+TimeoutStartSec=105s

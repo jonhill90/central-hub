@@ -121,6 +121,25 @@ svc = env.get_template("central-hub-harness-worker.service.j2").render(
 assert "User=agent" in svc and "Group=agent" in svc and "Environment=HOME=/home/agent" in svc
 assert "User=claude" not in svc and "/home/claude" not in svc
 
+# Hub units use the user manager and separate private inputs.
+for switch in ("agent_box_hub_worker_enabled", "agent_box_hub_probe_enabled"):
+    assert defaults[switch] is specs[switch]["default"] is False
+for name in ("hub-harness-worker", "hub-pack-probe"):
+    context = dict(defaults, agent_box_client={"name": name}, agent_box_caddy_zone="example.invalid")
+    unit = env.get_template(name + ".service.j2").render(context)
+    assert "User=" not in unit and "Group=" not in unit
+    assert "EnvironmentFile=%h/.config/central-hub/" + name + ".env" in unit
+    assert "https://hub.example.invalid" in unit
+    assert "ProtectHome=read-only" in unit and "ProtectSystem=strict" in unit
+    if name == "hub-harness-worker":
+        assert "PrivateTmp=yes" in unit and "clone --quiet --no-local" in unit
+        assert "-C /tmp/wt-hub" in unit and "worker --once" in unit
+        assert "--harnesses agy,claude-acpx,codex-acpx" in unit
+    else:
+        assert "probe-packs --once" in unit and "worker-token" not in unit
+timer = env.get_template("hub-pack-probe.timer.j2").render()
+assert "OnUnitActiveSec=120s" in timer and "Unit=hub-pack-probe.service" in timer
+
 # Human user task checks: create_home true, shell /bin/bash, append false, loop label
 tasks = yaml.safe_load(open(role + "/tasks/main.yml"))
 human_task = next(x for x in tasks if x.get("name", "").startswith("Human user, least-privilege"))

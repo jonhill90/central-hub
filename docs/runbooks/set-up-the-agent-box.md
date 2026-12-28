@@ -388,3 +388,45 @@ To terminate private HTTPS on port `443` in front of those listeners per [STD-00
 - Staged Split DNS order: configure OPNsense Unbound overrides (`opnsense_lab_agent_box_tailnet_address` for `t3code`, `rex`, `orca`) before applying `hosts/terraform/home/tailnet/` (`agent_box_split_dns_names`). Zero public A/AAAA/CNAME records are created.
 
 After installing the binaries and applying this role, run `rex server install`, `t3 service install`, `orca-ide serve service install --port 6768 --pairing-address <tailnet-ip-or-127.0.0.1> --refuse-public`, and `systemctl --user daemon-reload && systemctl --user enable --now rex.service herdr.service` as `agent_box_user`. Exit path: set `agent_box_caddy_enabled: false` and `agent_box_remote_harnesses_enabled: false`, disable `caddy.service` and `caddy-loopback-guard.service` if enabled, run `rex server uninstall`, `t3 service uninstall`, `orca-ide serve service uninstall`, and `systemctl --user disable --now herdr.service` as `agent_box_user`, remove `~/.t3/service.env`, `~/.config/systemd/user/herdr.service`, and the `rex.service.d` / `orca-serve.service.d` drop-ins, run `systemctl --user daemon-reload`, and run `sudo loginctl disable-linger <session-user>` if no other user unit needs lingering.
+
+### Hub worker and pack timer
+
+Keep `agent_box_remote_harnesses_enabled` true while managing these units.
+Set `agent_box_caddy_zone` to the private split DNS zone in inventory.
+Set `agent_box_hub_app_commit` to a reviewed full app SHA. The role checks
+each selected command for `--once` before starting it. The c1 chart pin
+alone does not prove support for these commands.
+
+- For `agent_box_hub_worker_enabled`, turn off `agent_box_harness_worker_enabled`
+  and apply the full role first to stop the system worker. Set
+  `agent_box_hub_worker_source` to an absolute local bare mirror ending in
+  `.git`. Verify the pin accepts the three IDs in `agent_box_hub_worker_harnesses`.
+  Each poll clones the mirror without hard links into a fresh private
+  `/tmp/wt-hub`. The home and system trees are read-only. Only use this for
+  jobs that publish their results before exit. The checkout is disposable.
+- For `agent_box_hub_probe_enabled`, confirm the app reads
+  `LOOP_ENGINE_HUB_URL` and supports authenticated pack submission at
+  `https://hub.<zone>`. The [c1 worker route](run-loop-engine-on-c1.md)
+  accepts harness requests and health checks only. Keep probe credentials
+  separate from the worker token.
+
+Provision the enabled clients' `hub-harness-worker.env` and
+`hub-pack-probe.env` through private configuration in
+`~/.config/central-hub/` as the session user. Use mode `0600` for each
+file and for the worker's `worker-token` in that directory. The default
+URL is `https://hub.<zone>`. Only the worker may override it with
+`LOOP_ENGINE_HUB_URL=https://loop-worker.<zone>`.
+
+Apply `playbooks/agent-box.yml` with the private inventory and
+`--tags remote_harnesses`. As the session user, check
+`systemctl --user is-active hub-harness-worker.service hub-pack-probe.timer`
+and `systemctl --user show hub-pack-probe.service -p Result`.
+Confirm a test job per harness with unchanged source refs. Compare two Hub
+receipts 120 seconds apart and require evidence younger than 300 seconds
+for agy, Claude, Codex, T3, Rex, Herdr, Proxmox, c1, the VPS apps host,
+the model host, Keycloak, OpenBao, GitHub and the agent notebook. A timer
+tick alone proves no pack healthy. Leave missing evidence unverified.
+
+To roll back, drain jobs, set both client switches false and apply the
+same tag before disabling remote harnesses. The role stops and removes
+the user units and leaves credentials and the mirror intact.

@@ -1,0 +1,66 @@
+---
+- name: Check Hub client inputs before installing code
+  ansible.builtin.assert:
+    that:
+      - agent_box_remote_harnesses_uid | int > 0
+      - agent_box_caddy_zone is match('^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*\.[a-z]{2,}\Z')
+      - agent_box_hub_app_commit is match('^[a-f0-9]{40}\Z')
+      - not agent_box_hub_worker_enabled or not agent_box_harness_worker_enabled
+      - agent_box_harness_worker_id is match('^[a-z0-9][a-z0-9._-]{0,63}\Z')
+      - not agent_box_hub_worker_enabled or agent_box_hub_worker_source is match('^(/[a-zA-Z0-9_-]+)+[.]git\Z')
+      - not agent_box_hub_worker_enabled or agent_box_hub_worker_harnesses | length > 0
+      - agent_box_hub_worker_harnesses | difference(['agy', 'agy-acpx', 'claude-acpx', 'codex-acpx']) | length == 0
+  when: agent_box_hub_worker_enabled or agent_box_hub_probe_enabled
+
+- name: Install the reviewed Hub clients separately from the system worker
+  ansible.builtin.git:
+    repo: https://github.com/jonhill90/central-hub-app.git
+    dest: "{{ agent_box_libexec_dir }}/hub-{{ agent_box_hub_app_commit }}"
+    version: "{{ agent_box_hub_app_commit }}"
+    umask: "0022"
+  when: (agent_box_hub_worker_enabled or agent_box_hub_probe_enabled) and not ansible_check_mode
+
+- name: Check the installed client supports a single poll before enabling units
+  become: true
+  become_user: "{{ agent_box_user }}"
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, -m, loop_engine, "{{ item.command }}", --help]
+    chdir: "{{ agent_box_libexec_dir }}/hub-{{ agent_box_hub_app_commit }}/services/loop-engine/src"
+  environment:
+    PYTHONDONTWRITEBYTECODE: "1"
+    PYTHONNOUSERSITE: "1"
+  loop:
+    - { command: worker, enabled: "{{ agent_box_hub_worker_enabled }}" }
+    - { command: probe-packs, enabled: "{{ agent_box_hub_probe_enabled }}" }
+  loop_control:
+    label: "{{ item.command }}"
+  register: agent_box_hub_help
+  changed_when: false
+  failed_when: agent_box_hub_help.rc != 0 or '--once' not in agent_box_hub_help.stdout
+  when: item.enabled and not ansible_check_mode
+
+- name: Install the Hub client startup check
+  ansible.builtin.copy:
+    src: hub-client-check.py
+    dest: "{{ agent_box_libexec_dir }}/hub-client-check.py"
+    owner: root
+    group: root
+    mode: "0644"
+  when: agent_box_hub_worker_enabled or agent_box_hub_probe_enabled
+
+- name: Reconcile each Hub client as the session user
+  ansible.builtin.include_tasks: hub_client.yml
+  loop:
+    - name: hub-harness-worker
+      enabled: "{{ agent_box_hub_worker_enabled }}"
+      target: hub-harness-worker.service
+      units: [hub-harness-worker.service]
+    - name: hub-pack-probe
+      enabled: "{{ agent_box_hub_probe_enabled }}"
+      target: hub-pack-probe.timer
+      units: [hub-pack-probe.timer, hub-pack-probe.service]
+  loop_control:
+    loop_var: agent_box_client
+    label: "{{ agent_box_client.name }}"
+  vars:
+    agent_box_unit_dir: "{{ agent_box_remote_harnesses_home }}/.config/systemd/user"
