@@ -101,6 +101,8 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: {{ $v.name }}}
+      annotations:
+        checksum/fetch: {{ .Files.Get "files/fetch.sh" | sha256sum | quote }}
     spec:
       serviceAccountName: {{ $v.name }}
       {{- if $kubeApi }}
