@@ -606,9 +606,11 @@ agent_box_harness_worker_enabled: false
 agent_box_harness_worker_hub_url: ""
 agent_box_harness_worker_id: agent-box-1
 agent_box_harness_worker_harnesses: [claude-acpx, codex-acpx, antigravity, claude-code, codex]
+agent_box_harness_worker_extra_harnesses: [antigravity, claude-code, codex]
+agent_box_studio_worker_enabled: true
 agent_box_harness_worker_push_pack_telemetry: true
 agent_box_harness_worker_auth_broker: true
-agent_box_harness_worker_commit: "97ed19b2b523ad682491186978a142048654835b"
+agent_box_harness_worker_commit: "c1cf91afab0f3410650976f5e78de2eb7f5f1521"
 agent_box_harness_worker_dir: /var/lib/agent-box-harness-worker
 
 # Opt-in off-site dead-man's-switch watchdog and monthly restic restore drill (default false),

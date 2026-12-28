@@ -108,7 +108,7 @@ assert 'meta skuid != "agent"' in nft and "claude" not in nft
 
 # central-hub-harness-worker.service.j2
 system_unit = env.get_template("central-hub-harness-worker.service.j2")
-svc = system_unit.render(
+worker_vars = dict(
     agent_box_harness_worker_push_pack_telemetry=defaults["agent_box_harness_worker_push_pack_telemetry"],
     agent_box_harness_worker_auth_broker=defaults["agent_box_harness_worker_auth_broker"],
     agent_box_harness_worker_commit="0" * 40,
@@ -116,11 +116,14 @@ svc = system_unit.render(
     agent_box_harness_worker_home="/home/agent",
     agent_box_harness_worker_hub_url="https://hub.example.invalid",
     agent_box_harness_worker_id="agent-box-1",
-    agent_box_harness_worker_harnesses=defaults["agent_box_harness_worker_harnesses"],
+    agent_box_harness_worker_harnesses=["claude-acpx"],
+    agent_box_harness_worker_extra_harnesses=defaults["agent_box_harness_worker_extra_harnesses"],
     agent_box_user="agent",
     agent_box_front_dir="/usr/local/bin",
     agent_box_libexec_dir="/usr/local/libexec/agent-box",
 )
+svc = system_unit.render(worker_vars)
+assert "--harnesses claude-acpx,antigravity,claude-code,codex --host-label agent-box --push-pack-telemetry --auth-broker\n" in svc
 assert "User=agent" in svc and "Group=agent" in svc and "Environment=HOME=/home/agent" in svc
 assert "User=claude" not in svc and "/home/claude" not in svc
 assert "Environment=PATH=/home/agent/.local/bin:/usr/local/bin:/usr/bin" in svc
@@ -128,11 +131,30 @@ assert "--push-pack-telemetry" in svc
 assert "--auth-broker" in svc
 assert "\nKillSignal=SIGTERM\n" in svc
 svc_no_broker = system_unit.render(dict(defaults, agent_box_harness_worker_push_pack_telemetry=False, agent_box_harness_worker_auth_broker=False))
+assert "--harnesses claude-acpx,codex-acpx,antigravity,claude-code,codex --host-label agent-box\n" in svc_no_broker
 assert "--push-pack-telemetry" not in svc_no_broker
 assert "--auth-broker" not in svc_no_broker
 assert "\nKillSignal=SIGTERM\n" in svc_no_broker
 for key in ("agent_box_harness_worker_commit", "agent_box_hub_app_commit", "agent_box_harness_worker_push_pack_telemetry", "agent_box_harness_worker_auth_broker"):
     assert defaults[key] == specs[key]["default"]
+
+assert defaults["agent_box_studio_worker_enabled"] is specs["agent_box_studio_worker_enabled"]["default"] is True
+assert defaults["agent_box_harness_worker_extra_harnesses"] == specs["agent_box_harness_worker_extra_harnesses"]["default"]
+studio_template = env.get_template("central-hub-studio-worker.service.j2")
+studio = studio_template.render(worker_vars)
+directory = worker_vars["agent_box_harness_worker_dir"]
+wt = directory + "/studio-wt"
+assert studio.count("ExecStart=") == 1
+assert (f"ExecStart=/usr/bin/env -C {wt} /usr/bin/python3 -m loop_engine worker --studio --workdir {wt} "
+        f"--hub-url https://hub.example.invalid --token-file {directory}/worker-token "
+        "--worker-id agent-box-1-studio --harnesses antigravity --host-label agent-box\nKillSignal=SIGTERM\n") in studio
+assert re.findall(r"https?://([^/\s]+)", studio) == ["github.com", "hub.example.invalid"]
+def worker_settings(unit):
+    return [line for line in unit.splitlines() if line.startswith(
+        ("ConditionPathExists=", "User=", "Group=", "WorkingDirectory=", "Environment="))]
+
+assert worker_settings(studio) == worker_settings(svc)
+assert studio.split("KillSignal=")[1] == svc.split("KillSignal=")[1]
 
 # Hub units use the user manager and separate private inputs.
 for switch in ("agent_box_hub_worker_enabled", "agent_box_hub_probe_enabled"):
@@ -157,10 +179,25 @@ for name in ("hub-harness-worker", "hub-pack-probe"):
             def git(path, *args):
                 return subprocess.check_output(["git", "-C", path, *args], text=True).strip()
 
-            git(tmp, "init", "-q", "seed")
-            git(Path(tmp) / "seed", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+            seed = Path(tmp) / "central-hub-app"
+            git(tmp, "init", "-q", str(seed))
+            git(seed, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
                 "commit", "--no-gpg-sign", "--allow-empty", "-qm", "base")
-            git(tmp, "clone", "-q", "--bare", "seed", str(source))
+            git(seed, "checkout", "-q", "--detach")
+            rendered = studio_template.render(worker_vars, agent_box_libexec_dir=tmp, agent_box_harness_worker_dir=tmp)
+            setup = [shlex.split(line.split("=", 1)[1]) for line in rendered.splitlines() if line.startswith("ExecStartPre=")]
+            studio_tree = Path(tmp) / "studio-wt"
+            assert len(setup) == 4
+            assert setup[0] == ["/usr/bin/rm", "-rf", "--", str(studio_tree), str(Path(tmp) / "studio-bare.git")]
+            for _ in range(2):
+                for exe, *args in setup:
+                    subprocess.run([shutil.which(Path(exe).name), *args], check=True)
+                assert git(studio_tree, "branch", "--show-current") == "feat/studio-edit"
+                assert git(studio_tree, "remote", "get-url", "origin") == "https://github.com/jonhill90/central-hub-app.git"
+                assert git(studio_tree, "rev-parse", "HEAD") == git(seed, "rev-parse", "HEAD")
+                assert not git(studio_tree, "status", "--porcelain")
+                (studio_tree / "stale").touch()
+            git(tmp, "clone", "-q", "--bare", str(seed), str(source))
             rendered = env.get_template(name + ".service.j2").render(context, agent_box_hub_worker_source=str(source))
             # Map the unit's private /tmp to the fixture before running its checkout commands.
             commands = [shlex.split(line.split("=", 1)[1]) for line in rendered.splitlines()
