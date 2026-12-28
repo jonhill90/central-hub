@@ -174,6 +174,10 @@ for name in ("hub-harness-worker", "hub-pack-probe"):
                 (tree / "stale").touch()
         assert "-C /tmp/wt-hub" in unit and "worker --max-jobs 1 --studio --workdir /tmp/wt-hub" in unit
         assert "--harnesses antigravity --host-label" in unit
+        assert "--auth-broker" in unit
+        assert "--auth-broker" not in env.get_template(name + ".service.j2").render(
+            dict(context, agent_box_hub_worker_auth_broker=False)
+        )
     else:
         assert 'probe-packs --once --api-url "${LOOP_ENGINE_HUB_URL}"' in unit
         assert "--domain example.invalid" in unit

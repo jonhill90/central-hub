@@ -629,9 +629,10 @@ agent_box_github_app_token_cli_enabled: true
 # under agent_box_user (never root/admin). Defaults to false; private tailnet IP stays in private inventory.
 agent_box_hub_worker_enabled: false
 agent_box_hub_probe_enabled: false
-agent_box_hub_app_commit: fe72c10684896636e372ac9f6966d77aa3e1fa9f
+agent_box_hub_app_commit: "97ed19b2b523ad682491186978a142048654835b"
 agent_box_hub_worker_source: ""
 agent_box_hub_worker_harnesses: [antigravity]
+agent_box_hub_worker_auth_broker: true
 agent_box_remote_harnesses_enabled: false
 agent_box_remote_harnesses_tailscale_ip: ""
 agent_box_remote_harnesses_rex_port: 4773
