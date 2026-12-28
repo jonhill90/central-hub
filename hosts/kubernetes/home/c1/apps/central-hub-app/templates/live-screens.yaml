@@ -44,7 +44,7 @@ spec:
           ports:
             - {name: http, containerPort: {{ $port }}}
 {{- if $term }}
-          command: [ttyd, "-p", "7681", "-W", /bin/sh]
+          args: ['ttyd', '-p', '7681', '-W', '/bin/sh']
           env:
             - {name: HOME, value: /tmp}
 {{- else }}

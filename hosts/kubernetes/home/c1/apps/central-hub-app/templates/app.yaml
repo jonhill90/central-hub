@@ -356,6 +356,15 @@ spec:
   ports:
     - {name: http, port: {{ $v.port }}, targetPort: http}
 ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}-default-deny
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
 # Takes nothing in except through the Gateway; sends out only DNS and public addresses (GitHub, npm), so
 # the pod has no path to a lab address. With vpsEgress.enabled, also the VPS egress proxy's own pods on its port, the app's
 # one-way path to the VPS.

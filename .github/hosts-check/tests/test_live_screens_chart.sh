@@ -30,12 +30,21 @@ def render(chart, **values):
 
 
 def web_env(resources):
-    pod = resources["Deployment", app]["spec"]["template"]["spec"]
+    template = resources["Deployment", app]["spec"]["template"]
+    assert template["metadata"]["labels"]["app.kubernetes.io/name"] == app
+    pod = template["spec"]
     web, = [c for c in pod["containers"] if c["name"] == "app"]
     return {e["name"]: e["value"] for e in web["env"]}
 
 
+def check_default_deny(resources):
+    policy = resources["NetworkPolicy", app + "-default-deny"]
+    assert policy["metadata"]["namespace"] == app
+    assert policy["spec"] == {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]}
+
+
 live = render(app, zone=zone)
+check_default_deny(live)
 assert live == render(app, zone=zone, **{"liveScreens.enabled": "true"})
 assert flag not in web_env(render(app))
 tiles = json.loads(web_env(live)[flag])
@@ -64,6 +73,12 @@ for tile in tiles:
     assert sc["runAsNonRoot"] is True and sc["seccompProfile"]["type"] == "RuntimeDefault"
     assert sc["runAsUser"] == (1000 if term else 1200)
     c, = pod["containers"]
+    if term:
+        assert "command" not in c
+        assert c["args"] == ["ttyd", "-p", "7681", "-W", "/bin/sh"]
+    else:
+        assert c["resources"]["requests"]["memory"] == "128Mi"
+        assert c["resources"]["limits"]["memory"] == "1024Mi"
     assert c["securityContext"]["allowPrivilegeEscalation"] is False
     assert c["securityContext"]["capabilities"]["drop"] == ["ALL"]
     image = "tsl0922/ttyd:1.7.8-alpine" if term else "selenium/standalone-chromium:156.0"
@@ -111,6 +126,7 @@ for child in (app, "gateway"):
     if child == app:
         assert values["liveScreens.enabled"] == "false"
         off = render(app, zone=zone, **{"liveScreens.enabled": "false"})
+        check_default_deny(off)
         assert flag not in web_env(off)
         assert "live-screen" not in str(off) and app + "-screen-" not in str(off)
         assert flag not in web_env(render(child, **values))
