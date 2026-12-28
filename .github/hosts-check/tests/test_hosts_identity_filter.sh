@@ -44,4 +44,7 @@ eval_case "identity values" true "hosts/kubernetes/home/c1/apps/identity/values.
 eval_case "k8s_identity role" true "hosts/ansible/roles/k8s_identity/tasks/main.yml"
 eval_case "hub-mcp pin-only edit" false "hosts/kubernetes/home/c1/apps/hub-mcp/values.yaml" $'--- a/x\n+++ b/x\n-  tag: "v1"\n+  tag: "v2"'
 eval_case "hub-mcp non-pin edit" true "hosts/kubernetes/home/c1/apps/hub-mcp/values.yaml" $'--- a/x\n+++ b/x\n-  authEnabled: false\n+  authEnabled: true'
+eval_case "hub-mcp ttag literal-t bypass rejected" true "hosts/kubernetes/home/c1/apps/hub-mcp/values.yaml" $'--- a/x\n+++ b/x\n+ttag: example'
+eval_case "central-hub-app commit pin-only edit" false "hosts/kubernetes/home/c1/apps/central-hub-app/values.yaml" $'--- a/x\n+++ b/x\n-  commit: "aaa"\n+  commit: "bbb"'
+eval_case "central-hub-app auth block edit" true "hosts/kubernetes/home/c1/apps/central-hub-app/values.yaml" $'--- a/x\n+++ b/x\n-  auth:\n+  auth:\n+    enabled: false'
 eval_case "unknown file fail-closed" true "hosts/mystery/foo.yml"
