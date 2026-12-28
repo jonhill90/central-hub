@@ -45,6 +45,11 @@ def check_default_deny(resources):
 
 live = render(app, zone=zone)
 check_default_deny(live)
+init = live["Deployment", app]["spec"]["template"]["spec"]["initContainers"]
+build, = [c["resources"] for c in init if c["name"] == "build"]
+assert build["requests"]["cpu"] == "100m" and "cpu" not in build["limits"]
+fallback = render(app, zone=zone, **{"liveScreens.hostSuffix": ""})
+short = {t["id"]: t for t in json.loads(web_env(fallback)[flag])}
 assert live == render(app, zone=zone, **{"liveScreens.enabled": "true"})
 assert flag not in web_env(render(app))
 tiles = json.loads(web_env(live)[flag])
@@ -73,6 +78,13 @@ for tile in tiles:
     assert sc["runAsNonRoot"] is True and sc["seccompProfile"]["type"] == "RuntimeDefault"
     assert sc["runAsUser"] == (1000 if term else 1200)
     c, = pod["containers"]
+    assert c["resources"]["requests"]["cpu"] == ("5m" if term else "10m")
+    volumes = {v["name"]: v["emptyDir"] for v in pod["volumes"]}
+    mounts = {m["mountPath"]: volumes[m["name"]] for m in c["volumeMounts"]}
+    assert mounts["/tmp"] == {"sizeLimit": "128Mi"}
+    if not term:
+        assert mounts["/var/log/supervisor"] == {"sizeLimit": "128Mi"}
+        assert mounts["/dev/shm"] == {"medium": "Memory", "sizeLimit": "256Mi"}
     if term:
         assert "command" not in c
         assert c["args"] == ["ttyd", "-p", "7681", "-O", "-W", "/bin/sh"]
@@ -87,11 +99,14 @@ for tile in tiles:
     assert ports == ({"http": port} if term else {"http": port, "webdriver": 4444})
     assert {p["targetPort"]: p["port"] for p in svc["spec"]["ports"]} == ports
     path = "/" if term else "/vnc.html?autoconnect=true&resize=scale"
-    assert tile["embedUrl"] == tile["url"] == f"https://{key}.{zone}{path}"
+    host = f"{key}.apps.c1.prod.{zone}"
+    assert tile["embedUrl"] == tile["url"] == f"https://{host}{path}"
+    assert short[i]["embedUrl"] == short[i]["url"] == f"https://{key}.{zone}{path}"
     assert tile["probeUrl"] == f"http://{name}:{port}/"
     assert tile["mode"] == ("terminal" if term else i)
     assert tile["agentName"] and tile["provider"] and tile["laneLabel"]
     route = gateway["HTTPRoute", key]["spec"]
+    assert host in route["hostnames"]
     assert key + "." + zone in route["hostnames"]
     assert route["rules"][0]["backendRefs"] == [{"name": name, "port": port}]
 

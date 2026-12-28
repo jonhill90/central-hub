@@ -14,7 +14,7 @@ harnessConnect:
 # (Activation gate items 3 and 6: no token, no image automation; a new commit is a reviewed pull request).
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "c1cf91afab0f3410650976f5e78de2eb7f5f1521"
+  commit: "b64cc76b80891bf02d3d61f91cc0c3518160d0e9"
   # The app's folder in that repository: services/web, as now, for the commits from the services/ layout on. "": the pinned
   # commit is built at the repository root, the layout before services/.
   path: services/web
@@ -145,7 +145,7 @@ loopControl:
 
 resources:
   build:
-    requests: {cpu: 250m, memory: 512Mi}
+    requests: {cpu: 100m, memory: 512Mi}
     limits: {memory: 3Gi}
   run:
     requests: {cpu: 20m, memory: 96Mi}
@@ -157,11 +157,12 @@ liveScreens:
   enabled: true
   desktopImage: docker.io/selenium/standalone-chromium:156.0@sha256:d0e779c70b1a656007100111274aebef9e40075a24bb6c138de2025de092e1b3
   terminalImage: docker.io/tsl0922/ttyd:1.7.8-alpine@sha256:9355735b28a407fe7fb09597f6773d5550f2502259d22b350a2e2460125f9072
+  hostSuffix: apps.c1.prod
   hostKeys: {desktop: screen-desktop, browser: screen-browser, term1: screen-term1, term2: screen-term2}
   resources:
     desktop:
-      requests: {cpu: 50m, memory: 128Mi}
+      requests: {cpu: 10m, memory: 128Mi}
       limits: {memory: 1024Mi}
     terminal:
-      requests: {cpu: 20m, memory: 16Mi}
+      requests: {cpu: 5m, memory: 16Mi}
       limits: {memory: 96Mi}

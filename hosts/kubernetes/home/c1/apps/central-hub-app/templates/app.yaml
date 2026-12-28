@@ -217,7 +217,8 @@ spec:
 {{- $term := hasPrefix "term" $id }}
 {{- $label := index (dict "desktop" "Desktop" "browser" "Browser" "term1" "Terminal 1" "term2" "Terminal 2") $id }}
 {{- $path := ternary "/" "/vnc.html?autoconnect=true&resize=scale" $term }}
-{{- $url := printf "https://%s.%s%s" (index $v.liveScreens.hostKeys $id) $v.zone $path }}
+{{- $host := join "." (compact (list (index $v.liveScreens.hostKeys $id) $v.liveScreens.hostSuffix $v.zone)) }}
+{{- $url := printf "https://%s%s" $host $path }}
 {{- $probe := printf "http://%s-screen-%s:%d/" $v.name $id (ternary 7681 7900 $term) }}
 {{- $screens = append $screens (dict "id" $id "agentName" $label "mode" (ternary "terminal" $id $term)
       "provider" (ternary "ttyd" "noVNC" $term) "embedUrl" $url "probeUrl" $probe "laneLabel" $label
