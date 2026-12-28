@@ -110,22 +110,28 @@ assert 'meta skuid != "agent"' in nft and "claude" not in nft
 system_unit = env.get_template("central-hub-harness-worker.service.j2")
 svc = system_unit.render(
     agent_box_harness_worker_push_pack_telemetry=defaults["agent_box_harness_worker_push_pack_telemetry"],
+    agent_box_harness_worker_auth_broker=defaults["agent_box_harness_worker_auth_broker"],
     agent_box_harness_worker_commit="0" * 40,
     agent_box_harness_worker_dir="/var/lib/agent-box-harness-worker",
     agent_box_harness_worker_home="/home/agent",
     agent_box_harness_worker_hub_url="https://hub.example.invalid",
     agent_box_harness_worker_id="agent-box-1",
-    agent_box_harness_worker_harnesses=["claude-acpx", "codex-acpx"],
+    agent_box_harness_worker_harnesses=defaults["agent_box_harness_worker_harnesses"],
     agent_box_user="agent",
     agent_box_front_dir="/usr/local/bin",
     agent_box_libexec_dir="/usr/local/libexec/agent-box",
 )
 assert "User=agent" in svc and "Group=agent" in svc and "Environment=HOME=/home/agent" in svc
 assert "User=claude" not in svc and "/home/claude" not in svc
-
+assert "Environment=PATH=/home/agent/.local/bin:/usr/local/bin:/usr/bin" in svc
 assert "--push-pack-telemetry" in svc
-assert "--push-pack-telemetry" not in system_unit.render(dict(defaults, agent_box_harness_worker_push_pack_telemetry=False))
-for key in ("agent_box_harness_worker_commit", "agent_box_hub_app_commit", "agent_box_harness_worker_push_pack_telemetry"):
+assert "--auth-broker" in svc
+assert "\nKillSignal=SIGTERM\n" in svc
+svc_no_broker = system_unit.render(dict(defaults, agent_box_harness_worker_push_pack_telemetry=False, agent_box_harness_worker_auth_broker=False))
+assert "--push-pack-telemetry" not in svc_no_broker
+assert "--auth-broker" not in svc_no_broker
+assert "\nKillSignal=SIGTERM\n" in svc_no_broker
+for key in ("agent_box_harness_worker_commit", "agent_box_hub_app_commit", "agent_box_harness_worker_push_pack_telemetry", "agent_box_harness_worker_auth_broker"):
     assert defaults[key] == specs[key]["default"]
 
 # Hub units use the user manager and separate private inputs.

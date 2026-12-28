@@ -972,11 +972,11 @@
       - agent_box_harness_worker_hub_url is match('^https://[^\s/@]+(/\S*)?$')
       - agent_box_harness_worker_id is match('^[a-z0-9][a-z0-9._-]{0,63}$')
       - agent_box_harness_worker_harnesses | length > 0
-      - agent_box_harness_worker_harnesses | difference(['claude-acpx', 'codex-acpx', 'gemini-acpx']) | length == 0
+      - agent_box_harness_worker_harnesses | difference(['claude-acpx', 'codex-acpx', 'gemini-acpx', 'antigravity', 'claude-code', 'codex']) | length == 0
       - agent_box_harness_worker_commit is match('^[0-9a-f]{40}$')
     fail_msg: >-
       agent_box_harness_worker_enabled needs hub_url (https), an id (a-z, 0-9, . _ -), harnesses from claude-acpx,
-      codex-acpx and gemini-acpx, and the full sha of a central-hub-app commit
+      codex-acpx, gemini-acpx, antigravity, claude-code and codex, and the full sha of a central-hub-app commit
     quiet: true
   when: agent_box_harness_worker_enabled | bool
   tags: [wrappers, harness_worker]

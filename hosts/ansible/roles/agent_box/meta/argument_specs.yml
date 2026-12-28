@@ -393,15 +393,19 @@ argument_specs:
       agent_box_harness_worker_harnesses:
         type: list
         elements: str
-        default: [claude-acpx, codex-acpx]
-        description: "The harnesses the worker takes jobs for: claude-acpx, codex-acpx, gemini-acpx."
+        default: [claude-acpx, codex-acpx, antigravity, claude-code, codex]
+        description: "The harnesses the worker takes jobs for: claude-acpx, codex-acpx, gemini-acpx, antigravity, claude-code, codex."
       agent_box_harness_worker_push_pack_telemetry:
         type: bool
         default: true
         description: "Periodically publish pack telemetry from the system worker."
+      agent_box_harness_worker_auth_broker:
+        type: bool
+        default: true
+        description: "Enable --auth-broker on the system harness worker."
       agent_box_harness_worker_commit:
         type: str
-        default: fe72c10684896636e372ac9f6966d77aa3e1fa9f
+        default: "97ed19b2b523ad682491186978a142048654835b"
         description: "The central-hub-app commit (full sha) whose services/loop-engine the worker runs."
       agent_box_harness_worker_dir:
         type: path
