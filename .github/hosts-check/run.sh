@@ -977,6 +977,7 @@ check_scripts() {
   echo "scripts: ShellCheck passed on $(git ls-files -- '*.sh' | wc -l) scripts"
   bash "$here/tests/test_run_shards.sh"
   bash "$here/tests/test_hosts_workflow_routing.sh"
+  bash "$here/tests/test_hosts_venv_cache.sh"
   bash "$here/tests/test_c1_read.sh"
   bash "$here/tests/test_box_apply.sh"
   bash "$here/tests/test_box_user_check_group.sh"
