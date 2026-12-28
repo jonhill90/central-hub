@@ -5,6 +5,10 @@ zone: ""
 vaultLinks:
   openbaoHost: openbao
   vaultwardenHost: vault
+# Private DNS target for the harness Connect drawer (app spec 0130); composed with zone so no private host lives in git.
+harnessConnect:
+  sshUser: agent-jumpbox
+  sshHost: daldtjump01
 
 # The app's own repository, read anonymously over HTTPS, and the one commit to build, by its full sha
 # (Activation gate items 3 and 6: no token, no image automation; a new commit is a reviewed pull request).

@@ -631,7 +631,8 @@ agent_box_hub_worker_enabled: false
 agent_box_hub_probe_enabled: false
 agent_box_hub_app_commit: fe72c10684896636e372ac9f6966d77aa3e1fa9f
 agent_box_hub_worker_source: ""
-agent_box_hub_worker_harnesses: [antigravity]
+agent_box_hub_worker_harnesses: [antigravity, claude-code, codex]
+agent_box_hub_worker_auth_broker: true
 agent_box_remote_harnesses_enabled: false
 agent_box_remote_harnesses_tailscale_ip: ""
 agent_box_remote_harnesses_rex_port: 4773
