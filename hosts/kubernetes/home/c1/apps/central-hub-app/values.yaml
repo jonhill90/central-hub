@@ -5,12 +5,16 @@ zone: ""
 vaultLinks:
   openbaoHost: openbao
   vaultwardenHost: vault
+# Optional harness SSH connect target (empty by default in this public repo; no real hostname committed).
+harnessConnect:
+  sshUser: ""
+  sshHost: ""
 
 # The app's own repository, read anonymously over HTTPS, and the one commit to build, by its full sha
 # (Activation gate items 3 and 6: no token, no image automation; a new commit is a reviewed pull request).
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "6c6c5649d46d2c6f440ba07ac1bf7acab72c120e"
+  commit: "97ed19b2b523ad682491186978a142048654835b"
   # The app's folder in that repository: services/web, as now, for the commits from the services/ layout on. "": the pinned
   # commit is built at the repository root, the layout before services/.
   path: services/web

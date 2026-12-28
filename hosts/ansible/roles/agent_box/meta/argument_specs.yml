@@ -457,7 +457,7 @@ argument_specs:
         description: "Publish pack measurements every two minutes."
       agent_box_hub_app_commit:
         type: str
-        default: fe72c10684896636e372ac9f6966d77aa3e1fa9f
+        default: "97ed19b2b523ad682491186978a142048654835b"
         description: "Reviewed app commit supporting the selected commands."
       agent_box_hub_worker_source:
         type: str
@@ -468,6 +468,10 @@ argument_specs:
         elements: str
         default: [antigravity]
         description: "Harness IDs accepted by the pinned worker."
+      agent_box_hub_worker_auth_broker:
+        type: bool
+        default: true
+        description: "Pass --auth-broker to the user-level hub-harness-worker unit."
       agent_box_remote_harnesses_enabled:
         type: bool
         default: false

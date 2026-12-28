@@ -43,7 +43,7 @@ assert specs["agent_box_user"]["default"] == "claude"
 assert specs["agent_box_human_user"]["type"] == "str" and specs["agent_box_human_user"]["default"] == ""
 assert specs["agent_box_human_groups"]["type"] == "list" and specs["agent_box_human_groups"]["default"] == []
 
-env = jinja2.Environment(loader=jinja2.FileSystemLoader(role + "/templates"))
+env = jinja2.Environment(loader=jinja2.FileSystemLoader(role + "/templates"), trim_blocks=True)
 env.filters["regex_replace"] = lambda s, a, b: re.sub(a, b, s)
 env.filters["bool"] = bool
 
@@ -174,6 +174,13 @@ for name in ("hub-harness-worker", "hub-pack-probe"):
                 (tree / "stale").touch()
         assert "-C /tmp/wt-hub" in unit and "worker --max-jobs 1 --studio --workdir /tmp/wt-hub" in unit
         assert "--harnesses antigravity --host-label" in unit
+        assert "--auth-broker" in unit
+        assert "Restart=always" in unit.splitlines()
+        unit_no_broker = env.get_template(name + ".service.j2").render(
+            dict(context, agent_box_hub_worker_auth_broker=False)
+        )
+        assert "--auth-broker" not in unit_no_broker
+        assert "Restart=always" in unit_no_broker.splitlines()
     else:
         assert 'probe-packs --once --api-url "${LOOP_ENGINE_HUB_URL}"' in unit
         assert "--domain example.invalid" in unit
