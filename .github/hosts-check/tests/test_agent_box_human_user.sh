@@ -107,7 +107,9 @@ nft = env.get_template("agent-browser.nft.j2").render(agent_box_browser_cdp_port
 assert 'meta skuid != "agent"' in nft and "claude" not in nft
 
 # central-hub-harness-worker.service.j2
-svc = env.get_template("central-hub-harness-worker.service.j2").render(
+system_unit = env.get_template("central-hub-harness-worker.service.j2")
+svc = system_unit.render(
+    agent_box_harness_worker_push_pack_telemetry=defaults["agent_box_harness_worker_push_pack_telemetry"],
     agent_box_harness_worker_commit="0" * 40,
     agent_box_harness_worker_dir="/var/lib/agent-box-harness-worker",
     agent_box_harness_worker_home="/home/agent",
@@ -121,6 +123,11 @@ svc = env.get_template("central-hub-harness-worker.service.j2").render(
 assert "User=agent" in svc and "Group=agent" in svc and "Environment=HOME=/home/agent" in svc
 assert "User=claude" not in svc and "/home/claude" not in svc
 
+assert "--push-pack-telemetry" in svc
+assert "--push-pack-telemetry" not in system_unit.render(dict(defaults, agent_box_harness_worker_push_pack_telemetry=False))
+for key in ("agent_box_harness_worker_commit", "agent_box_hub_app_commit", "agent_box_harness_worker_push_pack_telemetry"):
+    assert defaults[key] == specs[key]["default"]
+
 # Hub units use the user manager and separate private inputs.
 for switch in ("agent_box_hub_worker_enabled", "agent_box_hub_probe_enabled"):
     assert defaults[switch] is specs[switch]["default"] is False
@@ -129,14 +136,36 @@ for name in ("hub-harness-worker", "hub-pack-probe"):
     unit = env.get_template(name + ".service.j2").render(context)
     assert "User=" not in unit and "Group=" not in unit
     assert "EnvironmentFile=%h/.config/central-hub/" + name + ".env" in unit
-    assert "https://hub.example.invalid" in unit
+    assert "https://loop-worker.apps.c1.prod.example.invalid" in unit
+    assert "--token-file %h/.config/central-hub/worker-token" in unit
     assert "ProtectHome=read-only" in unit and "ProtectSystem=strict" in unit
     if name == "hub-harness-worker":
         assert "PrivateTmp=yes" in unit and "clone --quiet --no-local" in unit
-        assert "-C /tmp/wt-hub" in unit and "worker --once" in unit
-        assert "--harnesses agy,claude-acpx,codex-acpx" in unit
+        assert "-C /tmp/wt-hub" in unit and "worker --max-jobs 1 --studio --workdir /tmp/wt-hub" in unit
+        assert "--harnesses antigravity --host-label" in unit
     else:
-        assert "probe-packs --once" in unit and "worker-token" not in unit
+        assert 'probe-packs --once --api-url "${LOOP_ENGINE_HUB_URL}"' in unit
+        assert "--domain example.invalid" in unit
+
+    import os, subprocess, tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as home:
+        config = Path(home) / ".config/central-hub"
+        config.mkdir(parents=True)
+        (config / (name + ".env")).touch(mode=0o600)
+        def accepted(url):
+            return subprocess.run(
+                [sys.executable, "-I", role + "/files/hub-client-check.py", "example.invalid", name],
+                env=dict(os.environ, HOME=home, LOOP_ENGINE_HUB_URL=url), capture_output=True
+            ).returncode == 0
+        gateway = "https://loop-worker.apps.c1.prod.example.invalid"
+        assert not accepted(gateway)
+        token = config / "worker-token"
+        token.touch()
+        token.chmod(0o644)
+        assert not accepted(gateway)
+        token.chmod(0o600)
+        assert accepted(gateway) and not accepted(gateway + ".invalid")
 timer = env.get_template("hub-pack-probe.timer.j2").render()
 assert "OnUnitActiveSec=120s" in timer and "Unit=hub-pack-probe.service" in timer
 

@@ -19,7 +19,7 @@ Environment=PATH={{ agent_box_front_dir }}:/usr/bin
 Environment=PYTHONPATH={{ agent_box_libexec_dir }}/central-hub-app/services/loop-engine/src
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/usr/bin/python3 -m loop_engine worker --hub-url {{ agent_box_harness_worker_hub_url }} --token-file {{ agent_box_harness_worker_dir }}/worker-token --worker-id {{ agent_box_harness_worker_id }} --harnesses {{ agent_box_harness_worker_harnesses | join(',') }} --host-label agent-box
+ExecStart=/usr/bin/python3 -m loop_engine worker --hub-url {{ agent_box_harness_worker_hub_url }} --token-file {{ agent_box_harness_worker_dir }}/worker-token --worker-id {{ agent_box_harness_worker_id }} --harnesses {{ agent_box_harness_worker_harnesses | join(',') }} --host-label agent-box{{ " --push-pack-telemetry" if agent_box_harness_worker_push_pack_telemetry else "" }}
 # SIGTERM stops a running job and reports it failed, then the worker registers itself offline.
 KillSignal=SIGTERM
 TimeoutStopSec=60

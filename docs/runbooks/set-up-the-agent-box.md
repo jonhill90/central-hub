@@ -393,29 +393,27 @@ After installing the binaries and applying this role, run `rex server install`, 
 
 Keep `agent_box_remote_harnesses_enabled` true while managing these units.
 Set `agent_box_caddy_zone` to the private split DNS zone in inventory.
-Set `agent_box_hub_app_commit` to a reviewed full app SHA. The role checks
-each selected command for `--once` before starting it. The c1 chart pin
-alone does not prove support for these commands.
+The role pins both clients and checks their command options before startup.
+The system worker sends pack telemetry by default. Set
+`agent_box_harness_worker_push_pack_telemetry: false` and apply the full
+role to stop those reports. Use a single reporter per box.
 
 - For `agent_box_hub_worker_enabled`, turn off `agent_box_harness_worker_enabled`
   and apply the full role first to stop the system worker. Set
   `agent_box_hub_worker_source` to an absolute local bare mirror ending in
-  `.git`. Verify the pin accepts the three IDs in `agent_box_hub_worker_harnesses`.
-  Each poll clones the mirror without hard links into a fresh private
+  `.git`. Studio requires `[antigravity]` as the only harness.
+  Each worker start clones the mirror without hard links into a fresh private
   `/tmp/wt-hub`. The home and system trees are read-only. Only use this for
-  jobs that publish their results before exit. The checkout is disposable.
-- For `agent_box_hub_probe_enabled`, confirm the app reads
-  `LOOP_ENGINE_HUB_URL` and supports authenticated pack submission at
-  `https://hub.<zone>`. The [c1 worker route](run-loop-engine-on-c1.md)
-  accepts harness requests and health checks only. Keep probe credentials
-  separate from the worker token.
+  jobs that publish their results before exit. The worker exits after one job and discards the checkout.
+- For `agent_box_hub_probe_enabled`, verify authenticated POST requests to
+  `/workbench/harness/packs/telemetry` through the
+  [c1 worker route](run-loop-engine-on-c1.md).
 
 Provision the enabled clients' `hub-harness-worker.env` and
 `hub-pack-probe.env` through private configuration in
 `~/.config/central-hub/` as the session user. Use mode `0600` for each
-file and for the worker's `worker-token` in that directory. The default
-URL is `https://hub.<zone>`. Only the worker may override it with
-`LOOP_ENGINE_HUB_URL=https://loop-worker.<zone>`.
+file and for the shared `worker-token` in that directory. Both clients
+default to `LOOP_ENGINE_HUB_URL=https://loop-worker.apps.c1.prod.<zone>`.
 
 Apply `playbooks/agent-box.yml` with the private inventory and
 `--tags remote_harnesses`. As the session user, check

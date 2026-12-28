@@ -5,7 +5,7 @@ After=network-online.target
 {% include 'hub-client.conf.j2' %}
 Type=simple
 ExecStartPre=/usr/bin/git clone --quiet --no-local -- {{ agent_box_hub_worker_source }} /tmp/wt-hub
-ExecStart=/usr/bin/env -C /tmp/wt-hub /usr/bin/python3 -m loop_engine worker --once --hub-url "${LOOP_ENGINE_HUB_URL}" --token-file %h/.config/central-hub/worker-token --worker-id {{ agent_box_harness_worker_id }} --harnesses {{ agent_box_hub_worker_harnesses | join(",") }} --host-label agent-box
+ExecStart=/usr/bin/env -C /tmp/wt-hub /usr/bin/python3 -m loop_engine worker --max-jobs 1 --studio --workdir /tmp/wt-hub --hub-url "${LOOP_ENGINE_HUB_URL}" --token-file %h/.config/central-hub/worker-token --worker-id {{ agent_box_harness_worker_id }} --harnesses {{ agent_box_hub_worker_harnesses | join(",") }} --host-label agent-box
 Restart=always
 RestartSec=10s
 TimeoutStopSec=60s

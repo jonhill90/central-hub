@@ -8,8 +8,7 @@
       - not agent_box_hub_worker_enabled or not agent_box_harness_worker_enabled
       - agent_box_harness_worker_id is match('^[a-z0-9][a-z0-9._-]{0,63}\Z')
       - not agent_box_hub_worker_enabled or agent_box_hub_worker_source is match('^(/[a-zA-Z0-9_-]+)+[.]git\Z')
-      - not agent_box_hub_worker_enabled or agent_box_hub_worker_harnesses | length > 0
-      - agent_box_hub_worker_harnesses | difference(['agy', 'agy-acpx', 'claude-acpx', 'codex-acpx']) | length == 0
+      - not agent_box_hub_worker_enabled or agent_box_hub_worker_harnesses == ['antigravity']
   when: agent_box_hub_worker_enabled or agent_box_hub_probe_enabled
 
 - name: Install the reviewed Hub clients separately from the system worker
@@ -20,7 +19,7 @@
     umask: "0022"
   when: (agent_box_hub_worker_enabled or agent_box_hub_probe_enabled) and not ansible_check_mode
 
-- name: Check the installed client supports a single poll before enabling units
+- name: Check the installed client supports the required options before enabling units
   become: true
   become_user: "{{ agent_box_user }}"
   ansible.builtin.command:
@@ -30,13 +29,13 @@
     PYTHONDONTWRITEBYTECODE: "1"
     PYTHONNOUSERSITE: "1"
   loop:
-    - { command: worker, enabled: "{{ agent_box_hub_worker_enabled }}" }
-    - { command: probe-packs, enabled: "{{ agent_box_hub_probe_enabled }}" }
+    - { command: worker, flags: [--max-jobs, --studio, --workdir, --hub-url, --token-file], enabled: "{{ agent_box_hub_worker_enabled }}" }
+    - { command: probe-packs, flags: [--once, --api-url, --token-file, --domain], enabled: "{{ agent_box_hub_probe_enabled }}" }
   loop_control:
     label: "{{ item.command }}"
   register: agent_box_hub_help
   changed_when: false
-  failed_when: agent_box_hub_help.rc != 0 or '--once' not in agent_box_hub_help.stdout
+  failed_when: agent_box_hub_help.rc != 0 or item.flags | difference(agent_box_hub_help.stdout.split()) | length > 0
   when: item.enabled and not ansible_check_mode
 
 - name: Install the Hub client startup check

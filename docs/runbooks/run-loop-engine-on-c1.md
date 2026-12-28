@@ -128,6 +128,7 @@ The way back: `liveWorkbench.enabled: false` (dry runs again), then `providerSec
 
 2. By pull request, in `apps/facts-db/values.yaml`: `loopApp.enabled: true` (the chart refuses it while `loopSchema.enabled` is false).
    expect: after Argo CD's sync, `c1-read get jobs -n facts-db` shows `facts-db-loop-schema` `Complete`, and `facts-db-0` restarted once and is `Running 1/1`.
+   The same Job provisions `loop.operator_rules` and `loop.idea_ledger` for the workbench and allows Antigravity jobs. Verify both tables deny `facts_reader` access. On app rollback, retain these tables and the broader harness constraint to preserve existing rows.
    why: the loop-schema Job runs `files/loop-app.sql` right after `files/loop-schema.sql`, in one transaction. It makes `loop_app` (LOGIN, NOINHERIT, member of no role), gives it CONNECT, USAGE on schema `loop` and exactly `facts_loader`'s grants on `loop`'s tables and sequences, read from the catalog, and takes away anything it holds on schema `public`. It checks both before it commits. The append-only triggers bind `loop_app` as they bind every role. `pg_hba.conf` gains `loop_app` over TLS, so the database restarts to read it. ※ [files/loop-app.sql](../../hosts/kubernetes/home/c1/apps/facts-db/files/loop-app.sql)
 
 3. By pull request, in `apps/loop-engine/values.yaml`: `factsDb.user: loop_app` and `factsDb.property: loop-app-password`, together (the chart refuses either role with the other's property).
@@ -187,6 +188,7 @@ The worker (app spec 0044) polls `loop-engine` for queued harness jobs and runs 
 
 4. In the box's private inventory: `agent_box_harness_worker_enabled: true` and `agent_box_harness_worker_hub_url: https://loop-worker.apps.c1.prod.<zone>`. Then apply the `agent_box` role from the controller, or run `box-apply` once an approval line covers the change, since the role is one of the box's limits.
    expect: `systemctl status central-hub-harness-worker` is `active (running)`, and the worker shows online in `/connect`.
+   The worker sends pack telemetry to `/workbench/harness/packs/telemetry` by default. To disable it, set `agent_box_harness_worker_push_pack_telemetry: false` and reapply the role.
    why: the unit runs `python3 -m loop_engine worker --harnesses claude-acpx,codex-acpx` from a root-owned clone at the pinned commit, as the session user, with `NoNewPrivileges`, `PrivateTmp` and `ProtectSystem=strict`. It may write only its own folder and the session user's home. Without the token file it doesn't start. ※ [central-hub-harness-worker.service.j2](../../hosts/ansible/roles/agent_box/templates/central-hub-harness-worker.service.j2)
 
 The way back: `agent_box_harness_worker_enabled: false` stops and disables the unit on the next apply. Then set `workerRoute.enabled: false` (Argo CD prunes the route and the Gateway's ingress), then `workerToken.enabled: false` (Argo CD prunes the ExternalSecret, and its owned Secret goes with it). Deleting the `worker-token` property from OpenBao is a delete in prod, so it needs the owner's typed go (rule 1).

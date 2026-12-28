@@ -9,8 +9,8 @@ from pathlib import Path
 def check(zone, client):
     allowed = {f"https://hub.{zone}"}
     files = [f"{client}.env"]
-    if client == "hub-harness-worker":
-        allowed.add(f"https://loop-worker.{zone}")
+    if client in ("hub-harness-worker", "hub-pack-probe"):
+        allowed.add(f"https://loop-worker.apps.c1.prod.{zone}")
         files.append("worker-token")
     if os.environ.get("LOOP_ENGINE_HUB_URL") not in allowed:
         raise SystemExit("Unexpected Hub endpoint")

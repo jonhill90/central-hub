@@ -1354,8 +1354,8 @@ else
   done
   [[ $(q postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 38 ]] ||
     { echo "loop-schema: not the thirty-eight triggers" >&2; exit 1; }
-  [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 68 ]] ||
-    { echo "loop-schema: not the sixty-eight tables" >&2; exit 1; }
+  [[ $(q postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 70 ]] ||
+    { echo "loop-schema: not the seventy tables" >&2; exit 1; }
   # Exactly these privileges, read from the catalog (facts_reader's read-only default would hide a write grant).
   grants=$(q postgres -c "SELECT string_agg(format('%s:%s:%s', grantee, table_name, privs), ' ' ORDER BY grantee, table_name)
     FROM (SELECT grantee, table_name, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privs
@@ -1372,12 +1372,12 @@ else
   want+=" facts_loader:harness_jobs:INSERT,SELECT,UPDATE"
   want+=" facts_loader:harness_thread_acks:DELETE,INSERT,SELECT,UPDATE"
   want+=" facts_loader:harness_workers:INSERT,SELECT,UPDATE"
-  want+=" facts_loader:intake_events:DELETE,INSERT,SELECT,UPDATE facts_loader:intake_items:DELETE,INSERT,SELECT,UPDATE"
+  want+=" facts_loader:idea_ledger:INSERT,SELECT,UPDATE facts_loader:intake_events:DELETE,INSERT,SELECT,UPDATE facts_loader:intake_items:DELETE,INSERT,SELECT,UPDATE"
   want+=" facts_loader:loop_decision_cards:DELETE,INSERT,SELECT,UPDATE facts_loader:loop_preferences:DELETE,INSERT,SELECT,UPDATE"
   want+=" facts_loader:minted_ids:DELETE,INSERT,SELECT,UPDATE facts_loader:ontology_history:INSERT,SELECT"
   want+=" facts_loader:ontology_kinds:DELETE,INSERT,SELECT,UPDATE facts_loader:ontology_meta:DELETE,INSERT,SELECT,UPDATE"
   want+=" facts_loader:ontology_predicates:DELETE,INSERT,SELECT,UPDATE facts_loader:ontology_versions:INSERT,SELECT,UPDATE"
-  want+=" facts_loader:ops_brief_candidates:DELETE,INSERT,SELECT,UPDATE"
+  want+=" facts_loader:operator_rules:INSERT,SELECT,UPDATE facts_loader:ops_brief_candidates:DELETE,INSERT,SELECT,UPDATE"
   want+=" facts_loader:ops_brief_edges:DELETE,INSERT,SELECT,UPDATE facts_loader:ops_brief_nodes:DELETE,INSERT,SELECT,UPDATE"
   want+=" facts_loader:pr_roti_records:DELETE,INSERT,SELECT,UPDATE"
   want+=" facts_loader:rag_chunks:INSERT,SELECT facts_loader:rag_documents:INSERT,SELECT"
@@ -1446,7 +1446,7 @@ else
     WHERE c.relnamespace = 'loop'::regnamespace AND a.attacl IS NOT NULL")
   [[ $acl == 0 ]] || { echo "loop-schema: $acl column grants left in loop" >&2; exit 1; }
   # Columns, types, defaults, identities, constraints, indexes, triggers and functions, as one digest. The value is that of
-  # central-hub-app's services/loop-engine/sql/loop_schema.sql (spec 0019) loaded on its own, so the two stay the same; a
+  # central-hub-app's services/loop-engine/sql/loop_schema.sql at fe72c106 plus c1's screen_takeovers, so the two stay the same; a
   # change there changes it here too.
   digest() {  # digest <database>
     psql -X -q -v ON_ERROR_STOP=1 -At -U postgres -d "$1" <<'EOF'
@@ -1467,7 +1467,7 @@ SELECT md5(string_agg(x, E'\n' ORDER BY x)) FROM (
 EOF
   }
   fp=$(digest facts)
-  [[ $fp == 4f4c372f27102d8eb743673f71930f6d ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
+  [[ $fp == 2060f902dd17cf4c9bbac537c49a11e5 ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
   echo "test_facts_db_charts: loop-schema.sql ran three times on PostgreSQL $(q postgres -c 'SHOW server_version')"
 
   # The upgrade c1 takes: a database the file before spec 0050 made (main's at df76f9f9, kept beside this test because CI
@@ -1531,7 +1531,7 @@ EOF
   done
   [[ $(qu postgres -c "$rows") == "$before" ]] || { echo "upgrade: a row changed" >&2; exit 1; }
   [[ $(digest upgrade) == "$fp" ]] || { echo "upgrade: the upgraded digest is not a new database's" >&2; exit 1; }
-  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 68 ]] ||
+  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 70 ]] ||
     { echo "upgrade: not the forty-two tables" >&2; exit 1; }
   [[ $(qu postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 38 ]] ||
     { echo "upgrade: not the thirty-eight triggers" >&2; exit 1; }
@@ -1548,7 +1548,7 @@ EOF
     echo "upgrade: facts_reader reads loop.box_events" >&2; exit 1
   fi
   psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'DROP DATABASE upgrade'
-  echo "test_facts_db_charts: df76f9f9's loop-schema.sql upgraded in place twice: 28 to 66 loop tables, every row kept, digest $fp"
+  echo "test_facts_db_charts: df76f9f9's loop-schema.sql upgraded in place twice: 28 to 70 loop tables, every row kept, digest $fp"
 
   # The roll c1 took for spec 0018: the database the file on main at ab62723d made, the one c1 ran with central-hub-app
   # b60a2655 (kept beside this test because CI checks out one commit), with rows in every kind of table, then this file
@@ -1603,7 +1603,7 @@ EOF
   done
   [[ $(qu postgres -c "$rows_c1") == "$before" ]] || { echo "roll: a row changed" >&2; exit 1; }
   [[ $(digest upgrade) == "$fp" ]] || { echo "roll: the rolled digest is not a new database's" >&2; exit 1; }
-  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 68 ]] ||
+  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 70 ]] ||
     { echo "roll: not the forty-two tables" >&2; exit 1; }
   [[ $(qu postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 38 ]] ||
     { echo "roll: not the thirty-eight triggers" >&2; exit 1; }
@@ -1626,7 +1626,7 @@ EOF
     echo "roll: facts_reader reads loop.agent_messages" >&2; exit 1
   fi
   psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'DROP DATABASE upgrade'
-  echo "test_facts_db_charts: ab62723d's loop-schema.sql (c1 at b60a2655) rolled to f15b20ad's twice: 29 to 66 loop tables, every row kept, digest $fp"
+  echo "test_facts_db_charts: ab62723d's loop-schema.sql (c1 at b60a2655) rolled to the current schema twice: 29 to 70 loop tables, every row kept, digest $fp"
 
   # The roll c1 takes now (Spec 0080): the database the file on main at c9108442 made, the one c1 runs with central-hub-app
   # a34b74e6 (kept beside this test because CI checks out one commit), with rows in every kind of table, then this file
@@ -1684,7 +1684,7 @@ EOF
   done
   [[ $(qu postgres -c "$rows_now") == "$before" ]] || { echo "roll 0080: a row changed" >&2; exit 1; }
   [[ $(digest upgrade) == "$fp" ]] || { echo "roll 0080: the rolled digest is not a new database's" >&2; exit 1; }
-  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 68 ]] ||
+  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 70 ]] ||
     { echo "roll 0080: not the forty-two tables" >&2; exit 1; }
   [[ $(qu postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 38 ]] ||
     { echo "roll 0080: not the thirty-eight triggers" >&2; exit 1; }
@@ -1699,7 +1699,7 @@ EOF
     echo "roll 0080: facts_reader reads loop.studio_dashboards" >&2; exit 1
   fi
   psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'DROP DATABASE upgrade'
-  echo "test_facts_db_charts: c9108442's loop-schema.sql (c1 at a34b74e6) rolled to f15b20ad's twice: 34 to 66 loop tables, every row kept, digest $fp"
+  echo "test_facts_db_charts: c9108442's loop-schema.sql (c1 at a34b74e6) rolled to the current schema twice: 34 to 70 loop tables, every row kept, digest $fp"
 
   # The roll c1 takes now (1fbb0fb7: web_feed, chat room columns, Spec 0082 synergy tables): the database the file on
   # main at 8bd7171e made (c1 at f4f62d08, kept beside this test because CI checks out one commit), with rows in every
@@ -1762,7 +1762,7 @@ EOF
   done
   [[ $(qu postgres -c "$rows_8bd") == "$before" ]] || { echo "roll 0082: a row changed" >&2; exit 1; }
   [[ $(digest upgrade) == "$fp" ]] || { echo "roll 0082: the rolled digest is not a new database's" >&2; exit 1; }
-  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 68 ]] ||
+  [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 70 ]] ||
     { echo "roll 0082: not the forty-two tables" >&2; exit 1; }
   [[ $(qu postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 38 ]] ||
     { echo "roll 0082: not the thirty-eight triggers" >&2; exit 1; }
@@ -1783,7 +1783,7 @@ EOF
   [[ $(qu facts_reader -c "SELECT count(*) FROM loop.workspace_leases") == 1 ]] ||
     { echo "roll 0082: facts_reader does not read loop.workspace_leases" >&2; exit 1; }
   psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'DROP DATABASE upgrade'
-  echo "test_facts_db_charts: 8bd7171e's loop-schema.sql (c1 at f4f62d08) rolled to f15b20ad's twice: 35 to 66 loop tables, every row kept, digest $fp"
+  echo "test_facts_db_charts: 8bd7171e's loop-schema.sql (c1 at f4f62d08) rolled to the current schema twice: 35 to 70 loop tables, every row kept, digest $fp"
 
   # loopApp: the Job's one run, loop-schema.sql then files/loop-app.sql, over the database above. The graph's tables in
   # schema public, as init.sql makes them: facts_loader owns them, facts_reader reads them.
@@ -1852,9 +1852,13 @@ EOF
     INSERT INTO loop.chat_threads (thread_id, agent_id, title) VALUES ('ct-00000002', 'a2', 'T');
     INSERT INTO loop.chat_messages (message_id, thread_id, seq, role, content) VALUES ('cm-00000010', 'ct-00000002', 1, 'user', 'hi');
     UPDATE loop.chat_threads SET message_count = 1, updated_at = now() WHERE thread_id = 'ct-00000002';
+    INSERT INTO loop.operator_rules (id, rule_key, operator_id, scope_predicate, directive, enforcement_mode, evidence_ref, created_at, updated_at)
+      VALUES ('rule1', 'key1', 'operator', 'all', 'test', 'inject', 'proof', now(), now());
+    INSERT INTO loop.idea_ledger (id, batch_id, operator_id, raw_text, summary, source_harness, created_at, updated_at)
+      VALUES ('idea1', 'batch1', 'operator', 'test idea', 'test', 'antigravity', now(), now());
     INSERT INTO loop.harness_workers (worker_id, display_name) VALUES ('w2', 'W');
     INSERT INTO loop.harness_jobs (job_id, job_kind, harness, agent_id, run_id, step_id, prompt_text)
-      VALUES ('hj-00000010', 'loop_step', 'codex-acpx', 'a2', 'r2', 's1', 'p');
+      VALUES ('hj-00000010', 'loop_step', 'antigravity', 'a2', 'r2', 's1', 'p');
     UPDATE loop.harness_jobs SET status = 'expired', completed_at = now() WHERE job_id = 'hj-00000010';
     UPDATE loop.harness_workers SET status = 'offline' WHERE worker_id = 'w2';
     INSERT INTO loop.workbench_providers (provider_id, display_name, kind, base_url, secret_ref)
@@ -2044,8 +2048,8 @@ EOF
   fingerprint > "$tmp/after.txt"
   diff "$tmp/before.txt" "$tmp/after.txt" >&2 || { echo "backup: the restore is not the dump's database" >&2; exit 1; }
   if grep '^[a-z_]*\.[a-z_]*|0|' "$tmp/after.txt" >&2; then echo "backup: a table came back with no rows" >&2; exit 1; fi
-  [[ $(grep -cE '^loop\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 68 ]] || { echo "backup: not every loop table came back" >&2; exit 1; }
-  [[ $(grep -cE '^[a-z_]+\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 69 ]] || { echo "backup: not the sixty-nine tables" >&2; exit 1; }
+  [[ $(grep -cE '^loop\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 70 ]] || { echo "backup: not every loop table came back" >&2; exit 1; }
+  [[ $(grep -cE '^[a-z_]+\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") == 71 ]] || { echo "backup: not the seventy-one tables" >&2; exit 1; }
   echo "test_facts_db_charts: pg_dumpall -U postgres on the rendered pg_hba.conf, no password, $(wc -c < "$tmp/dump.sql" | tr -d ' ')" \
     "bytes; restored into a fresh PostgreSQL $(psql -X -w -At -U postgres -d facts -c 'SHOW server_version'):" \
     "$(grep -cE '^[a-z_]+\.[a-z_]+\|[0-9]+\|[0-9a-f]{32}$' "$tmp/after.txt") tables, $(awk -F'|' 'NF == 3 && $3 ~ /^[0-9a-f]{32}$/ {n += $2} END {print n}' "$tmp/after.txt") rows, their privileges and triggers the same"

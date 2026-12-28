@@ -4,5 +4,5 @@ After=network-online.target
 
 {% include 'hub-client.conf.j2' %}
 Type=oneshot
-ExecStart=/usr/bin/python3 -m loop_engine probe-packs --once
+ExecStart=/usr/bin/python3 -m loop_engine probe-packs --once --api-url "${LOOP_ENGINE_HUB_URL}" --token-file %h/.config/central-hub/worker-token --domain {{ agent_box_caddy_zone }}
 TimeoutStartSec=105s
