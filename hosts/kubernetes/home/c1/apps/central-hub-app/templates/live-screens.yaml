@@ -63,10 +63,10 @@ spec:
             - {name: supervisor, mountPath: /var/log/supervisor}
 {{- end }}
       volumes:
-        - {name: tmp, emptyDir: {}}
+        - {name: tmp, emptyDir: {sizeLimit: 128Mi}}
 {{- if not $term }}
         - {name: shm, emptyDir: {medium: Memory, sizeLimit: 256Mi}}
-        - {name: supervisor, emptyDir: {}}
+        - {name: supervisor, emptyDir: {sizeLimit: 128Mi}}
 {{- end }}
 ---
 apiVersion: v1
