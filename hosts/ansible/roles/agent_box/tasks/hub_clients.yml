@@ -2,6 +2,7 @@
 - name: Check Hub client inputs before installing code
   ansible.builtin.assert:
     that:
+      - not (agent_box_harness_worker_push_pack_telemetry and agent_box_hub_probe_enabled)
       - agent_box_remote_harnesses_uid | int > 0
       - agent_box_caddy_zone is match('^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*\.[a-z]{2,}\Z')
       - agent_box_hub_app_commit is match('^[a-f0-9]{40}\Z')
@@ -46,6 +47,16 @@
     group: root
     mode: "0644"
   when: agent_box_hub_worker_enabled or agent_box_hub_probe_enabled
+
+- name: Ensure the worker session directories exist before systemd mounts them
+  become: true
+  become_user: "{{ agent_box_user }}"
+  ansible.builtin.file:
+    path: "{{ agent_box_remote_harnesses_home }}/{{ item }}"
+    state: directory
+    mode: "0700"
+  loop: [.gemini, .cache, .claude, .codex]
+  when: agent_box_hub_worker_enabled
 
 - name: Reconcile each Hub client as the session user
   ansible.builtin.include_tasks: hub_client.yml

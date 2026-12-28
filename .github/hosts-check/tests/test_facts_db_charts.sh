@@ -1532,7 +1532,7 @@ EOF
   [[ $(qu postgres -c "$rows") == "$before" ]] || { echo "upgrade: a row changed" >&2; exit 1; }
   [[ $(digest upgrade) == "$fp" ]] || { echo "upgrade: the upgraded digest is not a new database's" >&2; exit 1; }
   [[ $(qu postgres -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'loop'") == 70 ]] ||
-    { echo "upgrade: not the forty-two tables" >&2; exit 1; }
+    { echo "upgrade: not the seventy tables" >&2; exit 1; }
   [[ $(qu postgres -c "SELECT count(*) FROM pg_trigger WHERE tgrelid::regclass::text LIKE 'loop.%' AND NOT tgisinternal") == 38 ]] ||
     { echo "upgrade: not the thirty-eight triggers" >&2; exit 1; }
   ugrants=$(qu postgres -c "SELECT string_agg(format('%s:%s:%s', grantee, table_name, privs), ' ' ORDER BY grantee, table_name)

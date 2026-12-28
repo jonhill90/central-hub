@@ -140,7 +140,38 @@ for name in ("hub-harness-worker", "hub-pack-probe"):
     assert "--token-file %h/.config/central-hub/worker-token" in unit
     assert "ProtectHome=read-only" in unit and "ProtectSystem=strict" in unit
     if name == "hub-harness-worker":
-        assert "PrivateTmp=yes" in unit and "clone --quiet --no-local" in unit
+        import shlex, shutil, subprocess, tempfile
+        from pathlib import Path
+
+        assert "PrivateTmp=yes" in unit
+        assert "ReadWritePaths=%h/.gemini %h/.config %h/.cache %h/.claude %h/.codex" in unit
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source.git"
+            tree = Path(tmp) / "wt-hub"
+            def git(path, *args):
+                return subprocess.check_output(["git", "-C", path, *args], text=True).strip()
+
+            git(tmp, "init", "-q", "seed")
+            git(Path(tmp) / "seed", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                "commit", "--no-gpg-sign", "--allow-empty", "-qm", "base")
+            git(tmp, "clone", "-q", "--bare", "seed", str(source))
+            rendered = env.get_template(name + ".service.j2").render(context, agent_box_hub_worker_source=str(source))
+            # Map the unit's private /tmp to the fixture before running its checkout commands.
+            commands = [shlex.split(line.split("=", 1)[1]) for line in rendered.splitlines()
+                        if line.startswith(("ExecStartPre=/usr/bin/git ", "ExecStartPre=/usr/bin/rm "))]
+            assert len(commands) == 4
+            for _ in range(2):
+                for command in commands:
+                    exe = {"/usr/bin/rm": shutil.which("rm") or "/bin/rm",
+                           "/usr/bin/git": shutil.which("git") or "git"}.get(command[0], command[0])
+                    subprocess.run([exe, *(str(Path(tmp) / Path(arg).name) if arg in ("/tmp/wt-hub", "/tmp/hub-studio.git")
+                                    else arg for arg in command[1:])], check=True)
+                assert (tree / ".git").is_file()
+                assert git(tree, "branch", "--show-current") == "feat/studio-edit"
+                assert git(tree, "config", "--get", "remote.origin.url") == "https://github.com/jonhill90/central-hub-app.git"
+                assert git(tree, "rev-parse", "HEAD") == git(source, "rev-parse", "HEAD")
+                assert not git(tree, "status", "--porcelain")
+                (tree / "stale").touch()
         assert "-C /tmp/wt-hub" in unit and "worker --max-jobs 1 --studio --workdir /tmp/wt-hub" in unit
         assert "--harnesses antigravity --host-label" in unit
     else:

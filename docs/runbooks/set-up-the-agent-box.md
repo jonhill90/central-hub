@@ -402,10 +402,14 @@ role to stop those reports. Use a single reporter per box.
   and apply the full role first to stop the system worker. Set
   `agent_box_hub_worker_source` to an absolute local bare mirror ending in
   `.git`. Studio requires `[antigravity]` as the only harness.
-  Each worker start clones the mirror without hard links into a fresh private
-  `/tmp/wt-hub`. The home and system trees are read-only. Only use this for
+  Each start copies the mirror into private temporary storage and creates a
+  clean linked worktree at `/tmp/wt-hub` on `feat/studio-edit` from the mirror's
+  HEAD. The copy uses the app's GitHub HTTPS origin. The worker can write to
+  `.gemini`, `.claude`, `.codex`, `.cache` and `.config` in its home directory.
+  The Hub and systemd configuration directories stay read-only. Only use this for
   jobs that publish their results before exit. The worker exits after one job and discards the checkout.
-- For `agent_box_hub_probe_enabled`, verify authenticated POST requests to
+- For `agent_box_hub_probe_enabled`, first disable system worker telemetry as
+  described above. The role rejects both publishers together. Verify authenticated POST requests to
   `/workbench/harness/packs/telemetry` through the
   [c1 worker route](run-loop-engine-on-c1.md).
 
