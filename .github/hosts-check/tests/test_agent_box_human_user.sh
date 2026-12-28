@@ -143,7 +143,10 @@ assert defaults["agent_box_harness_worker_extra_harnesses"] == specs["agent_box_
 studio_template = env.get_template("central-hub-studio-worker.service.j2")
 studio = studio_template.render(worker_vars)
 directory = worker_vars["agent_box_harness_worker_dir"]
-wt = directory + "/studio-wt"
+wt, = re.findall(r"^ExecStart=.* --workdir (\S+)", studio, re.MULTILINE)
+assert re.fullmatch(r"/(?:private/)?tmp/wt-[\w.-]+", wt)
+assert wt == "/tmp/wt-studio"
+assert "PrivateTmp=yes" in studio
 assert studio.count("ExecStart=") == 1
 assert (f"ExecStart=/usr/bin/env -C {wt} /usr/bin/python3 -m loop_engine worker --studio --workdir {wt} "
         f"--hub-url https://hub.example.invalid --token-file {directory}/worker-token "
@@ -183,20 +186,29 @@ for name in ("hub-harness-worker", "hub-pack-probe"):
             git(tmp, "init", "-q", str(seed))
             git(seed, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
                 "commit", "--no-gpg-sign", "--allow-empty", "-qm", "base")
-            git(seed, "checkout", "-q", "--detach")
             rendered = studio_template.render(worker_vars, agent_box_libexec_dir=tmp, agent_box_harness_worker_dir=tmp)
             setup = [shlex.split(line.split("=", 1)[1]) for line in rendered.splitlines() if line.startswith("ExecStartPre=")]
-            studio_tree = Path(tmp) / "studio-wt"
+            studio_tree = Path(tmp) / "wt-studio"
+            bare = "/tmp/studio-bare.git"
             assert len(setup) == 4
-            assert setup[0] == ["/usr/bin/rm", "-rf", "--", str(studio_tree), str(Path(tmp) / "studio-bare.git")]
-            for _ in range(2):
+            assert setup[0] == ["/usr/bin/rm", "-rf", "--", wt, bare]
+            assert setup[-1] == ["/usr/bin/git", "-C", bare, "worktree", "add", "-B", "feat/studio-edit", wt, "HEAD"]
+            # Keep the service's private /tmp paths inside the fixture.
+            paths = {wt: str(studio_tree), bare: str(Path(tmp) / "studio-bare.git")}
+            for detached in (False, True, True):
+                if detached and git(seed, "branch", "--show-current"):
+                    git(seed, "branch", "feat/studio-edit")
+                    git(seed, "checkout", "-q", "--detach")
+                    git(seed, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                        "commit", "--no-gpg-sign", "--allow-empty", "-qm", "detached pin")
                 for exe, *args in setup:
-                    subprocess.run([shutil.which(Path(exe).name), *args], check=True)
+                    subprocess.run([shutil.which(Path(exe).name), *(paths.get(arg, arg) for arg in args)], check=True)
                 assert git(studio_tree, "branch", "--show-current") == "feat/studio-edit"
                 assert git(studio_tree, "remote", "get-url", "origin") == "https://github.com/jonhill90/central-hub-app.git"
                 assert git(studio_tree, "rev-parse", "HEAD") == git(seed, "rev-parse", "HEAD")
                 assert not git(studio_tree, "status", "--porcelain")
                 (studio_tree / "stale").touch()
+            git(seed, "branch", "-D", "feat/studio-edit")
             git(tmp, "clone", "-q", "--bare", str(seed), str(source))
             rendered = env.get_template(name + ".service.j2").render(context, agent_box_hub_worker_source=str(source))
             # Map the unit's private /tmp to the fixture before running its checkout commands.

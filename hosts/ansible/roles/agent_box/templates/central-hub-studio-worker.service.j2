@@ -17,11 +17,11 @@ Environment=PYTHONPATH={{ agent_box_libexec_dir }}/central-hub-app/services/loop
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
 # Copy objects from the root-owned checkout without sharing writable Git state.
-ExecStartPre=/usr/bin/rm -rf -- {{ agent_box_harness_worker_dir }}/studio-wt {{ agent_box_harness_worker_dir }}/studio-bare.git
-ExecStartPre=/usr/bin/git clone --bare --no-local "--upload-pack=git -c safe.directory={{ agent_box_libexec_dir }}/central-hub-app/.git upload-pack" {{ agent_box_libexec_dir }}/central-hub-app {{ agent_box_harness_worker_dir }}/studio-bare.git
-ExecStartPre=/usr/bin/git -C {{ agent_box_harness_worker_dir }}/studio-bare.git remote set-url origin https://github.com/jonhill90/central-hub-app.git
-ExecStartPre=/usr/bin/git -C {{ agent_box_harness_worker_dir }}/studio-bare.git worktree add -b feat/studio-edit {{ agent_box_harness_worker_dir }}/studio-wt HEAD
-ExecStart=/usr/bin/env -C {{ agent_box_harness_worker_dir }}/studio-wt /usr/bin/python3 -m loop_engine worker --studio --workdir {{ agent_box_harness_worker_dir }}/studio-wt --hub-url {{ agent_box_harness_worker_hub_url }} --token-file {{ agent_box_harness_worker_dir }}/worker-token --worker-id {{ agent_box_harness_worker_id }}-studio --harnesses antigravity --host-label agent-box
+ExecStartPre=/usr/bin/rm -rf -- /tmp/wt-studio /tmp/studio-bare.git
+ExecStartPre=/usr/bin/git clone --bare --no-local "--upload-pack=git -c safe.directory={{ agent_box_libexec_dir }}/central-hub-app/.git upload-pack" {{ agent_box_libexec_dir }}/central-hub-app /tmp/studio-bare.git
+ExecStartPre=/usr/bin/git -C /tmp/studio-bare.git remote set-url origin https://github.com/jonhill90/central-hub-app.git
+ExecStartPre=/usr/bin/git -C /tmp/studio-bare.git worktree add -B feat/studio-edit /tmp/wt-studio HEAD
+ExecStart=/usr/bin/env -C /tmp/wt-studio /usr/bin/python3 -m loop_engine worker --studio --workdir /tmp/wt-studio --hub-url {{ agent_box_harness_worker_hub_url }} --token-file {{ agent_box_harness_worker_dir }}/worker-token --worker-id {{ agent_box_harness_worker_id }}-studio --harnesses antigravity --host-label agent-box
 KillSignal=SIGTERM
 TimeoutStopSec=60
 Restart=on-failure
