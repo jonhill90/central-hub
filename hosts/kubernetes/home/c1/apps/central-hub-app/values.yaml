@@ -14,7 +14,7 @@ harnessConnect:
 # (Activation gate items 3 and 6: no token, no image automation; a new commit is a reviewed pull request).
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "cdc455ff1fd92f9ec6162b837e2f5784844f37c3"
+  commit: "fb40ae8e31287e6a066151b2eed734f5f9304798"
   # The app's folder in that repository: services/web, as now, for the commits from the services/ layout on. "": the pinned
   # commit is built at the repository root, the layout before services/.
   path: services/web
