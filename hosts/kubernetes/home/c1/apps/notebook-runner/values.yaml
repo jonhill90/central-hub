@@ -8,10 +8,10 @@ labels: notebook
 # fallback; GitHub gives each job to whichever is idle.
 runnerName: notebook-c1
 # actions/runner, the same pin as VM 300 (hosts/ansible/roles/ci_runner/defaults/main.yml, STD-0003):
-# v2.338.2 and the SHA-256 of actions-runner-linux-x64-2.338.2.tar.gz. Self-update is off, so a newer
+# v2.339.0 and the SHA-256 of actions-runner-linux-x64-2.339.0.tar.gz. Self-update is off, so a newer
 # release reaches the pod only through a PR that moves both pins.
-runnerVersion: 2.338.2
-runnerSha256: baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
+runnerVersion: 2.339.0
+runnerSha256: f0838d46be1acab720e7d01fdb60ff7b3b5b6c763c3de9d045aadfcbbb4a1599
 # What the notebook's jobs run: bash, git and python3 (99-meta/tools/org-check/check-all.sh), plus the
 # runner's own .NET needs (glibc, OpenSSL, zlib, Kerberos). python:3.12.15-bookworm is built on
 # buildpack-deps:bookworm, which has git, curl and those libraries but no ICU, so the pod runs .NET in
