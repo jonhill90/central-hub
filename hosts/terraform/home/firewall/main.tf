@@ -19,10 +19,6 @@ resource "proxmox_virtual_environment_vm" "opnsense" {
   on_boot = true
   started = true
 
-  startup {
-    order = 1
-  }
-
   operating_system {
     type = "other"
   }
@@ -72,6 +68,6 @@ resource "proxmox_virtual_environment_vm" "opnsense" {
 
   lifecycle {
     # The image is read only when the disk is first created.
-    ignore_changes = [disk[0].import_from]
+    ignore_changes = [disk[0].import_from, startup]
   }
 }

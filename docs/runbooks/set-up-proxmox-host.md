@@ -7,7 +7,7 @@ runner: the owner
 outcome: a Proxmox VE 9 host on the no-subscription repositories, fully upgraded, with a tested break-glass login, key-only SSH, a least-privilege agent account and API token, notifications, backups and a host firewall
 needs: console or LAN access to the host as root@pam; a password manager with an offline copy; a TOTP app
 private-values: [host-name, host-address, root-pam-password, root-pam-recovery-keys, pve-iac-token, home-lan-range, backup-disk-id]
-files: [hosts/ansible/playbooks/proxmox-safety.yml]
+files: [hosts/ansible/playbooks/proxmox-safety.yml, hosts/ansible/playbooks/proxmox-grub-sata.yml, hosts/ansible/playbooks/proxmox-boot-order.yml]
 last-tested:
 superseded-by:
 ---
@@ -181,6 +181,28 @@ proxmox-boot-tool status
 ```
 
 On an ext4/LVM install `proxmox-boot-tool status` prints `E: /etc/kernel/proxmox-boot-uuids does not exist`; that is expected, because GRUB boots via shimx64.efi and proxmox-boot-tool only manages ZFS-root installs [model].
+
+**SATA SSD freezes on a GRUB host.** If the host freezes and the kernel log shows `failed command: READ FPDMA QUEUED` with `Emask 0x50` on a SATA SSD, `playbooks/proxmox-grub-sata.yml` adds `libata.force=1.00:noncq` (no command queuing on that port) and `ahci.mobile_lpm_policy=1` (no link power saving) to the kernel command line, and keeps the other flags [inferred: that these stop the freeze is not yet measured]. Check the port number in `dmesg` first, and override `proxmox_grub_sata_params` if it is not `1.00`. It never reboots.
+
+```bash
+# from hosts/ansible, with your private inventory
+ansible-playbook -i <inventory> playbooks/proxmox-grub-sata.yml --check --diff
+ansible-playbook -i <inventory> playbooks/proxmox-grub-sata.yml
+# after the next reboot, on the host
+cat /proc/cmdline
+```
+
+To undo it, remove the two flags from `/etc/default/grub` (the play leaves a dated backup beside it), run `update-grub` and reboot.
+
+**VM boot order.** After creating or replacing guests, run as root on the Proxmox host via the private inventory. OpenTofu ignores `startup` so API tokens need no additional privileges. At host boot, OPNsense (100) gets 60 seconds for Unbound before the c1 control plane (200) starts, then the worker (201) follows 15 seconds later. These are fixed delays. The play never reboots the host or restarts guests.
+
+```bash
+# from hosts/ansible
+ansible-playbook -i <inventory> playbooks/proxmox-boot-order.yml --check
+ansible-playbook -i <inventory> playbooks/proxmox-boot-order.yml
+```
+
+Record each prior `qm config <vmid>` startup line for rollback. Restore it with `qm set <vmid> --startup <prior-value>` or use `qm set <vmid> --delete startup` if absent. Override `proxmox_vm_boot_order` with `-e @file.yml` for other IDs. Only entries with `allow_missing: true` may be absent.
 
 **Ongoing updates:** options [S2 table, unattended-upgrades row]:
 
