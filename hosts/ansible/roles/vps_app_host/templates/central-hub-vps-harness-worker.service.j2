@@ -1,0 +1,18 @@
+[Unit]
+Description=Central Hub VPS Hermes/OpenClaw harness pull worker
+After=network-online.target docker.service
+Wants=network-online.target
+ConditionPathExists={{ vps_app_host_harness_worker_token_file }}
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I {{ vps_app_host_harness_worker_path }} --hub-url {{ vps_app_host_harness_worker_hub_url }} --token-file {{ vps_app_host_harness_worker_token_file }} --worker-id {{ vps_app_host_harness_worker_id }} --harnesses {{ vps_app_host_harness_worker_harnesses | join(',') }} --host-label {{ vps_app_host_harness_worker_host_label }} --hermes-container {{ vps_app_host_harness_worker_hermes_container }} --openclaw-container {{ vps_app_host_harness_worker_openclaw_container }} --job-timeout {{ vps_app_host_harness_worker_job_timeout }} --poll-interval {{ vps_app_host_harness_worker_poll_interval }}
+Restart=on-failure
+RestartSec=15
+MemoryMax=256M
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
