@@ -59,6 +59,49 @@
     mode: "0755"
   when: vps_app_host_rex_bridge_enabled | bool
 
+- name: Check VPS Hermes/OpenClaw harness pull worker settings when enabled
+  ansible.builtin.assert:
+    that:
+      - vps_app_host_harness_worker_hub_url is match('^https://[A-Za-z0-9.-]+(:443)?(/\\S*)?$')
+    fail_msg: >-
+      vps_app_host_harness_worker_hub_url must be an https:// URL on port 443 (D-0046 rule 3)
+    quiet: true
+  when: vps_app_host_harness_worker_enabled | bool
+
+- name: VPS Hermes/OpenClaw harness pull worker script, root-owned (SPEC-0031)
+  ansible.builtin.copy:
+    src: vps-harness-worker.py
+    dest: "{{ vps_app_host_harness_worker_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  register: vps_app_host_harness_worker_script
+  when: vps_app_host_harness_worker_enabled | bool
+
+- name: VPS Hermes/OpenClaw harness pull worker systemd unit
+  ansible.builtin.template:
+    src: central-hub-vps-harness-worker.service.j2
+    dest: /etc/systemd/system/central-hub-vps-harness-worker.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: vps_app_host_harness_worker_unit
+  when: vps_app_host_harness_worker_enabled | bool
+
+- name: VPS Hermes/OpenClaw harness pull worker service enabled
+  ansible.builtin.systemd_service:
+    name: central-hub-vps-harness-worker.service
+    enabled: true
+    state: >-
+      {{ 'restarted' if (
+        vps_app_host_harness_worker_script is changed
+        or vps_app_host_harness_worker_unit is changed
+      ) else 'started' }}
+    daemon_reload: "{{ vps_app_host_harness_worker_unit is changed }}"
+  when:
+    - vps_app_host_harness_worker_enabled | bool
+    - not (ansible_check_mode and (vps_app_host_harness_worker_unit is changed))
+
 - name: Check Paperclip delegation bridge settings when enabled
   ansible.builtin.assert:
     that:

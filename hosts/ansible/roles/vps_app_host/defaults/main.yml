@@ -106,6 +106,19 @@ vps_app_host_context_sync_interval: 15min
 vps_app_host_rex_bridge_enabled: false
 vps_app_host_rex_bridge_path: /usr/local/bin/rex-chat-bridge.py
 
+# Opt-in VPS Hermes/OpenClaw pull worker for loop-engine /workbench/harness (SPEC-0031).
+vps_app_host_harness_worker_enabled: false
+vps_app_host_harness_worker_path: /usr/local/sbin/vps-harness-worker.py
+vps_app_host_harness_worker_hub_url: ""
+vps_app_host_harness_worker_token_file: /etc/vps-apps/harness-worker.token
+vps_app_host_harness_worker_id: vps-palapapps01
+vps_app_host_harness_worker_host_label: palapapps01
+vps_app_host_harness_worker_harnesses: [hermes, openclaw]
+vps_app_host_harness_worker_hermes_container: hermes
+vps_app_host_harness_worker_openclaw_container: openclaw
+vps_app_host_harness_worker_job_timeout: 180
+vps_app_host_harness_worker_poll_interval: 2
+
 # Every Hermes profile runs its terminal in bubblewrap with this shared working folder (the host's ~hermes/sandbox-work,
 # bound by Compose). Every profile sees the shared read-only binds (agent-notebook and graphify-out) mounted under
 # /opt/hermes-ro/ (outside HERMES_HOME=/opt/data so upstream bubblewrap's is_sensitive_source never drops them when

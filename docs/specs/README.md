@@ -107,3 +107,4 @@ The agent that writes the code does not edit the acceptance criteria in the same
 | SPEC-0028 | [Streamline agent-box applies, wire shared-brain Split DNS, and guard tailnet SSH users](0028-box-apply-memory-split-dns-and-tailnet-ssh-guard.md) | proposed | 2026-12-26 |
 | SPEC-0029 | [Author vendor-native Azure AI Landing Zone spoke OpenTofu blueprint](0029-azure-ai-landing-zone-spoke-blueprint.md) | proposed | 2026-12-26 |
 | SPEC-0030 | [Provision workbench-01 isolated branch previews and opt-in burst worker](0030-workbench-previews-and-burst-worker.md) | proposed | 2026-12-26 |
+| SPEC-0031 | [Opt-in VPS Hermes/OpenClaw pull worker for loop-engine /workbench/harness](0031-vps-hermes-openclaw-harness-worker.md) | proposed | 2026-12-29 |
