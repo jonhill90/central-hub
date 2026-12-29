@@ -980,11 +980,12 @@
       - agent_box_harness_worker_commit is match('^[0-9a-f]{40}$')
     fail_msg: >-
       agent_box_harness_worker_enabled needs hub_url (https), an id (a-z, 0-9, . _ -), harnesses from claude-acpx,
-      codex-acpx, gemini-acpx, antigravity, claude-code and codex, and the full sha of a central-hub-app commit.
-      Both harness settings must be lists. Studio needs a boolean switch and room for -studio in the 64-character id.
+      codex-acpx, gemini-acpx, antigravity, claude-code, codex, hermes and openclaw, and the full sha of a
+      central-hub-app commit. Both harness settings must be lists. Studio needs a boolean switch and room for -studio
+      in the 64-character id.
     quiet: true
   vars:
-    agent_box_allowed_harnesses: [claude-acpx, codex-acpx, gemini-acpx, antigravity, claude-code, codex]
+    agent_box_allowed_harnesses: [claude-acpx, codex-acpx, gemini-acpx, antigravity, claude-code, codex, hermes, openclaw]
   when: agent_box_harness_worker_enabled | bool
   tags: [wrappers, harness_worker]
 
