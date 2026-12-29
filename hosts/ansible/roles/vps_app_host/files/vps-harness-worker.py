@@ -22,7 +22,7 @@ SECRET_RE = re.compile(
     r"(?:api[_-]?key|token|secret|password)\s*[=:]\s*['\"]?[A-Za-z0-9._\-/+=]{8,}['\"]?)"
 )
 JSON_SECRET_RE = re.compile(
-    r'(?i)("(?:password|passwd|token|secret|api[_-]?key|authorization|bearer|private[_-]?key)"\s*:\s*)"[^"]+"'
+    r'(?i)("(?:password|passwd|token|secret|api[_-]?key|authorization|bearer|private[_-]?key)"\s*:\s*)"(?:\\.|[^"\\])*(?:"|$)'
 )
 
 MAX_OUTPUT_BYTES, MAX_ERROR_CHARS = 64 * 1024, 1000
