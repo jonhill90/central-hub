@@ -95,6 +95,10 @@ resource "proxmox_virtual_environment_vm" "node" {
   on_boot = true
   started = true
 
+  lifecycle {
+    ignore_changes = [startup]
+  }
+
   clone {
     # Through the resource when this state owns the template, so the clone waits for it.
     vm_id = var.create_template ? proxmox_virtual_environment_vm.template[0].vm_id : var.template_vm_id

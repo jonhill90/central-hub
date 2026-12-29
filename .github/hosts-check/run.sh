@@ -138,6 +138,8 @@ check_ansible() {
   suite bash "$here/tests/test_restore_check_log.sh"
   suite bash "$here/tests/test_check_realm_otp.sh"
   suite bash "$here/tests/test_proxmox_sso.sh"
+  suite bash "$here/tests/test_proxmox_grub_sata.sh"
+  suite bash "$here/tests/test_proxmox_boot_order.sh"
   suite bash "$here/tests/test_proxmox_signin_check.sh"
   suite bash "$here/tests/test_agent_access_rights.sh"
   suite bash "$here/tests/test_iac_access_pools.sh"

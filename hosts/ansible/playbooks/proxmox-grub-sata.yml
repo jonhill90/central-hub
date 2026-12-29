@@ -1,0 +1,91 @@
+---
+# SATA link settings on the Proxmox host's kernel command line, against host freezes on a SATA SSD (failed
+# READ FPDMA QUEUED, Emask 0x50): NCQ off on ata1.00 and AHCI link power management held at max performance.
+# It only adds to GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub and keeps every other flag. When a flag it wants is
+# already there with another value, it refuses and changes nothing. update-grub runs only when the file changed.
+# It never reboots: the flags apply at the next boot, then `cat /proc/cmdline` shows them.
+# The ATA port number (1.00) is the host's own; check it in `dmesg` and override proxmox_grub_sata_params if it differs.
+# For a host that boots with GRUB (docs/runbooks/set-up-proxmox-host.md, step 2), not systemd-boot.
+#   ansible-playbook playbooks/proxmox-grub-sata.yml --check --diff
+- name: Proxmox host, SATA kernel parameters
+  hosts: proxmox
+  become: false
+  gather_facts: false
+  vars:
+    proxmox_grub_sata_params:
+      - libata.force=1.00:noncq
+      - ahci.mobile_lpm_policy=1
+    proxmox_grub_default_file: /etc/default/grub
+    proxmox_grub_cfg_file: /boot/grub/grub.cfg
+    proxmox_grub_update_command: update-grub
+  tasks:
+    - name: Grub | Read the defaults file
+      ansible.builtin.slurp:
+        src: "{{ proxmox_grub_default_file }}"
+      register: grub_default
+
+    - name: Grub | Find the kernel command line (the last assignment wins, as in a shell)
+      ansible.builtin.set_fact:
+        grub_lines: >-
+          {{ grub_default.content | b64decode | regex_findall('^GRUB_CMDLINE_LINUX_DEFAULT=.*$', multiline=True) }}
+
+    - name: Grub | The command line is one plain quoted value
+      ansible.builtin.assert:
+        that:
+          - grub_lines | length > 0
+          - grub_lines | last is match('^GRUB_CMDLINE_LINUX_DEFAULT=("[^"$`\\\\]*"|\'[^\']*\')\s*$')
+        fail_msg: >-
+          {{ proxmox_grub_default_file }} has no GRUB_CMDLINE_LINUX_DEFAULT="..." line this play can edit safely
+          (missing, unquoted, or using variables or escapes); edit it by hand
+        quiet: true
+
+    - name: Grub | The flags there now, and the ones to add
+      ansible.builtin.set_fact:
+        grub_flags: "{{ (grub_lines | last).split('=', 1)[1].strip()[1:-1].split() }}"
+
+    - name: Grub | No wanted flag is there with another value
+      ansible.builtin.assert:
+        that: >-
+          grub_flags | select('match', '^' ~ (item.split('=')[0] | regex_escape) ~ '(=|$)')
+          | reject('equalto', item) | list | length == 0
+        fail_msg: >-
+          {{ item.split('=')[0] }} is already on the kernel command line with another value; merge it by hand, or set
+          proxmox_grub_sata_params to the value wanted
+        quiet: true
+      loop: "{{ proxmox_grub_sata_params }}"
+
+    - name: Grub | Add the missing flags
+      ansible.builtin.lineinfile:
+        path: "{{ proxmox_grub_default_file }}"
+        regexp: "^GRUB_CMDLINE_LINUX_DEFAULT="
+        line: >-
+          GRUB_CMDLINE_LINUX_DEFAULT="{{ (grub_flags + (proxmox_grub_sata_params | reject('in', grub_flags) | list)) | join(' ') }}"
+        backup: true
+      when: proxmox_grub_sata_params | reject('in', grub_flags) | list | length > 0
+      notify: Update grub
+
+    - name: Grub | Regenerate the boot menu now, so the check below reads the new one
+      ansible.builtin.meta: flush_handlers
+
+    - name: Grub | Read the boot menu
+      ansible.builtin.slurp:
+        src: "{{ proxmox_grub_cfg_file }}"
+      register: grub_cfg
+      when: not ansible_check_mode
+
+    # Catches a file in /etc/default/grub.d/ that replaces the line, and an earlier update-grub that failed.
+    - name: Grub | The boot menu carries every flag
+      ansible.builtin.assert:
+        that: (grub_cfg.content | b64decode) is search('(?m)^\s*linux\s.*\s' ~ (item | regex_escape) ~ '(\s|$)')
+        fail_msg: >-
+          {{ item }} is in {{ proxmox_grub_default_file }} but not in {{ proxmox_grub_cfg_file }}: look for an override in
+          /etc/default/grub.d/, or run update-grub and read its errors
+        quiet: true
+      loop: "{{ proxmox_grub_sata_params }}"
+      when: not ansible_check_mode
+
+  handlers:
+    - name: Update grub
+      ansible.builtin.command: "{{ proxmox_grub_update_command }}"
+      changed_when: true
+      when: not ansible_check_mode
