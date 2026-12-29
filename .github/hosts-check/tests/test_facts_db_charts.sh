@@ -1451,7 +1451,7 @@ else
     WHERE c.relnamespace = 'loop'::regnamespace AND a.attacl IS NOT NULL")
   [[ $acl == 0 ]] || { echo "loop-schema: $acl column grants left in loop" >&2; exit 1; }
   # Columns, types, defaults, identities, constraints, indexes, triggers and functions, as one digest. The value is that of
-  # central-hub-app's services/loop-engine/sql/loop_schema.sql at fe72c106 plus c1's screen_takeovers, so the two stay the same; a
+  # central-hub-app's services/loop-engine/sql/loop_schema.sql at c97d1cd9 plus c1's screen_takeovers, so the two stay the same; a
   # change there changes it here too.
   digest() {  # digest <database>
     psql -X -q -v ON_ERROR_STOP=1 -At -U postgres -d "$1" <<'EOF'
@@ -1472,7 +1472,7 @@ SELECT md5(string_agg(x, E'\n' ORDER BY x)) FROM (
 EOF
   }
   fp=$(digest facts)
-  [[ $fp == 2060f902dd17cf4c9bbac537c49a11e5 ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
+  [[ $fp == d06e8dab16be15238243a57a6308655d ]] || { echo "loop-schema: schema digest $fp is not loop_schema.sql's" >&2; exit 1; }
   echo "test_facts_db_charts: loop-schema.sql ran three times on PostgreSQL $(q postgres -c 'SHOW server_version')"
 
   # The upgrade c1 takes: a database the file before spec 0050 made (main's at df76f9f9, kept beside this test because CI
