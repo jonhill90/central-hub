@@ -140,6 +140,15 @@ for key in ("agent_box_harness_worker_commit", "agent_box_hub_app_commit", "agen
 
 assert defaults["agent_box_studio_worker_enabled"] is specs["agent_box_studio_worker_enabled"]["default"] is True
 assert defaults["agent_box_harness_worker_extra_harnesses"] == specs["agent_box_harness_worker_extra_harnesses"]["default"]
+tasks_list = yaml.safe_load(open(role + "/tasks/main.yml"))
+hw_assert = next(x for x in tasks_list if x.get("name") == "The harness worker's settings hold")
+assert set(hw_assert["vars"]["agent_box_allowed_harnesses"]) == {
+    "claude-acpx", "codex-acpx", "gemini-acpx", "antigravity", "claude-code", "codex", "hermes", "openclaw"
+}
+for opt_h in ("hermes", "openclaw"):
+    assert opt_h in specs["agent_box_harness_worker_harnesses"]["description"]
+svc_with_opt = system_unit.render(dict(worker_vars, agent_box_harness_worker_extra_harnesses=["antigravity", "hermes", "openclaw"]))
+assert "--harnesses claude-acpx,antigravity,hermes,openclaw " in svc_with_opt
 studio_template = env.get_template("central-hub-studio-worker.service.j2")
 studio = studio_template.render(worker_vars)
 directory = worker_vars["agent_box_harness_worker_dir"]
