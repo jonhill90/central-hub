@@ -375,7 +375,7 @@ ALTER TABLE loop.workbench_providers DROP CONSTRAINT IF EXISTS workbench_provide
 ALTER TABLE loop.workbench_providers ADD CONSTRAINT workbench_providers_harness_keyless CHECK (
   (kind = 'acpx_harness') = (base_url ~ '^acpx://')
   AND (kind <> 'acpx_harness'
-       OR (base_url IN ('acpx://claude-acpx', 'acpx://codex-acpx', 'acpx://gemini-acpx')
+       OR (base_url IN ('acpx://claude-acpx', 'acpx://codex-acpx', 'acpx://gemini-acpx', 'acpx://antigravity', 'acpx://hermes', 'acpx://openclaw', 'acpx://claude-code', 'acpx://codex')
            AND secret_ref IS NULL AND key_hint IS NULL))
 );
 -- Spec 0045: the column's own shape takes vault: too. Replaced with the same text each time.
@@ -680,7 +680,7 @@ CREATE TABLE IF NOT EXISTS loop.harness_workers (
 CREATE TABLE IF NOT EXISTS loop.harness_jobs (
   job_id           TEXT PRIMARY KEY CHECK (job_id ~ '^hj-[0-9a-f]{8,64}$'),
   job_kind         TEXT NOT NULL CHECK (job_kind IN ('chat', 'loop_step')),
-  harness          TEXT NOT NULL CHECK (harness IN ('claude-acpx', 'codex-acpx', 'gemini-acpx', 'antigravity', 'hermes', 'claude-code', 'codex')),
+  harness          TEXT NOT NULL CHECK (harness IN ('claude-acpx', 'codex-acpx', 'gemini-acpx', 'antigravity', 'hermes', 'openclaw', 'claude-code', 'codex')),
   agent_id         TEXT NOT NULL CHECK (agent_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
   thread_id        TEXT CHECK (thread_id IS NULL OR thread_id ~ '^ct-[0-9a-f]{8,64}$'),
   run_id           TEXT CHECK (run_id IS NULL OR run_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'),
@@ -708,7 +708,7 @@ CREATE INDEX IF NOT EXISTS harness_jobs_thread ON loop.harness_jobs (thread_id);
 CREATE INDEX IF NOT EXISTS harness_jobs_run ON loop.harness_jobs (run_id);
 ALTER TABLE loop.harness_jobs DROP CONSTRAINT IF EXISTS harness_jobs_harness_check;
 ALTER TABLE loop.harness_jobs ADD CONSTRAINT harness_jobs_harness_check
-  CHECK (harness IN ('claude-acpx', 'codex-acpx', 'gemini-acpx', 'antigravity', 'hermes', 'claude-code', 'codex'));
+  CHECK (harness IN ('claude-acpx', 'codex-acpx', 'gemini-acpx', 'antigravity', 'hermes', 'openclaw', 'claude-code', 'codex'));
 
 -- Spec 0045: a generated projection of ontology.json (src/loop_engine/ontology.py, sync_ontology_projection), the
 -- same columns as SqliteWorkbenchStore's. The file in git is the source; these rows are replaced whole, in one
