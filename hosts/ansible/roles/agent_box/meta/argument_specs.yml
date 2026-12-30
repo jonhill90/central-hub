@@ -414,7 +414,7 @@ argument_specs:
         description: "Enable --auth-broker on the system harness worker."
       agent_box_harness_worker_commit:
         type: str
-        default: "cf27506aa8ade4cbf17031cddd05c70fbbf85302"
+        default: "25965c4004728ab5ae227fdd3018ef92d3732e63"
         description: "The central-hub-app commit (full sha) whose services/loop-engine the worker runs."
       agent_box_harness_worker_dir:
         type: path
@@ -470,7 +470,7 @@ argument_specs:
         description: "Publish pack measurements every two minutes."
       agent_box_hub_app_commit:
         type: str
-        default: "cf27506aa8ade4cbf17031cddd05c70fbbf85302"
+        default: "25965c4004728ab5ae227fdd3018ef92d3732e63"
         description: "Reviewed app commit supporting the selected commands."
       agent_box_hub_worker_source:
         type: str
