@@ -610,7 +610,7 @@ agent_box_harness_worker_extra_harnesses: [antigravity, claude-code, codex]
 agent_box_studio_worker_enabled: true
 agent_box_harness_worker_push_pack_telemetry: true
 agent_box_harness_worker_auth_broker: true
-agent_box_harness_worker_commit: "b57284aa87311e7ba0fe98355e68bf3275b1e72c"
+agent_box_harness_worker_commit: "cf27506aa8ade4cbf17031cddd05c70fbbf85302"
 agent_box_harness_worker_dir: /var/lib/agent-box-harness-worker
 
 # Opt-in off-site dead-man's-switch watchdog and monthly restic restore drill (default false),
@@ -632,7 +632,7 @@ agent_box_github_app_token_cli_enabled: true
 # under agent_box_user (never root/admin). Defaults to false; private tailnet IP stays in private inventory.
 agent_box_hub_worker_enabled: false
 agent_box_hub_probe_enabled: false
-agent_box_hub_app_commit: "b57284aa87311e7ba0fe98355e68bf3275b1e72c"
+agent_box_hub_app_commit: "cf27506aa8ade4cbf17031cddd05c70fbbf85302"
 agent_box_hub_worker_source: ""
 agent_box_hub_worker_harnesses: [antigravity]
 agent_box_hub_worker_auth_broker: true
