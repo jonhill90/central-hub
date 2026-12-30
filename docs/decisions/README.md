@@ -70,3 +70,4 @@ Each repository keeps its own decision records. This register holds central-hub'
 | D-0086 | [Streamline box-apply, wire memory Split DNS, and guard tailnet SSH users](0086-streamline-box-apply-wire-memory-split-dns-and-guard-tailnet-ssh-users.md) | accepted | D-0013, D-0043, D-0046 | 2026-12-26 |
 | D-0087 | [Build Azure AI Hub as a vendor-native landing zone spoke](0087-build-azure-ai-hub-as-vendor-native-landing-zone-spoke.md) | proposed | D-0013, D-0048, D-0085 | 2026-12-26 |
 | D-0088 | [Provision workbench previews with cloud-init, OpenTofu, and rootless Docker](0088-provision-workbench-previews-with-cloud-init-opentofu-and-rootless-docker.md) | proposed | D-0013, D-0047, D-0048 | 2026-12-26 |
+| D-0089 | [Proxy the Proxmox web UI on 443 through Caddy or Traefik off-host in an isolated LXC/VM, keeping port 8006 as the fallback](0089-proxy-proxmox-web-ui-on-443-through-caddy-or-traefik-off-host.md) | proposed | — | 2026-12-29 |
