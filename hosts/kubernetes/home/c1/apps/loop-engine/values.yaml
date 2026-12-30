@@ -16,7 +16,7 @@ confirmed: true
 # that holds `path`; the chart refuses confirmed without it.
 source:
   repoURL: https://github.com/jonhill90/central-hub-app.git
-  commit: "25965c4004728ab5ae227fdd3018ef92d3732e63"
+  commit: "2af763aa5d0863c388f1d15bd3173a9920b5d07b"
   path: services/loop-engine
 
 # Runs the server: the same stock Python image and digest as hub-mcp (no new image on the nodes). An init container installs
