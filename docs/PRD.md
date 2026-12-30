@@ -51,8 +51,8 @@ Measured directly from this repository by `python3 scripts/check_doc_facts.py`:
 |---|---|---|
 | Ansible roles | 35 | `hosts/ansible/roles/*/` |
 | Cluster c1 apps | 32 | `hosts/kubernetes/home/c1/apps/*/` |
-| VPS Compose services | 12 | `hosts/vps-apps/compose.yaml` (includes `hermes-memory-facade`) |
-| OpenTofu roots | 25 | `hosts/terraform/home/` (18), `gcp/` (5), `azure/` (2) |
+| VPS Compose services | 12 | `hosts/vps-apps/compose.yaml` (11 default + opt-in `hermes-memory-facade`) |
+| OpenTofu roots | 24 | `hosts/terraform/home/` (17; excludes shell-only `bootstrap/`), `gcp/` (5), `azure/` (2) |
 | Decision records (ADRs) | 63 | `D-0001`–`D-0088`; numbering gaps are intentional/folded (see `docs/decisions/CORRECTIONS.md`) |
 | Specs | 31 | `SPEC-0001`–`SPEC-0031` (zero numbering gaps) |
 

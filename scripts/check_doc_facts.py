@@ -10,11 +10,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def count_dirs(rel: str) -> int:
+def count_tf_roots(rel: str) -> int:
     path = ROOT / rel
     if not path.is_dir():
-        return 0
-    return sum(1 for p in path.iterdir() if p.is_dir())
+        raise RuntimeError(f"Missing directory: {path}")
+    return sum(1 for p in path.iterdir() if p.is_dir() and any(p.glob("*.tf")))
 
 
 def count_vps_services() -> list[str]:
@@ -47,11 +47,11 @@ def main() -> int:
 
     adrs = sorted(p.name for p in (ROOT / "docs/decisions").glob("0*.md"))
     specs = sorted(p.name for p in (ROOT / "docs/specs").glob("0*.md"))
-    roles = count_dirs("hosts/ansible/roles")
-    c1_apps = count_dirs("hosts/kubernetes/home/c1/apps")
-    tf_home = count_dirs("hosts/terraform/home")
-    tf_gcp = count_dirs("hosts/terraform/gcp")
-    tf_azure = count_dirs("hosts/terraform/azure")
+    roles = sum(1 for p in (ROOT / "hosts/ansible/roles").iterdir() if p.is_dir())
+    c1_apps = sum(1 for p in (ROOT / "hosts/kubernetes/home/c1/apps").iterdir() if p.is_dir())
+    tf_home = count_tf_roots("hosts/terraform/home")
+    tf_gcp = count_tf_roots("hosts/terraform/gcp")
+    tf_azure = count_tf_roots("hosts/terraform/azure")
     vps_svcs = count_vps_services()
     vps_count = len(vps_svcs)
 
@@ -74,8 +74,8 @@ def main() -> int:
         errors.append(f"docs/architecture.md missing '{vps_count} services'")
     word_map = {11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen"}
     vps_word = word_map.get(vps_count, str(vps_count))
-    if f"runs {vps_word} containers" not in readme and f"runs {vps_count} containers" not in readme:
-        errors.append(f"README.md missing VPS container count ({vps_count} / {vps_word})")
+    if f"defines {vps_word} services" not in readme and f"defines {vps_count} services" not in readme:
+        errors.append(f"README.md missing VPS service count ({vps_count} / {vps_word})")
 
     expected_prd = [
         f"| Ansible roles | {roles} |",
