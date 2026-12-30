@@ -1,11 +1,11 @@
 # Central Hub platform: product requirements
 
-**System:** 8, Platform (runs Central Hub). **Status:** living; it changes when the platform's purpose changes. **Rules for this page:** D-0007 rule 1 and its name and place, `docs/PRD.md` (D-0007).
+**Status:** living; it changes when the platform's purpose changes. **Rules for this page:** D-0007 rule 1 and its name and place, `docs/PRD.md` (D-0007).
 
 This page says what the platform is for and how we know it works. It holds no "how": how lives in decision records (`docs/decisions/`), specs (`docs/specs/`) and runbooks (`docs/runbooks/`).
 
 ```text
-   people and agents ──▶ ┌──────────────────────── Central Hub (system 8) ────────────────────────┐
+   people and agents ──▶ ┌─────────────────────────── Central Hub ────────────────────────────────┐
    (each its own         │  identity · secrets · storage · data · networking · backup · monitoring │
     identity)            │  ─────────────────────────────────────────────────────────────────────  │
                          │  upstream Kubernetes, run from this repo (GitOps)                       │
