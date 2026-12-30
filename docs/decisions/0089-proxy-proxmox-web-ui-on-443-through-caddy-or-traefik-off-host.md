@@ -1,6 +1,6 @@
 ---
 id: D-0089
-title: Proxy the Proxmox web UI on 443 through Caddy or Traefik in an isolated LXC/VM or Gateway, keeping port 8006 as the fallback
+title: Proxy the Proxmox web UI on 443 through Caddy or Traefik off-host in an isolated LXC/VM, keeping port 8006 as the fallback
 status: proposed
 date: 2026-12-29
 decision-makers: [owner]

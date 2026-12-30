@@ -9,6 +9,7 @@ consulted: []
 waits-on: []
 supersedes: []
 superseded-by: D-0089
+accepted-evidence: "not previously accepted (was proposed); superseded by D-0089 on 2026-12-29"
 revisit-when: the move from nginx has run on the host (then this record can be accepted); Proxmox serves its own web UI on 443; sign-in to Proxmox needs a proxy feature Apache httpd lacks; or Apache httpd's licence or Debian's packaging changes
 ---
 
